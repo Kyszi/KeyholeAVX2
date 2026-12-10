@@ -59,6 +59,7 @@ impl Qwen4 {
             lookup.cut(0);
         }
         self.written.copy_from_slice(&self.seeded);
+        (self.read_since, self.burst) = (0, 0);
         self.spare.extend(self.checkpoints.drain(..).map(|c| c.state));
         self.pinned = [None; 2];
     }

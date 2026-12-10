@@ -37,6 +37,11 @@ impl Recent {
     pub fn of(&self, id: u32) -> f32 {
         self.score[id as usize] * (-((self.now - self.seen[id as usize]) as f32) / HALF).exp2()
     }
+
+    /// `tokens` tokens go by that use no expert: every use fades as they would fade it.
+    pub fn age(&mut self, tokens: u32) {
+        self.now += tokens;
+    }
 }
 
 /// A RAM slot that holds no expert (store.rs's NONE).
@@ -292,6 +297,29 @@ mod tests {
         let back = Trace::read(path).unwrap();
         assert_eq!(back.ids(0, 1).collect::<Vec<_>>(), [1023]);
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn aging_lets_a_reply_trade_past_a_long_read() {
+        // Layer 0 of 4 experts: a read's last 100 positions picked 0 (in VRAM) at each; the
+        // reply's first 5 tokens pick 1 (in RAM).
+        let (mut read, mut aged) = (Recent::new(4), Recent::new(4));
+        for (recent, age) in [(&mut read, 0), (&mut aged, 128)] {
+            (0..100).for_each(|_| recent.token([0].into_iter()));
+            recent.age(age);
+            (0..5).for_each(|_| recent.token([1].into_iter()));
+        }
+        // Without the hand-off 0 stands far above 1, which cannot come; aged, 1 leads by more than LEAD.
+        assert!(read.of(0) > 30.0);
+        assert_eq!(trades(&read, &[1], &[0], 4, 4), []);
+        assert!(aged.of(0) < 3.0 && aged.of(1) - aged.of(0) > LEAD);
+        assert_eq!(trades(&aged, &[1], &[0], 4, 4), [(1, 0)]);
+        // Aging keeps the order: each score is the same power of two smaller.
+        let mut two = Recent::new(4);
+        two.token([0, 0, 0, 1].into_iter());
+        let before = (two.of(0), two.of(1));
+        two.age(HALF as u32);
+        assert_eq!((two.of(0), two.of(1)), (before.0 / 2.0, before.1 / 2.0));
     }
 
     #[test]

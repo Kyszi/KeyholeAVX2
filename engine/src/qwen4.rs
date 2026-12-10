@@ -288,6 +288,23 @@
 //! a read's last piece of 59 (results/qwen-kernels.md, "A prompt's tail and a long read").
 //! A piece of TRADES positions or more trades as before.
 //!
+//! The hand-off from a long read to its reply (`post_read`; --post-read N, POST_READ 4,096;
+//! 0: none). After a prompt of 16,458 positions the first 60 tokens were written at 20.2
+//! tok/s for 39.2 after one of 1,354, with 24.7% of their picks in VRAM for 68.2%
+//! (results/qwen-kernels.md, "A long read: the cause I gave was wrong"): VRAM holds what the
+//! read's last trading piece picked most, and the steps' moves are slow to change that for
+//! two reasons. Each step moves at most MOVES or LATE_MOVES (2 or 8) of some 4,000 experts;
+//! and the read's last hundred positions each counted for `recent` as a written token does,
+//! so an expert they picked often stands some ten uses high, where one the reply picks three
+//! times stands at three, and a trade needs a lead of LEAD (2). So the first step after a read
+//! of POST_READ positions or more since the last written token (a server's prompt in calls
+//! counts whole; a prompt that reuses a checkpoint counts what it reads) ages `recent` by
+//! POST_AGE tokens, all of an expert's uses alike (the order among them stays), and, where
+//! the moves arrive late (RAM holds every expert VRAM lacks: none that leaves is read from the
+//! drive), lets the reply's first POST_BURST positions move up to `moved_room` experts each
+//! (`step_moves`). Nothing changes for a shorter read, with --still, or with --moves 0;
+//! exact mode's gate (a batch of 46) is not such a read. Built, not yet measured.
+//!
 //! A long piece (`long` positions or more: --long N, 512) computes its experts on the GPU by
 //! expert (`long_experts`, k::experts_many): each is read once for up to eight of the
 //! positions that picked it. VRAM's first; then, through a scratch, those of RAM and the SSD
@@ -561,6 +578,17 @@ const SCRATCH_FROM_COPIED: usize = 32;
 /// (module documentation; --trades N): a quarter of a batch, 2,560 picks a layer over its
 /// 512 experts, where a tail of 19 has 190.
 const TRADES: usize = 256;
+/// A read of at least this many positions since the last written token hands its reply
+/// over (`Qwen4::post_read`, module documentation; --post-read N, 0: never): four pieces of
+/// the server's 1,024, where the reply after a prompt of 1,354 found 68% of its picks in
+/// VRAM and the one after 16,458 found 25%.
+const POST_READ: usize = 4096;
+/// The reply's first positions after such a read that may move up to `moved_room` experts
+/// each, where moves arrive late (KEYHOLE_POST_BURST overrides it).
+const POST_BURST: usize = 256;
+/// What the read counted for the steps' moves (`recent`) is aged by this many tokens at the
+/// hand-off, a sixteenth of it left (KEYHOLE_POST_AGE overrides it).
+const POST_AGE: u32 = 128;
 /// Slots for experts per position in the VRAM experts' activations (kernels::ROUTED holds 12).
 const SLOTS: usize = 12;
 /// A batch's move whose expert leaving VRAM some of its positions picked waits until the layer
@@ -1013,6 +1041,13 @@ pub struct Qwen4 {
     pub scratch_from: Option<usize>,
     /// A piece of fewer positions trades no experts (TRADES; 0: every piece trades).
     pub trades: usize,
+    /// The hand-off from a long read to its reply (`post_read`): a read of at least this many
+    /// positions since the last written token (POST_READ; --post-read N; 0: none) fades what
+    /// the read counted for the steps' moves and lets the reply's first POST_BURST positions
+    /// move as many experts as the moves' memory holds.
+    pub post_read: usize,
+    read_since: usize, // positions read by `batch` since the last written token
+    burst: usize,      // written positions left that may move `moved_room` experts each (`step_moves`)
     grouped: Grouped, // a long piece's experts by expert (`long`)
     pair: Option<Box<pairs::Pair>>, // KEYHOLE_PAIRS: a pair's second piece's runs and rows (pairs.rs)
     moved_host: Buffer, // in RAM: the experts a step moves, packed for VRAM, for the GPU to copy in

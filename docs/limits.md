@@ -163,8 +163,10 @@ one MCP server of Claude Code's configuration (`docs/app.md`, "An MCP server"). 
   are held, 2.0 ms a token at 131,000 ([modes.md](modes.md)).
 - **A reply after a long read starts slow**: after a 16,458-token prompt, its first 60 tokens were
   written at 20.2 tok/s (context 32,768) and 17.1 (131,072), because the read leaves the prompt's
-  experts in VRAM (`results/qwen-kernels.md`). Nothing is built for a reply's first hundreds of
-  tokens.
+  experts in VRAM (`results/qwen-kernels.md`). Built and not yet measured: after a read of
+  4,096 positions or more (`--post-read N`, 0 for the way before) the read's uses are faded for
+  the steps' moves and the reply's first 256 positions move up to the moves' room each where
+  moves arrive late (`engine/src/qwen4.rs`, "The hand-off from a long read").
 - **Reading a whole context again** goes at the speed of any prompt: 109 to 155 tok/s in the records
   of that time (170 to 176 on the code prompt now, [results/now.md](../results/now.md)), 138.5 for the 18,513 tokens after a compaction (`results/qwen-read.md`;
   `results/client.md`); none of 131,072 tokens was read. A prompt that differs from the context in

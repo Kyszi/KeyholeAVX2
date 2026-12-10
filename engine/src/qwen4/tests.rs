@@ -528,3 +528,26 @@ fn a_pictures_places_turn_by_row_and_column() {
     let row: Vec<f32> = rope_row(&inv, [4, 7, 19]).collect();
     assert_eq!([row[0], row[1], row[2], row[3], row[32 + 31]], [(4.0 * inv[0]).cos(), (7.0 * inv[1]).cos(), (19.0 * inv[2]).cos(), (4.0 * inv[3]).cos(), (7.0 * inv[31]).sin()]);
 }
+
+/// The burst after a long read (`post_read`) moves all the moves' memory holds where moves
+/// arrive late, and changes nothing elsewhere: not where they do not, not with --moves 0, not
+/// out of the burst.
+#[test]
+fn a_reply_after_a_long_read_moves_more_only_where_moves_arrive_late() {
+    use super::{moves::step_moves, BY_MODE, LATE_MOVES, MOVES};
+    for no_wait in [false, true] {
+        for late in [false, true] {
+            for moves in [BY_MODE, 0, 2, 8, 100] {
+                let plain = step_moves(moves, no_wait, late, false, 64);
+                let burst = step_moves(moves, no_wait, late, true, 64);
+                let want = match moves {
+                    BY_MODE if late => LATE_MOVES.max(MOVES[no_wait as usize]),
+                    BY_MODE => MOVES[no_wait as usize],
+                    n => n,
+                };
+                assert_eq!(plain, want);
+                assert_eq!(burst, if late && want != 0 { want.max(64) } else { want });
+            }
+        }
+    }
+}

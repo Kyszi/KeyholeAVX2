@@ -552,6 +552,7 @@ impl Qwen4 {
         self.fits(&[token])?;
         self.lend_back()?; // the rows lent: a read is over when a token is written
         self.begin()?;
+        self.post_read(); // the reply after a long read (moves.rs)
         let (t0, tally, before, first) = (Instant::now(), self.tally(), self.before, self.pos);
         let mut run = vec![token];
         run.extend(self.drafts(token)?);

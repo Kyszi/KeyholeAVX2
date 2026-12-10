@@ -52,7 +52,8 @@
 //!       (default 8080), for other programs (server.rs), and Anthropic's Messages API for Claude Code
 //!       (code.sh). One request at a time; what the context holds of a conversation is kept for its
 //!       next request. --ctx defaults to 4096. It also takes --batch N (default 1024), --still and
-//!       --moves N (experts a written token moves into VRAM: qwen4.rs); and --vision MMPROJ.gguf, the
+//!       --moves N (experts a written token moves into VRAM: qwen4.rs), --post-read N (after a read of
+//!       N positions or more the reply's first tokens move more experts, qwen4.rs; 0: none); and --vision MMPROJ.gguf, the
 //!       model's vision part, with which it sees the pictures of a request, each resized to
 //!       --picture-tokens N at most (1024); without it a picture is a line of text. And --shed MARK
 //!       [--shed-whole K] [--shed-whole-tokens T]: when a conversation's prompt would hold MARK tokens

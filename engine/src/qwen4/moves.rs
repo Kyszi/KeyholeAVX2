@@ -287,7 +287,47 @@ impl TradePlan {
     }
 }
 
+/// Most experts a step or a pass's position moves (`trade_plan`): `moves` (BY_MODE: MOVES of
+/// the mode, LATE_MOVES where they arrive late) or, in the burst after a long read (`post_read`)
+/// and where they arrive late, all that the moves' memory holds (`room`). None stays none.
+pub(super) fn step_moves(moves: usize, no_wait: bool, late: bool, burst: bool, room: usize) -> usize {
+    let moves = match (moves == BY_MODE, late) {
+        (true, true) => LATE_MOVES.max(MOVES[no_wait as usize]),
+        (true, false) => MOVES[no_wait as usize],
+        (false, _) => moves,
+    };
+    match burst && late && moves != 0 {
+        true => moves.max(room),
+        false => moves,
+    }
+}
+
+/// An environment's number, or `default`.
+fn env_number<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
 impl Qwen4 {
+    /// The hand-off from a read to its reply, at the first written position after it (`step`,
+    /// `pass`; module documentation): after POST_READ positions or more read since the last
+    /// written token (`post_read`), what the read counted for the moves is aged by POST_AGE
+    /// tokens and the reply's first POST_BURST positions may move `moved_room` experts each.
+    /// With --still nothing: `recent` decides no move there, and VRAM's order for the keys
+    /// (`make_room`) stays as it was to the bit.
+    pub(super) fn post_read(&mut self) {
+        let read = std::mem::take(&mut self.read_since);
+        if self.post_read == 0 || read < self.post_read || self.still {
+            return;
+        }
+        static AGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        static BURST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        self.recent.age(*AGE.get_or_init(|| env_number("KEYHOLE_POST_AGE", POST_AGE)));
+        self.burst = *BURST.get_or_init(|| env_number("KEYHOLE_POST_BURST", POST_BURST));
+        if std::env::var_os("KEYHOLE_TURNS").is_some_and(|v| v != "0") {
+            eprintln!("the hand-off after a read of {read} positions: the read's uses aged, the next {} positions move up to {} experts each where moves arrive late ({})", self.burst, self.moved_room, if self.late_on() { "they do" } else { "they do not: no more moves" });
+        }
+    }
+
     /// `moves_made`, its packing left to the caller and its GPU part to `moves_apply`: for a
     /// pass's first draft step, while a thread of its own packs them (`drafts`). None if no
     /// moves are due, or if they arrive late (`Late`): then the mover has them already.
@@ -399,11 +439,7 @@ impl Qwen4 {
         let (experts, layers) = (self.experts, self.layers);
         // [position][layer][used] -> each position's experts, by their numbers among all layers'.
         let picks: Vec<Vec<u32>> = self.routed.chunks(layers * self.used).map(|token| token.chunks(self.used).enumerate().flat_map(|(l, row)| row.iter().filter(|&&e| e != NONE).map(move |&e| (l * experts) as u32 + e)).collect()).collect();
-        let moves = match (self.moves == BY_MODE, late) {
-            (true, true) => LATE_MOVES.max(MOVES[self.no_wait as usize]),
-            (true, false) => MOVES[self.no_wait as usize],
-            (false, _) => self.moves,
-        };
+        let moves = step_moves(self.moves, self.no_wait, late, self.burst > 0, self.moved_room);
         let (matrix, head, body) = (self.store.matrix_bytes(), self.store.format.head(), self.store.format.body());
         let mut plan = TradePlan { sources: vec![], places: vec![], copies: vec![], counts: !self.still && moves != 0, took: 0.0, matrix, head, body, kinds: vec![], cols: self.store.cols, ff: self.store.ff, arrive: vec![] };
         let mut moved = 0; // by this call: each mover has a place of its own in the memory they go through
