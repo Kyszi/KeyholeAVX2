@@ -385,6 +385,7 @@ name = "keyhole-engine"
 version = "0.1.10"
 dependencies = [
  "ash",
+ "libc",
  "naga",
  "pollster",
  "wgpu",
@@ -649,6 +650,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "keyhole-engine",
+ "libc",
  "pollster",
  "serde_json",
  "wgpu",
