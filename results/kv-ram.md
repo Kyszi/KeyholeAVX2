@@ -587,8 +587,17 @@ loads differ, without it, in one sitting; the most likely token, 524,288, the sw
   Written tok/s here keep every token's logits (`--save`, `--follow`), slower than the app's way; past 262,144
   the head kept 1.75 to 2.12 tokens a pass.
 - Windows' counters, every 2 s: the engine's VRAM at most 13.43 GB with the head and 13.26 without; its memory
-  shared with the GPU 15.49 GB with the head at both prompts and 9.89 without (the pools 9.06). Where the 5.6 GB
-  goes was not looked for.
+  shared with the GPU 15.49 GB with the head at both prompts and 9.89 without (the pools 9.06). The 5.6 GB more
+  is the scratch taking the expert store's RAM (`direct.rs`), not new memory: `Direct::begin` imports the RAM the
+  experts already lie in, in pieces of a GiB, and the GPU lays the scratch's experts out from it. The engine takes
+  it only where fewer than a third of the experts are in VRAM (`few`: under 3,414 of 40 × 256). With the head
+  2,507 and 2,593 stay in VRAM once a full context's keys and values have taken their 960; without it 3,572 and
+  3,658. `KEYHOLE_TIMES` printed, in both runs with the head and in neither without it, `the scratch: the GPU took
+  5.4 GB of the store's RAM in 5 pieces in 3.54 s, from the read at position 4096, beside it; the process's VRAM
+  +1 MB since; all of it laid out from RAM from position 8192` (the 300,000-token prompt: 3.37 s, from 12288, laid
+  out from 16384), before the cache was in use (from position 81,920 in every run). Not measured: that Windows'
+  counter of memory shared with the GPU counts the imported pieces again, beside the store's own RAM; and where the
+  rest of the 5.6 GB goes (five GiB is 5.37 GB).
 - At 32,768 on the code prompt (600 tokens, as the app runs it, without and with the head in turn): the same text
   in all four runs, 75.09 and 84.81 tok/s without the head, 111.66 and 119.58 with it, 333 drafts kept of 421
   (2.25 tokens a pass); and pinned (`--batch 256 --still --vram-gb 6`, 300 tokens) the same text, 37.34 and 53.17.
