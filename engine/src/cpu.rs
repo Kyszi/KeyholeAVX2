@@ -138,10 +138,28 @@ fn shape(threads: usize) -> Shape {
     Shape { workers, lookers: if pin { workers } else { LOOKERS }, pin }
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentThread() -> isize;
     fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
+}
+
+/// Holds this thread to one logical processor, where the platform takes it. The numbering is
+/// the platform's own, so the pinned shape is measured on Windows only and stays off by default.
+fn pin_to(lp: usize) {
+    #[cfg(windows)]
+    // Safety: this thread's own handle and a mask of one of the machine's processors.
+    unsafe {
+        SetThreadAffinityMask(GetCurrentThread(), 1 << lp);
+    }
+    #[cfg(target_os = "linux")]
+    // Safety: a zeroed cpu_set_t with one processor set, passed with its own size for this thread.
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(lp, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+    }
 }
 
 /// A worker: runs the calls' tasks; between calls it sleeps until `run` wakes it, a looker
@@ -200,8 +218,7 @@ pub(crate) fn run_then(tasks: usize, f: &(dyn Fn(usize) + Sync), taken: &dyn Fn(
             let (looks, pin) = (i < s.lookers, s.pin.then_some(2 * (i + 1) % threads));
             let body = move || {
                 if let Some(lp) = pin.filter(|&lp| lp < usize::BITS as usize) {
-                    // Safety: this thread's own handle and a mask of one of the machine's processors.
-                    unsafe { SetThreadAffinityMask(GetCurrentThread(), 1 << lp) };
+                    pin_to(lp);
                 }
                 worker(looks, asleep)
             };

@@ -95,18 +95,25 @@ use crate::mxfp4::{Format, Levels};
 use crate::tiers::Worth;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
+#[cfg(windows)]
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::collections::VecDeque;
 use std::time::Instant;
 
 const PAGE: usize = 4096;
+#[cfg(windows)]
 const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+#[cfg(target_os = "linux")]
+const FILE_FLAG_NO_BUFFERING: i32 = libc::O_DIRECT; // the Linux unbuffered-read flag, whose value is the architecture's
 const NONE: u32 = u32::MAX;
 
 /// The three matrices of an expert, by their place in the tensor names.
 pub const PARTS: [&str; 3] = ["gate", "up", "down"];
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn VirtualAlloc(address: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
@@ -115,6 +122,76 @@ extern "system" {
     fn VirtualUnlock(address: *mut u8, size: usize) -> i32;
     fn GetCurrentProcess() -> isize;
     fn SetProcessWorkingSetSize(process: isize, min: usize, max: usize) -> i32;
+}
+
+// The Linux calls of the same names and signatures as the Win32 ones above, so the store below
+// is one text for both systems. The constants and types are libc's, as they differ by architecture.
+#[cfg(target_os = "linux")]
+#[allow(non_snake_case)]
+mod linux_shim {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    // munmap needs the length mmap was given; it is kept by address, as several allocations live at once.
+    static ALLOC_SIZES: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
+    pub unsafe fn VirtualAlloc(_a: *mut u8, size: usize, _k: u32, _p: u32) -> *mut u8 {
+        let r = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0) as *mut u8;
+        if r as *mut libc::c_void == libc::MAP_FAILED { return std::ptr::null_mut(); }
+        ALLOC_SIZES.lock().unwrap().get_or_insert_with(HashMap::new).insert(r as usize, size);
+        r
+    }
+    pub unsafe fn VirtualFree(addr: *mut u8, _size: usize, _k: u32) -> i32 {
+        let size = ALLOC_SIZES.lock().unwrap().as_mut().and_then(|m| m.remove(&(addr as usize)));
+        match size { None => 1, Some(size) => if libc::munmap(addr as *mut libc::c_void, size) == 0 { 1 } else { 0 } }
+    }
+    /// A failed lock is a failure, as on Windows: the store then asks again, takes less room, or
+    /// goes on unlocked and says so ("(NOT locked)"). Unlocked expert RAM can be paged out under
+    /// memory pressure, which is exactly when the engine can least afford it. Said once.
+    pub unsafe fn VirtualLock(addr: *mut u8, size: usize) -> i32 {
+        if libc::mlock(addr as *const libc::c_void, size) == 0 { return 1; }
+        static SAID: std::sync::Once = std::sync::Once::new();
+        let err = std::io::Error::last_os_error();
+        SAID.call_once(|| eprintln!("the expert RAM could not be locked ({:.1} GB asked for: {err}). Raise RLIMIT_MEMLOCK (ulimit -l, or LimitMEMLOCK in a systemd unit) to lock it.", size as f64 / 1e9));
+        0
+    }
+    pub unsafe fn VirtualUnlock(addr: *mut u8, size: usize) -> i32 { if libc::munlock(addr as *const libc::c_void, size) == 0 { 1 } else { 0 } }
+    pub unsafe fn GetCurrentProcess() -> isize { 0 }
+    pub unsafe fn SetProcessWorkingSetSize(_p: isize, _min: usize, _max: usize) -> i32 { 1 } // Linux has no working set to raise; RLIMIT_MEMLOCK is the lock's bound
+    /// The bytes this process may lock (RLIMIT_MEMLOCK), where the system says. The usual limit is
+    /// 8 MiB, far under a store, so `Store::open` does not spend its retries on a lock that cannot be.
+    pub fn memlock_limit() -> Option<u64> {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        (unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) } == 0).then_some(limit.rlim_cur)
+    }
+}
+#[cfg(target_os = "linux")]
+use linux_shim::*;
+/// Windows' `seek_read` on Linux: `read_at`, the same for these callers (the cursor's move is not relied on).
+#[cfg(target_os = "linux")]
+pub(crate) trait SeekReadExt {
+    fn seek_read(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize>;
+}
+#[cfg(target_os = "linux")]
+impl SeekReadExt for std::fs::File {
+    fn seek_read(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        std::os::unix::fs::FileExt::read_at(self, buf, offset)
+    }
+}
+
+/// A model file opened for unbuffered reads. Linux O_DIRECT needs page-aligned buffers, offsets
+/// and lengths; every caller here reads whole aligned pages (store/readers.rs, qwen4/rows.rs), which
+/// satisfies it. A filesystem without O_DIRECT refuses the open with EINVAL, and then a buffered
+/// handle serves instead, said once; every other error is the caller's, as it was.
+pub(crate) fn open_unbuffered(path: &Path) -> io::Result<File> {
+    match OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(path) {
+        Ok(f) => Ok(f),
+        #[cfg(target_os = "linux")]
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| eprintln!("this filesystem takes no unbuffered reads ({}: {e}), so the model is read buffered.", path.display()));
+            OpenOptions::new().read(true).open(path)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The store's RAM as its lock and the GPU's driver keep it in place (`Store::holder`): a thread of
@@ -318,14 +395,28 @@ impl Store {
         let lock = |ram: *mut u8, size: usize| unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), size + (1 << 30), size + (2 << 30)) != 0 && VirtualLock(ram, size) != 0 };
         let release = |ram: *mut u8| unsafe { VirtualFree(ram, 0, 0x8000) }; // MEM_RELEASE: the whole allocation
         let (mut ram, mut slots, mut size) = room(ram_bytes)?;
+        // On Linux the lock's bound is known first (RLIMIT_MEMLOCK, 8 MiB unless raised): where even
+        // the least room `smaller` would take is past it, no retry can lock anything, so none is made
+        // and the store goes on unlocked, said in the load's line. Where the bound allows less room,
+        // the asking and shrinking below run as on Windows.
+        #[cfg(target_os = "linux")]
+        let worth_asking = match memlock_limit() {
+            Some(limit) if limit < (ram_bytes / 4 * 3) as u64 => {
+                eprintln!("the expert RAM is not locked: RLIMIT_MEMLOCK allows {:.1} GB and the store asked for {:.1} GB. Raise it (ulimit -l, or LimitMEMLOCK in a systemd unit) to lock it.", limit as f64 / 1e9, ram_bytes as f64 / 1e9);
+                false
+            }
+            _ => true,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let worth_asking = true;
         let asked = Instant::now();
-        let mut locked = lock(ram, size);
-        while !locked && asked.elapsed() < std::time::Duration::from_secs(10) {
+        let mut locked = worth_asking && lock(ram, size);
+        while worth_asking && !locked && asked.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(500));
             locked = lock(ram, size);
         }
         let mut bytes = ram_bytes;
-        while let (false, Some(less)) = (locked, smaller(ram_bytes, bytes)) {
+        while let (true, false, Some(less)) = (worth_asking, locked, smaller(ram_bytes, bytes)) {
             release(ram);
             bytes = less;
             (ram, slots, size) = room(bytes)?;
@@ -347,7 +438,7 @@ impl Store {
         let file_bytes = std::fs::metadata(&first.file)?.len();
         Ok(Store {
             readers: Readers::new(&first.file, mix.as_ref().map(|m| m.path.as_path()), format, t0)?,
-            small: OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(&first.file)?,
+            small: open_unbuffered(&first.file)?,
             offsets,
             layers,
             experts,

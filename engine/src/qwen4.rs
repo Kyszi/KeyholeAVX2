@@ -455,9 +455,10 @@ use crate::store::Store;
 use crate::tiers::{self, plan, Trace};
 use crate::{cpu, kernels, qwen4_kernels as k};
 use ash::vk;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::windows::fs::{FileExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::path::Path;
 use std::time::Instant;
 use wgpu::{BindGroup, Buffer, BufferUsages, ComputePipeline};

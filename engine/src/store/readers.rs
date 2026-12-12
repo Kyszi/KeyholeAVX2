@@ -2,11 +2,9 @@
 
 use super::copy::{carry_out, ns, Read};
 use crate::mxfp4::Format;
-use super::{FILE_FLAG_NO_BUFFERING, PAGE};
+use super::PAGE;
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
 use std::io;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
@@ -87,7 +85,7 @@ impl Readers {
         let line = Arc::new((Mutex::new(Line { waiting: VecDeque::new(), closed: false }), Condvar::new()));
         let (report, done) = channel();
         let drive = Arc::new(Mutex::new(Drive::default()));
-        let open = |path: &Path| OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(path);
+        let open = |path: &Path| super::open_unbuffered(path);
         for _ in 0..READERS {
             let file = open(path)?;
             let other = other.map(open).transpose()?; // KEYHOLE_MIX's other file
