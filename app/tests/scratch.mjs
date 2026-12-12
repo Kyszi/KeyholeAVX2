@@ -8,7 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { KEYHOLE } from "../common.mjs";
+import { KEYHOLE, WINDOWS } from "../common.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), checkout = KEYHOLE;
 
@@ -49,7 +49,7 @@ export async function scratch(prefix) {
     for (const dir of [path.join(repo, "engine", "target", "release"), work, other]) fs.mkdirSync(dir, { recursive: true });
     for (const name of ["code.sh", "chat.sh"]) fs.copyFileSync(path.join(checkout, name), path.join(repo, name));
     // Git's bash runs a file by its first line, whatever its name.
-    fs.writeFileSync(path.join(repo, "engine", "target", "release", "keyhole-engine.exe"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(repo, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
     const seen = path.join(home, "seen.jsonl");
     const port = await new Promise(resolve => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
     Object.assign(process.env, { FAKE_SEEN: seen, FAKE_LOAD_MS: process.env.FAKE_LOAD_MS ?? "300" });

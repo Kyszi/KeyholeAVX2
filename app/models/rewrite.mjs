@@ -18,12 +18,14 @@ const free = dir => { try { const s = fs.statfsSync(dir); return s.bavail * s.bs
  *  (`signal`) ends robocopy, and gives 16. */
 const robocopy = (from, to, name, signal) => new Promise(resolve => {
     if (signal.aborted) return resolve(16);
-    const child = spawn("robocopy", [from, to, name, "/J", "/R:0", "/W:0", "/NP", "/NJH", "/NJS", "/NFL", "/NDL"], { stdio: "ignore", windowsHide: true });
+    // Linux: cp, in order, in one go; its status given as robocopy's (1: copied).
+    const child = process.platform === "win32" ? spawn("robocopy", [from, to, name, "/J", "/R:0", "/W:0", "/NP", "/NJH", "/NJS", "/NFL", "/NDL"], { stdio: "ignore", windowsHide: true })
+        : spawn("cp", ["--sparse=never", "--", path.join(from, name), path.join(to, name)], { stdio: "ignore" });
     const stop = () => child.kill();
     signal.addEventListener("abort", stop, { once: true });
     const end = status => { signal.removeEventListener("abort", stop); resolve(status); };
     child.on("error", () => end(16));
-    child.on("exit", code => end(code ?? 16));
+    child.on("exit", code => end(process.platform === "win32" ? code ?? 16 : code === 0 ? 1 : 16));
 });
 
 /** Writing anew: `folder()` the models' folder, `root` Keyhole's (for the rig), `running()` whether the engine runs now;

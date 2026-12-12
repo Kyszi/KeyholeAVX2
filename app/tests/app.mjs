@@ -430,7 +430,7 @@ try {
     await post("/api/app/settings", { set: { mcp: "fake" } });
     saw = await claude();
     assert.deepStrictEqual([saw.env.KEYHOLE_MCP, configs(saw.args).length, JSON.parse(configs(saw.args)[1]).mcpServers.fake.command, JSON.parse(configs(saw.args)[1]).mcpServers.fake.args.slice(1)], ["fake", 2, process.execPath, ["serve", "fake"]]); // the app's own Node.js, by its whole path
-    assert.match(JSON.parse(configs(saw.args)[1]).mcpServers.fake.args[0], /^[A-Z]:\/.*\/Key hole\/app\/mcp\.mjs$/i); // this checkout's, as Windows writes it
+    assert.match(JSON.parse(configs(saw.args)[1]).mcpServers.fake.args[0], /^([A-Z]:)?\/.*\/Key hole\/app\/mcp\.mjs$/i); // this checkout's, as Windows writes it
     await closed();
     await post("/api/send", { text: "the server again" });
     await until(s => !s.busy && s.chat.items.at(-2)?.text === "the server again", "the reply");
@@ -451,8 +451,10 @@ try {
     await host.ended;
     const quit = Date.now() - t0;
     assert.deepStrictEqual([alive(last.pid), fs.existsSync(lock)], [false, false]);
-    const left = spawnSync("tasklist", ["/FI", `PID eq ${last.pid}`, "/NH"], { encoding: "utf8" }).stdout;
-    assert.ok(!left.includes(String(last.pid)), "the engine's process is gone");
+    if (process.platform === "win32") { // Linux: the look by signal above is the whole of it
+        const left = spawnSync("tasklist", ["/FI", `PID eq ${last.pid}`, "/NH"], { encoding: "utf8" }).stdout;
+        assert.ok(!left.includes(String(last.pid)), "the engine's process is gone");
+    }
     console.log(`ok: ready ${ready1} ms after a start, stopped in ${stopped1} ms, restarted in ${restarted} ms, the host ended in ${quit} ms with its engine stopped`);
 } finally {
     stop.abort();
