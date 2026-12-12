@@ -166,6 +166,7 @@ pub(super) struct Request {
     pub(super) tools: Vec<Tool>, // as declared: a call's arguments are typed by them
     pub(super) sampler: Sampler,
     pub(super) limit: usize, // tokens to write at most
+    pub(super) stops: Vec<String>, // the request's `stop` sequences: where the reply's text says one, the reply ends there (`stops::Stops`)
     pub(super) stream: bool,
     pub(super) no_tools: bool, // tool_choice "none" ({"type": "none"} in Anthropic's API)
     pub(super) restart: bool,  // keyhole_restart
@@ -184,6 +185,23 @@ pub fn sampling(g: &Gguf) -> (f64, f64, Option<usize>) {
 pub(super) fn parse(body: &[u8]) -> Result<Json, String> {
     let text = std::str::from_utf8(body).map_err(|_| "the body is not UTF-8".to_string())?;
     Json::parse(text).map_err(|e| format!("the body is not JSON: {e}"))
+}
+
+/// The request's `stop` sequences (the OpenAI API's): one string, or a list of them. An empty string would
+/// match everywhere and means nothing, so it is dropped; anything else than a string or a list of strings
+/// is refused as an invalid_request_error.
+pub(super) fn stop_list(body: &Json) -> Result<Vec<String>, String> {
+    let wrong = "stop must be a string or an array of strings";
+    let given = match body.get("stop") {
+        None | Some(Json::Null) => return Ok(vec![]),
+        Some(Json::String(s)) => vec![s.clone()],
+        Some(Json::Array(list)) => list
+            .iter()
+            .map(|v| v.str().map(str::to_string).ok_or(wrong.to_string()))
+            .collect::<Result<Vec<_>, String>>()?,
+        Some(_) => return Err(wrong.into()),
+    };
+    Ok(given.into_iter().filter(|s| !s.is_empty()).collect())
 }
 
 /// The request in `body`, its prompt rendered by `prompt` (the API's) with the model's turns `own` gives
