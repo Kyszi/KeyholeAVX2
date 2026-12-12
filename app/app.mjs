@@ -75,6 +75,7 @@ function brief(program, args, options) {
  *  variable of its environment. "" if it was cancelled. (Keyhole.exe's window opens Windows' dialogs itself:
  *  app/host/shell.mjs.) */
 export async function pick(from, file = false) {
+    if (!WINDOWS) return pickLinux(from, file);
     const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.Application]::SetHighDpiMode('SystemAware');"
         + "$owner = [System.Windows.Forms.Form]@{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0; FormBorderStyle = 'None'; StartPosition = 'CenterScreen'; Size = [System.Drawing.Size]::new(1, 1) }; $owner.Show(); $owner.Activate();"
         + (file ? "$dialog = [System.Windows.Forms.OpenFileDialog]@{ Title = 'A LoRA adapter'; Filter = 'GGUF files (*.gguf)|*.gguf|All files|*.*'; InitialDirectory = $env:KEYHOLE_PICK };"
@@ -84,6 +85,19 @@ export async function pick(from, file = false) {
     const done = await brief("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, KEYHOLE_PICK: from || os.homedir() } });
     if (done.code === -1) throw refuse(500, "the folder dialog needs PowerShell 7 (pwsh), which was not found");
     return done.out.trim();
+}
+
+/** Linux: the same dialogs through zenity (GTK) or kdialog (KDE), whichever is found first, opened at `from`. "" if it
+ *  was cancelled. (The app's own window opens GTK's dialogs itself: app/host/shell.mjs.) */
+async function pickLinux(from, file) {
+    const at = from || os.homedir(), title = file ? "A LoRA adapter" : "The folder the model works in";
+    const zenity = ["zenity", ["--file-selection", `--title=${title}`, `--filename=${path.join(at, path.sep)}`, ...(file ? ["--file-filter=GGUF files | *.gguf", "--file-filter=All files | *"] : ["--directory"])]];
+    const kdialog = ["kdialog", ["--title", title, ...(file ? ["--getopenfilename", at, "GGUF files (*.gguf)"] : ["--getexistingdirectory", at])]];
+    for (const [program, args] of [zenity, kdialog]) {
+        const done = await brief(program, args, {});
+        if (done.code !== -1) return done.code === 0 ? done.out.trim() : "";
+    }
+    throw refuse(500, "the folder dialog needs zenity or kdialog, and neither was found");
 }
 
 /** Why an engine ended, in its log's words: after a panic, the lines under it (the panic's own line names a source
@@ -111,8 +125,30 @@ async function vanished(pid) {
 /** A terminal of its own for Claude Code: cmd's `start /wait` opens a new console (or a tab of Windows Terminal, where
  *  that is the default) and waits for it, so this process ends when it is closed. cmd itself is not shown. */
 function terminalOf({ starter, script, effort, folder, env }) {
+    if (!WINDOWS) return linuxTerminal({ starter, script, effort, folder, env });
     const line = `/d /s /c "start "Keyhole - Claude Code" /wait "${starter}" "${script}" --effort ${effort}"`;
     return spawn(process.env.ComSpec || "cmd.exe", [line], { cwd: folder, env, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
+}
+
+/** Linux: a terminal of its own for Claude Code, one that runs until its window is closed, so that this process ends
+ *  then too: $TERMINAL if it is set, else the first found of the common ones, each started so that it waits. Bash and
+ *  code.sh by their whole paths, and the effort's word, as separate arguments: no shell reads them. */
+export function linuxTerminal({ starter, script, effort, folder, env }) {
+    const command = [starter, script, "--effort", effort], title = "Keyhole - Claude Code";
+    const found = name => (env.PATH ?? process.env.PATH ?? "").split(path.delimiter).some(dir => dir && fs.existsSync(path.join(dir, name)));
+    const terminals = [
+        ["konsole", ["--nofork", "-p", `tabtitle=${title}`, "-e", ...command]],
+        ["gnome-terminal", ["--wait", `--title=${title}`, "--", ...command]],
+        ["kitty", ["--title", title, ...command]],
+        ["alacritty", ["--title", title, "-e", ...command]],
+        ["foot", ["--title", title, ...command]],
+        ["wezterm", ["start", "--always-new-process", "--", ...command]],
+        ["xfce4-terminal", ["--disable-server", `--title=${title}`, "-x", ...command]],
+        ["xterm", ["-T", title, "-e", ...command]],
+    ];
+    const own = (env.TERMINAL ?? process.env.TERMINAL ?? "").trim(), chosen = own && found(own) ? [own, ["-e", ...command]] : terminals.find(([name]) => found(name));
+    if (!chosen) throw refuse(409, "no terminal was found to open Claude Code in (konsole, gnome-terminal, kitty, alacritty, foot, wezterm, xfce4-terminal or xterm; or set TERMINAL): start it from a terminal with code.sh (docs/setup.md)");
+    return spawn(chosen[0], chosen[1], { cwd: folder, env, stdio: "ignore" });
 }
 
 /** The engine, owned. `repo`: Keyhole's folder; `bash`: Git's bash (for Claude Code's terminal only); `settings`:
@@ -281,7 +317,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         if (terminal) throw refuse(409, "Claude Code is open already");
         if (phase !== "ready") throw refuse(409, "the engine is not ready");
         if (hooks.busy()) throw refuse(409, "a reply is being written: stop it first");
-        const starter = path.resolve(bash, "..", "..", "..", "bin", "bash.exe"), script = path.join(repo, "code.sh"), folder = process.cwd();
+        const starter = WINDOWS ? path.resolve(bash, "..", "..", "..", "bin", "bash.exe") : bash || "/bin/bash", script = path.join(repo, "code.sh"), folder = process.cwd();
         if ([starter, script].some(p => /["%^&|<>!\r\n]/.test(p))) throw refuse(409, "Keyhole's folder or Git's has a character in its path that a terminal's command line would read: start Claude Code from a terminal with code.sh (docs/setup.md)");
         const { effort, mcp } = settings.get(), port = launch(settings.get()).env.KEYHOLE_PORT ?? "8080";
         const child = (opens ?? terminalOf)({ starter, script, effort, folder, env: env({ KEYHOLE_SERVED: "1", KEYHOLE_PORT: port, KEYHOLE_CLAUDE_IN: folder, KEYHOLE_NODE: process.execPath, ...(mcp && { KEYHOLE_MCP: mcp }) }) });

@@ -7,6 +7,7 @@
 //! engine and ends (app/host/shell.mjs).
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -15,7 +16,23 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::DialogExt;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The Node.js a release carries beside the app (runtime\node.exe; runtime/bin/node or runtime/node on Linux), and
+/// what is said when none starts.
+#[cfg(windows)]
+const NODE: &[&str] = &["node.exe"];
+#[cfg(not(windows))]
+const NODE: &[&str] = &["bin/node", "node"];
+#[cfg(windows)]
+const NO_NODE: &str = "The release carries it in runtime\\node.exe; a clone needs Node.js on the PATH.";
+#[cfg(not(windows))]
+const NO_NODE: &str = "A release carries it in runtime/bin/node; a clone needs Node.js (18.17 or newer) on the PATH.";
+#[cfg(windows)]
+const ENDED: &str = "Keyhole's host ended before its window could show it: results\\cache\\app.log in Keyhole's folder says why.";
+#[cfg(not(windows))]
+const ENDED: &str = "Keyhole's host ended before its window could show it: results/cache/app.log in Keyhole's folder says why.";
 
 pub struct Host {
     child: Mutex<Child>,
@@ -33,24 +50,17 @@ pub fn home() -> Option<PathBuf> {
 impl Host {
     /// Starts the host, `more` added to its arguments.
     pub fn start(home: &Path, more: &[String]) -> Result<Arc<Host>, String> {
-        let bundled = home.join("runtime").join("node.exe");
-        let node = if bundled.exists() { bundled } else { PathBuf::from("node") };
+        let node = NODE.iter().map(|n| home.join("runtime").join(n)).find(|n| n.is_file()).unwrap_or_else(|| PathBuf::from("node"));
         let logs = home.join("results").join("cache");
         let _ = fs::create_dir_all(&logs);
         // Opened to append, never emptied here: the host keeps the last run's lines in results\cache\logs and then
         // empties it (app/logs.mjs, `restartLog`).
         let errors = OpenOptions::new().create(true).append(true).open(logs.join("app.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
-        let mut child = Command::new(&node)
-            .arg(home.join("app").join("main.mjs"))
-            .args(["--app", "--shell"])
-            .args(more)
-            .current_dir(home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(errors)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Keyhole could not start Node.js ({}): {e}. The release carries it in runtime\\node.exe; a clone needs Node.js on the PATH.", node.display()))?;
+        let mut command = Command::new(&node);
+        command.arg(home.join("app").join("main.mjs")).args(["--app", "--shell"]).args(more).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(errors);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().map_err(|e| format!("Keyhole could not start Node.js ({}): {e}. {NO_NODE}", node.display()))?;
         let (input, output) = (child.stdin.take(), child.stdout.take());
         Ok(Arc::new(Host { child: Mutex::new(child), input: Mutex::new(input), output: Mutex::new(output) }))
     }
@@ -106,7 +116,7 @@ pub fn follow(app: AppHandle, host: Arc<Host>) {
         }
     }
     if !shown {
-        crate::one::say("Keyhole's host ended before its window could show it: results\\cache\\app.log in Keyhole's folder says why.");
+        crate::one::tell(&app, ENDED);
         app.exit(1);
     }
 }

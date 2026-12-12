@@ -2,7 +2,7 @@
 name = "keyhole-app"
 version = "0.1.10"
 edition = "2021"
-description = "Keyhole.exe: the Keyhole app's own window (WebView2) around its Node.js host and page"
+description = "Keyhole.exe: the Keyhole app's own window (WebView2; WebKitGTK on Linux) around its Node.js host and page"
 license = "Apache-2.0"
 build = "build.rs"
 publish = false
@@ -21,6 +21,13 @@ tauri = { version = "=2.13.0", default-features = false, features = ["wry", "com
 tauri-plugin-dialog = "=2.9.0"
 tauri-plugin-opener = "=2.7.3"
 serde_json = "1"
+
+# Linux: the window's WebKitGTK settings and zoom (window.rs), the message box and the lock (one.rs). The versions
+# Tauri itself builds on, so nothing is built twice.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_40"] }
+libc = "0.2"
 
 [profile.release]
 opt-level = "s"

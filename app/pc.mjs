@@ -5,6 +5,7 @@
 // say what the engine's own log says.
 import { spawn } from "node:child_process";
 import os from "node:os";
+import * as linux from "./pc-linux.mjs";
 
 const WINDOWS = process.platform === "win32";
 /** The display adapters' class in the registry: each adapter's name and its memory, as the driver gives them. */
@@ -44,7 +45,7 @@ export async function parts() {
         };
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
         gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)) })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
-    }
+    } else if (process.platform === "linux") gpu = linux.gpu(); // the kernel's DRM files (pc-linux.mjs)
     return { cpu, gpu, ram: os.totalmem() };
 }
 
@@ -52,6 +53,7 @@ export async function parts() {
  *  else it holds in RAM); `vram`, its dedicated VRAM, and `card`, the GPU's in all programs (the counters Task Manager
  *  shows, through typeperf, which takes about a second); `used` and `total`, this PC's RAM in use and in all. */
 export async function usage(pid) {
+    if (process.platform === "linux") return { ...linux.usage(pid), used: os.totalmem() - os.freemem(), total: os.totalmem() };
     const [listed, counted] = !WINDOWS || !pid ? ["", ""] : await Promise.all([
         output("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]),
         output("typeperf", [`\\GPU Process Memory(pid_${pid}_*)\\Dedicated Usage`, "\\GPU Adapter Memory(*)\\Dedicated Usage", "-sc", "1"])]);
@@ -78,6 +80,7 @@ export async function usage(pid) {
  *  is followed by the next. `on` gets { gpu, cpu, drive } each second, a figure null where Windows did not give it.
  *  Returns the stop, which is also made when this process exits. */
 export function loads(pid, on) {
+    if (process.platform === "linux" && pid) return linux.loads(pid, on);
     if (!WINDOWS || !pid) return () => {};
     const counters = [`\\GPU Engine(pid_${pid}_*)\\Utilization Percentage`, "\\Processor Information(_Total)\\% Processor Utility", "\\PhysicalDisk(_Total)\\Disk Read Bytes/sec"];
     let child = null, stopped = false;

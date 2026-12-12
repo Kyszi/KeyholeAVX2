@@ -21,9 +21,10 @@ export const slash = p => p.replaceAll("\\", "/");
 export const file = a => String(a.file_path ?? a.path ?? ""); // the model names a file's path both ways (results/client.md)
 export const port = url => +(url.port || (url.protocol === "https:" ? 443 : 80));
 
-/** The engine's program: bin\keyhole-engine.exe in a release, else a clone's build of it. */
-export const engineExe = (root = KEYHOLE) => [path.join(root, "bin", "keyhole-engine.exe"), path.join(root, "engine", "target", "release", "keyhole-engine.exe")].find(f => fs.existsSync(f))
-    ?? path.join(root, "engine", "target", "release", "keyhole-engine.exe");
+/** The engine's program: bin\keyhole-engine.exe in a release, else a clone's build of it (on Linux, without .exe). */
+const ENGINE = WINDOWS ? "keyhole-engine.exe" : "keyhole-engine";
+export const engineExe = (root = KEYHOLE) => [path.join(root, "bin", ENGINE), path.join(root, "engine", "target", "release", ENGINE)].find(f => fs.existsSync(f))
+    ?? path.join(root, "engine", "target", "release", ENGINE);
 
 /** An error that the HTTP server answers with `status`, in these words. */
 export const fail = (status, message) => Object.assign(new Error(message), { status });

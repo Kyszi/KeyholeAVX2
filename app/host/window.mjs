@@ -6,6 +6,12 @@ import { WINDOWS } from "../common.mjs";
 
 /** This PC's Edge or Chrome, if it has one where they are installed. */
 export function appBrowser() {
+    if (!WINDOWS) {
+        // Linux: Chrome, Chromium or Edge on the PATH, which take the same switches.
+        const names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable"];
+        const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+        return names.flatMap(name => dirs.map(dir => path.join(dir, name))).find(exe => fs.existsSync(exe));
+    }
     const homes = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean);
     return ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"].flatMap(exe => homes.map(home => path.join(home, exe))).find(exe => fs.existsSync(exe));
 }
