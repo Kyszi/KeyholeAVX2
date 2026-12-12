@@ -39,6 +39,10 @@ const LEAST: (f64, f64) = (480.0, 560.0);
 
 /// Opens the window on `first` (a blank page, until the host says its address), its WebView2 data in `data`.
 pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<WebviewWindow> {
+    // Linux: the window opens on the blank page, and goes to `first` once its settings are made (`linux::tune`): a
+    // change of the drawing's policy restarts the page's process, which would drop a load under way.
+    #[cfg(target_os = "linux")]
+    let (first, then) = (Url::parse("about:blank").unwrap(), first);
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(first))
         .title("Keyhole")
         .window_classname(crate::one::CLASS)
@@ -59,7 +63,12 @@ pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<Webview
         })
         .build()?;
     #[cfg(target_os = "linux")]
-    linux::tune(&window)?;
+    {
+        linux::tune(&window)?;
+        if then.as_str() != "about:blank" {
+            window.navigate(then)?;
+        }
+    }
     // The page's ground, light or dark as Windows is set, until the page draws its own.
     let ground = if window.theme()? == Theme::Light { Color(0xf6, 0xf6, 0xf7, 0xff) } else { Color(0x18, 0x19, 0x1e, 0xff) }; // --bg of app/web/styles/tokens.css
     window.set_background_color(Some(ground))?;
