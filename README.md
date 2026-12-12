@@ -2,7 +2,13 @@
 
 ![Keyhole, an inference engine: big models through a small door](assets/banners/keyhole/tiers-1280x320.png)
 
-# Keyhole
+# Keyhole: RDNA4 / AVX2 fork
+
+> [!IMPORTANT]
+> **This is a fork, not the main Keyhole project.** Keyhole is by iTroy0: the official repository, releases and
+> issues are at **[iTroy0/Keyhole](https://github.com/iTroy0/Keyhole)**. Use that for downloads and bug reports.
+> This fork is where Keyhole was brought up on an RX 9070 XT (RDNA4) and a Ryzen 9 5900X (AVX2, no AVX-512); see
+> [About this fork](#about-this-fork).
 
 [![Release](https://img.shields.io/github/v/release/iTroy0/Keyhole?style=flat-square&color=2ea44f)](https://github.com/iTroy0/Keyhole/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/iTroy0/Keyhole/total?style=flat-square&color=blue)](https://github.com/iTroy0/Keyhole/releases)
@@ -14,7 +20,7 @@
 ![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/itroy0)
 
-[**Download**](https://github.com/iTroy0/Keyhole/releases/latest) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
+[**Download (official)**](https://github.com/iTroy0/Keyhole/releases/latest) · [About this fork](#about-this-fork) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
 
 </div>
 
@@ -32,9 +38,32 @@ app that downloads the model, starts the engine and lets the model work in your 
 - **Ready to work.** One app downloads (each file checked by SHA-256), starts and chats, with a live preview of what
   the model builds. Claude Code and any OpenAI or Anthropic client can use the engine too.
 
+## About this fork
+
+This fork tracks upstream's `main` and is where changes for a different PC are worked on and measured before they are
+offered upstream as pull requests. The PC: Radeon RX 9070 XT 16 GB (RDNA4) and Ryzen 9 5900X (AVX2, no AVX-512).
+
+Merged into iTroy0/Keyhole from here:
+
+| PR | What it did |
+|---|---|
+| [#1](https://github.com/iTroy0/Keyhole/pull/1) | RDNA4: kernels' loops over function arrays written out where the driver computes them wrong; kbench's plain read in AVX2 |
+| [#2](https://github.com/iTroy0/Keyhole/pull/2) | A written token's host time: the commands behind a pass's last layer off the main thread's path, and an opt-in pinned CPU pool |
+| [#3](https://github.com/iTroy0/Keyhole/pull/3) | Contexts past 262,144: no naga panic at 524,288, the indexer's choice in 32 KB, `KEYHOLE_KVRAM` on there |
+| [#4](https://github.com/iTroy0/Keyhole/pull/4) | A learned guess of a token's expert misses (`run --foresight`, `lab/foresight.py`), measured as no gain |
+| [#5](https://github.com/iTroy0/Keyhole/pull/5) | Negative result: KVRAM's slots' choice stopped where a run misses no block |
+
+Still in progress on this fork, not in upstream:
+
+- [`feat/postread-vram`](https://github.com/Sharkjpg/KeyholeAVX2/tree/feat/postread-vram): the reply after a long read (`--post-read N`); built, not yet measured.
+- [`feat/server-stop-sequences`](https://github.com/Sharkjpg/KeyholeAVX2/tree/feat/server-stop-sequences): the OpenAI API's `stop` sequences in the server; work in progress.
+- [`results/head-524288`](https://github.com/Sharkjpg/KeyholeAVX2/tree/results/head-524288): the drafting head past 262,144 positions on the RX 9070 XT.
+
+Everything below this section is upstream's README as of 0.1.8: its numbers, downloads and support links are iTroy0's.
+
 ## Benchmarks
 
-One PC (Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, NVMe SSD, Windows 11), the same model files and
+Upstream's numbers, measured on iTroy0's PC (not this fork's): one PC (Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, NVMe SSD, Windows 11), the same model files and
 1,354-token code prompt, the most likely token, replies of 3,000 tokens. Keyhole as the app starts each file: the
 Qwen4-35B-A3B rows are 0.1.8's (2026-12-11), the 4-bit-experts file's read is 0.1.5's, and Flash-Next's rows are
 0.1.3's, measured in the same sitting as llama.cpp's on a freshly written file. llama.cpp b12977 on Vulkan at
@@ -155,6 +184,14 @@ The full list: [docs/limits.md](docs/limits.md). What was tried and did not pay,
 | [docs/modes.md](docs/modes.md), [docs/quants.md](docs/quants.md) | the modes, and unsloth's files: how close and how fast |
 | [docs/README.md](docs/README.md) | every page of the documentation |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | the map of the repository, the rules and the gates |
+
+## Contributors
+
+<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards (#1), less of the CPU's time behind a token (#2)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
+
+Thanks to everyone who has made Keyhole better: each one's changes are in [CHANGELOG.md](CHANGELOG.md), and all of
+them on [GitHub](https://github.com/iTroy0/Keyhole/graphs/contributors). New hardware, fixes and measurements are
+welcome upstream; [CONTRIBUTING.md](CONTRIBUTING.md) says how, and which checks a change must pass.
 
 ## Support
 
