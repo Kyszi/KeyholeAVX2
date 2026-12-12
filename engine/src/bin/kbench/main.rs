@@ -122,31 +122,55 @@
 //! `kqnarrow` (a K-quant file's products of short rows, as built and by `step_as`; the engine takes
 //! 8 threads a row unless KEYHOLE_NARROW=0).
 
+#[cfg(windows)]
 use gaps::{gaps, race, ramp};
+#[cfg(windows)]
 use mem::{chains, mem};
+#[cfg(windows)]
 use step::{context, engine, kinds, profile};
+#[cfg(windows)]
 use keyhole_engine::gpu::{bytes, Gpu};
 
+#[cfg(windows)]
 mod bar;
+#[cfg(windows)]
 mod cmdmem;
+#[cfg(windows)]
 mod cpu;
+#[cfg(windows)]
 mod fuse;
+#[cfg(windows)]
 mod gaps;
+#[cfg(windows)]
 mod gpu2;
+#[cfg(windows)]
 mod idx;
+#[cfg(windows)]
 mod isa;
+#[cfg(windows)]
 mod kq;
+#[cfg(windows)]
 mod kvroom;
+#[cfg(windows)]
 mod mem;
+#[cfg(windows)]
 mod mma;
+#[cfg(windows)]
 mod model;
+#[cfg(windows)]
 mod qread;
+#[cfg(windows)]
 mod ramgpu;
+#[cfg(windows)]
 mod request;
+#[cfg(windows)]
 mod rewrites;
+#[cfg(windows)]
 mod step;
+#[cfg(windows)]
 mod warm;
 
+#[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, default: usize| args.get(i).map_or(default, |a| a.parse().expect("a number"));
@@ -229,4 +253,13 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// The benchmarks are Windows' yet: cpu.rs and kq.rs link kernel32, qread.rs reads through a
+/// completion port, and the other modules take their helpers from those, so the binary is gated
+/// whole rather than half ported. The engine itself runs on Linux.
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("kbench is Windows only yet: its benchmarks use kernel32 and a completion port. The engine itself runs on Linux.");
+    std::process::exit(2);
 }

@@ -20,6 +20,9 @@
 //! - `server`: the OpenAI chat-completions API over HTTP, and Anthropic's Messages API (`server/messages.rs`)
 //! - `make`: the model files the app makes on this PC, written as llama.cpp's llama-quantize wrote them
 
+#[cfg(all(unix, not(target_os = "linux")))]
+compile_error!("the engine runs on Windows and Linux; other Unix systems have no port yet (the memory and file calls in store.rs are Linux's)");
+
 pub mod cpu;
 pub mod gguf;
 pub mod gpu;
