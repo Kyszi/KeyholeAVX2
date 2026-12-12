@@ -51,9 +51,10 @@ of this page.
 
 ## Windows
 
-- **Windows only.** The store reads the model file unbuffered and locks RAM with `VirtualLock`; pictures are decoded
-  by Windows' own decoder (`engine/src/qwen4_vision.rs`). The launchers are bash scripts for Git for Windows. Linux
-  and macOS were never tried.
+- **Windows, and the engine's command line on Linux.** The store reads the model file unbuffered and locks RAM with `VirtualLock`; pictures are decoded
+  by Windows' own decoder (`engine/src/qwen4_vision.rs`). The launchers are bash scripts for Git for Windows. The
+  engine's command line runs on Linux, checked on one AMD integrated GPU only (`docs/setup.md`, "Linux"); the app,
+  the launchers, the benchmarks and pictures do not, and macOS was never tried.
 - **Vulkan on AMD cards.** The hand-off between the GPU and the CPU uses Vulkan events that the CPU sets while the GPU
   waits inside work already submitted: tested on the two AMD cards above only.
 

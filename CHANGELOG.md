@@ -15,6 +15,12 @@
   asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
   unless given. Contributed by Sharkjpg (pull request #4).
 
+- **The engine's command line runs on Linux.** The store's memory is mmap and mlock there, its reads
+  are O_DIRECT where the filesystem takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C
+  asks, and a CPU adapter is never taken for a GPU. The app, the launchers, the benchmarks and
+  pictures stay Windows' (`docs/setup.md`, "Linux", with the one machine it was checked on and its
+  numbers).
+
 ### The app (`app/`)
 
 - **A context of 524,288** ("512k tokens") for Qwen4-35B-A3B's exact modes of the files in 4 to 6 bits, chosen by

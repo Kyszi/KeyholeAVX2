@@ -160,8 +160,9 @@ stands in for those rather than wait.
 
 - Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. One other has run the engine: a contributor's
   RX 9070 XT (RDNA4) with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels
-  compiled another way, now chosen at start. Cards with less VRAM, NVIDIA and Intel cards, less RAM and Linux may
-  work but are not verified.
+  compiled another way, now chosen at start. Cards with less VRAM, NVIDIA and Intel cards, and less RAM may
+  work but are not verified. The engine's command line also runs on Linux, checked on one AMD integrated GPU
+  only (`docs/setup.md`, "Linux").
 - One request at a time.
 - A long context costs speed as it fills, and past 131,072 tokens Qwen4-35B-A3B holds its keys in 16 bits, which
   moves its output a little.

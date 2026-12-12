@@ -432,6 +432,25 @@ cargo run --release --manifest-path rigprobe/Cargo.toml -- --only gpu --out resu
 Near 3 GB/s means Gen1, near 20 GB/s Gen4 (the project's PC at Gen4: 19.1 GB/s, printed as 17.8 GiB/s). Set the slot
 to Gen4 in the BIOS.
 
+## Linux, the engine's command line only
+
+The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
+engine/Cargo.toml`); the app, the launchers, the benchmarks (`kbench`, `vramtake`) and pictures
+(Windows' decoder) do not yet, and `--vision` is refused there. The user needs the GPU's render
+node, usually by the `render` group (`/dev/dri/renderD*`); a CPU adapter is never taken instead.
+The expert RAM is locked only where RLIMIT_MEMLOCK allows it (8 MiB unless raised, by `ulimit -l`
+or `LimitMEMLOCK` in a systemd unit); otherwise the load says "(NOT locked)" and goes on. An
+integrated GPU's memory is the machine's RAM, so `--ram-gb` and the driver's VRAM budget are one
+pool there, and the load says so where the two are more than the RAM free.
+
+Checked on one machine only: an AMD Ryzen AI 7 PRO 360 with a Radeon 890M (RADV), 60 GiB of RAM
+and ext4, Qwen3.8-Flash-Next at `--ram-gb 12 --vram-gb 12`. It served a night at a context of
+16,384 (259 short requests, none failed; 64 of 64 facts found in prompts of 4,000 to 13,000
+tokens) and found 3 of 3 facts in one near-full prompt at each context of 32,768, 65,536, 131,072
+and 262,144, the last 234,905 tokens read in 3,924.8 s with no experts left in VRAM. The RAM was
+not locked in any of it. No discrete card, no NVIDIA or Intel GPU, no other architecture or
+filesystem was checked. A second program holding a 24.05 GB model in the same 32.65 GB GPU pool beside it did not fit: the guard stopped the engine gracefully, with no kernel OOM. rigprobe runs on Linux too.
+
 ## Not recorded
 
 What a new reader cannot do from the repository today, or what the records do not say:
