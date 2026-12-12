@@ -435,8 +435,11 @@ to Gen4 in the BIOS.
 ## Linux, the engine's command line only
 
 The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
-engine/Cargo.toml`); the app, the launchers, the benchmarks (`kbench`, `vramtake`) and pictures
-(Windows' decoder) do not yet, and `--vision` is refused there. The user needs the GPU's render
+engine/Cargo.toml`); the app, the launchers and the benchmarks (`kbench`, `vramtake`) do not yet.
+Pictures are decoded there by the `image` crate instead of Windows' WIC: PNG, JPEG, GIF, WebP and BMP,
+not TIFF. PNG, GIF, BMP and lossless WebP give the same pixels as on Windows; a JPEG's (and a lossy
+WebP's) decoder rounds its own way, so a photo may come out a few values apart from Windows' and the
+model's answer about it may differ slightly between the two. The user needs the GPU's render
 node, usually by the `render` group (`/dev/dri/renderD*`); a CPU adapter is never taken instead.
 The expert RAM is locked only where RLIMIT_MEMLOCK allows it (8 MiB unless raised, by `ulimit -l`
 or `LimitMEMLOCK` in a systemd unit); otherwise the load says "(NOT locked)" and goes on. An
@@ -450,6 +453,15 @@ tokens) and found 3 of 3 facts in one near-full prompt at each context of 32,768
 and 262,144, the last 234,905 tokens read in 3,924.8 s with no experts left in VRAM. The RAM was
 not locked in any of it. No discrete card, no NVIDIA or Intel GPU, no other architecture or
 filesystem was checked. A second program holding a 24.05 GB model in the same 32.65 GB GPU pool beside it did not fit: the guard stopped the engine gracefully, with no kernel OOM. rigprobe runs on Linux too.
+
+Pictures were checked on a second machine, an RX 9070 XT (RADV) with 31 GiB of RAM, on 2026-12-12:
+`serve.sh qwen4-35b-iq4xs --port 8099 --ctx 8192` (vision part `mmproj-F16.gguf`), the engine's chat
+format through the Messages API with one picture a request, `temperature` 0, `max_tokens` 80. A PNG
+(`assets/screenshots/start.png`, 988 tokens) was read as Keyhole's Engine tab, a JPEG of 320 x 240 (80
+tokens) as a remote control on a wooden table, a GIF of 377 x 177 (72 tokens) as a diagram of thread caches
+and a central heap: all right. The vision part was read in 0.74 s and the first picture encoded in 1.02 s,
+each after in 0.12 s; VRAM in use reached 15.40 GB of a budget of 15.62. No WebP or BMP was sent to the
+model (the unit tests decode both), and no picture was compared with Windows' pixels or answer.
 
 ## Not recorded
 

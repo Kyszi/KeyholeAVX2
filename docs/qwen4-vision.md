@@ -21,7 +21,7 @@ after this section gives each section's standing.
 - **What a request may hold** (`look`, `picture_text`): a picture in a user's message or in a tool's result, as the
   Messages API's `image` block with a base64 source (how Claude Code sends a Read of a picture file) or as chat
   completions' `image_url` with a `data:` URL. No other URL is fetched. Windows' decoder (WIC) reads it from the
-  request's bytes: PNG, JPEG, GIF, WebP, BMP, TIFF, known by their first bytes before WIC sees them, so that no other
+  request's bytes (on Linux the `image` crate, the same less TIFF, its JPEG pixels a few values from WIC's: `docs/setup.md`, "Linux"): PNG, JPEG, GIF, WebP, BMP, TIFF, known by their first bytes before WIC sees them, so that no other
   installed decoder is handed a request's bytes (`decoded_format`; PNG, BMP and one JPEG were run,
   [section 12](#12-not-covered)). One that
   cannot be read, and every picture where the server has no vision part, is a line of text: a request is not refused

@@ -15,6 +15,7 @@ pollster = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2" # the Linux memory, file and signal calls and their constants (store.rs, gpu.rs); already in the lock through wgpu
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] } # the picture decoder off Windows (qwen4_vision.rs), the five formats clients send
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Graphics_Imaging", "Win32_System_Com"] } # Windows' picture decoder (qwen4_vision.rs); the version wgpu already brings

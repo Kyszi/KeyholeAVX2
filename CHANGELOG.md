@@ -17,9 +17,13 @@
 
 - **The engine's command line runs on Linux.** The store's memory is mmap and mlock there, its reads
   are O_DIRECT where the filesystem takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C
-  asks, and a CPU adapter is never taken for a GPU. The app, the launchers, the benchmarks and
-  pictures stay Windows' (`docs/setup.md`, "Linux", with the one machine it was checked on and its
-  numbers).
+  asks, and a CPU adapter is never taken for a GPU. The app, the launchers and the benchmarks stay
+  Windows' (`docs/setup.md`, "Linux", with the one machine it was checked on and its numbers).
+- **Pictures on Linux.** Off Windows a picture is decoded by the `image` crate (PNG, JPEG, GIF, WebP,
+  BMP; TIFF, which WIC reads, is refused by name), and `serve --vision` is no longer refused. PNG, GIF,
+  BMP and lossless WebP give the file's pixels as WIC does; a JPEG's pixels are zune-jpeg's arithmetic,
+  so the same photo may differ from Windows' by a few values and the model's words about it with them.
+  The picture tests run on Linux again, with two more (`docs/setup.md`, "Linux").
 
 ### The app (`app/`)
 

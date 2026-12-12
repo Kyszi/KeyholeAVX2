@@ -8,7 +8,8 @@
 //! places, and with nx and ny all its rotary positions need (section 6).
 //!
 //! On the CPU: the picture decoded by Windows' own decoder (WIC; only PNG, JPEG, GIF, WebP, BMP and
-//! TIFF files, known by their first bytes, reach it: `decoded_format`), its size by llama.cpp's rule,
+//! TIFF files, known by their first bytes, reach it: `decoded_format`), or off Windows by the `image`
+//! crate (the same less TIFF; a JPEG's pixels may differ from WIC's by a few values), its size by llama.cpp's rule,
 //! llama.cpp's (Pillow's) bicubic resize, the patches, the resampled position table and the rotary
 //! angles, in lab/qwen4_vision.py's order of operations. On the GPU, in f32 on weights decoded
 //! exactly: the patch embedding, the 27 blocks, the merger; its own kernels, the text model's `Pos`
@@ -516,21 +517,40 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// Anthropic's API takes and so Claude Code sends; BMP, which the app sends too; and TIFF. Windows hands a
 /// picture to whichever installed decoder claims its first bytes, a program's or a store's among them, and a
 /// picture comes from a request: the bytes of a file a tool read, or of a page. So no other format reaches it.
-#[cfg(any(windows, test))]
 fn decoded_format(bytes: &[u8]) -> bool {
     let webp = bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP";
     webp || [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM", b"II*\0", b"MM\0*"].iter().any(|m| bytes.starts_with(m))
 }
 
-
-/// No picture decoder off Windows yet: `serve --vision` is refused there before the model loads.
+/// A picture file (PNG, JPEG, GIF, WebP, BMP: `decoded_format`, less TIFF) as 8-bit RGB: (width, height,
+/// [y][x][3]), by the `image` crate, off Windows. A fourth channel is dropped, not blended, as llama.cpp's
+/// loader and the Windows path do; a GIF's first frame is taken. PNG, GIF and BMP give the pixels the file
+/// holds, as WIC does. A JPEG's and a lossy WebP's pixels are the decoder's arithmetic (zune-jpeg's inverse DCT
+/// and colour conversion, not WIC's), so the same photo may come out a few values apart from Windows', and the
+/// model's words about it may differ there. TIFF, which WIC reads, is refused here: the crate is built without it.
 #[cfg(not(windows))]
-pub fn decode(_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    Err("picture decoding is not supported on this platform yet (it uses Windows WIC); text inference is unaffected".to_string())
+pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    use image::ImageDecoder;
+    if !decoded_format(bytes) {
+        return Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into());
+    }
+    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        return Err("the picture is a TIFF file: off Windows only PNG, JPEG, GIF, WebP and BMP are decoded".into());
+    }
+    let bad = |e: image::ImageError| format!("the picture could not be decoded ({e})");
+    let reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format().map_err(|e| format!("the picture could not be decoded ({e})"))?;
+    let decoder = reader.into_decoder().map_err(bad)?;
+    let (w, h) = decoder.dimensions();
+    // The size is the file's word: refuse before allocating for it (twice a phone's largest picture), as on Windows.
+    if w as u64 * h as u64 > 100_000_000 {
+        return Err(format!("the picture is {w} x {h}: more than 100 megapixels are refused"));
+    }
+    let rgb = image::DynamicImage::from_decoder(decoder).map_err(bad)?.into_rgb8();
+    Ok((w as usize, h as usize, rgb.into_raw()))
 }
 
 /// A picture file (PNG, JPEG, GIF, WebP, BMP, TIFF: `decoded_format`) as 8-bit RGB: (width, height,
-/// [y][x][3]), by Windows' decoder. A fourth channel is dropped, not blended, as llama.cpp's loader does.
+/// [y][x][3]), by Windows' decoder (WIC). A fourth channel is dropped, not blended, as llama.cpp's loader does.
 #[cfg(windows)]
 pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     use windows::Win32::Graphics::Imaging::*;
@@ -1157,8 +1177,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
-    fn windows_decodes_png_and_drops_alpha() {
+    fn decodes_png_and_drops_alpha() {
         let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
         assert_eq!(decode(&png(3, 2, 3, &rgb)), Ok((3, 2, rgb.clone())));
         let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 128]).collect();
@@ -1169,7 +1188,6 @@ pub(crate) mod tests {
     /// Only the formats clients send reach Windows' decoders: a BMP is decoded, and an icon, which Windows decodes
     /// too (here one that holds a PNG), is refused before any decoder sees it.
     #[test]
-    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
     fn only_the_formats_clients_send_are_decoded() {
         let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
         // A BMP of 24 bits, rows bottom-up in BGR, each padded to four bytes.
@@ -1189,6 +1207,36 @@ pub(crate) mod tests {
         icon.extend(&inner);
         assert_eq!(decode(&icon), Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into()));
         assert!(decoded_format(b"RIFF\0\0\0\0WEBPVP8 ") && !decoded_format(b"RIFF\0\0\0\0WAVEfmt ") && decoded_format(b"GIF89a") && decoded_format(b"MM\0*"));
+    }
+
+    /// Off Windows a TIFF, which WIC reads, is refused by name: the `image` crate is built without it.
+    #[test]
+    #[cfg(not(windows))]
+    fn tiff_is_refused_off_windows() {
+        assert_eq!(decode(b"II*\0\x08\0\0\0"), Err("the picture is a TIFF file: off Windows only PNG, JPEG, GIF, WebP and BMP are decoded".into()));
+    }
+
+    /// Off Windows, the formats other than PNG and BMP, written by the crate's own encoders: a GIF (four colours,
+    /// so its palette holds them all) and a lossless WebP come back exact, a JPEG within a few values.
+    #[test]
+    #[cfg(not(windows))]
+    fn gif_webp_and_jpeg_are_decoded_off_windows() {
+        use image::{codecs, ExtendedColorType, ImageEncoder};
+        let (w, h) = (16u32, 8u32);
+        let four = [[200u8, 30, 30], [30, 200, 30], [30, 30, 200], [240, 240, 240]];
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| four[((i % w) / 4 + (i / w) / 4) as usize % 4]).collect();
+        let rgba: Vec<u8> = rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let mut gif = vec![];
+        codecs::gif::GifEncoder::new(&mut gif).encode(&rgba, w, h, ExtendedColorType::Rgba8).unwrap();
+        assert_eq!(decode(&gif), Ok((16, 8, rgb.clone())));
+        let mut webp = vec![];
+        codecs::webp::WebPEncoder::new_lossless(&mut webp).write_image(&rgb, w, h, ExtendedColorType::Rgb8).unwrap();
+        assert_eq!(decode(&webp), Ok((16, 8, rgb.clone())));
+        let mut jpeg = vec![];
+        codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100).write_image(&rgb, w, h, ExtendedColorType::Rgb8).unwrap();
+        let (jw, jh, got) = decode(&jpeg).unwrap();
+        let most = got.iter().zip(&rgb).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!((jw, jh) == (16, 8) && most <= 12, "a JPEG at quality 100 came back {most} values apart at most");
     }
 
     #[test]
