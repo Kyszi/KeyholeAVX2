@@ -563,6 +563,43 @@ cache in use for 59,886 runs, 0 faults. Written: 161,824 tokens at 162.6 tok/s; 
 1,273 under 131,072, 1,024 from 131,072 to 262,144, 809 past 262,144. The app's figure for this file at 524,288 is 21 GB
 (app/fit.mjs).
 
+**The drafting head past 262,144, on the RX 9070 XT** (2026-12-12; `bfb8c2c`, whose engine is main's at
+`8f1c8f4` but for `--foresight`). The runs above with the head (the reference PC's) had no run without it beside
+them, and none checked that the drafts a pass takes back leave the cache's blocks as they were. Each long prompt
+was read once without the head and kept (`--save`), then followed (`--follow`) with the head and, for how far two
+loads differ, without it, in one sitting; the most likely token, 524,288, the switch on by itself:
+
+| prompt, tokens written | the head | read | written | drafts kept of made (tokens a pass) | against the kept run: the same most likely token, KL | experts in VRAM |
+|---|---|---|---|---|---|---|
+| 261,888, 512 (past 262,144 at the 257th) | kept, without | 1,035.47 | 46.51 | | | 4,573 |
+| | with | 829.43 | 52.14 | 271 of 347 (2.12) | 506 of 511, 1.79e-3 | 3,467 |
+| | without | 1,247.83 | 62.13 | | 509 of 511, 1.15e-3 | 4,532 |
+| 300,000, 128 | kept, without | 1,129.84 | 60.56 | | | 4,586 |
+| | with | 936.90 | 66.62 | 55 of 66 (1.75) | 121 of 127, 9.85e-3 | 3,553 |
+| | without | 1,158.37 | 68.96 | | 119 of 127, 5.47e-3 | 4,618 |
+
+- With the head the reply is as far from the kept one as a second load without it: a read this long does not
+  repeat to the bit from load to load (`docs/limits.md`), and nothing points at the blocks taken back. Not to the
+  bit: a pinned load that holds such a prompt was not run.
+- Every run exit 0, no panic and no line from naga or the driver; the cache put in use once and in use to the
+  end, 0 faults, the pools 9.06 GB.
+- The head read the prompts some 20% slower: its runs over the prompt, and 1,033 to 1,106 experts fewer in VRAM.
+  Written tok/s here keep every token's logits (`--save`, `--follow`), slower than the app's way; past 262,144
+  the head kept 1.75 to 2.12 tokens a pass.
+- Windows' counters, every 2 s: the engine's VRAM at most 13.43 GB with the head and 13.26 without; its memory
+  shared with the GPU 15.49 GB with the head at both prompts and 9.89 without (the pools 9.06). Where the 5.6 GB
+  goes was not looked for.
+- At 32,768 on the code prompt (600 tokens, as the app runs it, without and with the head in turn): the same text
+  in all four runs, 75.09 and 84.81 tok/s without the head, 111.66 and 119.58 with it, 333 drafts kept of 421
+  (2.25 tokens a pass); and pinned (`--batch 256 --still --vram-gb 6`, 300 tokens) the same text, 37.34 and 53.17.
+- Other programs held some 3.6 GB of the card's VRAM throughout.
+
+The runs' command: `KEYHOLE_KV16=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_TIMES=1 KEYHOLE_BAR=0 KEYHOLE_TABLE=1
+KEYHOLE_HEAD_LIST=65536 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5
+KEYHOLE_FEW=1 $E run $MUX $C4/warm-wiki-1200.bin PROMPT --tokens N --ctx 524288 --ram-gb 16 [--head $HEAD4Q --draft 8]
+--save KEPT | --follow KEPT`; PROMPT the first 261,888 or 300,000 tokens of the 300,000-token run's. At 32,768 the
+same without `KEYHOLE_KV16`, with `KEYHOLE_SPARE_GB=1.2`, on `engine/fixtures/qwen-code-prompt.bin`.
+
 Not checked: the text of a prompt that fills 524,288 against another build's; the head's own layer (1.41 GB in VRAM at 524,288) and the scores' buffer (0.54 GB at
 batches of 1,024), which still grow with the context; Flash-Next; a 48 KB or 64 KB card.
 
