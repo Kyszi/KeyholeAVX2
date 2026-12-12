@@ -516,13 +516,22 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// Anthropic's API takes and so Claude Code sends; BMP, which the app sends too; and TIFF. Windows hands a
 /// picture to whichever installed decoder claims its first bytes, a program's or a store's among them, and a
 /// picture comes from a request: the bytes of a file a tool read, or of a page. So no other format reaches it.
+#[cfg(any(windows, test))]
 fn decoded_format(bytes: &[u8]) -> bool {
     let webp = bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP";
     webp || [&b"\x89PNG\r\n\x1a\n"[..], b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM", b"II*\0", b"MM\0*"].iter().any(|m| bytes.starts_with(m))
 }
 
+
+/// No picture decoder off Windows yet: `serve --vision` is refused there before the model loads.
+#[cfg(not(windows))]
+pub fn decode(_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    Err("picture decoding is not supported on this platform yet (it uses Windows WIC); text inference is unaffected".to_string())
+}
+
 /// A picture file (PNG, JPEG, GIF, WebP, BMP, TIFF: `decoded_format`) as 8-bit RGB: (width, height,
 /// [y][x][3]), by Windows' decoder. A fourth channel is dropped, not blended, as llama.cpp's loader does.
+#[cfg(windows)]
 pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::*;
@@ -1148,6 +1157,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
     fn windows_decodes_png_and_drops_alpha() {
         let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
         assert_eq!(decode(&png(3, 2, 3, &rgb)), Ok((3, 2, rgb.clone())));
@@ -1159,6 +1169,7 @@ pub(crate) mod tests {
     /// Only the formats clients send reach Windows' decoders: a BMP is decoded, and an icon, which Windows decodes
     /// too (here one that holds a PNG), is refused before any decoder sees it.
     #[test]
+    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
     fn only_the_formats_clients_send_are_decoded() {
         let rgb: Vec<u8> = (0..3 * 2 * 3).map(|i| (i * 29 % 256) as u8).collect();
         // A BMP of 24 bits, rows bottom-up in BGR, each padded to four bytes.

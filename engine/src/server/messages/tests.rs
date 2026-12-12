@@ -113,6 +113,7 @@ fn a_picture_does_not_end_the_session() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs picture decoding (Windows WIC); not ported yet")]
 fn a_picture_the_server_sees_is_its_tokens() {
     use super::super::pictures::{base64, look, places, until, Eyes};
     let (tok, vocab) = bytes_and_tags();
@@ -908,6 +909,7 @@ fn a_shed_leaves_whole_what_the_bound_allows() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs picture decoding (Windows WIC); not ported yet")]
 fn short_forms() {
     use super::super::{pictures::{look, places}, shed::{argument_line, placed_line, result_line, short_result, shorten, shorten_as, PICTURE_GONE, PLACE}, Eyes};
     let (tok, vocab) = bytes_and_tags();

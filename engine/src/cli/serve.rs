@@ -8,6 +8,12 @@ use std::path::Path;
 
 /// OpenAI's chat-completions API over HTTP on 127.0.0.1 (server.rs).
 pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ctx: usize) -> io::Result<()> {
+    // Pictures are decoded by Windows WIC (qwen4_vision.rs): off Windows --vision is refused at
+    // once, rather than loading the encoder and dropping every picture without a word.
+    #[cfg(not(windows))]
+    if std::env::args().any(|a| a == "--vision") {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "--vision is not supported on this platform yet: picture decoding uses Windows WIC. Text inference is unaffected."));
+    }
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))?; // before the model loads: a port in use fails at once
     let g = gguf::read(model)?;
     let format = server::Format::of(&g).map_err(io::Error::other)?; // before the model loads too

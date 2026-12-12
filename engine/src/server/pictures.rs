@@ -374,6 +374,7 @@ mod tests {
     /// the encoder made of the whole picture before (`Vision::encode`: `resize` to `target_size`), so a picture the
     /// server took before is the same rows. Twenty of 10,000 x 10,000 in one request were held whole, 6 GB at once.
     #[test]
+    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
     fn a_picture_is_held_at_the_size_the_encoder_takes() {
         let eyes = Eyes::new(PathBuf::new(), 64);
         for (w, h, sized) in [(400, 300, (288, 192)), (288, 192, (288, 192)), (50, 20, (160, 64))] {
@@ -395,6 +396,7 @@ mod tests {
     /// A request's pictures for the vision part are counted before any is decoded, and more than `MOST_PICTURES` are
     /// refused; without the vision part, or in an assistant's message, a picture is a line of text and costs nothing.
     #[test]
+    #[cfg_attr(not(windows), ignore = "picture decoding uses Windows WIC; not ported yet")]
     fn a_requests_pictures_have_a_cap() {
         const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let eyes = Eyes::new(PathBuf::new(), 1024);
