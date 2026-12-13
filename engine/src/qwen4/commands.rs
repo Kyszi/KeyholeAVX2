@@ -60,7 +60,7 @@ fn open_budget(args: &[String], warm: &Path, ctx: usize, batch: usize, budget: O
     println!("loaded in {:.1} s: {} experts in VRAM, room for {slots} in RAM{}", t0.elapsed().as_secs_f64(), m.in_vram, if locked { " (locked)" } else { " (NOT locked)" });
     m.gpu.watch("the load's end");
     if let Some((budget, used)) = m.vram {
-        println!("  VRAM: {:.2} GB used of a budget of {:.2} GB, keys and values for {} positions{}, batches of up to {}", used as f64 / 1e9, budget as f64 / 1e9, m.ctx, if m.kv16 { " in 16 bits" } else { "" }, m.batch_max);
+        println!("  VRAM: {:.2} GB used of a budget of {:.2} GB, keys and values for {} positions{}, batches of up to {}", used as f64 / 1e9, budget as f64 / 1e9, m.ctx, if m.kv8 { " in 8 bits" } else if m.kv16 { " in 16 bits" } else { "" }, m.batch_max);
     }
     if let Some(line) = m.leaving() {
         println!("{line}");

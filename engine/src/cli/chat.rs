@@ -50,7 +50,7 @@ pub fn open_qwen(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usiz
         if never { format!("; a reply never waits for the SSD but for a layer's {} heaviest missing experts", m.wait) } else { String::new() }
     );
     if let Some((budget, used)) = m.vram {
-        println!("  VRAM: {:.2} GB used of a budget of {:.2} GB, keys and values for {} positions{}, batches of up to {}", used as f64 / 1e9, budget as f64 / 1e9, m.ctx, if m.kv16 { " in 16 bits" } else { "" }, m.batch_max);
+        println!("  VRAM: {:.2} GB used of a budget of {:.2} GB, keys and values for {} positions{}, batches of up to {}", used as f64 / 1e9, budget as f64 / 1e9, m.ctx, if m.kv8 { " in 8 bits" } else if m.kv16 { " in 16 bits" } else { "" }, m.batch_max);
     }
     if let Some(line) = m.leaving() {
         println!("{line}"); // the experts that share the keys' and values' buffers (qwen4.rs `make_room`)

@@ -296,6 +296,107 @@ fn keys_and_values_in_16_bits() {
     }
 }
 
+/// The attention with its keys and values as 8-bit integers (`kv8`): every kernel compiles, in the
+/// cache's forms too (kvram_prep, kvram_attend); PREP files each 64 dims' largest magnitude, to the
+/// bit, as its scale and each dim within half a step of the scale over 127; and on keys and values
+/// that 8 bits and a scale hold, ATT_SCORES and ATTEND give what the kernels as they are give.
+#[test]
+fn keys_and_values_in_8_bits() {
+    let gpu = Gpu::new().unwrap();
+    let (heads, kv, budget, count, at) = (24usize, 2usize, 512usize, 2usize, 37usize);
+    let constants = [("HEADS", heads as f64), ("KV", kv as f64), ("BUDGET", budget as f64)];
+    let short = [constants[0], constants[1], constants[2], ("SHORT", 8.0)];
+    let prep_constants = [("HEADS", heads as f64), ("KV", kv as f64), ("EPS", 1e-6)];
+    let positions = at + count;
+    for (source, with) in [
+        (kv8(attend_class(budget, 32)), &constants[..]),
+        (kv8(attend_group(heads / kv, 4 * budget + 3)), &constants[..]),
+        (kvram_prep(kv8(prep())), &prep_constants[..]),
+        (kvram_attend(kv8(attend_scores()), false), &constants[..]),
+        (kvram_attend(kv8(attend()), false), &short[..]),
+        (kvram_attend(kv8(attend_class(budget, 32)), false), &constants[..]),
+        (kvram_attend(kv8(attend_group(heads / kv, 4 * budget + 3)), true), &constants[..]),
+    ] {
+        gpu.kernel(&source, with);
+    }
+    // PREP: the same queries, keys and values filed both ways.
+    let qkv = gpu.weights(bytes(&numbers(count * (2 * heads + 2 * kv) * 256, 31)));
+    let (qnorm, knorm, rope) = (gpu.weights(bytes(&numbers(256, 32))), gpu.weights(bytes(&numbers(256, 33))), gpu.weights(bytes(&numbers(positions * 64, 34))));
+    let params = uniform(&gpu, at, count);
+    let filed = |source: String, words: usize| {
+        let (q, keys, values) = (gpu.storage((count * heads * 256 * 4) as u64), gpu.storage((positions * kv * words * 4) as u64), gpu.storage((positions * kv * words * 4) as u64));
+        let kernel = gpu.kernel(&source, &prep_constants);
+        let k = once(&gpu, &kernel, &[&params, &qkv, &qnorm, &knorm, &rope, &q, &keys, &values], ((heads + 2 * kv) as u32, count as u32, 1), &keys, positions * kv * words);
+        let v = once(&gpu, &kernel, &[&params, &qkv, &qnorm, &knorm, &rope, &q, &keys, &values], ((heads + 2 * kv) as u32, count as u32, 1), &values, positions * kv * words);
+        (k, v)
+    };
+    let (whole, packed) = (filed(prep(), 256), filed(kv8(prep()), 68));
+    for (whole, packed) in [(&whole.0, &packed.0), (&whole.1, &packed.1)] {
+        assert!(whole[at * kv * 256..].iter().any(|&x| x != 0.0));
+        for row in at * kv..positions * kv {
+            let (x, words) = (&whole[row * 256..][..256], &packed[row * 68..][..68]);
+            for g in 0..4 {
+                let scale = words[64 + g];
+                let most = x[g * 64..][..64].iter().fold(0f32, |m, v| m.max(v.abs()));
+                assert_eq!(scale.to_bits(), most.to_bits(), "row {row}, group {g}: the scale");
+                for d in g * 64..g * 64 + 64 {
+                    let byte = (words[d / 4].to_bits() >> (8 * (d % 4))) as u8 as i8;
+                    let got = byte as f32 / 127.0 * scale;
+                    assert!((x[d] - got).abs() <= scale / 254.0 * 1.001 + 1e-7, "row {row}, dim {d}: {} filed as {got}", x[d]);
+                }
+            }
+        }
+    }
+    // ATT_SCORES and ATTEND on keys and values that are 8-bit integers and scales to begin with.
+    let mut state = 77u32;
+    let mut next = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state >> 8
+    };
+    let mut made = |rows: usize| {
+        let (mut floats, mut words) = (vec![], vec![]);
+        for _ in 0..rows {
+            let scales: Vec<f32> = (0..4).map(|_| 0.25 + (next() % 1024) as f32 / 256.0).collect();
+            let codes: Vec<i8> = (0..256).map(|_| ((next() % 255) as i32 - 127) as i8).collect();
+            floats.extend(codes.iter().enumerate().map(|(d, &c)| c as f32 / 127.0 * scales[d / 64]));
+            words.extend(codes.chunks_exact(4).map(|c| u32::from_le_bytes([c[0] as u8, c[1] as u8, c[2] as u8, c[3] as u8])));
+            words.extend(scales.iter().map(|s| s.to_bits()));
+        }
+        (gpu.weights(bytes(&floats)), gpu.weights(&words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>()))
+    };
+    let ((key_floats, key_words), (value_floats, value_words)) = (made(positions * kv), made(positions * kv));
+    let q = gpu.weights(bytes(&numbers(count * heads * 256, 35)));
+    let chosen = gpu.storage((count * budget * 4) as u64);
+    let most = 4 * budget + 3;
+    let attended = |scores_source: String, attend_source: String, keys: &Buffer, values: &Buffer| {
+        let (scores, att) = (gpu.storage((8 * heads * most * 4) as u64), gpu.storage((count * heads * 256 * 4) as u64));
+        once(&gpu, &gpu.kernel(&scores_source, &constants), &[&params, &q, keys, &chosen, &scores], (attend_groups(heads, kv, budget) as u32, count as u32, kv as u32), &scores, 1);
+        once(&gpu, &gpu.kernel(&attend_source, &short), &[&params, &q, keys, values, &qkv, &att, &chosen, &scores], (heads as u32, count as u32, 1), &att, count * heads * 256)
+    };
+    let whole = attended(attend_scores(), attend(), &key_floats, &value_floats);
+    let packed = attended(kv8(attend_scores()), kv8(attend()), &key_words, &value_words);
+    // The same by class (ATTEND_CLASS, then ATTEND_JOIN), and by key head (ATTEND_GROUP).
+    let by_class = |scores_source: String, class_source: String, keys: &Buffer, values: &Buffer| {
+        let (scores, parts, sums, att) = (gpu.storage((8 * heads * most * 4) as u64), gpu.storage((count * heads * 4 * 256 * 4) as u64), gpu.storage((count * heads * 4) as u64), gpu.storage((count * heads * 256 * 4) as u64));
+        once(&gpu, &gpu.kernel(&scores_source, &constants), &[&params, &q, keys, &chosen, &scores], (attend_groups(heads, kv, budget) as u32, count as u32, kv as u32), &scores, 1);
+        once(&gpu, &gpu.kernel(&class_source, &constants), &[&params, values, &chosen, &scores, &parts, &sums], (4 * heads as u32, count as u32, 1), &sums, 1);
+        once(&gpu, &gpu.kernel(&attend_join(), &constants[..2]), &[&parts, &sums, &qkv, &att], (heads as u32, count as u32, 1), &att, count * heads * 256)
+    };
+    let by_group = |source: String, keys: &Buffer, values: &Buffer| {
+        let att = gpu.storage((count * heads * 256 * 4) as u64);
+        once(&gpu, &gpu.kernel(&source, &constants), &[&params, &q, keys, values, &qkv, &att, &chosen], (kv as u32, count as u32, 1), &att, count * heads * 256)
+    };
+    let group = attend_group(heads / kv, most);
+    let classed = by_class(kv8(attend_scores()), kv8(attend_class(budget, 32)), &key_words, &value_words);
+    let grouped = by_group(kv8(group.clone()), &key_words, &value_words);
+    assert_eq!(by_class(attend_scores(), attend_class(budget, 32), &key_floats, &value_floats).iter().map(|x| x.to_bits()).collect::<Vec<_>>(), whole.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "by class, every word of ATTEND's");
+    let grouped_whole = by_group(group, &key_floats, &value_floats);
+    assert!(whole.iter().any(|&x| x != 0.0));
+    for (a, b) in whole.iter().zip(&packed).chain(whole.iter().zip(&classed)).chain(grouped_whole.iter().zip(&grouped)) {
+        assert!((a - b).abs() <= a.abs() * 1e-5 + 1e-5, "{a} and {b}");
+    }
+}
+
 /// Each product's batch kernel on eleven positions and its step kernel on each of them alone:
 /// the same to the bit, every row (301 rows: classes of rows of two sizes); and the IQ4_NL
 /// one as the CPU computes it (mxfp4.rs), the Q4_0 one as the rows cpu::q4_row decodes give it.

@@ -385,9 +385,12 @@ impl Qwen4 {
         // With KEYHOLE_KV16 in the environment (and not 0) the attention's keys and values are
         // filed as 16-bit floats (k::kv16): half their VRAM, 24.6 KB a position of the context in
         // all, and not the bits without it. Off unless asked for; no gate and no launcher asks.
-        let kv16 = std::env::var_os("KEYHOLE_KV16").is_some_and(|v| v != "0");
-        let kv_form = |source: String| if kv16 { k::kv16(source) } else { source };
-        let kv_floats = ctx * kv * dim / if kv16 { 2 } else { 1 }; // the room of a layer's keys, and of its values
+        // KEYHOLE_KV8 (layout::kv8): 8-bit integers, a scale for every 64 dims (k::kv8), 53% of
+        // 16 bits' room; it counts as 16 bits wherever only "not 32 bits" matters.
+        let kv8 = layout::kv8();
+        let kv16 = kv8 || std::env::var_os("KEYHOLE_KV16").is_some_and(|v| v != "0");
+        let kv_form = |source: String| if kv8 { k::kv8(source) } else if kv16 { k::kv16(source) } else { source };
+        let kv_floats = ctx * layout::kv_words(kv, dim, kv16); // the room of a layer's keys, and of its values, in 4-byte words
         let prep_source = (kv_form(k::prep()), vec![("HEADS", f(heads)), ("KV", f(kv)), ("EPS", eps)]);
         let scores_source = (kv_form(k::attend_scores()), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]);
         let attend_source = (kv_form(k::attend()), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks)), ("SHORT", f(SHORT))]);
@@ -410,10 +413,10 @@ impl Qwen4 {
         let attend_class = make("attention", class_source.clone());
         // KEYHOLE_KVRAM (kvram.rs): the cache's kernels, from the attention's own sources.
         let kv_slots = super::kvram::asked(ctx);
-        super::kvram::long_check(&gpu.device.limits(), ctx, blocks, kv_slots, kv * dim * if kv16 { 2 } else { 4 })?; // past 262,144 positions: what grows with the context fits the card
+        super::kvram::long_check(&gpu.device.limits(), ctx, blocks, kv_slots, 4 * layout::kv_words(kv, dim, kv16))?; // past 262,144 positions: what grows with the context fits the card
         let kv_kernels = kv_slots.map(|slots| {
             let sources = [prep_source.clone(), scores_source.clone(), attend_source.clone(), class_source.clone(), group_source.clone()];
-            super::kvram::Kernels::make(&mut make, sources, [attend_scores, attend, attend_class, attend_group], blocks, ctx, slots, 4 * kv * dim * if kv16 { 2 } else { 4 } / 16)
+            super::kvram::Kernels::make(&mut make, sources, [attend_scores, attend, attend_class, attend_group], blocks, ctx, slots, layout::kv_words(kv, dim, kv16))
         });
         let attend_join = make("attention", (k::attend_join(), vec![("HEADS", f(heads)), ("KV", f(kv))]));
         let idx_in = product(&mut make, "indexer", k::bf16s, 5 * 128, d, 1); // the 4 query heads, then the key
@@ -604,7 +607,7 @@ impl Qwen4 {
         // The buffers each bind group binds, in order, so that a pass's second half-run can bind
         // the same on its own rows (`Split`).
         // KEYHOLE_KVRAM: the caches and the pools (kvram.rs), before VRAM's room for experts is reckoned.
-        let mut kvram = kv_kernels.map(|kernels| super::kvram::KvRam::new(&gpu, kernels, layers, z.attention, ctx, kv_slots.unwrap_or(0), kv * dim * if kv16 { 2 } else { 4 }, blocks, max));
+        let mut kvram = kv_kernels.map(|kernels| super::kvram::KvRam::new(&gpu, kernels, layers, z.attention, ctx, kv_slots.unwrap_or(0), 4 * layout::kv_words(kv, dim, kv16), blocks, max));
         let bound: std::cell::RefCell<std::collections::HashMap<BindGroup, Vec<Buffer>>> = Default::default();
         let bind = |kernel: usize, buffers: &[&Buffer]| {
             let bind = gpu.bind(&pipes[kernel], buffers);
@@ -1700,6 +1703,7 @@ impl Qwen4 {
             seeded: vec![0; layers * experts],
             written_first: std::env::var_os("KEYHOLE_WRITTEN").map_or(true, |v| v != "0"),
             kv16,
+            kv8,
             turn: [0; 8],
             drafted: [[0; SHORT]; SHORT],
             moves_due: 0,
