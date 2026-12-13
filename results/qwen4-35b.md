@@ -3711,3 +3711,10 @@ calls under 40,960 positions 175.6 tok/s for 179.8, thinking 156.1 for 156.4, ca
 by kind are those without it, within some 2%. The run took 502 s of the model's time where the afternoon's took 574,
 but it wrote 12% fewer tokens (the draw took another path), and the afternoon's had the half cache, which was slower
 from 40,960 to 81,920 ("A real session on the half cache and the pinned pool"). Left off.
+
+Two more sessions in the app's chat on 2026-12-14, on the build with the read rules of
+[qwen-read.md](qwen-read.md#a-sessions-reads-after-its-replies-2026-12-14), one without the switch (134 requests) and
+the next with it (105 requests; the load kept 4,424 experts in VRAM for 4,262): VRAM served 0.1 to 0.8 points more of
+a reply's picks by depth (under 48,000 positions, 48,000 to 100,000, past 100,000), a written token's time by depth
+was within the drafts' spread (6.18 ms for 6.19 from 48,000 to 100,000), and the reads by size took 1.8% more on the
+same mix (`lab/readcycle.py session`). Again nothing a session shows.

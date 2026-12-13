@@ -3144,7 +3144,9 @@ reading and writing, so some 1.1% of a session. Unlike the cycle, the reads of 1
 and a last piece, went 9 to 12% faster, deeper in the context on the means than before (90,241 positions for 82,048);
 the reads of 4,096 and more 5%, shallower (16,668 for 28,254); the reads under 256 tokens as before. The replies
 went at 156.9 tok/s for 160.6: 3.474 tokens a pass for 3.663 (the task's drafts, 79.1% kept for 80.4%), 22.14 ms a
-pass for 22.81.
+pass for 22.81. The next session, with `KEYHOLE_HEAD_ROOM=1` as the session before had it (105 requests): the reads of
+the session before 7.0% less at its speeds by size, and 1.8% more than the session above without the switch
+([qwen4-35b.md](qwen4-35b.md), "The drafting head's keys and values as homes of experts").
 
 ### Not done, not checked
 
