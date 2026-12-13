@@ -562,7 +562,9 @@ const RECORDED: usize = 256;
 const SHORT: usize = 8;
 /// From how many positions on a run computes the delta rule by chunks (qwen4_kernels/delta_chunk.rs),
 /// or None for never: 512, a prompt's long pieces, where steps, checking runs and shorter pieces keep
-/// the kernels they had, so that every gate prints its hash as before. KEYHOLE_DELTA_CHUNK=0: never;
+/// the kernels they had, so that every gate prints its hash as before. Strata's GDN starts its chunks
+/// at 128 (results/strata/delta-chunk-128.md): KEYHOLE_DELTA_CHUNK_FROM=128 does that here, and pieces
+/// of 128 to 511 (a tool's result, a turn of a chat) then do not compute exact mode's bits. KEYHOLE_DELTA_CHUNK=0: never;
 /// KEYHOLE_DELTA_CHUNK_FROM=N: from N positions (at least 9, past a short run), to check the chunks'
 /// arithmetic on a short prompt.
 fn delta_chunk_from() -> Option<usize> {

@@ -360,7 +360,7 @@ impl Qwen4 {
         let apart = pieces && std::env::var_os("KEYHOLE_CHUNKS").is_none_or(|v| v != "0");
         let delta_runs = make("delta rule", (if pieces && !apart { k::delta_pieces() } else { k::delta_runs() }, delta_constants.clone()));
         let delta_chunks = apart.then(|| make("delta rule", (k::delta_chunks(), delta_constants.clone())));
-        // Runs of delta_chunk_from() positions or more (512) compute the delta rule by chunks, many
+        // Runs of delta_chunk_from() positions or more (512; KEYHOLE_DELTA_CHUNK_FROM sets it) compute the delta rule by chunks, many
         // workgroups at once (k::delta_chunk_prep, k::delta_chunk_walk, k::delta_chunk_norm;
         // KEYHOLE_DELTA_CHUNK=0: never), the shorter ones as before. The chunks' numbers go over the
         // projection's q, k and v and U over the convolved v, which nothing reads after the delta rule,
