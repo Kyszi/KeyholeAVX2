@@ -264,6 +264,10 @@ pub(super) struct Pieces {
     jobs: Option<std::sync::mpsc::Sender<PieceJob>>,
     thread: Option<std::thread::JoinHandle<()>>,
     pub(super) armed: bool, // the piece or pair under way trades (`Qwen4::pieces_arm`)
+    /// Its moves packed on the thread (`pack_on_thread`): only a long piece's. On a piece of 300 positions of
+    /// UD-Q6_K_XL the GPU then waited for the thread's packing, and the wiki text in such pieces was read at 669.45 and
+    /// 671.64 tok/s for 779.85 and 778.08 with them packed by the main thread.
+    pub(super) long: bool,
     /// For KEYHOLE_TIMES: the main thread's waits for room in `ring`, and for every job (`pieces_done`),
     /// in seconds; the GPU's waits recorded; and the thread's (`tally`): jobs, moves, and the
     /// microseconds it waited for marks and for the engine.
@@ -363,6 +367,7 @@ impl Pieces {
             jobs: Some(jobs),
             thread: Some(thread),
             armed: false,
+            long: false,
             spent: [0.0; 5],
             waits: 0,
             tally,
@@ -1048,7 +1053,7 @@ impl Qwen4 {
             p.spent[3] += (t1 - t0).as_secs_f64();
         }
         // Packed by `Pieces`' thread (`pack_on_thread`): each stays in RAM, pinned, until it has.
-        let threaded = by_engine && pack_on_thread() && !self.store.kinds.is_empty();
+        let threaded = by_engine && self.pieces.as_ref().is_some_and(|p| p.long) && pack_on_thread() && !self.store.kinds.is_empty();
         if threaded {
             for &id in &ups {
                 self.store.pin(id)?;
@@ -1175,7 +1180,7 @@ impl Qwen4 {
             self.pieces = Some(Pieces::new(&self.gpu, self.layers, stride, self.store.cols, self.store.ff));
         }
         if let Some(p) = self.pieces.as_mut() {
-            p.armed = on;
+            (p.armed, p.long) = (on, on && count >= self.long);
             if on {
                 p.mark(&self.gpu);
             }

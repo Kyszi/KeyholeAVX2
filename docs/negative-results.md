@@ -1647,7 +1647,8 @@ each build against main in turn in one rig job (`results/qwen4-35b.md`, "A check
   208.90 and 208.46, the GPU's wait for the CPU's sums 0.67 and 0.71 ms a token for 0.78 and 0.79. UD-IQ4_XS at 32,768:
   236.82 and 240.15 for 237.46 and 239.73. A session-shaped long read on UD-Q5_K_M (`results/qwen-read.md`, "UD-Q5_K_M's
   long read", 50,000 tokens at `--ram-gb 20`), two rig jobs in both orders: 1,131.81 and 1,119.12 tok/s with it for
-  1,190.19 and 1,105.67, a read that waits for the CPU and has 8 threads for 12. It stays off: under 2.5% on writing
+  1,190.19 and 1,105.67, a read that waits for the CPU and has 8 threads for 12; again with a long piece's moves
+  packed on the copy engine's thread (`moves.rs`), 1,174.79 and 1,248.85 for 1,242.04 and 1,229.11. It stays off: under 2.5% on writing
   where the CPU is the bound, perhaps a loss on that read, and its shape is measured only on processors with two
   threads a core that Windows numbers side by side.
 - **The pool's wake-ups shared, alone, outside the engine** (measured, 2026-12-13, `kbench calls $MU5 4 120` on

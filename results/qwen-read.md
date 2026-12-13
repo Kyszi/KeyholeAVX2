@@ -2846,3 +2846,12 @@ The 46-token gates of record on this build (`verify ... --vram-gb 9 --still`, a 
 - The main thread's waits for the moved experts' reads from the drive (2.2 ms a pair's layer) stay; the thread cannot
   ask the store for them.
 - The two GPU lay-outs above, a served session, reads of other lengths and the app.
+
+**Only a long piece's** (added before the 0.1.11 release). The thread packed the moves of every piece that trades, and
+on a piece of 300 positions of UD-Q6_K_XL the GPU then waited for it: the first 1,200 tokens of the wiki text read in
+pieces of 300 (the command of [vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.8") went at 669.45 and 671.64 tok/s with
+it for 779.85 and 778.08 with the engine before it, the same in both orders, the drive at the same 6 GB/s, the GPU's
+time a token 1.8 ms for 1.2; with `KEYHOLE_MOVES_PACKER=0` 778.21, with the other read changes off and the thread on
+672.21. A piece shorter than the long pieces (`self.long`) packs its moves on the main thread again (`Pieces::long`):
+779.82 and 775.13 tok/s for the engine before's 779.46; UD-IQ4_XS's pieces of 300 802.09 and 802.74 for 784.95 and
+803.50. Pieces of 150 never changed (806 to 812 on UD-Q6_K_XL).

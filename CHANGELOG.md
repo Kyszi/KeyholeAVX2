@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.11 (2026-12-13)
 
 ### The engine (`engine/`)
 
@@ -26,6 +26,12 @@
   are freed as each piece of its work ends (`KEYHOLE_SCRATCH_EARLY=0`). A session-shaped read of 50,000 tokens at
   262,144: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; this repository's text as before
   (`results/qwen-read.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
+- **A long piece's moves packed on the copy engine's thread** (`KEYHOLE_MOVES_PACKER=0`: on the main thread), for the
+  K-quant files: 3.8 to 5.3% more read on every file and both texts tried (UD-Q5_K_M's session-shaped 50,000 tokens
+  1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48); a shorter piece packs its moves on the main thread, as before
+  (`results/qwen-read.md`, "A long piece's moves packed on the copy engine's thread"). With the changes above, that read
+  on UD-Q5_K_M goes at 1,167.7 tok/s for 0.1.10's 1,035.4, and the 100,000-token prompt at 1,307 to 1,469 tok/s on the
+  files of the README's table (`results/vs-llamacpp.md`, "Keyhole 0.1.11").
 - **`KEYHOLE_WARM_SHARE`**: the CPU's share of the picks from which `KEYHOLE_WARM=share` gives a written run the cache
   warm-up (a fifth, as before). Measured: in every run it wrote no faster (`docs/negative-results.md`).
 - **`kbench calls`** and **`kbench dmashare`**: the CPU experts' call in a written pass's shapes, and the copy engine
