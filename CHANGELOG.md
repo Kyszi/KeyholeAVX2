@@ -35,6 +35,11 @@
   said 19. The figures up to 262,144 are as they were there.
 - **The Start page** shows the RAM's figure for the context chosen on it, before a start, and also has the **Vision**
   switch and the mode's **LoRA adapter**, as the Settings screen has them.
+- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only
+  parts given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by
+  zenity or kdialog; the terminal for Claude Code), and a release as a `.tar.gz` folder with its own Node.js
+  (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Pictures work in it
+  (`results/linux.md`). No one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
 
 ### Records
 

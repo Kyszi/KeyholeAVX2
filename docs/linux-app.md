@@ -53,3 +53,21 @@ app/native/target/release/Keyhole       # needs Node.js 18.17 or newer on the PA
   other drivers show no GPU figures.
 - Some of the page's words still name Windows (the checks' "Git for Windows" line, "Windows' counts").
 - The window draws without the GPU (WebKit's compositing off), so the GPU stays the engine's.
+
+## Known limits
+
+- **Checked on two PCs only**, both AMD on Mesa's RADV: an integrated Radeon 890M (the engine) and an RX 9070 XT on
+  KDE Plasma (the engine, pictures and the app: [results/linux.md](../results/linux.md)). No NVIDIA or Intel GPU, no
+  other desktop than KDE for the window, no other distribution than CachyOS for the app.
+- **Bits.** Every pick of the gates is the lab's, but on the RX 9070 XT a step and a prompt's batch of 9 or more round
+  differently (two hashes where the reference PC prints one). Whether Windows on that card does the same is not known.
+- **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends
+  every picture as a PNG, so it sees what Windows' would; a JPEG sent straight to the API may come out a few pixel values
+  apart from Windows' WIC, and the model's words about it with them.
+- **No one-click update**; `kbench` and `vramtake` do not build for Linux.
+- **The GPU's figures** need the amdgpu driver; other drivers show none.
+- **Locked RAM** needs RLIMIT_MEMLOCK raised (above); without it the load says "(NOT locked)".
+- **Untested:** Open in Claude Code's terminal, the folder chooser, Show in folder and Open in browser.
+- **The app's tests:** `host` needs `npm`; `pane` checks Windows' paths and fails on Linux; `page` and `app-page` need
+  Edge or Chrome.
+- Some of the page's words still name Windows (above).

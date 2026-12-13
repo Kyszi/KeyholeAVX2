@@ -51,11 +51,14 @@ of this page.
 
 ## Windows
 
-- **Windows, and the engine's command line on Linux.** The store reads the model file unbuffered and locks RAM with `VirtualLock`; pictures are decoded
-  by Windows' own decoder (`engine/src/qwen4_vision.rs`), on Linux by the `image` crate, whose JPEG pixels may differ
-  from Windows' by a few values. The launchers are bash scripts for Git for Windows. The
-  engine's command line runs on Linux, checked on one AMD integrated GPU only (`docs/setup.md`, "Linux"); pictures run
-  there too; the app, the launchers and the benchmarks do not, and macOS was never tried.
+- **Windows, and Linux on two AMD GPUs.** The store reads the model file unbuffered and locks RAM with `VirtualLock`;
+  pictures are decoded by Windows' own decoder (`engine/src/qwen4_vision.rs`). The launchers are bash scripts for Git
+  for Windows. On Linux the engine, pictures (the `image` crate: no TIFF, and a JPEG sent to the API may come out a few
+  pixel values from Windows') and the app's window (WebKitGTK, `docs/linux-app.md`) run, checked on an AMD integrated
+  GPU and an RX 9070 XT only (`docs/setup.md`, "Linux"; `results/linux.md`). There, the one-click update, `kbench` and
+  `vramtake` do not run; the GPU's figures need the amdgpu driver; RAM is locked only where RLIMIT_MEMLOCK allows; and
+  on the RX 9070 XT under RADV a step and a prompt's batch round differently (every pick the same, the hashes not:
+  `results/linux.md`). macOS was never tried.
 - **Vulkan on AMD cards.** The hand-off between the GPU and the CPU uses Vulkan events that the CPU sets while the GPU
   waits inside work already submitted: tested on the two AMD cards above only.
 
@@ -218,7 +221,7 @@ recorded there.
 
 ## What the records cannot tell you
 
-- How fast it runs on any PC but the two above, or on Linux.
+- How fast it runs on any PC but the two above, or on Linux; whether Windows on the RX 9070 XT gives the gates' hashes.
 - How long the downloads take, and a first build while Cargo still fetches its crates (`docs/setup.md`, "Not
   recorded").
 - Power, heat and noise under load.

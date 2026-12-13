@@ -432,10 +432,11 @@ cargo run --release --manifest-path rigprobe/Cargo.toml -- --only gpu --out resu
 Near 3 GB/s means Gen1, near 20 GB/s Gen4 (the project's PC at Gen4: 19.1 GB/s, printed as 17.8 GiB/s). Set the slot
 to Gen4 in the BIOS.
 
-## Linux, the engine's command line only
+## Linux
 
 The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
-engine/Cargo.toml`); the app, the launchers and the benchmarks (`kbench`, `vramtake`) do not yet.
+engine/Cargo.toml`), and so does the app in its own window, from a release or a clone
+([linux-app.md](linux-app.md)); the benchmarks (`kbench`, `vramtake`) and the one-click update do not.
 Pictures are decoded there by the `image` crate instead of Windows' WIC: PNG, JPEG, GIF, WebP and BMP,
 not TIFF. PNG, GIF, BMP and lossless WebP give the same pixels as on Windows; a JPEG's (and a lossy
 WebP's) decoder rounds its own way, so a photo may come out a few values apart from Windows' and the
@@ -461,7 +462,9 @@ format through the Messages API with one picture a request, `temperature` 0, `ma
 tokens) as a remote control on a wooden table, a GIF of 377 x 177 (72 tokens) as a diagram of thread caches
 and a central heap: all right. The vision part was read in 0.74 s and the first picture encoded in 1.02 s,
 each after in 0.12 s; VRAM in use reached 15.40 GB of a budget of 15.62. No WebP or BMP was sent to the
-model (the unit tests decode both), and no picture was compared with Windows' pixels or answer.
+model (the unit tests decode both), and no picture was compared with Windows' pixels or answer. The same PC ran
+the gates the check files could be made for, and the app with pictures ([results/linux.md](../results/linux.md)): every
+pick the lab's, but a step and a prompt's batch of 9 or more give two hashes there, where the reference PC gives one.
 
 ## Not recorded
 
