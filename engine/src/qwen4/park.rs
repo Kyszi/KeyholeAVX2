@@ -112,7 +112,12 @@ impl Qwen4 {
             return Err(io::Error::other(format!("a parked context cannot be taken back: {why}")));
         }
         assert!(tokens.len() == parked.pos, "the parked context's tokens");
+        // What written tokens used (`written`, which ranks a piece's trades) is the engine's, not the
+        // conversation's: `reset` would put it back to the warm-up's, and the replies after a switch
+        // then wrote 66 to 81 tok/s where they wrote 110 to 150 without parking (results/park.md).
+        let written = self.written.clone();
         self.reset();
+        self.written.copy_from_slice(&written);
         // Room for its positions, as a run to there makes it; from position 0 that would first
         // bring back the experts a longer context had sent away (`come_back`), so not from 0.
         self.pos = parked.pos;
