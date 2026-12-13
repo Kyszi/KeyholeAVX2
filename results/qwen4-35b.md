@@ -3462,7 +3462,7 @@ this one, so differences of a point or two between rules on one text are not set
 is the default; what stays is the benchmark, read with that section beside it, and the fix of point 4
 ([below](#a-real-session-on-the-half-cache-and-the-pinned-pool-no-gain-both-off-again-2026-12-13-later)).
 
-**A real session, by its passes.** A real session of Claude Code on the engine on UD-Q5_K_M (the app's settings for a
+**A real session, by its passes.** A real session in the app's chat on UD-Q5_K_M (the app's settings for a
 context of 262,144, `KEYHOLE_TIMES=1`; 146 requests, 99,873 tokens written, contexts up to 174,045) took the engine 772
 s: 657 writing (calls 64,542 tokens in 400 s, thinking 33,674 in 244 s, answers 1,657 in 12 s), 89 reading 75,330
 prompt tokens, 26 encoding pictures. Of the 648 s its 26,624 passes took, by the log's own tables:
@@ -3559,8 +3559,8 @@ host's; Flash-Next, which has neither.
 
 ## A real session on the half cache and the pinned pool: no gain, both off again (2026-12-13, later)
 
-The section above was "not checked: a real session on the new defaults". It is checked here: a real session of Claude
-Code on the engine on UD-Q5_K_M with the half cache and the pool pinned (the app's settings for a context of 262,144,
+The section above was "not checked: a real session on the new defaults". It is checked here: a real session in the
+app's chat on UD-Q5_K_M with the half cache and the pool pinned (the app's settings for a context of 262,144,
 `KEYHOLE_TIMES=1`; 93 requests, 78,052 tokens written, contexts up to 135,989), beside the session of the section
 above, of the same day on the same PC, with the whole cache and the pool as it was (146 requests, 99,873 tokens, up to
 174,045). The two sessions did different work, so they are set side by side a kind of pass at a time and a part of the

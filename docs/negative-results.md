@@ -432,7 +432,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   The Ryzen 7 7800X3D's 96 MB L3 holds some 41 of the file's experts (2,301,952 bytes). The CPU reads each RAM expert a
   run picked once for all the run's positions (`cpu::experts_many`), so a pick could be served from the cache only by a
   read of the same layer's expert in an earlier pass, and between the two the CPU reads the RAM experts of the other 39
-  layers of at least one pass. In a real session of Claude Code on the engine at contexts up to 153,000 (its hand-off
+  layers of at least one pass. In a real session in the app's chat at contexts up to 153,000 (its hand-off
   tables, `python -I lab/shareprice.py LOG 610`), a pass read 1.07 RAM experts a layer in runs of one position (98 MB a
   pass), 2.14 in runs of two (197 MB), 4.46 in runs of four (411 MB) and 10.39 in runs of eight (956 MB), and a step's
   moves read some 8 more (18 MB). So between two reads of one expert the CPU read 96 MB or more of others even in runs
@@ -1619,7 +1619,7 @@ layer at a time and comes 18 to 22 ms after it where it came after 12 to 14:
   its prompt 4.8 and 5.8% slower, where a session reads for an eighth of the time it writes. It is the default where
   an expert is larger than 2 MB ([results/kv-ram.md](../results/kv-ram.md), "Half the cache where the experts are
   large"); UD-IQ4_XS, 2.2% for 5.1%, keeps the whole cache.
-  **And not shown by a real session, the same day:** a session of Claude Code on the engine with the half cache (and
+  **And not shown by a real session, the same day:** a session in the app's chat with the half cache (and
   the pinned pool), beside the morning's with the whole one, a kind of pass at a time (`lab/logdepth.py`): 0.4 to
   4.2% longer from 40,960 to 81,920 positions, where the whole cache is not in use and costs nothing, and 1.5 to 5.7%
   shorter from 81,920 to 136,000; 154.15 tok/s for 152.10 in all. The GPU waited less for the CPU as the experts
@@ -1791,7 +1791,7 @@ each build against main in turn in one rig job (`results/qwen4-35b.md`, "A check
   15.47, and 268.33 for 260.61 on UD-IQ4_XS, the prompts read as fast (1,372.01 tok/s for 1,372.18 to 1,414.40;
   1,463.44 for 1,443.86). The launchers set it for Qwen4-35B-A3B's exact modes, and the engine takes it only where
   every core has two threads numbered side by side (`cpu.rs`, `paired`). **And not shown by a real session, the same
-  day:** over a session of Claude Code on the engine with it, a call of the CPU's experts took 18 us for the morning
+  day:** over a session in the app's chat with it, a call of the CPU's experts took 18 us for the morning
   session's 22 and an expert 43.1 us for 43.4, where the benchmark, with nothing else running, has 16 to 17 us a call
   and 39.4 to 39.6 an expert for 20 to 21 and 41.8 to 42.4; under 40,960 positions, where it was the one difference,
   the passes were 0.6 to 3.6% longer. Beside the app and Claude Code it is worth under 1%, for seven cores that never

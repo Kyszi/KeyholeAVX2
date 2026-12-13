@@ -2604,7 +2604,7 @@ its scratch packed by the CPU.
 ### Where the time went
 
 The commands are the section before's, with `--ram-gb 20`: what the app gives UD-Q5_K_M at a context of 262,144 on this
-PC (`app/fit.mjs`; a real session of Claude Code on the engine in the app locked 16.3 GB for experts and 3.69 GB for the
+PC (`app/fit.mjs`; a real session in the app's chat locked 16.3 GB for experts and 3.69 GB for the
 old keys, the same split).
 `PROMPT` is the first 50,000 tokens of this repository's text (as before), or the session-shaped text: the 10,000-token
 chat prompt (`$C/qwen-keep/chat.bin`: a system prompt with tools, a conversation, tools' results) five times over
@@ -2629,7 +2629,7 @@ the GPU waits for the CPU; on the CPU's clock the CPU's experts of a piece, and 
 | UD-IQ4_XS, the same (`--ram-gb 16`) | 1,426.04 | 34.7 | 0.79 | 11.4 (10.5) | 0.0 |
 | UD-Q5_K_M, the session-shaped text | 1,037.26 | 47.6 | 7.02 | 18.2 (15.3) | 1.0 |
 | UD-Q5_K_M, 100,000 tokens of this repository's text: its pairs past 84,000 positions | 1,315.09 (the read) | 44.0 | 4.46 | 16.1 (13.7) | 0.7 |
-| a real session of Claude Code on the engine in the app, this file, its 17 pairs of 1,024 positions and more | | 45.1 | 6.32 | 14.4 (13.3) | 3.0 |
+| a real session in the app's chat, this file, its 17 pairs of 1,024 positions and more | | 45.1 | 6.32 | 14.4 (13.3) | 3.0 |
 
 So at the app's RAM the repository's text keeps UD-Q5_K_M's pairs on the GPU, as UD-IQ4_XS's, and a session's text, or
 a context past the cache of 81,920 positions, puts them on the CPU. With `KEYHOLE_TIMELINE`, the CPU's clock of the
@@ -2910,7 +2910,7 @@ finds what they cost that a fresh read does not, and changes four rules and one 
 
 ### What a session reads
 
-A real session of Claude Code on the engine in the app (UD-Q5_K_M, exact, a context of 262,144; 94 requests, its
+A real session in the app's chat (UD-Q5_K_M, exact, a context of 262,144; 94 requests, its
 log's request lines; no token of it was read twice, every request kept what the one before left):
 
 | tokens a read | requests | tokens | seconds | tok/s |

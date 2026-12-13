@@ -1068,7 +1068,7 @@ request the server writes the cache's counts (`msg_N: KEYHOLE_KVRAM since the lo
 
 The cache's 20,480 slots a layer take 1,678 MB of VRAM in 16 bits, the room of 720 of UD-Q5_K_M's experts (2,301,952
 bytes): at the app's load of a context of 262,144 (4,029 to 4,180 experts in VRAM), those 720 leave as the context
-passes 81,920 positions, and 3,309 to 3,456 stay. A real session of Claude Code on the engine on that file wrote
+passes 81,920 positions, and 3,309 to 3,456 stay. A real session in the app's chat on that file wrote
 contexts up to 153,000 with 16.2% of its written picks from RAM below 81,920 positions and 21.2% past them (weighted by
 the tokens written), and its GPU waited for the CPU's sums 26% of its writing ([qwen4-35b.md](qwen4-35b.md), "The
 GPU's share of a written pass's RAM experts, priced"). So the question was whether a smaller cache, which keeps more
@@ -1168,7 +1168,7 @@ this section, and [qwen4-35b.md](qwen4-35b.md#a-real-session-on-the-half-cache-a
 
 The section above weighed the smaller cache on a drawn chat reply, whose passes are short: 1.2 to 3.4% of a pass. A
 session's time is mostly its calls, in passes of 8 positions, and there the GPU waits for the CPU's experts a third of
-a pass: a real session of Claude Code on the engine on UD-Q5_K_M took 40.2 ms a pass of 8 with 13.1 idle, where RAM
+a pass: a real session in the app's chat on UD-Q5_K_M took 40.2 ms a pass of 8 with 13.1 idle, where RAM
 served 17.6 to 18.0% of the picks past 100,000 positions
 ([qwen4-35b.md](qwen4-35b.md), "What a session's calls cost deep in a context, and a reply that copies its context").
 Measured on a reply shaped so (it copies eight pieces of its context; the commands and the whole table are there):
