@@ -740,6 +740,7 @@ impl Qwen4 {
         let last: Vec<(Buffer, Buffer, u64)> = [(&x, dd), (&fsh, d), (&route_out, experts + 1), (&moe_gpu, d), (&cpu_in, d), (&w_ffn, inject)].iter().map(|&(from, count)| (from.clone(), floats(count), count as u64 * 4)).collect();
         let mut state = vec![hist.clone()];
         let mut raws = vec![]; // each attention layer's ring of raw keys
+        let mut pooleds = vec![]; // and its pooled keys (`park`)
         let mut late = vec![]; // each attention layer's runs on its keys and values: the layer, their two places in its `rest`, the norms
 
         let (mut layer, mut routers, mut hist_at) = (vec![], vec![], (0, 0));
@@ -797,6 +798,7 @@ impl Qwen4 {
                 let (idx_qnorm, idx_knorm) = (weights(&["indexer.q_norm.weight"], gguf::F32)?, weights(&["indexer.k_norm.weight"], gguf::F32)?);
                 let (raw, pooled) = (floats(raw_ring * 128), floats(ctx.div_ceil(4) * 128));
                 raws.push(raw.clone());
+                pooleds.push(pooled.clone());
                 rest.extend(w_in.iter().map(|(part, w)| prod(*part, w, &h, &qkv)));
                 // The keys and values share their buffers with the VRAM experts, which are sized
                 // once all else is loaded: the runs on them join then, at these places (below).
@@ -1806,6 +1808,8 @@ impl Qwen4 {
             ple_in,
             state,
             raws,
+            pooled: pooleds,
+            filed: shared_buffers[..2 * late.len()].to_vec(),
             raw_ring,
             checkpoints: vec![],
             pinned: [None; 2],

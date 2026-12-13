@@ -575,3 +575,15 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     // Pieces too short to pair once cut: as before.
     assert_eq!(lengths(700, 650), [650, 50]);
 }
+
+/// Parking refuses every engine state it cannot copy whole (`park::refused`): KEYHOLE_KVRAM, a picture
+/// seen, never waiting; and only those.
+#[test]
+fn parking_refuses_what_it_cannot_copy() {
+    use super::park::refused;
+    assert_eq!(refused(false, false, false), None);
+    for (kvram, turned, no_wait) in [(true, false, false), (false, true, false), (false, false, true), (true, true, true)] {
+        assert!(refused(kvram, turned, no_wait).is_some(), "{kvram} {turned} {no_wait}");
+    }
+    assert!(refused(true, true, true).unwrap().contains("KEYHOLE_KVRAM"), "the first reason is said");
+}
