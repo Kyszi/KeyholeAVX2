@@ -11,6 +11,14 @@
 - `KEYHOLE_POOL_PIN=1` is taken only on a processor whose every core has two threads numbered side by side.
 - `run --follow` takes a text without logits, and `lab/copytext.py` makes one that copies pieces of its prompt: a reply
   written in the long passes a session's calls get, the same in every run.
+- **Conversations parked in RAM** (`KEYHOLE_PARK=N`, off unless set). Where a client sends two conversations in turn,
+  as Claude Code's main agent and its side requests can, `engine serve` copies the context a prompt would throw away
+  into RAM and puts the same bytes back in the same places when its conversation returns, instead of reading its
+  prompt again: the bits of a context never parked. A scripted session of two conversations on an RX 9070 XT took
+  116.7 s for 270.8. Not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words past a context of
+  131,072), the never-waiting mode, or after a picture; it parks only where 1.5 GB of RAM stays free
+  (`results/park.md`). Contributed by Sharkjpg (pull request #7). A copy back into the GPU now checks the parked
+  bytes' length before it copies.
 
 ### Records
 

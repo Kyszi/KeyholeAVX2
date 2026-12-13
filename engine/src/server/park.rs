@@ -13,8 +13,9 @@
 //!
 //! Not parked: a context that holds pictures, or one the engine refuses (`Qwen4::park_refused`:
 //! KEYHOLE_KVRAM, the never-waiting mode); nothing is with --shed, whose edge is of the conversation the
-//! context holds. Each parked conversation takes its keys and values in the process's pageable RAM (some 61 KB
-//! a position in 32 bits with Qwen4-35B-A3B's shapes and the head); all of them together at most KEYHOLE_PARK_GB
+//! context holds. Each parked conversation takes its keys and values in the process's pageable RAM (fitted on the
+//! parks of a served session with the head, results/park.md: some 50 KB a position with 32-bit keys and 30 with
+//! KEYHOLE_KV16, beside some 0.4 GB); all of them together at most KEYHOLE_PARK_GB
 //! (8), and a park leaves MARGIN of RAM free, the oldest parked leaving first where it would not (`room`);
 //! where even that is not enough the context is not parked, which the log says.
 

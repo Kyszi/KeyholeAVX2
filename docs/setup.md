@@ -309,6 +309,8 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_PORT` | `code.sh`, the app | the engine's port | 8080 |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
+| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words turn it on past a context of 131,072), the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)) | none: a second conversation overwrites the first's positions |
+| `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
 | `KEYHOLE_MCP` | `code.sh`, the app | the name of one stdio MCP server of `~/.claude.json`, given to Claude Code ([app.md](app.md), "An MCP server") | none |
 | `KEYHOLE_NODE` | `code.sh` | the Node.js that runs the tools' servers (the app gives its own) | `node` on the PATH |

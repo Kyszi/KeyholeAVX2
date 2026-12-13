@@ -120,7 +120,9 @@ impl Qwen4 {
             let mut done = 0;
             while done < size {
                 let n = (size - done).min(STAGE);
-                unsafe { std::ptr::copy_nonoverlapping(bytes[taken..].as_ptr(), at, n as usize) };
+                // The slice's bounds are checked: a parked context shorter than its places panics here, before a copy.
+                let from = &bytes[taken..taken + n as usize];
+                unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), at, from.len()) };
                 let mut enc = self.gpu.device.create_command_encoder(&Default::default());
                 enc.copy_buffer_to_buffer(&stage, 0, buffer, to + done, n);
                 self.gpu.submit([enc.finish()]);

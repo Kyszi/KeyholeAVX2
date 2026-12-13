@@ -74,7 +74,7 @@ prompt grows from 14,153 tokens to 49,000 to 62,000) and side requests that diff
 |---|---|---|
 | the session, at the client | 270.8 s | 116.7 s |
 | prompt tokens read of those sent | 272,942 of 345,344 | 70,961 of 291,371 |
-| the main agent's last turn | 64.8 s (62,033 tokens) | 8.0 s (49,073 tokens) |
+| the main conversation's last turn | 64.8 s (62,033 tokens) | 8.0 s (49,073 tokens) |
 | written, mean of the 12 replies | 82.4 tok/s | 92.2 tok/s |
 | switches parked and taken back | | 9 of 9, 0.27 to 1.36 s each |
 | the PC's RAM available, least | 4.88 GB | 3.37 GB |
@@ -90,10 +90,37 @@ desktop's other programs held some 14 GB), under the 1.5 GB a park keeps free: t
 and none failed. `--ram-gb 12` left 4.9 GB (the run above). What the store's 4 GB less costs a session was not
 measured on this build. On such a PC: `KEYHOLE_PARK=1 KEYHOLE_KV16=1` and `--ram-gb 12`.
 
+## On the reference PC
+
+The same change on the reference PC (RX 7900 GRE, Ryzen 7 7800X3D, 32 GB DDR5; `results/rig.json`), on its main of
+2026-12-13, UD-Q5_K_M. Without `KEYHOLE_PARK`: no new warning in the build, `cargo test --release` 230 passed and none
+failed, `servecheck` 27 of 27, and the gates print their hashes (UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
+`ccedd55e2892fec9`). The probe as above, the build before the change kept, this one following it; the other
+conversation is 2,000 tokens of other text:
+
+```
+$E run $MU5 engine/fixtures/qwen4-35b-warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 64 --ctx 32768 --still --batch 256 --vram-gb 9 [--head $HEAD4] --save KEPT.bin   # the build before
+[KEYHOLE_PARK_PROBE=OTHER.bin] $E run $MU5 engine/fixtures/qwen4-35b-warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --ctx 32768 --still --batch 256 --vram-gb 9 [--head $HEAD4] --follow KEPT.bin
+```
+
+| Run | Same token | KL | Written |
+|---|---|---|---|
+| the build before | | | 60.34 tok/s |
+| this change, parking off | 63 of 63 | 0.00e0 | 60.15 tok/s |
+| this change, parked and taken back | 63 of 63 | 0.00e0 | 59.94 tok/s |
+| with the head: the build before | | | 87.38 tok/s |
+| with the head: this change, parking off | 63 of 63 | 0.00e0 | 87.46 tok/s |
+| with the head: this change, parked and taken back | 63 of 63 | 0.00e0 | 87.71 tok/s |
+
+Here the runs with the head repeat to the bit, and every text is the same. Parking the 1,354 positions took 0.190 GB
+(0.195 with the head) and 0.04 s each way. With the copy back into the GPU bound-checked (the commit after this
+change), parked and taken back again: 63 of 63 and KL 0.00e0, plain and with the head. Where the app runs an exact Qwen4-35B-A3B word at a context past 131,072,
+`KEYHOLE_KVRAM` is on and nothing is parked.
+
 ## Not checked
 
-- The reference PC; a real Claude Code session with it (the session above is scripted); more than two conversations,
-  or `KEYHOLE_PARK=2`.
+- A real Claude Code session with it (the session above is scripted), on either PC; more than two conversations, or
+  `KEYHOLE_PARK=2`.
 - A switch that takes a context back and parks the live one counts the RAM before the one taken back is let go, so both
   must fit at once: conservative, not measured how often that refuses.
 - What paging would do to a parked context; the check keeps 1.5 GB free so that it does not happen.
