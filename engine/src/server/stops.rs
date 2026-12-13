@@ -139,14 +139,15 @@ mod tests {
     fn what_goes_out_never_holds_part_of_a_sequence() {
         use super::Event::{Content, Reasoning};
         let text = |events: &[super::Event]| events.iter().map(|e| if let Content(t) = e { t.as_str() } else { "" }).collect::<String>();
-        // "STOP" written over three pieces: "ab" goes out, "ST" and "O" are held back, nothing of it is sent.
+        // "STOP" written over three pieces: the last 3 bytes are held back each time ("bST", then "STO"), so
+        // "a" then "b" go out, and nothing of the sequence is ever sent.
         let mut s = Stops::new(vec!["STOP".into(), String::new()]);
         let (a, hit) = s.pass(vec![Content("abST".into())], false);
         assert_eq!((text(&a).as_str(), hit), ("a", false));
         let (b, hit) = s.pass(vec![Content("O".into())], false);
-        assert_eq!((text(&b).as_str(), hit), ("", false));
+        assert_eq!((text(&b).as_str(), hit), ("b", false));
         let (c, hit) = s.pass(vec![Content("P and on".into())], false);
-        assert_eq!((text(&c).as_str(), hit), ("b", true));
+        assert_eq!((text(&c).as_str(), hit), ("", true));
         // Held-back text goes out before another kind of piece, and at the end.
         let mut s = Stops::new(vec!["XYZ".into()]);
         let (a, _) = s.pass(vec![Content("hello".into()), Reasoning("r".into())], false);
@@ -162,7 +163,7 @@ mod tests {
     fn text_cut_shorter_is_searched_again() {
         // A turn's text truncated under the check (to drop a call): the window comes back down with it.
         let mut s = Stops::new(vec!["NOW".into()]);
-        assert_eq!(s.hit("the STOP NOW"), Some(8));
+        assert_eq!(s.hit("the STOP NOW"), Some(9));
         s.hit("the"); // the text grew shorter; nothing new is written yet
         assert_eq!(s.hit("the NOW"), Some(4));
     }
