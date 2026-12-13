@@ -47,6 +47,7 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | No runs made ahead, for less command memory | measured | lost | 253 MB for 352 | — |
 | A learned guess of a token's misses, from h′ | replayed | no gain | 39.2% of the misses with four a layer, a layer ahead; a token ahead no better than the picks now | 2026-12-11 |
 | The processor's cache keeping the CPU's experts from one pass to the next, on UD-Q5_K_M | priced | no gain | 96 MB or more of other experts read between two reads of one | 2026-12-13 |
+| The moves counting an expert once a pass, or the positions taken back, on UD-Q5_K_M | replayed | lost | once a pass +0.8 to +2.7% RAM experts a written token; the best -4.4% on the chat with 16% more moves | 2026-12-13 |
 
 ### Fewer bits
 
@@ -249,7 +250,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 One line an area; every entry is below, in the order listed. Overturned ones are marked.
 
 - [Reading from the drive](#reading-from-the-drive): reading ahead on the next layer's router; one-piece experts; guessing misses from the last token; reading ahead the runners-up; five reads in flight; ordinary stores for the moves' leavers; a deeper line for a short prompt's pieces; counting an expert as held a token late.
-- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory; a learned guess of a token's misses; the processor's cache keeping the CPU's experts between passes on UD-Q5_K_M.
+- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory; a learned guess of a token's misses; the processor's cache keeping the CPU's experts between passes on UD-Q5_K_M; the moves counting an expert once a pass, or the positions taken back.
 - [Fewer bits](#fewer-bits): all fixed weights in 4 bits; 3-bit experts in RAM; the output matrix in two steps, in the lab and with a bound by proof; GPTQ-style rounding; 8-bit experts beside 4-bit ones; `qwen-lean` as the default; Q4_0 or a table of levels; lossless packing; factored experts; the fixed weights and experts coded without loss (UD-IQ4_XS).
 - [Several tokens a pass](#several-tokens-a-pass): **the drafting head in the default mode (overturned on 2026-11-30: the default mode now takes it)**; a lighter head; drafts copied from the context; more drafts a pass; the head's output over a list as the default; the next layer's mask before B's experts; B computing A's experts first; drafts coupled to the sampler's draw; drafts kept by rejection sampling; drafts by the draw's number; the head's list with the tokens the model writes; a pass past 8 positions; block verification of a drawn chain; copies by counts, across sessions, or over the head's chain.
 - [The mode that never waits](#the-mode-that-never-waits): waiting less than for the heaviest missing pick; other stand-ins; never waiting on Qwen4-35B-A3B; its experts in mapped VRAM; drafts copied from the context.
@@ -426,6 +427,18 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   the rest read past it, would add at most 41 experts to VRAM's 3,309 to 3,456 at that load, and 360 more in VRAM
   moved the writing by 1.5% at most ([results/kv-ram.md](../results/kv-ram.md), "The cache's size against the experts
   it keeps in VRAM"). Reading the next layer's likely experts into the cache: the entries above. Not built.
+- **The moves counting an expert once a pass, or the positions taken back, on UD-Q5_K_M** (replayed, 2026-12-13:
+  `engine run ... --passes` and `lab/placement.py` on replies of 6,000 tokens, a code one and a drawn chat one, at the
+  app's load for 262,144, and the chat with 3,475 experts in VRAM for a deep context's count). The CPU reads a RAM expert
+  once a pass however many positions picked it, but `tiers::Recent` counts it once a position. The replay chose the
+  engine's pairs at every call but one of 5,312 and held its VRAM run by run. With the same 8 moves a position, counting
+  an expert once a pass left the CPU 0.8 to 2.7% more RAM experts a written token (the further picks of a pass are the
+  locality the moves live on); 1 for the first pick and 0.5 or 0.25 for the others, -0.2 to +1.6%. Counting the
+  positions a pass takes back as positions that stayed, and moving on them, cut 6.2% on the code, 4.4% on the chat and
+  8.0% at the deep context's count, with 16 to 23% more moves a token; the engine's own rule with 16 moves a position
+  cut 2.6 to 5.2% with 6 to 15% more, and 16 moves a step was measured before with no gain (the entry above). Priced, the
+  best is some 1.3% of the writing at the app's load and 2.4% at the deep context's count before its moves' cost. Not
+  built. (`results/qwen4-35b.md`, "Counting an expert once a pass in the moves' rule".)
 
 ## Fewer bits
 

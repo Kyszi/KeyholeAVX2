@@ -1143,6 +1143,9 @@ pub struct Qwen4 {
     /// With `record`, of the last `step` or `batch`: h′ and h of every position and layer,
     /// [position][layer][d] each.
     pub record: bool,
+    /// With `run --passes OUT.bin` (foresight.rs `Passes`), what the runs of the model and the
+    /// moves did since it was last written out; None without the flag.
+    passes: Option<Vec<u8>>,
     pub inputs: Vec<f32>,
     pub mixed: Vec<f32>,
     /// The picks of the last `step` or `batch`: [position][layer][used], best first.

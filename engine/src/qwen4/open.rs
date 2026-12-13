@@ -1824,6 +1824,7 @@ impl Qwen4 {
             sum: vec![0.0; short * d],
             stats: Stats::default(),
             record: false,
+            passes: None,
             inputs: vec![],
             mixed: vec![],
             routed: vec![],

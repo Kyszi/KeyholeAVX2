@@ -3301,3 +3301,124 @@ do). The rule's times are this PC's, measured on UD-Q5_K_M.
 
 Taken out: no gain to keep it for, and some 900 lines of hooks in the written run. Outputs in
 `results/cache/gpushare/` (not shipped).
+
+## Counting an expert once a pass in the moves' rule: more RAM reads, not fewer (2026-12-13, replayed, not built)
+
+Writing on UD-Q5_K_M at a long context's load waits for the CPU's RAM experts: in a real session of Claude Code on the
+engine (the app's load for 262,144, `KEYHOLE_TIMES=1`) the GPU was idle until the CPU's sums for 161.5 s of the 656.6
+s in which it wrote 99,873 tokens (its hand-off tables), 125.5 s of it in layers with 6 or more RAM experts. The CPU
+reads a RAM expert once a run, whatever the number of the run's positions that picked it (`cpu::experts_many`; that
+session's log: 22 us a call and some 43.5 us an expert), but the moves count a pick a position (`tiers::Recent`: each
+use counts 1 and fades to half in 32 tokens, fed once for each position that stays): an expert five positions of one
+pass picked counts 5. Counting it once a pass would weigh what it costs the CPU. And the moves never see the positions
+a pass takes back, which the CPU computes all the same (the replies below checked 7,177 to 7,523 positions for 6,000
+tokens written).
+
+**What was recorded.** `engine run ... --passes OUT.bin` (`engine/src/qwen4/foresight.rs`, `Passes`; off unless given)
+writes, while the reply is written, every run of the model: the experts VRAM holds as its layers find them (after the
+moves that arrive late land, and after the context's keys make room), every position's picks (the ones taken back
+too), the positions that stay, and each call of the moves (`trade_plan`) with its pairs. It sets no `record`: the run
+computes what it computes without it. `lab/placement.py` replays the moves' rule on it, as the engine has it: `Recent`
+in f32, a call a run over the positions that stayed, a position at a time, its picks counted and then `trades` (a
+layer's RAM pick used most lately for its VRAM expert used least lately, where it leads by more than 2; 8 a position,
+the largest leads first; 64 a call), the one leaving VRAM gone at once and the one coming VRAM's at the second run
+after its call (`Late`), neither a candidate meanwhile.
+
+```
+# One rig job each. UD-Q5_K_M at the app's load for 262,144: --ram-gb 20, of which KEYHOLE_KVRAM's old keys take
+# 3.69 GB and the store 16.3 (7,047 experts), as in the session (--ram-gb 16 leaves the store 12.3 GB, 5,318
+# experts, too few for the moves to arrive late: 2 a position, at once).
+KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_REJECT=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 KEYHOLE_WARM=share \
+  $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin PROMPT --tokens 6000 --ctx 262144 --ram-gb 20 --head $HEAD4Q --draft 8 --passes OUT.bin
+# code: PROMPT $F/qwen-code-prompt.bin (1,354 tokens), the most likely token
+# chat: PROMPT $C/qwen-keep/chat.bin (10,000 tokens), --temperature 1 --top-p 0.95 --top-k 20 --seed 1
+# chat at 8 GB: the chat's command with --vram-gb 8, for about the 3,432 experts VRAM keeps at a full context's load
+python -I lab/placement.py OUT.bin [OUT.bin ...] --more
+```
+
+| | code | chat | chat at 8 GB |
+|---|---|---|---|
+| experts in VRAM at the load | 4,126 | 3,921 | 3,475 |
+| written | 175.01 tok/s | 153.24 tok/s | 176.72 tok/s |
+| runs (positions checked) | 1,725 (7,523) | 2,032 (7,177) | 1,558 (7,428) |
+| the written picks from RAM, the engine's line | 10.7% (SSD 0.0%) | 15.9% (0.0%) | 15.6% (0.0%) |
+| the GPU idle until the CPU's sums, its hand-off table | 895 us a token | 1,430 | 1,399 |
+
+**The replay against the engine.** From the engine's own state at each call (its VRAM, the experts on their way, its
+`Recent`), the replayed rule chose the engine's pairs at 1,724 of 1,724 calls of the code reply (27,489 pairs), 2,031
+of 2,031 of the chat (34,994) and 1,556 of 1,557 at 8 GB (25,999 of 26,000 pairs). VRAM's experts at each run follow
+from the run before's and the engine's moves at 1,721 of 1,724 runs, 2,028 of 2,031 and 1,554 of 1,557; the other three
+of each are where the context's keys took a buffer's slots (`make_room`: 20 experts left VRAM, and the moves on their way
+landed a run early, `copied`), which the replay takes from the recording. Replayed alone from the first run's VRAM,
+the engine's rule then holds the engine's VRAM at every run (no expert differs; at 8 GB one at most), and leaves the CPU
+the engine's RAM experts to the third decimal (35.374, 48.689 and 48.794 a written token, for 48.793). Its share of the
+picks from RAM is the engine's line (10.77%, 15.91%, 15.64%), and its layers with 6 or more RAM experts by run length
+are the hand-off table's within its rounding (runs of 8: 42.0% and 42.0% on the code, 73.8% and 73.8% on the chat; runs
+of 4: 11.4% for 11.5%, 25.7% for 25.8%). The GPU's idle, priced a layer at a time as the larger of the CPU's experts (22
+us and 43.5 us an expert) and the GPU's (31 us and 2.9 us a VRAM expert, the session's fits), comes out 8%, 7% and 17%
+above the measured idle (967, 1,535 and 1,640 us a token): a measure between rules, not of time.
+
+**The rules.** Each from the same first VRAM, with the engine's budget (8 moves a position, 64 a call, arriving late),
+fade (half in 32 tokens) and lead (2) but where named. "w = W": an expert's first pick of a call (a run's positions that
+stayed) adds 1, each further pick W: w = 0 counts it once a pass. "Taken back": what the positions a run took back do;
+"once", an expert only they picked adds 1 at the call's end; "counted", each adds its picks as a position that stayed,
+but the clock counts only the tokens written, and moves nothing; "each", each also moves as a position that stayed.
+Moves a written token, and RAM experts a written token against the engine's rule:
+
+| rule | code | chat | chat at 8 GB |
+|---|---|---|---|
+| per pick (the engine's) | 4.58; 35.374 | 5.83; 48.689 | 4.33; 48.794 |
+| w = 0.5 | 4.31; +0.35% | 5.57; -0.15% | 4.05; +0.88% |
+| w = 0.25 | 4.10; +0.84% | 5.38; +0.15% | 3.89; +1.58% |
+| **once a pass (w = 0)** | 3.79; **+2.01%** | 5.08; **+0.78%** | 3.75; **+2.70%** |
+| once a pass, taken back once | 4.33; -1.91% | 5.44; -1.05% | 4.02; -2.89% |
+| per pick, taken back once | 5.01; -3.16% | 6.08; -1.62% | 4.54; -4.09% |
+| per pick, taken back counted | 5.04; -3.25% | 6.09; -1.77% | 4.54; -4.34% |
+| per pick, taken back each | 5.64; -6.17% | 6.74; -4.42% | 5.09; -7.95% |
+| once a pass, taken back each | 4.74; -4.39% | 5.88; -3.09% | 4.36; -6.19% |
+| per pick, 16 moves a position | 4.85; -2.63% | 6.71; -4.04% | 4.74; -5.22% |
+| per pick, lead 1 | 7.03; -1.08% | 7.34; -0.19% | 6.60; -0.87% |
+| per pick, half in 16 tokens | 3.89; +1.56% | 5.42; +1.40% | 4.18; +1.88% |
+| per pick, half in 64 tokens | 4.59; -0.04% | 5.43; -0.03% | 3.87; -0.04% |
+| taken back each, lead 1 | 8.41; -7.50% | 8.53; -4.59% | 7.87; -8.42% |
+| taken back each, lead 4 | 2.45; +3.16% | 3.55; +3.01% | 2.62; +1.39% |
+| taken back each, half in 16 | 5.01; -5.19% | 6.42; -3.55% | 5.22; -6.22% |
+| taken back each, half in 64 | 5.30; -5.71% | 6.00; -3.93% | 4.31; -7.62% |
+| taken back each, 4 moves a position | 4.31; +1.72% | 4.43; +5.38% | 3.93; +2.66% |
+
+A set fixed in hindsight for the whole reply, with no moves (each layer's most picked, as many as VRAM held at the first
+run), leaves the CPU 47.664, 62.108 and 69.427 RAM experts a written token ranked by picks, 47.097, 61.474 and 68.687
+ranked by the runs that picked them: by runs 1.0 to 1.2% fewer, and both 26 to 42% more than the moves.
+
+**What it says.**
+
+1. **Counting an expert once a pass reads more, not less:** +0.8 to +2.7% RAM experts a written token, with 13 to 17%
+   fewer moves. An expert several positions of a pass picked is picked again by the passes after it: within a half-life
+   of 32 tokens the further picks are the locality the moves live on, and the cost's unit (a pass) predicts the next
+   passes' less well than the picks do. Between the two, w = 0.5 and 0.25 land within -0.2 to +1.6%.
+2. **What the moves do not see costs more: the positions taken back.** Their picks counted as positions that stayed,
+   RAM's experts a written token fall 1.8 to 4.3%; moving on them too, 4.4 to 8.0%. But that also makes 16 to 23% more
+   moves a token, and the engine's own rule given 16 moves a position for 8 (6 to 15% more moves a token) falls 2.6
+   to 5.2%: on the chat at the app's load most of it is the moves' number (-4.04% at 6.71 moves a token for -4.42% at
+   6.74). 16 moves a step for 8 was measured before: RAM's share of the picks 10% lower at 3,955 experts
+   in VRAM, and the writing no faster, its planning and packing longer
+   ([negative-results.md](../docs/negative-results.md), "16 moves a step for 8, where they arrive late").
+3. **In time, the best rule at the app's load ("per pick, taken back each") is worth about 1.3%.** It leaves the CPU
+   100 and 98 us a token less of its experts (1,655 for 1,756 on the code, 2,257 for 2,355 on the chat), and the GPU,
+   by the idle model scaled to the measured idle, about 76 and 82 us a token less of 5,714 and 6,526; at 8 GB about
+   137 us of 5,659 (2.4%). That is before the cost of its 0.8 to 1.1 more moves a token (each packed from RAM, 2.30 MB,
+   beside the next run, and copied over the card's link).
+
+**Not built.** No rule cut RAM's experts a written token by 5% on both texts at the app's load: counting once a pass,
+the rule asked about, read more; the best, the positions taken back counted and moved on, 6.17% on the code and 4.42%
+on the chat, with 23% and 16% more moves, inside a measured record of more moves that did not pay. `--passes` and the
+replay stay for the next rule.
+
+**Not checked:** a real session's own recording (these are replies of 6,000 tokens after prompts of 1,354 and 10,000;
+`--vram-gb 8` stands in for a deep context's count of VRAM experts, not for its other parts); the time of the moves
+themselves (the replay counts them); the bits of the picks under another placement (a pick at a near tie may move when
+an expert is computed elsewhere; the replay holds the recorded picks); the experts RAM did not hold (up to 960 at the
+code's first runs, read from the drive when picked: the replay treats every expert VRAM lacks as RAM's, which the
+engine's pairs agreed with at every call but one); the half-life and `LEAD` beyond the values in the table, each
+alone; Flash-Next and the other files. Recordings in `results/cache/placement/` (not shipped).

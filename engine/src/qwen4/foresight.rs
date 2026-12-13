@@ -19,6 +19,9 @@
 //! it was run in (from 0), u8 [layers * experts / 8] the experts VRAM held as the pass began (bit
 //! e % 8 of byte (layer * experts + e) / 8), u16 [layers][used] the picks (best first), f32
 //! [layers][d] h′.
+//!
+//! `engine run ... --passes OUT.bin` (`Passes`, below) records instead every position of every
+//! run, the ones taken back too, VRAM's experts as each run began, and the moves.
 
 use super::*;
 
@@ -74,7 +77,106 @@ impl Foresight {
     }
 }
 
+/// `engine run ... --passes OUT.bin` (off unless asked for): for lab/placement.py, which replays
+/// the moves' rule (moves.rs `trade_plan`, tiers.rs `Recent` and `trades`) on what a reply's runs
+/// picked, and asks which experts other rules would have kept in VRAM. Unlike `--foresight` it
+/// records every position a checking run computed, the ones taken back too (each costs the CPU
+/// the reads of its RAM experts), and no h′ (`record` stays off, so nothing of the run's own work
+/// changes); and the moves the engine made, to check the replay against.
+///
+/// OUT.bin, little-endian: b"KHPS", u32 version (1), layers, used, experts, the prompt's length,
+/// the most moves a position (as `trade_plan` takes it), the most a call (`moved_room`), whether
+/// the moves arrive late (`late_on`); f32 [layers * experts] `Recent::of` of every expert as the
+/// reply begins. Then events, in the order they happen, each a u32 tag and its words:
+/// 1, a run of the model begins (after `arrive` and `make_room`): u32 the experts neither VRAM nor
+/// RAM holds, u8 [layers * experts / 8] the experts VRAM holds (as `vram_held`);
+/// 2, its layers are done: u32 positions, u16 [positions][layers][used] the picks (u16::MAX none);
+/// 3, the positions of it that stay (a checking run's `take_back`, or 1): u32;
+/// 4, a call of `trade_plan`: u32 its positions (the first ones of the last run's picks), u32
+/// pairs, then each pair's u32 position in the call, u32 the expert that comes, u32 the one that
+/// leaves (numbered layer * experts + expert).
+pub(super) struct Passes {
+    out: io::BufWriter<File>,
+}
+
+impl Passes {
+    pub(super) fn create(path: &Path, m: &mut Qwen4, prompt: usize) -> io::Result<Passes> {
+        let mut out = io::BufWriter::with_capacity(1 << 22, File::create(path)?);
+        out.write_all(b"KHPS")?;
+        let late = m.late_on();
+        let moves = match (m.moves == BY_MODE, late) {
+            (true, true) => LATE_MOVES.max(MOVES[m.no_wait as usize]),
+            (true, false) => MOVES[m.no_wait as usize],
+            (false, _) => m.moves,
+        };
+        for v in [1, m.layers, m.used, m.experts, prompt, moves, m.moved_room, late as usize] {
+            out.write_all(&(v as u32).to_le_bytes())?;
+        }
+        let scores: Vec<f32> = (0..m.slot.len() as u32).map(|id| m.recent.of(id)).collect();
+        out.write_all(bytes(&scores))?;
+        m.passes = Some(vec![]);
+        Ok(Passes { out })
+    }
+
+    /// What the runs and the moves did since the last call, written out.
+    pub(super) fn drain(&mut self, m: &mut Qwen4) -> io::Result<()> {
+        if let Some(log) = m.passes.as_mut() {
+            self.out.write_all(log)?;
+            log.clear();
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self, m: &mut Qwen4) -> io::Result<()> {
+        self.drain(m)?;
+        m.passes = None;
+        self.out.flush()
+    }
+}
+
 impl Qwen4 {
+    fn passes_put(&mut self, words: &[u32]) {
+        if let Some(log) = self.passes.as_mut() {
+            words.iter().for_each(|w| log.extend_from_slice(&w.to_le_bytes()));
+        }
+    }
+
+    /// --passes: a run of the model begins, with VRAM's experts as `slot` has them.
+    pub(super) fn passes_begun(&mut self) {
+        if self.passes.is_none() {
+            return;
+        }
+        let missing = (0..self.slot.len()).filter(|&id| self.slot[id] == NONE && !self.store.holds(id as u32)).count();
+        let held = self.vram_held();
+        self.passes_put(&[1, missing as u32]);
+        self.passes.as_mut().expect("checked above").extend_from_slice(&held);
+    }
+
+    /// --passes: the run's layers are done, `routed` holds every position's picks.
+    pub(super) fn passes_picked(&mut self) {
+        if let Some(log) = self.passes.as_mut() {
+            let positions = self.routed.len() / (self.layers * self.used);
+            [2, positions as u32].iter().for_each(|w| log.extend_from_slice(&w.to_le_bytes()));
+            log.extend(self.routed.iter().flat_map(|&e| (e.min(u16::MAX as u32) as u16).to_le_bytes()));
+        }
+    }
+
+    /// --passes: of the last run, the first `kept` positions stay.
+    pub(super) fn passes_kept(&mut self, kept: usize) {
+        self.passes_put(&[3, kept as u32]);
+    }
+
+    /// --passes: a call of `trade_plan` over `positions` positions moved `pairs`, each (position
+    /// in the call, the one that comes, the one that leaves).
+    pub(super) fn passes_moved(&mut self, positions: usize, pairs: &[[u32; 3]]) {
+        if self.passes.is_none() {
+            return;
+        }
+        self.passes_put(&[4, positions as u32, pairs.len() as u32]);
+        let words: Vec<u32> = pairs.iter().flatten().copied().collect();
+        self.passes_put(&words);
+    }
+
     /// Which experts VRAM holds now (`slot`), a bit each: bit e % 8 of byte (layer * experts + e) / 8.
     pub(super) fn vram_held(&self) -> Vec<u8> {
         let mut held = vec![0u8; self.slot.len().div_ceil(8)];

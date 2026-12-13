@@ -653,7 +653,8 @@ impl Qwen4 {
         let (matrix, head, body) = (self.store.matrix_bytes(), self.store.format.head(), self.store.format.body());
         let mut plan = TradePlan { sources: vec![], places: vec![], copies: vec![], counts: !self.still && moves != 0, took: 0.0, matrix, head, body, kinds: vec![], cols: self.store.cols, ff: self.store.ff, arrive: vec![], failed: None };
         let mut moved = 0; // by this call: each mover has a place of its own in the memory they go through
-        for group in picks.chunks(if each { 1 } else { picks.len().max(1) }) {
+        let mut logged: Vec<[u32; 3]> = vec![]; // run --passes: (position in the call, up, down)
+        for (at, group) in picks.chunks(if each { 1 } else { picks.len().max(1) }).enumerate() {
             group.iter().for_each(|token| self.recent.token(token.iter().copied()));
             if self.still || moves == 0 {
                 continue;
@@ -671,6 +672,9 @@ impl Qwen4 {
             let down: Vec<u32> = layers_up.iter().flat_map(|&l| (l * experts..(l + 1) * experts).filter(|&id| self.slot[id] != NONE).map(|id| id as u32)).collect();
             let pairs = tiers::trades(&self.recent, &up, &down, experts, moves.min(self.moved_room - moved));
             self.late.spent[5] += choosing.elapsed().as_secs_f64();
+            if self.passes.is_some() {
+                logged.extend(pairs.iter().map(|&(up, down)| [at as u32, up, down]));
+            }
             if !pairs.is_empty() {
                 // Each one that comes is packed from RAM straight into memory the GPU copies from, and
                 // copied into the slot of the one that leaves behind the output, between two tokens.
@@ -737,6 +741,7 @@ impl Qwen4 {
                 moved += pairs.len();
             }
         }
+        self.passes_moved(picks.len(), &logged);
         plan.took = t0.elapsed().as_secs_f64();
         self.late.spent[0] += plan.took;
         Ok(plan)

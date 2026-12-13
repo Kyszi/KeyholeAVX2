@@ -319,6 +319,7 @@ impl Qwen4 {
         }
         self.record_room();
         self.make_room(self.pos + count)?;
+        self.passes_begun(); // run --passes: VRAM's experts as this run's layers find them
         (self.routed.clear(), self.inputs.clear(), self.mixed.clear());
         self.routed.resize(count * layers * used, NONE);
         if self.record {
@@ -695,6 +696,7 @@ impl Qwen4 {
         encoding += mark.elapsed().as_secs_f64();
         let layers_done = layers_done.expect("a model of layers");
         self.layered(); // the moves that arrive late may be packed now (moves.rs `Late`)
+        self.passes_picked(); // run --passes: every position's picks
         // A pass's head behind the output, while the CPU waits for the logits and picks (`behind`):
         // a checking run's catch-up of its every position after the first, as if all stay, with
         // the run's residuals saved for `take_back`; a run of one position's last layer written

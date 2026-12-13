@@ -13,14 +13,14 @@ From `unsloth/Qwen4-35B-A3B-GGUF` (revision `85a51187`), each in two parts, the 
 them in `models/Qwen4-35B-A3B-UD-GGUF/` and name the first part. The model's 8-bit file and the file made on this PC
 from it with its routed experts in IQ4_NL ([qwen4-35b.md](qwen4-35b.md), section 9) are in the table for scale.
 
-| file | the first part (the second), GB | the routed experts, GB | distance from the 8-bit file: mean KL on code, prose | written like for like, tok/s, and against the IQ4_NL-experts file | written on release 0.1.8, tok/s |
+| file | the first part (the second), GB | the routed experts, GB | distance from the 8-bit file: mean KL on code, prose | written like for like, tok/s, and against the IQ4_NL-experts file | written on release 0.1.11, tok/s |
 |---|---|---|---|---|---|
-| `Qwen4-35B-A3B-UD-IQ4_XS-0000N-of-00002.gguf` | 20.5 (11.5) | 17.4 | 1.77e-2, 3.64e-2 | 134.91, +1% | **249.40, 249.32** |
+| `Qwen4-35B-A3B-UD-IQ4_XS-0000N-of-00002.gguf` | 20.5 (11.5) | 17.4 | 1.77e-2, 3.64e-2 | 134.91, +1% | **247.57** |
 | `Qwen4-35B-A3B-UD-Q4_K_M-0000N-of-00002.gguf` | 23.7 (11.5) | 20.2 | 1.20e-2, 3.41e-2 | 118.21, −12% | |
-| `Qwen4-35B-A3B-UD-Q4_K_XL-0000N-of-00002.gguf` | 24.7 (11.5) | | 9.44e-3, 2.73e-2 | 119.24, −11% | **244.56** |
-| `Qwen4-35B-A3B-UD-Q5_K_M-0000N-of-00002.gguf` | 27.0 (15.4) | 23.6 | 5.90e-3, 2.01e-2 | 114.99, −14% | |
+| `Qwen4-35B-A3B-UD-Q4_K_XL-0000N-of-00002.gguf` | 24.7 (11.5) | | 9.44e-3, 2.73e-2 | 119.24, −11% | **246.43** |
+| `Qwen4-35B-A3B-UD-Q5_K_M-0000N-of-00002.gguf` | 27.0 (15.4) | 23.6 | 5.90e-3, 2.01e-2 | 114.99, −14% | **227.46** |
 | `Qwen4-35B-A3B-UD-Q5_K_XL-0000N-of-00002.gguf` | 27.8 (15.4) | | 4.70e-3, 1.16e-2 | 106.47, −20% | |
-| `Qwen4-35B-A3B-UD-Q6_K_XL-0000N-of-00002.gguf` | 30.5 (21.8) | 26.4 | 5.38e-3, 6.23e-3 | 103.76, −22% | **188.15** |
+| `Qwen4-35B-A3B-UD-Q6_K_XL-0000N-of-00002.gguf` | 30.5 (21.8) | 26.4 | 5.38e-3, 6.23e-3 | 103.76, −22% | **192.92** |
 | the IQ4_NL-experts file, made on this PC | 21.7 (21.8) | 18.1 | 1.37e-2, 3.86e-2 | 133.87 | |
 
 - **The distance**: the 8-bit file's exact run of 250 tokens after the code prompt and after the prose prompt kept,
@@ -32,9 +32,9 @@ from it with its routed experts in IQ4_NL ([qwen4-35b.md](qwen4-35b.md), section
   files lose there is mostly how many of their picks fall to the CPU: VRAM holds fewer and larger experts (78.6 to
   82.1% of the written picks in VRAM for 88.3%), and the CPU's experts take 2.4 to 3.2 ms a written token for the
   IQ4_NL file's 1.4.
-- **Release 0.1.8** (2026-12-11): the code prompt's reply of 3,000 tokens as the app starts each file, the most likely
-  token ([results/vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.8"; its reads and commands:
-  [benchmarks.md](benchmarks.md)). The other files were not measured on 0.1.8.
+- **Release 0.1.11** (2026-12-13): the code prompt's reply of 3,000 tokens as the app starts each file, the most likely
+  token ([results/vs-llamacpp.md](../results/vs-llamacpp.md), "Keyhole 0.1.11"; its reads and commands:
+  [benchmarks.md](benchmarks.md)). UD-Q4_K_M, UD-Q5_K_XL and the IQ4_NL-experts file were not measured on 0.1.11.
 
 The second parts are shared: UD-IQ4_XS's and UD-Q4_K_XL's are UD-Q4_K_M's byte for byte, UD-Q5_K_XL's UD-Q5_K_M's,
 and UD-Q6_K_XL's the 8-bit file's. What each holds where the model's 8-bit file holds Q8_0:
