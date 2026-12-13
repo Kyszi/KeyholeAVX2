@@ -32,7 +32,8 @@ the experts' work on unsloth's K-quant files, UD-IQ4_XS in pieces of 300 at 798.
 8-bit files, 3.8 to 10.0% on the first ([2026-12-11](#the-4-bit-experts-and-8-bit-files-short-pieces-gate-and-up-by-expert-with-a-steps-bits-2026-12-11));
 Flash-Next keeps the way by position. 512 or more, a long piece: the VRAM experts by expert; RAM's most picked through a
 scratch the GPU lays out from RAM, as many as leave the CPU no longer than the GPU (`KEYHOLE_BALANCE=0`: from 32
-positions); where a pair waits for the GPU and RAM holds every expert VRAM lacks, the CPU takes VRAM's experts that RAM
+positions), the RAM taken at the first long piece and the CPU's K-quant experts priced by their bytes, so that unsloth's
+files with Q6_K get it too ([2026-12-13](#ud-q5_k_ms-long-read-the-scratch-from-ram-and-the-balance-2026-12-13)); where a pair waits for the GPU and RAM holds every expert VRAM lacks, the CPU takes VRAM's experts that RAM
 holds (`KEYHOLE_VRAM_CPU=0`); the indexer's scores in a kernel of their own (`KEYHOLE_LONG_SCORES=0`); UD-IQ4_XS's
 experts a thread a row (`KEYHOLE_KQ_ROWS=0`; [2026-12-08](#a-long-read-deep-in-a-context-the-scratch-from-ram-the-indexers-scores-the-k-quant-experts-2026-12-08)).
 On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's) go on the
@@ -106,6 +107,8 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-12 | [A long piece's moves by the copy engine](#a-long-pieces-moves-by-the-copy-engine-2026-12-12) | UD-Q5_K_M's 50,000 tokens: 1,251.41 tok/s for 1,208.35; UD-IQ4_XS +1.4% | holds: the default |
 | 2026-12-12 | [A long piece's products on the matrix units: where the time goes](#a-long-pieces-products-on-the-matrix-units-where-the-time-goes-and-the-limbs-made-once-2026-12-12) | limbs made once: Q8_0's and Q5_K's largest product 9.5 and 12.6% faster, Q6_K and IQ4_XS not; some 2% of a read | negative: not taken |
 | 2026-12-12 | [A long piece's delta rule by chunks](#a-long-pieces-delta-rule-by-chunks-2026-12-12) | 50,000 tokens: UD-IQ4_XS 1,441.09 tok/s for 1,231.47; UD-Q5_K_M no faster | holds: the default |
+| 2026-12-13 | [UD-Q5_K_M's long read: the scratch from RAM and the balance](#ud-q5_k_ms-long-read-the-scratch-from-ram-and-the-balance-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; UD-IQ4_XS as before | holds: the default |
+| 2026-12-13 | [A long piece's moves packed on the copy engine's thread](#a-long-pieces-moves-packed-on-the-copy-engines-thread-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48, UD-Q4_K_M 1,303.15 for 1,238.12, UD-IQ4_XS 1,344.39 and 1,346.54 for 1,285.52 and 1,297.73 | holds: the default |
 
 ## In short
 
@@ -2553,3 +2556,293 @@ for the CPU's experts. Its one pair of +14.6% is not repeated; why its wait move
   pieces (`KEYHOLE_LEND`), deeper contexts, a served session and the app were not run.
 - The chunk of 32 positions and the block of 16 columns were not varied: the kernels' threads are laid out for them.
 - Other cards and drivers. The prep takes 42 KB of workgroup memory a workgroup; no subgroup operations.
+
+## UD-Q5_K_M's long read: the scratch from RAM and the balance (2026-12-13)
+
+The section before this one left UD-Q5_K_M's 50,000-token read no faster with the delta rule by chunks: its pairs waited
+for the CPU's experts, and why was not looked into. The balance (`scratch_choice`, 2026-12-08), which gives a long
+piece's scratch as many of RAM's experts as leave the CPU no longer than the GPU, never ran on this file. It runs only
+where the GPU lays the scratch out from the store's RAM itself (`Direct`, `qwen4/direct.rs`), and the lay-out kernel took
+no Q6_K, whose blocks of 210 bytes are not whole words: UD-Q5_K_M's experts' down is Q6_K in every layer
+([docs/quants.md](../docs/quants.md)). So every long piece of this file went with the fixed threshold of 32 positions,
+its scratch packed by the CPU.
+
+**In short:**
+- **Four changes**, each on by default with a switch: the lay-out kernel takes Q6_K's blocks two at a
+  time (`KEYHOLE_SCRATCH_Q6K=0`), so UD-Q5_K_M, UD-Q5_K_XL, UD-Q6_K_XL and all of UD-Q4_K_M's layers get the scratch from
+  RAM and the balance; the balance prices the CPU's K-quant experts by their bytes (`KEYHOLE_BALANCE_BYTES=0`), since
+  UD-Q5_K_M's took the CPU more than UD-IQ4_XS's prices said; the scratch is laid out from RAM while VRAM holds less
+  than half of the experts, not only below a third, on the K-quant files whose experts are larger than UD-IQ4_XS's (UD-IQ4_XS
+  and the IQ4_NL experts keep the third; `KEYHOLE_SCRATCH_SHARE=N` sets 1/N for every file); and RAM's slots the GPU
+  has read are freed as each piece of its work is done (`KEYHOLE_SCRATCH_EARLY=0`).
+- **A session-shaped read of 50,000 tokens** (the chat prompt five times over) at a context of 262,144, with the RAM the
+  app gives UD-Q5_K_M on this PC, against main `bfe0dd5`'s code (this build with the switches): UD-Q5_K_M 1,068.3 →
+  **1,124.1** tok/s on the means of four rig jobs, two in each order (+5.2%; the pair's layer 45.0 to 48.1 ms → 43.3 to
+  44.3, the GPU's wait for the CPU 5.8 to 7.1 → 3.9 to 4.3), UD-Q4_K_M 1,268.8 → **1,329.7** (+4.8%, two jobs). Against
+  main `6c309e3`'s executable, before its cheaper call of the CPU's experts, the same changes but the fourth gave
+  UD-Q5_K_M +10.5% and +6.9% and UD-Q4_K_M +11.0%.
+- **Where the GPU is a pair's bound** nothing moves: UD-Q5_K_M on 50,000 tokens of this repository's text read at
+  1,388.43 tok/s for main's behaviour's 1,373.40 in one rig job (the CPU, with VRAM's experts lent to it, computing 11.5
+  ms a piece-layer for 9.3). UD-IQ4_XS, 5,800 experts in VRAM at that load, its pairs waiting for the GPU, keeps main's
+  path: its prices are as before, and the RAM is not taken above half the experts in VRAM (one read of the
+  session-shaped text at 1,342.70 tok/s, where main's behaviour read it at 1,334.23 and 1,389.98 in two other jobs).
+- **The record's own command** (`--ram-gb 16`) leaves UD-Q5_K_M's store 12.3 GB, 5,318 experts, and 827 of the model's
+  experts in neither VRAM nor RAM: that read waits for the drive (3.1 and 5.0 ms a piece-layer in the runs of the
+  section before), and RAM then holds under three quarters of the experts, where `Direct` is not made. Nothing changes
+  there.
+
+### Where the time went
+
+The commands are the section before's, with `--ram-gb 20`: what the app gives UD-Q5_K_M at a context of 262,144 on this
+PC (`app/fit.mjs`; a real session of Claude Code on the engine in the app locked 16.3 GB for experts and 3.69 GB for the
+old keys, the same split).
+`PROMPT` is the first 50,000 tokens of this repository's text (as before), or the session-shaped text: the 10,000-token
+chat prompt (`$C/qwen-keep/chat.bin`: a system prompt with tools, a conversation, tools' results) five times over
+(`for i in 1 2 3 4 5; do cat $C/qwen-keep/chat.bin; done > chat5.bin`), whose picks VRAM serves at 80 to 87% a piece where it
+serves 87 to 96% of the repository's text's, nearer a session's long pieces (60 to 76%).
+
+```
+export KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 \
+  KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1
+KEYHOLE_TIMES=1 $E run $MU5 $C4/warm-wiki-1200.bin PROMPT --tokens 2 --ctx 262144 --batch 1024 --ram-gb 20 --head $HEAD4Q --draft 8
+# UD-Q4_K_M the same; UD-IQ4_XS with --ram-gb 16, as the section before; KEYHOLE_TIMELINE=20 for the counts of each side's experts
+# main's behaviour: KEYHOLE_SCRATCH_Q6K=0 KEYHOLE_BALANCE_BYTES=0 KEYHOLE_SCRATCH_SHARE=3 (KEYHOLE_SCRATCH_EARLY changes nothing there)
+```
+
+On main's executable (`6c309e3`), the means of the pairs whose pieces are both 1,024 positions, from the fifth pair on
+(ms a layer; on the GPU's clock the pair's layer and the time from a piece's experts by expert to its next layer, where
+the GPU waits for the CPU; on the CPU's clock the CPU's experts of a piece, and of it the computing):
+
+| read | tok/s | a pair's layer | the GPU's wait | the CPU's experts (computing) | the scratch's packing |
+|---|---|---|---|---|---|
+| UD-Q5_K_M, this repository's text | 1,380.49 | 35.8 | 0.95 | 10.3 (9.3) | 0.2 |
+| UD-IQ4_XS, the same (`--ram-gb 16`) | 1,426.04 | 34.7 | 0.79 | 11.4 (10.5) | 0.0 |
+| UD-Q5_K_M, the session-shaped text | 1,037.26 | 47.6 | 7.02 | 18.2 (15.3) | 1.0 |
+| UD-Q5_K_M, 100,000 tokens of this repository's text: its pairs past 84,000 positions | 1,315.09 (the read) | 44.0 | 4.46 | 16.1 (13.7) | 0.7 |
+| a real session of Claude Code on the engine in the app, this file, its 17 pairs of 1,024 positions and more | | 45.1 | 6.32 | 14.4 (13.3) | 3.0 |
+
+So at the app's RAM the repository's text keeps UD-Q5_K_M's pairs on the GPU, as UD-IQ4_XS's, and a session's text, or
+a context past the cache of 81,920 positions, puts them on the CPU. With `KEYHOLE_TIMELINE`, the CPU's clock of the
+session-shaped read (on a build with changes 1 and 3 below and the prices as before) showed the CPU never idle: a
+pair's layer of 44 ms was the CPU's two pieces' experts (15.2 and 16.5 ms), the second piece's moves into VRAM before its experts (4.9 ms) and some 7 ms of
+picks read back, tables, the scratch and sums written, while the GPU waited 3.8 and 8.4 ms for the two pieces' sums.
+
+### What was built
+
+1. **Q6_K in the lay-out kernel** (`direct.rs`, `KSPLIT`, `KqLayer::of`). Two blocks of Q6_K are 420 bytes, 105 whole
+   words: a workgroup takes 16 blocks as 8 such pairs, writes each block's first 208 bytes to the matrix's first part (the
+   second block's shifted by half a word) and the two d's in one word of its second part, as `kquant_kernels::pack` lays
+   them out. The unit test `the_kq_kernel_lays_out_what_pack_expert_does` checks the bytes against `pack_expert` for
+   Q5_K, Q5_K, Q6_K, for Q6_K three times and for IQ4_XS, IQ4_XS, Q6_K. Where RAM holds three quarters of the experts or
+   more (`Direct::new`, as before), `Direct` is now made for these files, and with it the balance runs on their pairs.
+2. **The CPU's prices by an expert's bytes** (`batch.rs`, `Qwen4::balance`). With `KEYHOLE_TIMELINE=20` the
+   session-shaped read's 48 piece-layers gave the CPU's experts and pairs a piece-layer (113 to 127 experts, 1,046 to
+   1,278 pairs) and their time computing (14.0 to 16.5 ms): fitted, 0.0221 ms an expert and 0.0106 a pair (0.22 ms off
+   at the root of the mean square), or 0.0119 a pair at 0.009 an expert (0.26 off); the balance priced 0.009 and 0.0088,
+   UD-IQ4_XS's. So it saw the CPU done 3 to 4 ms sooner than it was and gave the scratch 2 to 12 experts a piece-layer.
+   The K-quants' CPU prices are now UD-IQ4_XS's times the layer's expert's bytes over UD-IQ4_XS's 1,703,936: 1.351 for
+   UD-Q5_K_M (0.0122 and 0.0119), 1 for UD-IQ4_XS, whose split is as before. The GPU's price was not changed (below).
+3. **The scratch from RAM below half the experts in VRAM** (`direct.rs`, `few_in_vram`). Since 2026-12-07 the GPU took
+   the store's RAM and laid the scratch out from it only while VRAM held less than a third of the experts, a rule made
+   before the balance, when a fixed threshold of 24 or 32 positions lost 1.6 to 3.5% at the default load. UD-Q5_K_M
+   holds 4,171 of 10,240 at a context of 262,144 (UD-Q4_K_M 4,776), so the CPU packed its scratch, 0.5 to 3.7 ms a
+   piece-layer. Now the RAM is taken at the first long piece below half, and the balance sizes the scratch. At any count
+   (`KEYHOLE_SCRATCH_SHARE=1`) UD-IQ4_XS, 5,800 in VRAM, its pairs waiting for the GPU and its scratch near empty,
+   gained nothing: 1,417.19 tok/s for 1,415.68 on this repository's text; on the session-shaped one 1,358.75 for
+   1,369.59 and 1,286.56 for 1,389.98 without change 4, 1,308.49 for 1,334.23 with it (one rig job each, the first two
+   before the merge with `bfe0dd5`). The driver took
+   10.7 GB of the 13.9 asked for, in 10 pieces in 4.6 to 6.0 s on its thread beside the read's first 6,144 positions:
+   with the old keys' 3.69 GB of RAM the GPU reaches no more, and an expert in a slot past it is packed.
+4. **RAM's slots freed as the GPU's work is done** (`direct.rs`, `Direct::read_done`). A run's slots that the GPU reads
+   for the scratch stayed marked until the GPU had done all the run was given, which in a pipelined read it seldom has,
+   so that a read from the drive into such a slot (`Store::empty`) would wait for the GPU's latest work. Each piece of
+   work now keeps its event and slots, and the slots of the work that is done are freed at once, but for those that work
+   of either run not yet done still reads. Which slot an expert takes is as before. Measured at any count
+   (`KEYHOLE_SCRATCH_SHARE=1` then), where UD-IQ4_XS read at 1,286.56 tok/s for main's 1,389.98, waiting 2.0 and 3.0 ms
+   a piece-layer for the drive for 0.9 and 1.4: in one rig job, 1,274.50 with `KEYHOLE_SCRATCH_EARLY=0` (waiting 2.1
+   and 3.0) and 1,373.26 with the change (1.0 and 1.5); in another job with the change, 1,308.49 (1.9 and 2.7). What it
+   removes is not settled: a count of the store's writes that waited for the GPU (`writes into slots the GPU might still
+   read`, printed at the end of a run) gave 2 in each run of the first job, 4.5 ms in all, so the waits are not those
+   writes'; on UD-Q5_K_M the drive's waits stayed where they were with it (below). It moves no bit and is kept; below
+   half the experts in VRAM, where the scratch is now laid out from RAM, it was not measured apart.
+
+### The read
+
+This build (merged with main `bfe0dd5`, the CPU's experts' call made cheaper) with main's behaviour by the switches
+against its default, one rig job a line, the two runs of a line in its order; tok/s and, on the clocks, the means of the
+pairs from the fifth on:
+
+| 50,000 tokens | first | second | a pair's layer, ms | the GPU's wait, ms | the CPU computing, ms a piece | waiting for the drive, ms a piece |
+|---|---|---|---|---|---|---|
+| UD-Q5_K_M, session-shaped, main's then this (changes 1 to 3) | 1,091.14 | **1,148.32** (+5.2%) | 45.8 → 43.3 | 6.2 → 3.9 | 15.3 → 12.2 | 0.9, 1.2 → 2.5, 2.7 |
+| the same, this then main's | **1,114.93** | 1,040.47 (+7.2%) | 47.7 → 44.2 | 7.0 → 4.3 | 14.9 → 12.1 | 2.2, 2.5 → 2.9, 3.2 |
+| the same, main's then this (changes 1 to 4) | 1,107.17 | 1,110.78 (+0.3%) | 45.0 → 44.3 | 5.8 → 4.2 | 15.0 → 12.2 | 0.9, 1.2 → 2.8, 3.4 |
+| the same, this then main's (changes 1 to 4) | **1,122.38** | 1,034.59 (+8.5%) | 48.1 → 44.1 | 7.1 → 4.3 | 14.9 → 12.2 | 2.4, 2.7 → 2.8, 3.1 |
+| UD-Q4_K_M, session-shaped, this then main's (changes 1 to 3) | **1,330.90** | 1,271.11 (+4.7%) | 39.2 → 37.1 | 3.2 → 2.0 | 12.9 → 11.7 | 1.1, 1.3 → 1.2, 1.5 |
+| the same, main's then this (the final build) | 1,266.50 | **1,328.56** (+4.9%) | 39.3 → 37.2 | 3.3 → 1.9 | 12.9 → 11.7 | 1.1, 1.4 → 1.2, 1.5 |
+| UD-Q5_K_M, this repository's text, this then main's (the final build) | 1,388.43 | 1,373.40 (+1.1%) | 36.1 → 35.5 | 1.0 → 0.8 | 9.3 → 11.5 | 0.4, 1.1 → 0.3, 0.6 |
+| UD-IQ4_XS, session-shaped, the final build alone (main's path at 5,794 experts in VRAM) | 1,342.70 | | 37.3 | 1.6 | 11.2 | 1.5, 2.2 |
+
+The columns after the second give main's behaviour → this build's, whichever ran first; the drive's waits are the
+first and second pieces'. The builds of the lines: "changes 1 to 3" laid the scratch out from RAM at any count of
+experts in VRAM, which for these two files (4,171 and 4,776 of 10,240) is what the final rule of a half does; "changes
+1 to 4" added the early freeing; the final build is this record's last commit. Main's behaviour is each build's own with
+its switches. UD-Q5_K_M's four reads: main's behaviour 1,068.3 tok/s on their mean, this build 1,124.1
+(+5.2%). In every one of them this build's pairs are 0.7 to 4.0 ms a layer shorter, the GPU waits 1.6 to 2.8 ms a layer
+less for the CPU, and the CPU computes 2.7 to 3.1 ms a piece-layer less, but waits for the drive 0.4 to 2.2 ms more: with
+less of its own to compute beside them, more of the drive's reads (1.9% of the read's picks, the same experts read
+ahead in both: 40,437 to 40,486) arrive after the CPU asks for them (29,801 reads waited for in the first job's run of
+this build, 24,603 in main's behaviour's), which is the next limit of this file's read on this text.
+
+How the build came, each one run of the session-shaped read on UD-Q5_K_M before the merge with `bfe0dd5`, in rig jobs of
+their own (main `6c309e3`'s executable read it at 1,037.26 tok/s in the first of them):
+
+| build | tok/s |
+|---|---|
+| the Q6_K lay-out alone (the balance at UD-IQ4_XS's prices, the third kept: the scratch packed by the CPU) | 1,095.40 |
+| the same, the third set aside | 1,107.11 |
+| the third set aside, the prices fitted (0.022 ms an expert, 0.0106 a pair), the GPU's pair at 1.13 us | 1,198.22 |
+| the same, the GPU's pair at its measured 0.74 us | 1,180.24 |
+| the third set aside, the prices by bytes | 1,092.49 (its drive's waits those of a first run in a job, 2.7 and 3.2 ms) |
+
+And that build (changes 1 to 3) against main `6c309e3`'s executable, one rig job a line: UD-Q5_K_M session-shaped
+1,064.84 → 1,176.26 (main first) and 1,032.03 ← 1,103.55 (this first); this repository's text 1,371.34 → 1,368.08;
+UD-Q4_K_M session-shaped 1,136.26 → 1,261.31; UD-IQ4_XS session-shaped 1,369.59 ← 1,358.75, this repository's text
+1,415.68 ← 1,417.19. Main `bfe0dd5`'s cheaper call of the CPU's experts made main's own reads of the session-shaped text
+faster (UD-Q5_K_M 1,040.47 and 1,091.14, UD-Q4_K_M 1,271.11), and so the gain smaller.
+
+How long a read waits for the drive moves from run to run by up to 2 ms a piece-layer, more than the changes do; the
+GPU's wait and the CPU's computing above repeat better than the tok/s.
+
+### The bits
+
+A long piece's last bits follow its split between the GPU and the CPU, and these changes move that split on UD-Q5_K_M and
+the other files with Q6_K; UD-IQ4_XS's split is as before, since its prices are. Changes 3 and 4 move no bit: whether the
+GPU lays an expert out from RAM or the CPU packs it, the scratch holds the same bytes, and which slot an expert takes is
+as it was. The 46-token gates run no long piece and print their hashes as before:
+
+| gate (`verify ... --vram-gb 9 --still`, a token at a time and `--batch 46`), the final build | the load | picks, KL | hash |
+|---|---|---|---|
+| UD-Q5_K_M, `$MU5 $C4/warm-wiki-300.bin $CQ/q5km/model-check-prose.bin` | 3,909 experts in VRAM | all 1,840, -2.2e-10 | `bca5f6ec7b18dfa3` both |
+| UD-IQ4_XS, `$MUX ... $CQ/iq4xs/...` | 5,281 | all 1,840, -1.0e-9 | `ccedd55e2892fec9` both |
+| UD-Q4_K_M, `$MU4 ... $CQ/q4km/...` | 3,909 | all 1,840, -6.7e-10 | `60a33d67c58763ac` both |
+
+These loads take 20 GB of RAM (room for 8,642 of UD-Q5_K_M's experts), so `Direct` is made for UD-Q5_K_M there now, as
+it was not before; a piece of 46 positions has no scratch and takes no RAM, and the hashes are those of record. The
+same six printed the same on the build of changes 1 to 3 before the merge with `bfe0dd5`. `cargo test`: 224 passed, 0
+failed, on that build, on it merged and on the final build.
+
+A long read's distance from main's (`CONTRIBUTING.md`, "A mode that changes the output"): the chat prompt of 10,000
+tokens in pieces of 1,024 at a context of 262,144 and the app's flags as above, 250 tokens written (`--tokens 250`), on
+UD-Q5_K_M; main `6c309e3`'s executable keeps its reply (`--save`), and runs follow it (`--follow`: the share of its most
+likely token and the mean KL over the 249 tokens after the first), all three in one rig job:
+
+| following main's kept run | the same most likely token | KL |
+|---|---|---|
+| this build with changes 1 to 3, before the merge | 99.2% (247 of 249) | 2.45e-3 |
+| main with `KEYHOLE_PAIRS=0`, a control that changes only the order of the experts' sums | 98.4% (245) | 5.62e-3 |
+
+The control's load held 4,172 experts in VRAM for the others' 4,171, which moves bits as any two hot sets do. One sample
+each; the merged build was not followed.
+
+### Not done, not checked
+
+- A served session on this build, and the app; reads of other lengths and depths but the 100,000-token profile above
+  (on main only).
+- The GPU's price of a pair (1.13 us) where UD-Q5_K_M's experts by expert take 0.74 to 0.78: one run at 0.74 read no
+  faster (above), and on UD-IQ4_XS a lower price lost (negative-results). BALANCE_BESIDE and BALANCE_LAID were not fitted
+  to this file; the CPU's prices were fitted before main's cheaper call of the CPU's experts, not after it.
+- UD-Q5_K_XL and UD-Q6_K_XL were not read; their Q6_K lay-out is the unit test's.
+- The driver's limit of 10.7 GB: a third of UD-Q5_K_M's 16.3 GB store is still packed when the scratch takes it.
+- The record's command at `--ram-gb 16` waits for the drive and gets no `Direct`; nothing was done for it.
+- A load with little spare VRAM: the copy engine's rooms take 2 × 56 experts of VRAM (258 MB for UD-Q5_K_M) when the
+  RAM is first taken, now below half the experts in VRAM where before only below a third.
+- UD-IQ4_XS past some 82,000 positions of a context of 262,144, where its old keys leave VRAM 5,080 experts or so,
+  under half: a read there with the scratch from RAM was not measured, so UD-IQ4_XS and the IQ4_NL experts keep the
+  rule of a third (`few_in_vram`), and the half holds only for the larger K-quant experts it was measured on.
+- The second piece's moves into VRAM, packed by the CPU before its experts (4.9 ms of a pair's layer on the
+  session-shaped text), are the next part of the CPU's side.
+
+## A long piece's moves packed on the copy engine's thread (2026-12-13)
+
+The section before left UD-Q5_K_M's session-shaped read waiting for the CPU, and named the next part of the CPU's side:
+the moves into VRAM that a piece makes before its layer's experts, packed by the main thread. Since 2026-12-12 a long
+piece's moves go by the copy engine (["A long piece's moves by the copy engine"](#a-long-pieces-moves-by-the-copy-engine-2026-12-12)):
+the main thread packs each into RAM of the engine's own over the pool's threads, and a thread has the engine copy them
+into their slots once the queue's mark says no kernel before still reads those slots.
+
+**Counted first.** `KEYHOLE_TIMES` now prints, on the line of the moves by the copy engine, the main thread's time packing
+them and waiting for their experts' reads from the drive. The session-shaped 50,000 tokens on UD-Q5_K_M as the section
+before reads them (`--ram-gb 20`, a context of 262,144), main `d11da7b`'s behaviour: 3,371 chunks of 9.2 moves, the
+main thread packing them for 3,007.4 to 3,020.9 ms of a read of 44.6 to 45.4 s and waiting 2,160.9 to 2,291.9 ms for
+their reads: 3.0 and 2.2 ms of each of the read's 1,000 pair-layers, on the side the pairs wait for.
+
+**Weighed and not built.** The GPU could lay the moves out itself from the store's RAM, as it does the scratch's
+experts now that the lay-out kernel takes Q6_K (`direct.rs`, `KSPLIT`), in either of two ways. The kernel reading RAM
+over the card's link in wgpu's queue costs the queue about what the copy of packed memory did (2026-12-07,
+`results/qwen4-35b.md`, "The scratch's experts from RAM without the CPU's packing"), some 0.1 ms an expert of 2.3 MB:
+about 3 ms of a pair's layer for some 31 moves, which a pair that waits for the GPU (this repository's text, UD-IQ4_XS)
+would add to its read. The copy engine copying the experts as the file has them into a room of VRAM, a kernel laying
+them out from there, costs the queue little but takes rooms of VRAM (two of 32 experts, 147 MB for UD-Q5_K_M) beside
+the scratch's. Either way the moved expert's slot in RAM must stay until the GPU has read it, where the store gives it
+back at once and fills it first. The engine's thread needs none of that: it already waits for the queue's mark before
+each chunk, and packing on it costs no VRAM and no GPU time.
+
+**Built** (`moves.rs`, `Pieces`, `pack_on_thread`; on by default, `KEYHOLE_MOVES_PACKER=0` packs on the main thread
+as before). Where the experts are K-quants, the main thread gives `Pieces`' thread each chunk's experts (where each of
+their matrices is in the store's RAM, its packing and its place in the engine's RAM), and the thread packs them with
+`kquant_kernels::pack_expert`, as `pack_to` does, before it waits for the queue's mark and has the engine copy them.
+The main thread still reads the moved experts from the drive and keeps the tables as before. A moved expert stays in
+RAM, pinned, until the thread has packed it: it leaves at the start of the second layer's experts after its move
+(`pieces_gives`), or when the moves are all copied (`pieces_done`), points that follow from the calls alone, so that
+RAM holds the same experts whatever the thread's speed; one that left VRAM again meanwhile stays in RAM. The thread
+packed the read's moves in 7,765.3 ms on its one core, for the pool's 3,007.4; the main thread waited for it 0.0 ms,
+and 44.2 ms for room in the engine's RAM.
+
+**The read**, the build with `KEYHOLE_MOVES_PACKER=0` against its default, one rig job a line, the two runs in its
+order; tok/s, and the means of the pairs from the fifth on (ms):
+
+| 50,000 tokens | first | second | a pair's layer | the GPU's wait | waiting for the drive, a piece |
+|---|---|---|---|---|---|
+| UD-Q5_K_M, session-shaped, as before then this | 1,101.10 | **1,154.48** (+4.8%) | 44.7 → 42.7 | 4.5 → 4.0 | 3.1, 3.5 → 2.9, 2.5 |
+| the same, this then as before | **1,162.71** | 1,108.48 (+4.9%) | 44.8 → 42.3 | 4.4 → 3.7 | 3.0, 3.4 → 2.8, 2.4 |
+| UD-Q4_K_M, session-shaped, as before then this | 1,238.12 | **1,303.15** (+5.3%) | 40.4 → 38.4 | 3.2 → 2.5 | 2.5, 3.1 → 1.9, 2.2 |
+| UD-IQ4_XS, session-shaped (`--ram-gb 16`), this then as before | **1,344.39** | 1,285.52 (+4.6%) | 38.8 → 36.9 | 2.1 → 1.6 | 2.1, 3.2 → 1.3, 1.7 |
+| the same, as before then this | 1,297.73 | **1,346.54** (+3.8%) | 38.7 → 37.2 | 2.3 → 1.7 | 2.2, 3.0 → 1.4, 1.9 |
+| UD-Q5_K_M, this repository's text, this then as before | **1,355.72** | 1,300.69 (+4.2%) | 38.0 → 36.0 | 1.8 → 1.0 | 1.6, 2.1 → 0.8, 1.2 |
+
+The columns after the second give the read as before → with the thread packing. Every pair of runs is faster with it,
+by 3.8 to 5.3%, on every file and both texts, the GPU's wait for the CPU shorter and the pair's layer 1.5 to 2.5 ms
+shorter. The CPU also waits less for the drive in every pair, 0.2 to 1.5 ms a piece-layer: a moved expert now stays
+in RAM for some two layers, where before its slot was the first the next read filled, and an expert moved into VRAM by
+one piece and out again by the other no longer has to be read back. Which of the two gives how much of the gain was not
+taken apart. UD-Q5_K_M's read of this repository's text, as before, read at 1,300.69 here where the same code read at
+1,371.34 to 1,388.43 in other jobs of the section before: its drive waited longer in that run.
+
+**The bits.** The slots hold the bytes `pack_to` wrote, and the tables change at the same points, so where RAM's content
+does not reach the output the bits are those of record: UD-Q5_K_M's gate with every piece trading (`verify ... --vram-gb
+9 --batch 46 --trades 0`) printed `ecc2dbba54576305` with the thread packing and without,
+as of record, and UD-IQ4_XS's `4f2f1d4867e48014` both ways; the 46-token gates of record, below. A long piece's last
+bits follow what RAM holds, which the experts kept pinned change: the chat prompt of 10,000 tokens and 250 tokens written,
+UD-Q5_K_M as above with the hot set pinned (`--vram-gb 9.5`: 4,126 experts in VRAM; unpinned, loads held 4,166 or
+4,167 and so other bits), `KEYHOLE_MOVES_PACKER=0` kept its reply (`--save`), and runs followed it (`--follow`):
+
+| following the kept run without the thread's packing | the same most likely token | KL |
+|---|---|---|
+| with it | 98.8% (246 of 249) | 1.05e-2 |
+| without it and with `KEYHOLE_PAIRS=0`, a control that changes only the experts' sums' order | 98.8% (246) | 1.08e-2 |
+| without it, as the kept run | 100% | 0 |
+
+Two runs with the thread's packing kept the same 236.9 MB, and two without it the same, at that hot set. One sample
+each.
+
+The 46-token gates of record on this build (`verify ... --vram-gb 9 --still`, a token at a time and `--batch 46`): UD-Q5_K_M
+`bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`, UD-Q4_K_M `60a33d67c58763ac`, all 1,840 picks each, at 3,909, 5,281 and
+3,909 experts in VRAM; `cargo test`: 224 passed, 0 failed.
+
+**Not done, not checked:**
+- Flash-Next, the 4-bit-experts file and the 8-bit file: their IQ4_NL and Q8_0 experts are packed on the main thread as
+  before (`pack_on_thread` takes K-quants only), and so the gates of those files are untouched.
+- The main thread's waits for the moved experts' reads from the drive (2.2 ms a pair's layer) stay; the thread cannot
+  ask the store for them.
+- The two GPU lay-outs above, a served session, reads of other lengths and the app.

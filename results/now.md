@@ -84,7 +84,12 @@ position it checks. A pass of four positions, 14.9 ms: the layers up to their pi
 - **On the larger files and at a long context, RAM.** The CPU computes the experts VRAM does not hold at RAM's 61 to
   63 GB/s. In a session on the 4-bit-experts file to 255,000 tokens, before the old positions' keys went to RAM, the GPU
   waited for them 10.6 of a pass of eight positions' 35.0 ms ([qwen4-35b.md](qwen4-35b.md), "What a pass's further
-  positions cost").
+  positions cost"). On UD-Q5_K_M at a context of 262,144 a real session's GPU waited 26% of its writing; the GPU computing a share
+  of a pass's RAM experts, fetched by its copy engine, was priced on 2026-12-13 at some 4.6% of that writing and is not
+  built yet ([qwen4-35b.md](qwen4-35b.md), "The GPU's share of a written pass's RAM experts, priced"); more experts in
+  VRAM by a smaller cache of old keys gave under 3% ([kv-ram.md](kv-ram.md), "The cache's size against the experts it
+  keeps in VRAM"), and the processor's L3 would keep none of them from one pass to the next
+  ([docs/negative-results.md](../docs/negative-results.md)).
 - **What was priced on 2026-12-11 and not built**, each under 2% ([docs/negative-results.md](../docs/negative-results.md)):
   a run's experts each read once, runs of more than 8 positions, the head's list with more tokens, a K-quant
   sub-block's scale taken out of its sum, the delta rule's sums in parallel parts.

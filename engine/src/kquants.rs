@@ -58,6 +58,7 @@
 //! `Decode` of its own; mxfp4.rs's kernels apply a block's scale after its dot product, so on this
 //! skeleton their sums would round otherwise than they do now.
 
+use crate::cpu::on_rows;
 use crate::mxfp4::half;
 use crate::simd::{simd, Simd};
 use std::arch::x86_64::*;
@@ -198,8 +199,6 @@ impl Kq {
 
 /// Rows of a task of `matmul`.
 const TASK: usize = 64;
-/// Rows of gate and up a task of `experts_many` takes (cpu.rs's ROWS).
-const ROWS: usize = 32;
 
 /// A format's decode step: what differs between Q4_K, Q5_K, Q6_K and IQ4_XS.
 trait Decode {
@@ -785,7 +784,7 @@ unsafe fn by8<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f32]]
     rows8::<K, G, 1>(w, xs, ys, left);
 }
 
-/// Rows `tiled` and `tiled8` take at a time at most: a task of gate and up (ROWS).
+/// Rows `tiled` and `tiled8` take at a time at most, a task's rows of gate and up in groups of as many.
 const GROUP_MOST: usize = 32;
 
 /// How a product of several vectors goes over the columns in tiles (`tiled`, `tiled8`): rows a
@@ -1110,81 +1109,109 @@ pub struct Expert<'a> {
     pub rows: Vec<usize>,
 }
 
-/// Buffers for `experts_many`: per (expert, input) pair a row of activations and of the width.
+/// Buffers for `experts_many`: per (expert, input) pair a row of activations and of the width;
+/// and the call's plan, kept from one call to the next, so that a call allocates nothing once
+/// calls of its sizes have been made.
 #[derive(Default)]
 pub struct Many {
     act: Vec<f32>,
     up: Vec<f32>,
     pub out: Vec<f32>, // [pair][cols]
+    plan: Vec<Plan>,   // [expert of the call]
+    rows: Vec<usize>,  // [pair]: its row of x
+    ready: Vec<AtomicUsize>, // [expert of the call]: chunks of its activations done
+}
+
+/// An expert of a call as its tasks take it.
+struct Plan {
+    matrices: [(usize, usize, Kq); 3], // each matrix's address, bytes and packing
+    first: usize,                      // its first pair
+    pairs: usize,
 }
 
 /// For the k-th (expert, input) pair in the order of `jobs`: work.out[k] = down(silu(gate x) *
 /// (up x)), x being row `rows[i]` of `x` ([row][cols]); each expert's weights read once for all
 /// of its inputs. silu(g) is g / (1 + exp(-g)), as cpu.rs's `Act::Silu`.
 ///
-/// One call is cpu.rs's `experts_many` list of tasks: gate and up of ROWS rows of an expert with
-/// their activations, then down by as many bytes a task, which waits for its expert's
-/// activations; each row is one `gemv_many`, so every result is what `gemv` gives it.
+/// One call is cpu.rs's `experts_many` list of tasks: gate and up of an expert's rows with their
+/// activations, then down, which waits for its expert's activations, each matrix in as many tasks
+/// as the call has threads (cpu.rs `task_rows`); each row is one `gemv_many`, so every result is
+/// what `gemv` gives it.
 pub fn experts_many(cols: usize, ff: usize, jobs: &[Expert], x: &[f32], work: &mut Many) {
-    for job in jobs {
-        let [(gate, g), (up, u), (down, d)] = job.matrices;
+    experts_by(cols, ff, jobs.len(), |e| (jobs[e].matrices, &jobs[e].rows[..]), x, work)
+}
+
+/// `experts_many` on the `count` experts `job` gives (its matrices, and the rows of x it takes):
+/// what cpu.rs calls, with no list of `Expert`s to make.
+pub(crate) fn experts_by<'a>(cols: usize, ff: usize, count: usize, job: impl Fn(usize) -> ([(&'a [u8], Kq); 3], &'a [usize]), x: &[f32], work: &mut Many) {
+    work.plan.clear();
+    work.rows.clear();
+    for e in 0..count {
+        let (matrices, rows) = job(e);
+        let [(gate, g), (up, u), (down, d)] = matrices;
         assert!(gate.len() == ff * g.row_bytes(cols) && up.len() == ff * u.row_bytes(cols) && down.len() == cols * d.row_bytes(ff), "an expert's matrices are not ff x cols, ff x cols and cols x ff");
-        assert!(job.rows.iter().all(|&r| (r + 1) * cols <= x.len()), "an expert takes a row that x does not have");
+        assert!(rows.iter().all(|&r| (r + 1) * cols <= x.len()), "an expert takes a row that x does not have");
+        work.plan.push(Plan { matrices: matrices.map(|(m, kq)| (m.as_ptr() as usize, m.len(), kq)), first: work.rows.len(), pairs: rows.len() });
+        work.rows.extend_from_slice(rows);
     }
-    // Rows of down a task: as many bytes as ROWS rows of gate, in fours (`many`'s rows at once).
-    let down_rows: Vec<usize> = jobs.iter().map(|j| (ROWS * j.matrices[0].1.row_bytes(cols) / j.matrices[2].1.row_bytes(ff)).max(4) / 4 * 4).collect();
-    let chunks_in = ff.div_ceil(ROWS);
-    let outs: Vec<usize> = down_rows.iter().map(|&r| cols.div_ceil(r)).collect();
-    let starts: Vec<usize> = outs.iter().scan(0, |at, &n| Some(std::mem::replace(at, *at + n))).collect();
-    let first: Vec<usize> = jobs.iter().scan(0, |at, j| Some(std::mem::replace(at, *at + j.rows.len()))).collect();
-    let pairs = jobs.iter().map(|j| j.rows.len()).sum::<usize>();
+    let pairs = work.rows.len();
     work.act.resize(pairs * ff, 0.0);
     work.up.resize(pairs * ff, 0.0);
     work.out.resize(pairs * cols, 0.0);
-    let inputs: Vec<Vec<&[f32]>> = jobs.iter().map(|j| j.rows.iter().map(|&r| &x[r * cols..][..cols]).collect()).collect();
+    if work.ready.len() < count {
+        work.ready.resize_with(count, || AtomicUsize::new(0));
+    }
+    work.ready[..count].iter().for_each(|r| r.store(0, Relaxed));
+    let (rows_in, rows_out) = (crate::cpu::task_rows(ff), crate::cpu::task_rows(cols));
+    let (chunks_in, chunks_out) = (ff.div_ceil(rows_in), cols.div_ceil(rows_out));
     // The threads write disjoint rows of these, so they go as addresses.
     let (act, up, out) = (work.act.as_mut_ptr() as usize, work.up.as_mut_ptr() as usize, work.out.as_mut_ptr() as usize);
-    let ready: Vec<AtomicUsize> = jobs.iter().map(|_| AtomicUsize::new(0)).collect(); // chunks of each expert's activations done
-    let half = jobs.len() * chunks_in;
-    let total = half + outs.iter().sum::<usize>();
-    crate::cpu::run(total, &|task| {
-        let (e, rows, len) = if task < half {
+    let (plan, rows, ready) = (&work.plan, &work.rows, &work.ready);
+    let half = count * chunks_in;
+    crate::cpu::run(half + count * chunks_out, &|task| {
+        let (e, now, len) = if task < half {
             let (e, c) = (task / chunks_in, task % chunks_in);
-            (e, c * ROWS..(c * ROWS + ROWS).min(ff), ff)
+            (e, c * rows_in..(c * rows_in + rows_in).min(ff), ff)
         } else {
-            let e = starts.iter().rposition(|&s| s <= task - half).unwrap();
-            let c = task - half - starts[e];
-            (e, c * down_rows[e]..(c * down_rows[e] + down_rows[e]).min(cols), cols)
+            let (e, c) = ((task - half) / chunks_out, (task - half) % chunks_out);
+            (e, c * rows_out..(c * rows_out + rows_out).min(cols), cols)
         };
-        // The task's rows of each of its expert's pairs in a buffer of [pair][len].
-        let mine = |buffer: usize| -> Vec<&mut [f32]> {
-            // Safety: rows `rows` of the expert's pairs, which no other task writes.
-            (0..inputs[e].len()).map(|i| unsafe { std::slice::from_raw_parts_mut((buffer as *mut f32).add((first[e] + i) * len + rows.start), rows.len()) }).collect()
+        let p = &plan[e];
+        let part = |k: usize| {
+            let (at, bytes, kq) = p.matrices[k];
+            let row = kq.row_bytes(if k == 2 { ff } else { cols });
+            // Safety: matrix k of the expert as `job` gave it, which outlives the call.
+            let m = unsafe { std::slice::from_raw_parts(at as *const u8, bytes) };
+            (&m[now.start * row..now.end * row], kq)
         };
-        let part = |p: usize| {
-            let (m, kq) = jobs[e].matrices[p];
-            let row = kq.row_bytes(if p == 2 { ff } else { cols });
-            (&m[rows.start * row..rows.end * row], kq)
-        };
+        // The task's rows of pair i of its expert in a buffer of [pair][len]. Safety: rows `now` of
+        // the expert's pairs, which no other task writes.
+        let mine = |buffer: usize, i: usize| unsafe { std::slice::from_raw_parts_mut((buffer as *mut f32).add((p.first + i) * len + now.start), now.len()) };
         if task < half {
-            let (mut gates, mut ups) = (mine(act), mine(up));
             let ((g, gk), (u, uk)) = (part(0), part(1));
-            gk.gemv_many(g, &inputs[e], &mut gates);
-            uk.gemv_many(u, &inputs[e], &mut ups);
-            for (gate, up) in gates.iter_mut().zip(&ups) {
-                for (a, u) in gate.iter_mut().zip(up.iter()) {
-                    *a = *a / (1.0 + (-*a).exp()) * u;
-                }
-            }
+            on_rows(p.pairs, |i| &x[rows[p.first + i] * cols..][..cols], |xs| {
+                on_rows(p.pairs, |i| mine(act, i), |gates| {
+                    on_rows(p.pairs, |i| mine(up, i), |ups| {
+                        gk.gemv_many(g, xs, gates);
+                        uk.gemv_many(u, xs, ups);
+                        for (gate, up) in gates.iter_mut().zip(ups.iter()) {
+                            for (a, u) in gate.iter_mut().zip(up.iter()) {
+                                *a = *a / (1.0 + (-*a).exp()) * u;
+                            }
+                        }
+                    })
+                })
+            });
             ready[e].fetch_add(1, Release);
         } else {
             while ready[e].load(Acquire) < chunks_in {
                 spin_loop(); // its gate and up tasks were all taken before this one
             }
-            // Safety: every task that writes these activations is done (ready).
-            let acts: Vec<&[f32]> = (0..inputs[e].len()).map(|i| unsafe { std::slice::from_raw_parts((act as *const f32).add((first[e] + i) * ff), ff) }).collect();
             let (d, dk) = part(2);
-            dk.gemv_many(d, &acts, &mut mine(out));
+            // Safety: every task that writes these activations is done (ready).
+            on_rows(p.pairs, |i| unsafe { std::slice::from_raw_parts((act as *const f32).add((p.first + i) * ff), ff) }, |acts| {
+                on_rows(p.pairs, |i| mine(out, i), |ys| dk.gemv_many(d, acts, ys))
+            });
         }
     });
 }
@@ -1483,7 +1510,9 @@ pub(crate) mod tests {
 
     /// Experts of the kinds the models' files hold (gate and up in one packing, down in its own)
     /// through `experts_many` against their three products and the activation one after another,
-    /// to the bit.
+    /// to the bit: a call, then a smaller one and a larger one with the same buffers (which keep
+    /// the first call's plan), an expert of 11 inputs among them (a task's rows of its pairs in a
+    /// Vec, where up to 8 are on the stack).
     #[test]
     fn experts_compute_their_three_products() {
         let (cols, ff) = (512, 256);
@@ -1494,20 +1523,25 @@ pub(crate) mod tests {
             .enumerate()
             .map(|(e, &(gate, down))| [(random_blocks(gate, ff * cols / 256, 50 + 3 * e as u64), gate), (random_blocks(gate, ff * cols / 256, 51 + 3 * e as u64), gate), (random_blocks(down, cols * ff / 256, 52 + 3 * e as u64), down)])
             .collect();
-        let rows = [vec![0, 2], vec![1], vec![2, 0, 1], vec![1, 2], vec![0], vec![2, 1, 0], vec![1, 0]];
-        let jobs: Vec<Expert> = matrices.iter().zip(&rows).map(|(m, r)| Expert { matrices: [(&m[0].0, m[0].1), (&m[1].0, m[1].1), (&m[2].0, m[2].1)], rows: r.clone() }).collect();
+        let eleven: Vec<usize> = (0..11).map(|i| (i * 2) % 3).collect();
+        let calls = [vec![vec![0, 2], vec![1], vec![2, 0, 1], vec![1, 2], vec![0], vec![2, 1, 0], vec![1, 0]], vec![vec![1], vec![], vec![0, 2]], vec![vec![2], eleven.clone(), vec![0, 1], eleven, vec![1, 0, 2], vec![2, 2], vec![0]]];
         let mut work = Many::default();
-        experts_many(cols, ff, &jobs, &x, &mut work);
-        let mut pair = 0;
-        for (m, rows) in matrices.iter().zip(&rows) {
-            for &r in rows {
-                let (mut g, mut u, mut out) = (vec![0f32; ff], vec![0f32; ff], vec![0f32; cols]);
-                m[0].1.gemv_plain(&m[0].0, &x[r * cols..][..cols], &mut g);
-                m[1].1.gemv_plain(&m[1].0, &x[r * cols..][..cols], &mut u);
-                let act: Vec<f32> = g.iter().zip(&u).map(|(g, u)| g / (1.0 + (-g).exp()) * u).collect();
-                m[2].1.gemv_plain(&m[2].0, &act, &mut out);
-                assert_eq!(bits(&out), bits(&work.out[pair * cols..][..cols]), "pair {pair}");
-                pair += 1;
+        for rows in &calls {
+            let used: Vec<usize> = (0..rows.len()).filter(|&e| !rows[e].is_empty()).collect();
+            let jobs: Vec<Expert> = used.iter().map(|&e| Expert { matrices: [0, 1, 2].map(|p| (&matrices[e][p].0[..], matrices[e][p].1)), rows: rows[e].clone() }).collect();
+            experts_many(cols, ff, &jobs, &x, &mut work);
+            let mut pair = 0;
+            for &e in &used {
+                let m = &matrices[e];
+                for &r in &rows[e] {
+                    let (mut g, mut u, mut out) = (vec![0f32; ff], vec![0f32; ff], vec![0f32; cols]);
+                    m[0].1.gemv_plain(&m[0].0, &x[r * cols..][..cols], &mut g);
+                    m[1].1.gemv_plain(&m[1].0, &x[r * cols..][..cols], &mut u);
+                    let act: Vec<f32> = g.iter().zip(&u).map(|(g, u)| g / (1.0 + (-g).exp()) * u).collect();
+                    m[2].1.gemv_plain(&m[2].0, &act, &mut out);
+                    assert_eq!(bits(&out), bits(&work.out[pair * cols..][..cols]), "call of {} experts, pair {pair}", jobs.len());
+                    pair += 1;
+                }
             }
         }
     }

@@ -46,6 +46,7 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | The encoders made at the load with a dispatch that binds | measured | no gain | 42 MB for 43 | — |
 | No runs made ahead, for less command memory | measured | lost | 253 MB for 352 | — |
 | A learned guess of a token's misses, from h′ | replayed | no gain | 39.2% of the misses with four a layer, a layer ahead; a token ahead no better than the picks now | 2026-12-11 |
+| The processor's cache keeping the CPU's experts from one pass to the next, on UD-Q5_K_M | priced | no gain | 96 MB or more of other experts read between two reads of one | 2026-12-13 |
 
 ### Fewer bits
 
@@ -125,7 +126,9 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | The balance fitted to the faster experts by expert | measured | lost | 1,047.77 tok/s for 1,057.98 | 2026-12-08 |
 | The indexer's scores of a long run in other forms | measured | kept in part | 0.25 to 4.40 (ms a layer) | 2026-12-08 |
 | K-quant experts by expert a thread a row in other packings and shapes | measured | lost | 8.33 to 10.94 ms for experts_many's 7.02 to 8.48 | 2026-12-08 |
-| The GPU taking the store's RAM for a long read's scratch at any load | measured | lost | 1,233.37 tok/s for 1,262.84 | 2026-12-12 |
+| The GPU taking the store's RAM for a long read's scratch at any load | measured | overturned in part | 1,233.37 tok/s for 1,262.84 on UD-IQ4_XS; below half the experts in VRAM, UD-Q5_K_M +5% | 2026-12-12, 2026-12-13 |
+| The balance's GPU pair at its measured 0.74 us on UD-Q5_K_M | measured | no gain | 1,180.24 tok/s for 1,198.22 | 2026-12-13 |
+| A long piece's moves laid out by the GPU from the store's RAM | priced | not built | some 3 ms of the queue a pair's layer, or 147 MB of VRAM | 2026-12-13 |
 | A long read that trades no experts | measured | lost | 1,084.74 tok/s for 1,216.45 | 2026-12-12 |
 | Every prompt in the fewest pieces, as even as they can be | measured | kept in part | 2.10 s for 1.90 on a read of 2,103 | 2026-12-12 |
 | Two pairs of even pieces for a pair and a short last piece | measured | lost | 909.83 and 917.29 tok/s for 1,039.26 and 1,016.19 | 2026-12-12 |
@@ -186,7 +189,8 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | A decode by shifts for the AVX2 path | measured | lost | 2.124 ns a block in the cache for 1.680 | 2026-12-05 |
 | A K-quant expert's call of one on the CPU: rows one at a time, or down in as many tasks as gate and up | measured | no gain | 45 to 57 us for 45 to 59 | 2026-12-06 |
 | The CPU's product of an IQ4_NL expert in tiles with all of its vectors in one decode | measured | kept in part | 16 vectors 0.993 to 2.913 | 2026-12-06 |
-| A K-quant call's tasks in other sizes | measured | no gain | 128 to 179 us for 121 to 164 | 2026-12-08 |
+| A K-quant call's tasks in other sizes | measured | no gain; overturned in part on 2026-12-13 | 128 to 179 us for 121 to 164 | 2026-12-08 |
+| A K-quant call's tasks of 16 or 64 rows with the wake-ups shared | measured | no gain | a call of four 170.8 and 158.2 us for 160.3 | 2026-12-13 |
 | K-quant codes widened within each 128-bit lane | measured | lost | 51.0 to 51.3 for 33.0 to 33.6 | 2026-12-08 |
 | K-quant tiles on the down's rows, and at four vectors | measured | kept in part | 10.12 in tiles for 8.65 without | 2026-12-08 |
 
@@ -207,6 +211,8 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | The indexer's scores in chunks of a piece | measured | lost | 184.54 and 192.91 tok/s for main's 188.16 and 195.75 | 2026-12-10 |
 | A sparse layer taking a neighbour's indexer choice (lossy) | priced | not built | some 0.7% of a session | 2026-12-11 |
 | A run that finds every block in the cache stopping its slots' choice there | measured | too small | 92.0 us for 144.2 over ten layers, where a run seldom misses none | 2026-12-11 |
+| A cache of half the size, for 360 more experts in VRAM, on UD-Q5_K_M | measured | too small | passes 1.5% shorter at 106,000 positions and 3% at 138,000, 0.5% longer at 128,000 on other text; the prompt 2 to 6% slower | 2026-12-13 |
+| The buffers sized for the whole context grown with it | measured by emulation | too small | 270 more experts: passes inside the spread of the runs without | 2026-12-13 |
 
 ### A pass's commands and the CPU's pool
 
@@ -225,6 +231,10 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | A run of four's commands made ahead | measured | lost | 211.60 and 212.93 tok/s against 213.72 and 213.86 | 2026-12-08 |
 | A long checking run's commands behind its last layer made during its layers | measured | too small | 0.05 ms of a pass of 15 to 19 | 2026-12-10 |
 | The app's engine without its timing (`KEYHOLE_TIMES`) | measured | no gain | 219.91 and 220.24 tok/s without, 222.84 and 222.70 with | 2026-12-12 |
+| The cache warm-up in every run on the files in 4 or 5 bits | measured | no gain | 168.66 tok/s against 168.72 by the CPU's share | 2026-12-13 |
+| The pinned pool (`KEYHOLE_POOL_PIN=1`) by default, after the shared wake-ups | measured | not taken | UD-Q5_K_M written 1.3 and 2.3% more, its long read 2% less within a 7% spread; UD-IQ4_XS as without | 2026-12-13 |
+| The pool's wake-ups shared, alone, outside the engine | measured | no gain there; kept, as it gains in the engine | a call of one 68.5 us for 64.1 | 2026-12-13 |
+| The GPU's share of a written pass's RAM experts, fetched by the copy engine (built and taken out) | measured | no gain | the same 1,100 tokens 182.27 and 185.81 tok/s with it, 182.24 and 187.20 without | 2026-12-13 |
 
 ### On an RX 9070 XT and a Ryzen 9 5900X
 
@@ -239,19 +249,19 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 One line an area; every entry is below, in the order listed. Overturned ones are marked.
 
 - [Reading from the drive](#reading-from-the-drive): reading ahead on the next layer's router; one-piece experts; guessing misses from the last token; reading ahead the runners-up; five reads in flight; ordinary stores for the moves' leavers; a deeper line for a short prompt's pieces; counting an expert as held a token late.
-- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory; a learned guess of a token's misses.
+- [What RAM and VRAM hold](#what-ram-and-vram-hold): rules for what leaves RAM; the router's scores as worth; a warm-up from the served text; a table of experts picked together; the processor's cache as a tier (priced, then built); leaving out the lightest experts; one benchmark for every question; fewer moves, and 8 moves in exact mode (Flash-Next's; Qwen4-35B-A3B's 4-bit-experts file moves 8 since 2026-12-06); shared batch buffers; the moves that arrive late packed at once on their own thread, and 16 of them a step; the cache as a tier on Qwen4-35B-A3B by a layer's lately used experts; a pair's first piece's moves arriving late; the driver's command memory made at the load for fewer encoders, or with a dispatch that binds; no runs made ahead, for less command memory; a learned guess of a token's misses; the processor's cache keeping the CPU's experts between passes on UD-Q5_K_M.
 - [Fewer bits](#fewer-bits): all fixed weights in 4 bits; 3-bit experts in RAM; the output matrix in two steps, in the lab and with a bound by proof; GPTQ-style rounding; 8-bit experts beside 4-bit ones; `qwen-lean` as the default; Q4_0 or a table of levels; lossless packing; factored experts; the fixed weights and experts coded without loss (UD-IQ4_XS).
 - [Several tokens a pass](#several-tokens-a-pass): **the drafting head in the default mode (overturned on 2026-11-30: the default mode now takes it)**; a lighter head; drafts copied from the context; more drafts a pass; the head's output over a list as the default; the next layer's mask before B's experts; B computing A's experts first; drafts coupled to the sampler's draw; drafts kept by rejection sampling; drafts by the draw's number; the head's list with the tokens the model writes; a pass past 8 positions; block verification of a drawn chain; copies by counts, across sessions, or over the head's chain.
 - [The mode that never waits](#the-mode-that-never-waits): waiting less than for the heaviest missing pick; other stand-ins; never waiting on Qwen4-35B-A3B; its experts in mapped VRAM; drafts copied from the context.
-- [Prompts](#prompts): smaller and larger batches; lent rows in the launchers' modes; more threads for a prompt's n-gram rows, and its readers without a lock; a short piece's VRAM experts by expert; the scratch where VRAM holds few experts; a piece's CPU sums written over the pool; a piece's moves before their layer copied a chunk at a time; the card kept busy where its wait is short; the scratch's RAM taken beside a read more gently; a long read's scratch from fewer positions; pieces of 8,192; the CPU taking VRAM's experts; the balance fitted to faster experts by expert; the long run's indexer scores in other forms; K-quant experts a thread a row in other packings.
+- [Prompts](#prompts): smaller and larger batches; lent rows in the launchers' modes; more threads for a prompt's n-gram rows, and its readers without a lock; a short piece's VRAM experts by expert; the scratch where VRAM holds few experts; a piece's CPU sums written over the pool; a piece's moves before their layer copied a chunk at a time; the card kept busy where its wait is short; the scratch's RAM taken beside a read more gently; a long read's scratch from fewer positions; pieces of 8,192; the CPU taking VRAM's experts; the balance fitted to faster experts by expert; the long run's indexer scores in other forms; K-quant experts a thread a row in other packings; the scratch from RAM at any load (overturned in part); the balance's GPU pair at 0.74 us on UD-Q5_K_M; a long piece's moves laid out by the GPU.
 - [Small things on the GPU](#small-things-on-the-gpu): kernel rewrites that kept the bits and did not pay, four on Flash-Next and seven at Qwen4-35B-A3B's shapes, and the sixteenth pass's; the twenty-first pass's fetches of more bytes, of other weights and beside other kernels; IQ4_XS's levels from workgroup memory for a prompt's read, and Q4_K's codes by one mask a word; IQ4_XS's levels picked from four words of signed bytes; the seventeenth and eighteenth passes' (a piece's attention with its queries read where used; a product's walk asking a word ahead; the halving by pairs on long rows); the nineteenth pass's (the convolution folded into the delta rule's relay; the indexer's product beside the attention's with no barrier; the attention by class reading its scores in loops, and its classes joined in registers; the relay of 2 or 8 threads a column; a step's new state written behind its picks); the twentieth pass's (a step's state written in place; a short run's products with several rows a workgroup; runs of 3 and 4 asking ahead in the larger products; the relay of Sᵀq̂ carrying the next position's Sᵀk̂); a written pass's hand-off written into RAM by its kernels in other forms (memory the card does not cache; every h′; h′ by hc_ffn_up's kernel); a K-quant sub-block's scale and minimum taken out of its sum; the delta rule's two sums as each group's own chain; the twenty-second pass's (a short run's experts each read once by kernels that scan its picks; down with the positions together, or asking for all its picks at once, or by eight threads a row; the shared expert's gate and up before the picks); a written run's experts each read once by kernels that find its shared experts on the GPU (down in three forms, and gate and up under six positions); on the matrix units, f16 limbs, larger tiles a subgroup, a block's four limbs summed apart, UD-IQ4_XS's and Flash-Next's experts by expert, other workgroups, and the limbs made once ahead of the products; the next layer's weights into the card's cache from a second queue, and loads past the caches (priced); a long piece's chunked delta rule with its chunk in workgroup memory, and its reads eight at a time.
 - [A step's commands and a prompt's trades](#a-steps-commands-and-a-prompts-trades): encoders filled at the load; the next step's commands made early; scratch for the 35B's pieces; the delta rule in registers; a piece that trades nothing.
 - [Small things in the server](#small-things-in-the-server): Qwen's own sentence at the thinking cap; temperature 0.6 for code; a scripted history to show the note copied into a call.
 - [The machine](#the-machine): heat as why the CPU slows in a sitting; the fabric clock raised.
-- [The CPU's kernels](#the-cpus-kernels): a decode by shifts for the AVX2 path; a K-quant expert's call of one, rows one at a time or down in fewer tasks; an IQ4_NL expert's product in tiles with all of its vectors in one decode; a K-quant call's tasks in other sizes; K-quant codes widened within each 128-bit lane; K-quant tiles on the down's rows and at four vectors.
+- [The CPU's kernels](#the-cpus-kernels): a decode by shifts for the AVX2 path; a K-quant expert's call of one, rows one at a time or down in fewer tasks; an IQ4_NL expert's product in tiles with all of its vectors in one decode; **a K-quant call's tasks in other sizes (overturned in part on 2026-12-13: a task a thread, with the wake-ups shared, is kept)**, and of 16 or 64 rows with the wake-ups shared; K-quant codes widened within each 128-bit lane; K-quant tiles on the down's rows and at four vectors.
 - [A pass's first draft step](#a-passs-first-draft-step): the moves' copies and the head's catch-up as what delays it; the first draft step on a guess behind the output.
-- [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced); its slots' choice stopped where a run misses no block.
-- [A pass's commands and the CPU's pool](#a-passs-commands-and-the-cpus-pool): a checking run's commands made only while its picks are not there; a made run in one command buffer with its output; two layers of commands a CPU part; every worker of the pool looking; smaller tasks; a run's read-ahead and n-gram rows after its first submission; every worker looking through a written run's layers; a checking run of two in halves; the commands' thread waiting out the pool's calls; a run of four's commands made ahead; a long run's commands behind its last layer made during its layers; the CPU taking some of VRAM's experts in a written pass; late experts a layer later (lossy).
+- [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced); its slots' choice stopped where a run misses no block; a cache of half the size for more experts in VRAM; the buffers sized for the whole context grown with it.
+- [A pass's commands and the CPU's pool](#a-passs-commands-and-the-cpus-pool): a checking run's commands made only while its picks are not there; a made run in one command buffer with its output; two layers of commands a CPU part; every worker of the pool looking; smaller tasks; a run's read-ahead and n-gram rows after its first submission; every worker looking through a written run's layers; a checking run of two in halves; the commands' thread waiting out the pool's calls; a run of four's commands made ahead; a long run's commands behind its last layer made during its layers; the CPU taking some of VRAM's experts in a written pass; late experts a layer later (lossy); the cache warm-up in every run on the files in 4 or 5 bits; the pool's wake-ups shared, alone, outside the engine; the GPU's share of a written pass's RAM experts; the pinned pool by default.
 - [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load.
 
 ## Reading from the drive
@@ -403,6 +413,19 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   layer, under the next layer's router run one layer early (48 to 51%, above), and 60.6% with sixteen, under
   the 70% the tier needs, for 47 MB of weights read a token. The probes overfit on so few positions; more
   traces of more kinds of text before it comes back. (`results/foresight.md`.)
+- **The processor's cache keeping the CPU's experts from one pass to the next, on UD-Q5_K_M** (priced, 2026-12-13).
+  The Ryzen 7 7800X3D's 96 MB L3 holds some 41 of the file's experts (2,301,952 bytes). The CPU reads each RAM expert a
+  run picked once for all the run's positions (`cpu::experts_many`), so a pick could be served from the cache only by a
+  read of the same layer's expert in an earlier pass, and between the two the CPU reads the RAM experts of the other 39
+  layers of at least one pass. In a real session of Claude Code on the engine at contexts up to 153,000 (its hand-off
+  tables, `python -I lab/shareprice.py LOG 610`), a pass read 1.07 RAM experts a layer in runs of one position (98 MB a
+  pass), 2.14 in runs of two (197 MB), 4.46 in runs of four (411 MB) and 10.39 in runs of eight (956 MB), and a step's
+  moves read some 8 more (18 MB). So between two reads of one expert the CPU read 96 MB or more of others even in runs
+  of one position, and 190 to 930 MB in the rest: a cache of the L3's size that keeps the latest serves none of the
+  written picks, and the L3, which keeps what the cores' own caches evict, keeps in that order. A fixed set kept there,
+  the rest read past it, would add at most 41 experts to VRAM's 3,309 to 3,456 at that load, and 360 more in VRAM
+  moved the writing by 1.5% at most ([results/kv-ram.md](../results/kv-ram.md), "The cache's size against the experts
+  it keeps in VRAM"). Reading the next layer's likely experts into the cache: the entries above. Not built.
 
 ## Fewer bits
 
@@ -856,7 +879,27 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   KEYHOLE_KVRAM=1`, 5,590 experts in VRAM) read 50,000 tokens in pieces of 1,024 at 1,233.37 tok/s for 1,262.84 in one
   rig job; the RAM was taken in 3.91 s beside the read. The rule stays, and the switch was taken out again. (The
   measurements of 2026-12-07 in `results/qwen4-35b.md`, "The scratch's experts from RAM without the CPU's packing",
-  found the same at the default load.)
+  found the same at the default load.) Overturned in part on 2026-12-13: UD-Q5_K_M, whose pairs on a session's text
+  wait for the CPU at 4,171 experts in VRAM of 10,240, read faster with its scratch laid out from RAM and sized by the
+  balance, and the rule is now a half (`KEYHOLE_SCRATCH_SHARE=N`: 1/N). UD-IQ4_XS at 5,800 experts in VRAM, its pairs
+  waiting for the GPU, gained nothing at any load (1,417.19 tok/s for 1,415.68 on this repository's text, 1,308.49 for
+  1,334.23 on a session-shaped one, one rig job each) and stays below the half (`results/qwen-read.md`, "UD-Q5_K_M's long
+  read: the scratch from RAM and the balance").
+- **The balance's GPU pair at its measured 0.74 us on UD-Q5_K_M** (measured, 2026-12-13). The balance prices a pair of
+  the K-quants' experts by expert at 1.13 us on the GPU, where UD-Q5_K_M's took 0.74 to 0.78 (`KEYHOLE_TIMES`). With the
+  CPU's prices fitted to UD-Q5_K_M (0.022 ms an expert, 0.0106 a pair), the session-shaped read of 50,000 tokens at a
+  context of 262,144 went at 1,180.24 tok/s with the GPU's pair at 0.74 us and 1,198.22 at 1.13, one run each in one rig
+  job: the CPU computed 10.5 ms a piece-layer for 12.5, and the GPU's wait for the CPU was 2.96 ms for 2.93 a layer, so
+  the scratch's experts cost the GPU more than the price of their pairs says. The GPU's price stays.
+  (`results/qwen-read.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance".)
+- **A long piece's moves laid out by the GPU from the store's RAM** (priced, 2026-12-13). The main thread packed a
+  session-shaped read's moves for 3.0 ms of each of UD-Q5_K_M's pair-layers. Laid out by the lay-out kernel reading RAM
+  in wgpu's queue, some 31 moves of 2.3 MB would take the queue some 3 ms of a pair's layer (its reads over the link
+  cost the queue what the copy of packed memory did, 2026-12-07), which a pair that waits for the GPU adds to its read;
+  copied by the copy engine into a room of VRAM and laid out from there, they would take two rooms of 32 experts, 147
+  MB, beside the scratch's; and either way the moved expert's slot in RAM, which the store gives back at once, would have
+  to wait for the GPU. Built instead: the copy engine's thread packs them (`results/qwen-read.md`, "A long piece's moves
+  packed on the copy engine's thread": 3.8 to 5.3% on every file and both texts).
 - **A long read that trades no experts** (measured, 2026-12-12). UD-Q5_K_M at a context of 262,144 (4,017 experts in
   VRAM) read 50,000 tokens in pieces of 1,024 at 1,084.74 tok/s with `--trades 1000000` and 1,216.45 as it trades:
   the moves into VRAM pay, though their copies sit in the GPU's queue (some 4.7 ms of a pair's layer of 41.1 on the
@@ -1325,7 +1368,15 @@ layer at a time and comes 18 to 22 ms after it where it came after 12 to 14:
   to 60 us by group with 16 rows, 43 to 62 with 8, 41 to 66 at a multiple of 12, for 44 to 62 at 32, within
   the spread of the runs; a call of four slower with each (16 rows 128 to 179 us, 8 rows 146 to 194, a multiple
   of 12 141 to 173, for 121 to 164). Tasks of 32 rows kept. (`results/quants.md`, "The CPU's call of one K-quant
-  expert, again".)
+  expert, again".) Overturned in part on 2026-12-13: with the wake-ups shared by the caller and the lookers, so that
+  the other threads are there in time for it, a task a thread (12 tasks of an expert's matrix on this PC) shortens a
+  call of one expert and is kept ([results/qwen4-35b.md](../results/qwen4-35b.md#a-call-of-the-cpus-experts-its-wake-ups-shared-a-task-a-thread-nothing-allocated-2026-12-13)).
+- **A K-quant call's tasks of 16 or 64 rows with the wake-ups shared** (measured, 2026-12-13, `kbench calls $MU5 4 120`
+  on UD-Q5_K_M, a build with switches that was not kept, one job). With the caller and the lookers sharing the
+  wake-ups, gate and up in tasks of 16 rows (32 an expert) or of 64 (8 an expert), down in as many bytes: a call of one
+  expert of one input 63.5 and 69.7 us for 67.5 at 32 rows, of four 170.8 and 158.2 for 160.3, within the spread of
+  some 4 us. 16 rows took a call of one expert of 2 and 4 inputs to 65.1 and 91.9 us for 76.0 and 106.7, which a task
+  a thread (44 rows) gave too, 67.2 and 92.9, without the loss at four experts; a task a thread was kept.
 - **K-quant codes widened within each 128-bit lane** (measured, 2026-12-08, `kbench kqtiles`, the two builds
   in turn, twice). Each `_mm512_cvtepu8_epi32` of Q4_K's, Q5_K's and IQ4_XS's codes (a shuffle across the
   vector's lanes) replaced by the 16 bytes loaded into each 128-bit lane and a byte shuffle within it: the same
@@ -1448,6 +1499,26 @@ layer at a time and comes 18 to 22 ms after it where it came after 12 to 14:
   KEYHOLE_HALVES=0 KEYHOLE_TABLE=1 KEYHOLE_HEAD_LIST=65536 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_FEW=1
   KEYHOLE_KVRAM=1 $E run $MUX $C4/warm-wiki-1200.bin PROMPT --tokens 256 --ctx 262144 --ram-gb 16 --batch 1024
   --head $HEAD4Q --draft 8`, PROMPT 96,000 tokens.
+- **A cache of half the size, for 360 more experts in VRAM, on UD-Q5_K_M** (`KEYHOLE_KVRAM_SLOTS=10240`, measured,
+  2026-12-13). The cache's 20,480 slots a layer take the room of 720 of the file's experts, which leave VRAM as a
+  context passes 81,920 positions; with 10,240, 360 leave and 3,820 stay. Emulated by pinning 3,309 and 3,669 experts
+  (`--vram-gb`) under a prompt of 10,000 tokens, the 360 gave a drawn reply 8.9%; at real contexts with the app's
+  settings they gave much less. At 106,000 positions ending in that prompt, four runs in the order 20,480, 10,240,
+  10,240, 20,480: RAM's share of the written picks 15.0% for 17.1%, the passes 1.2 and 1.8% shorter than the runs
+  beside them (the same build's two runs differed by 4 to 6%), the prompt read 2.3 and 3.5% slower (parts of 19
+  positions for 39); at 138,000 so ending, RAM 11.0% for 13.3%, a pass 2.5 to 3.4% shorter but 338 passes for 327 (the
+  head drafted otherwise from sums that differ in their last bits), the reply no faster, the prompt 4.9 to 5.7% slower;
+  at 128,000 positions of this repository's text, where RAM served 9.9%, the passes 0.5% longer. A written run read
+  some 10 blocks a layer from RAM for 1. Weighed by a session's writing and reading, some 1 to 2.5% past 100,000
+  positions: under the 3% that would make it the default; a rule by the load or by the CPU's share of the picks was
+  not tried for so little. Commands and tables:
+  [results/kv-ram.md](../results/kv-ram.md), "The cache's size against the experts it keeps in VRAM".
+- **The buffers sized for the whole context grown with it** (measured by emulation, 2026-12-13). The drafting head's
+  keys and values, the indexer's pooled keys and the rotary table are made at the load for every position of `--ctx`
+  (some 3.7 KB a position at 262,144 in 16 bits, 973 MB), where the sparse layers' keys take the experts' room only as
+  the context fills. Grown so, they would keep some 270 experts more in VRAM at 106,000 positions: the same run with
+  `--ctx 131072` loaded 4,444 for 4,176 and kept 3,724 for 3,451, and its reply's passes (RAM 15.6% of the picks for
+  17.1%) took 6,480 ms on the four runs' mix above, inside their 6,191 to 6,567. One run; not built.
 
 ## A pass's commands and the CPU's pool
 
@@ -1542,6 +1613,67 @@ each build against main in turn in one rig job (`results/qwen4-35b.md`, "A check
   code reply of 3,000 tokens as the app starts it, two runs each in turn in one rig job: the most likely token
   247.13 and 245.32 tok/s with it, 247.34 and 247.09 without; drawn (temperature 1, seed 1, the same text in all
   four) 222.84 and 222.70 with it, 219.91 and 220.24 without. Nothing to gain by turning it off.
+- **The cache warm-up in every run on the files in 4 or 5 bits** (measured, 2026-12-13). With `KEYHOLE_WARM=share`,
+  which the 4- and 5-bit words set, a written run has the cache warm-up (`engine/src/qwen4/warm.rs`) only while the
+  CPU computed a fifth of the picks or more. `KEYHOLE_WARM_SHARE=X` sets that share; at 0 every run has it, and the
+  next runs' commands are still made on their own thread (`KEYHOLE_WARM=64`, the 8-bit words' setting, makes them
+  between the CPU parts instead, `engine/src/qwen4/step.rs`). UD-Q5_K_M at the load of a context of 262,144 (4,074
+  experts in VRAM), the code reply of record, 1,500 tokens, one rig job in this order:
+
+  ```
+  KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 \
+  KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_REJECT=1 KEYHOLE_TIMES=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 KEYHOLE_WARM=share [KEYHOLE_WARM_SHARE=0] \
+    $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 1500 --ctx 262144 --ram-gb 16 --head $HEAD4Q --draft 8
+  ```
+
+  | the warm-up | written, tok/s | on the GPU's clock, ms a token: the layers up to their picks | idle until the CPU's sums | in all | the CPU's encoding, ms a token |
+  |---|---|---|---|---|---|
+  | by the CPU's share (the default) | 168.72 | 1.62 | 1.44 | 4.39 | 0.57 |
+  | in every run (`KEYHOLE_WARM_SHARE=0`) | 168.66 | 1.48 | 1.55 | 4.38 | 0.67 |
+  | none (`KEYHOLE_WARM=0`) | 166.51 | 1.66 | 1.46 | 4.46 | 0.54 |
+
+  In every run the cache takes 0.14 ms a token off the layers up to their picks, and the GPU waits as much longer
+  for the CPU's sums: the CPU's experts, read at close to the RAM's rate, are what a written token waits on, so the
+  GPU's time saved is spent waiting. `KEYHOLE_WARM=64` in two jobs of the same three runs (its commands made between
+  the CPU parts): the CPU's encoding 0.87 and 0.93 ms a token, 169.58 and 141.76 tok/s, the others 164.75 to 168.92.
+  The share stays at a fifth.
+- **The pinned pool (`KEYHOLE_POOL_PIN=1`) by default, after the shared wake-ups** (measured, 2026-12-13). The pool's
+  shape with a worker a core but one, each held to a core's first thread and all looking between calls, is off by
+  default: on this PC it wrote no faster before (`engine/src/cpu.rs`, `shape`). With the call's wake-ups shared
+  (`results/qwen4-35b.md`, "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated"),
+  the code reply on UD-Q5_K_M, each setting twice in one rig job in the order without, with, with, without: at the
+  load of a context of 262,144 (the command of "The cache warm-up in every run" above, 1,500 tokens) 173.43 and 174.52
+  tok/s with it for 171.98 and 171.26; at 32,768 (`docs/benchmarks.md`'s command, 2,000 tokens) 214.44 and 212.56 for
+  208.90 and 208.46, the GPU's wait for the CPU's sums 0.67 and 0.71 ms a token for 0.78 and 0.79. UD-IQ4_XS at 32,768:
+  236.82 and 240.15 for 237.46 and 239.73. A session-shaped long read on UD-Q5_K_M (`results/qwen-read.md`, "UD-Q5_K_M's
+  long read", 50,000 tokens at `--ram-gb 20`), two rig jobs in both orders: 1,131.81 and 1,119.12 tok/s with it for
+  1,190.19 and 1,105.67, a read that waits for the CPU and has 8 threads for 12. It stays off: under 2.5% on writing
+  where the CPU is the bound, perhaps a loss on that read, and its shape is measured only on processors with two
+  threads a core that Windows numbers side by side.
+- **The pool's wake-ups shared, alone, outside the engine** (measured, 2026-12-13, `kbench calls $MU5 4 120` on
+  UD-Q5_K_M, a build with switches and timers that was not kept, one job). The caller had woken the eight sleeping
+  workers alone, 17 to 22 us of each call before its first task. Shared with the workers that find the call awake
+  (`engine/src/cpu.rs`, `wake`), the caller's wake-ups took 4 to 7 us and the last worker was in 10 to 16 us into the
+  call, where it had been 21 to 27; but a call of one expert of one input took 68.5 us for 64.1, and of four 161.4 for
+  166.3, within the spread of some 4 us: the call's critical path was the lookers' two rounds of gate and up, which
+  earlier wake-ups do not shorten. In the engine it gains alone (the code reply 205.66 tok/s for 199.85, one run
+  each), and with a task a thread it is kept: outside the engine a call of one then took 59.3 us, and the engine
+  wrote 3.2 and 5.3% more on UD-Q5_K_M in two sittings ([results/qwen4-35b.md](../results/qwen4-35b.md#a-call-of-the-cpus-experts-its-wake-ups-shared-a-task-a-thread-nothing-allocated-2026-12-13)).
+
+- **The GPU's share of a written pass's RAM experts** (measured, 2026-12-13; built behind `KEYHOLE_GPU_SHARE=N` and
+  taken out). Priced at some 4.6% of a long session's writing, the GPU computes a few
+  of a layer's RAM experts in runs of 3 positions or more: the copy engine copies them from the store's RAM, which
+  the GPU takes at the load, a thread relays the copies' end to the GPU's queue, and the VRAM experts' kernels compute
+  them after the GPU's own. Every pick the model's and the KL about 1e-9; a run's bits follow which experts went
+  where. UD-Q5_K_M, the code reply at the app's load for a context of 262,144, the same 1,100 tokens in every run
+  (on 1,500 the text parts at token 1,178 and the 322 tokens after it made the share look 7% faster): 182.27 and
+  185.81 tok/s with up to 3 experts a layer, 182.24 and 187.20 without (one rig job, with 2 and 4 a layer at 184.95
+  and 184.62); at `--vram-gb 7.6`, 1,200 tokens, 169.82, 170.40 and 175.30 for 174.47, 171.92 and 175.48. The
+  share's commands with no expert given cost a pass 0.56 to 0.63 ms of 21.6 (the GPU's wait and pass for it, the
+  CPU's encoding of them); the experts given (5.8 a token, 2.6% of the picks, copied in 130, 208 and 288 us for 1, 2
+  and 3) won back 0.14 to 0.53 ms, the CPU's own experts 8% slower beside the copies. The share after the layer's
+  join, with no wait of its own, put it and a stronger join on the critical path: 173.38 to 179.04 tok/s for 182.60
+  and 185.74. Taken out. ([results/qwen4-35b.md](../results/qwen4-35b.md#the-gpus-share-of-a-written-passs-ram-experts-built-no-gain-on-the-same-text-2026-12-13))
 
 ## On an RX 9070 XT and a Ryzen 9 5900X
 

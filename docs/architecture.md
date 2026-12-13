@@ -202,12 +202,14 @@ positions; `results/qwen-read.md`, "What holds today"):
 
 **A long piece** (`LONG`, `--long`) computes VRAM's experts by expert, and RAM's most picked too, through a scratch
 buffer: those 32 positions or more picked (`--scratch-from`), as many as leave the CPU no longer than the GPU
-(`batch.rs`, `scratch_choice`, `Balance`; `KEYHOLE_BALANCE=0`); the CPU computes the rest, and where RAM holds every
+(`batch.rs`, `scratch_choice`, `Balance`, the CPU's prices of the K-quants by an expert's bytes; `KEYHOLE_BALANCE=0`,
+`KEYHOLE_BALANCE_BYTES=0`); the CPU computes the rest, and where RAM holds every
 expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too (`KEYHOLE_VRAM_CPU=0`). Where RAM holds
 three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's RAM as its own memory and lays the
-scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`; `KEYHOLE_SCRATCH_RAM=0`); the
-driver takes that RAM, some 5 s on a thread of its own, when a long piece first meets VRAM holding less than a third of
-the experts. On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
+scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
+`KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a
+long piece first meets VRAM holding less than half of the experts (`KEYHOLE_SCRATCH_SHARE=N`: less than 1/N; a third
+until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
 which take a thread a row: `engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`) run on the card's matrix units, in
 kernels the engine writes as SPIR-V since wgpu's shader language has no cooperative matrices (`engine/src/mma.rs`;
 `KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`): a position's blocks are summed exactly in int32, then in one fixed order in f32,

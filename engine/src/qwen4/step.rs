@@ -83,7 +83,7 @@ impl Qwen4 {
     /// Whether the next run has the cache warm-up (`WarmUp`; with KEYHOLE_WARM=share only while the
     /// CPU computes SHARE of the picks or more, `cpu_share`).
     pub(super) fn warming(&self) -> bool {
-        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= SHARE)
+        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= super::warm_share_from())
     }
 
     /// Writes a line to the trace, if one is kept.

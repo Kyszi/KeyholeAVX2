@@ -14,6 +14,22 @@
 - **`run --foresight`**: every written position's h′, picks and the experts VRAM held, for `lab/foresight.py`, which
   asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
   unless given. Contributed by Sharkjpg (pull request #4).
+- **A call of the CPU's experts costs less beside its bytes**: the workers asleep are woken by every thread of the
+  call that finds it, not by the caller alone; a matrix goes in as many tasks as the call has threads; and a call
+  allocates nothing. A reply on UD-Q5_K_M is written 3.2 to 5.3% faster, the GPU waiting less for the CPU's sums
+  (the code reply 199.76 and 201.85 tok/s for 188.45 and 193.00); UD-IQ4_XS as before. No bit moves
+  (`results/qwen4-35b.md`, "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated").
+- **UD-Q5_K_M's long reads, and UD-Q4_K_M's**: the GPU lays Q6_K experts out from RAM (`KEYHOLE_SCRATCH_Q6K=0`: not),
+  so these files get the balance of a long piece's experts between the GPU and the CPU, priced by their experts'
+  bytes (`KEYHOLE_BALANCE_BYTES=0`); the scratch is laid out from RAM while VRAM holds under half of the experts on
+  the K-quant files with experts larger than UD-IQ4_XS's (`KEYHOLE_SCRATCH_SHARE`); and RAM's slots the GPU has read
+  are freed as each piece of its work ends (`KEYHOLE_SCRATCH_EARLY=0`). A session-shaped read of 50,000 tokens at
+  262,144: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; this repository's text as before
+  (`results/qwen-read.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
+- **`KEYHOLE_WARM_SHARE`**: the CPU's share of the picks from which `KEYHOLE_WARM=share` gives a written run the cache
+  warm-up (a fifth, as before). Measured: in every run it wrote no faster (`docs/negative-results.md`).
+- **`kbench calls`** and **`kbench dmashare`**: the CPU experts' call in a written pass's shapes, and the copy engine
+  fetching experts from RAM beside a kernel.
 
 ### The app (`app/`)
 
@@ -30,6 +46,10 @@
 
 - `docs/negative-results.md`: a learned guess of a token's misses (pull request #4), and a run that finds every block
   in the cache stopping its slots' choice there, measured as too small (pull request #5); both by Sharkjpg.
+- What a written token reads from RAM on UD-Q5_K_M, priced: the KVRAM cache's size, the processor's level-3 cache,
+  buffers grown with the context, under 3% each (`results/kv-ram.md`, `results/qwen4-35b.md`); the GPU computing a
+  share of a written pass's RAM experts, priced at 4.6%, built, and no faster on the same text (`docs/negative-results.md`).
+- The drafting head past 262,144 on an RX 9070 XT (`results/kv-ram.md`; pull request #6 by Sharkjpg).
 
 ## 0.1.10 (2026-12-12)
 

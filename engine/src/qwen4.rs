@@ -584,8 +584,8 @@ pub fn pieces<T>(items: &[T], most: usize, pairs: usize) -> Vec<&[T]> {
 }
 const SCRATCH_FROM: usize = 32;
 /// The same where the copy engine copies the scratch's experts from RAM and the CPU packs none
-/// (qwen4/direct.rs, unless KEYHOLE_SCRATCH_RAM=0), while VRAM holds less than a third of the model's
-/// experts (`scratch_threshold`): 32, so that every output is as without it. From 24 the GPU takes
+/// (qwen4/direct.rs, unless KEYHOLE_SCRATCH_RAM=0; `scratch_threshold`), where no balance sizes the
+/// scratch: 32, so that every output is as without it. From 24 the GPU takes
 /// the experts that 24 to 31 positions picked for less than the CPU spends on them: at a full
 /// context's experts (1,899 of 10,240 in VRAM) the chat prompt read at 971.80 tok/s from 24
 /// positions, 894.17 from 32, 855.08 without the copy engine; but a piece's sums then follow another
@@ -655,8 +655,16 @@ const DEEP: f64 = 0.7;
 const DEEP_FROM: usize = 3;
 /// With KEYHOLE_HALVES=share, a pass's checking run goes in halves while the CPU computes at least
 /// this share of the picks of the runs before (`Qwen4::cpu_share`), and in one piece below it; with
-/// KEYHOLE_WARM=share, a run has the cache warm-up (`WarmUp`) likewise.
+/// KEYHOLE_WARM=share, a run has the cache warm-up (`WarmUp`) likewise (`warm_share_from`).
 const SHARE: f64 = 0.2;
+
+/// The CPU's share of the picks from which a run has the cache warm-up with KEYHOLE_WARM=share:
+/// SHARE unless KEYHOLE_WARM_SHARE gives another (0: every run, with the next runs' commands still
+/// made on their thread, which KEYHOLE_WARM=64 does not do).
+fn warm_share_from() -> f64 {
+    static FROM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_WARM_SHARE").ok().and_then(|v| v.parse().ok()).unwrap_or(SHARE))
+}
 /// Checkpoints of a sequence (`Qwen4::keep`, `rewind`): at most this many, each 118 MB of RAM
 /// (43 experts' worth) and none of VRAM; and behind a written token one is kept once this many
 /// positions have passed since the last. Eight, by the counts of a session of Claude Code that

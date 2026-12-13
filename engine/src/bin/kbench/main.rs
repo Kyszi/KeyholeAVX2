@@ -19,7 +19,9 @@
 //!   kbench ram | kernel | pool          the CPU's side: this PC's RAM, the experts' kernel, a call's cost (cpu.rs)
 //!   kbench drift [SECONDS] [GB] [WINDOW] [GAP] [THREADS]   the RAM's rate and an expert's time, again and again over a sitting (cpu.rs)
 //!   kbench experts | cached MODEL       the engine's own experts' call on the model's experts, from RAM and from the cache (cpu.rs)
+//!   kbench calls MODEL [GB] [GAP_US] [hot]   the engine's own experts' call in a written pass's shapes: 1 to 4 experts of a layer, 1 to 8 inputs each (cpu.rs)
 //!   kbench pcie [MB] [GB]               what the GPU reads of RAM over its own link beside the CPU's reads (cpu.rs)
+//!   kbench dmashare [TRIALS]            the copy engine fetching 1 to 8 experts of UD-Q5_K_M's size into VRAM, alone and beside a kernel, and the CPU's reads meanwhile (dmashare.rs)
 //!   kbench request MODEL SOURCES [MB]   what a served request costs before its read: a conversation of MB parsed, rendered, encoded, its kept prefix (request.rs)
 //!   kbench pictures N PNG...            a request holding N pictures: parsed, its pictures looked at by bytes and by text (request.rs)
 //!   kbench argmax                       choosing a token from the logits: sampling.rs against the fold as it was (cpu.rs)
@@ -130,6 +132,7 @@ use keyhole_engine::gpu::{bytes, Gpu};
 mod bar;
 mod cmdmem;
 mod cpu;
+mod dmashare;
 mod fuse;
 mod gaps;
 mod gpu2;
@@ -180,6 +183,7 @@ fn main() {
         Some("argmax") if args.len() > 1 => cpu::draws(std::path::Path::new(&args[1])),
         Some("argmax") => cpu::argmax(),
         Some("experts") => cpu::experts(std::path::Path::new(&args[1]), float(2, 8.0), float(3, 250.0), num(4, 1)),
+        Some("calls") => cpu::calls(std::path::Path::new(&args[1]), float(2, 4.0), float(3, 120.0), args.get(4).is_some_and(|a| a == "hot")),
         Some("cached") => cpu::cached(std::path::Path::new(&args[1]), float(2, 8.0), float(3, 200.0), args.get(4).is_some_and(|a| a == "mixed")),
         Some("kq") => kq::cpu(std::path::Path::new(&args[1]), float(2, 4.0), float(3, 250.0), num(4, 1)),
         Some("kqcore") => kq::core(std::path::Path::new(&args[1])),
@@ -208,6 +212,7 @@ fn main() {
         Some("kvpass") => warm::kv_pass(num(1, 32764), num(2, 7)),
         Some("hostgather") => kvroom::host_gather(num(1, 9)),
         Some("kvcache") => kvroom::kv_cache(num(1, 15)),
+        Some("dmashare") => dmashare::dmashare(num(1, 40)),
         Some("ramgpu") => ramgpu::ramgpu(std::path::Path::new(&args[1]), float(2, 4.0), num(3, 200), args.get(4).map_or("direct", |a| a.as_str()), args.get(5).map_or("1234", |a| a.as_str())),
         Some("indexer") => idx::bench(num(1, 131_000), num(2, 7)),
         Some("indexerlong") => idx::long(num(1, 1024), num(2, 3)),

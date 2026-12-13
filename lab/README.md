@@ -81,6 +81,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `pagecheck.mjs`, `pageprobe.mjs` | a page a session wrote, opened in this PC's Edge without a window: its console, its controls worked one by one, frames a second, pictures; and whether its canvas answers a drag and its own buttons, pixel by pixel over time |
 | `session_log.py` | what a session's context was made of, from the server's log alone: by request, by kind of token, by the context held; and what taking stale parts out of the history would have cost (arithmetic, not a run) |
 | `logparts.py` | where a served session's written tokens went, from the engine's log: the milliseconds a token by part, by the context held and by the session's thirds |
+| `shareprice.py` | the GPU computing a share of a written run's RAM experts, priced on a session's log: its hand-off tables by run length, and what the share would save with the copy engine's measured times (`results/qwen4-35b.md`) |
 | `logpasses.py` | a served session's passes by the positions they checked, its drafts made and kept, and its reads by the tokens run, from the same log |
 | `adlclocks.py` | the GPU's clocks, activity, power and temperatures as its driver reads them, every tenth of a second while a run goes on: whether the card boosts while the engine writes (`docs/benchmarks.md`, "The reference PC") |
 | `agent.py`, `agent.sh` | a yardstick of what a coding agent needs, asked through `engine serve` |

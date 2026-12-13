@@ -1626,7 +1626,7 @@ impl Qwen4 {
         let given = store.slots + (ram_given - ram_bytes) / one; // the experts the RAM given holds, the pool's share among them
         let direct = super::direct::Direct::new(&gpu, &mut store, (grouped.to.size() as usize / one).max(grouped.big_slots), given);
         if let Some((gb, pieces)) = direct.as_ref().and_then(|d| d.asked()).filter(|_| std::env::var_os("KEYHOLE_TIMES").is_some()) {
-            println!("  the scratch: its experts to be laid out by the GPU from {gb:.1} GB of the store's RAM in {pieces} pieces, taken on a thread of its own once a long read first finds VRAM holding less than a third of the experts");
+            println!("  the scratch: its experts to be laid out by the GPU from {gb:.1} GB of the store's RAM in {pieces} pieces, taken on a thread of its own once a long read first needs it");
         }
         // The hand-off's memory, for the positions of a short run.
         // With the picks that write h′ and themselves into it (k::pick_host), memory a kernel binds,

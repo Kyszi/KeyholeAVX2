@@ -219,6 +219,15 @@ fn pieces_wanted() -> bool {
     *ON.get_or_init(|| std::env::var_os("KEYHOLE_READ_MOVES_DMA").map_or(true, |v| v != "0"))
 }
 
+/// Whether `Pieces`' thread packs a prompt's piece's moves of K-quant experts itself, so that the main
+/// thread only reads them (`move_up`): KEYHOLE_MOVES_PACKER=0 packs them on the main thread over the
+/// pool, as before. A moved expert stays in RAM, pinned, until the thread has packed it: it leaves at
+/// the second layer's experts after (`pieces_gives`), a point that follows from the calls alone.
+fn pack_on_thread() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KEYHOLE_MOVES_PACKER").map_or(true, |v| v != "0"))
+}
+
 /// Experts the copy engine's RAM for a piece's moves holds (`Pieces`): a pair of the 35B's pieces of
 /// 1,024 has some 13 moves a piece's layer, and at most four calls' worth wait for their copies at a
 /// time; the first pieces of a read move some 45.
@@ -258,9 +267,25 @@ pub(super) struct Pieces {
     /// For KEYHOLE_TIMES: the main thread's waits for room in `ring`, and for every job (`pieces_done`),
     /// in seconds; the GPU's waits recorded; and the thread's (`tally`): jobs, moves, and the
     /// microseconds it waited for marks and for the engine.
-    spent: [f64; 2],
+    spent: [f64; 5], // and the main thread's packing (`move_up_dma`), its waits for the moves' reads (`move_up`) and for the thread's packing (`pieces_gives`)
     waits: u64,
-    tally: std::sync::Arc<[std::sync::atomic::AtomicU64; 4]>,
+    tally: std::sync::Arc<[std::sync::atomic::AtomicU64; 5]>, // and the thread's packing
+    /// Where the thread packs (`pack_on_thread`): the last job it has packed, the moved experts kept in
+    /// RAM until then with the job that packs the last of them, and the jobs given before the last
+    /// piece's layer's experts began (`pieces_gives`).
+    packed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pending: std::collections::VecDeque<(u64, Vec<u32>)>,
+    cut: u64,
+}
+
+/// An expert `Pieces`' thread packs into the ring before its job's copies (`pack_on_thread`): its three
+/// matrices in the store's RAM (address, bytes, packing), its place in the ring, and the bytes its
+/// layout takes of the layer's slot (`own`), whose rest is zero.
+struct Packing {
+    matrices: [(usize, usize, crate::kquants::Kq); 3],
+    at: usize,
+    bytes: usize,
+    own: usize,
 }
 
 /// A chunk of a piece's moves for `Pieces`' thread: the copies, the mark the queue must have written
@@ -270,12 +295,13 @@ struct PieceJob {
     after: u32,
     event: Option<vk::Event>,
     id: u64,
+    pack: Vec<Packing>, // packed first, where the thread packs (`pack_on_thread`)
 }
 
 impl Pieces {
     /// The engine's RAM for the moves of `layers` layers' experts of `stride` bytes at most, and the
     /// thread that has the engine copy them.
-    fn new(gpu: &Gpu, layers: usize, stride: usize) -> Pieces {
+    fn new(gpu: &Gpu, layers: usize, stride: usize, cols: usize, ff: usize) -> Pieces {
         let dma = gpu.dma.clone().expect("the copy engine (`pieces_arm`)");
         let (ring, at, raw) = gpu.host_raw((PIECE_ROOM * stride) as u64, false);
         let (seen, word, seen_raw) = gpu.host_raw(64, true); // memory the CPU caches, as it reads it
@@ -283,11 +309,26 @@ impl Pieces {
         unsafe { std::ptr::write_volatile(word as *mut u32, 0) };
         let (jobs, given) = std::sync::mpsc::channel::<PieceJob>();
         let done = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let tally: std::sync::Arc<[std::sync::atomic::AtomicU64; 4]> = std::sync::Arc::new(Default::default());
-        let (finished, counts, device, at_word) = (done.clone(), tally.clone(), gpu.raw(), word as usize);
+        let tally: std::sync::Arc<[std::sync::atomic::AtomicU64; 5]> = std::sync::Arc::new(Default::default());
+        let packed = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (finished, counts, device, at_word, packs) = (done.clone(), tally.clone(), gpu.raw(), word as usize, packed.clone());
         let work = move || {
             use std::sync::atomic::Ordering::{Relaxed, Release};
             for job in given {
+                let tp = Instant::now();
+                for p in &job.pack {
+                    // Safety: the matrices are pinned in RAM until `packed` says this job is packed
+                    // (`pieces_gives`), and the place is the job's (`place`), its `own` bytes.
+                    let matrices = p.matrices.map(|(at, len, kq)| (unsafe { std::slice::from_raw_parts(at as *const u8, len) }, kq));
+                    let slot = unsafe { std::slice::from_raw_parts_mut(p.at as *mut u8, p.own) };
+                    crate::kquant_kernels::pack_expert(matrices, cols, ff, &mut slot[..p.bytes]);
+                    slot[p.bytes..].fill(0);
+                }
+                if !job.pack.is_empty() {
+                    crate::gpu::wrote_host();
+                    counts[4].fetch_add(tp.elapsed().as_micros() as u64, Relaxed);
+                }
+                packs.store(job.id, Release);
                 let t0 = Instant::now();
                 // Safety: the word stays mapped while `Pieces` lives, and its drop waits for this thread.
                 while unsafe { std::ptr::read_volatile(at_word as *const u32) } < job.after {
@@ -322,9 +363,12 @@ impl Pieces {
             jobs: Some(jobs),
             thread: Some(thread),
             armed: false,
-            spent: [0.0; 2],
+            spent: [0.0; 5],
             waits: 0,
             tally,
+            packed,
+            pending: Default::default(),
+            cut: 0,
         }
     }
 
@@ -362,7 +406,7 @@ impl Pieces {
     /// last mark given (`mark`). The `last` of a call of `move_up` has an event, which the layer's
     /// next experts wait for (`Qwen4::pieces_wait`): one free again (its job done, and the GPU past
     /// every wait for it), or a new one.
-    fn give(&mut self, gpu: &Gpu, l: usize, places: &[usize], regions: Regions, last: bool) {
+    fn give(&mut self, gpu: &Gpu, l: usize, places: &[usize], regions: Regions, last: bool, pack: Vec<Packing>) {
         self.given += 1;
         let id = self.given;
         debug_assert!(places.iter().all(|&k| self.used[k] == id), "the places are the job's (`place`)");
@@ -381,7 +425,7 @@ impl Pieces {
             (self.events[i].1, self.events[i].2, self.layer[l]) = (id, 0, Some((id, i)));
             self.events[i].0
         });
-        let job = PieceJob { regions, after: self.marks, event, id };
+        let job = PieceJob { regions, after: self.marks, event, id, pack };
         self.jobs.as_ref().expect("the thread takes jobs until `Pieces` is dropped").send(job).expect("the thread of a piece's moves");
     }
 }
@@ -395,9 +439,9 @@ impl Drop for Pieces {
             let _ = thread.join();
         }
         if std::env::var_os("KEYHOLE_TIMES").is_some() && self.given > 0 {
-            let [jobs, moves, marks, copies] = [0, 1, 2, 3].map(|i| self.tally[i].load(std::sync::atomic::Ordering::Relaxed));
+            let [jobs, moves, marks, copies, packing] = [0, 1, 2, 3, 4].map(|i| self.tally[i].load(std::sync::atomic::Ordering::Relaxed));
             let per = |us: u64| us as f64 / 1e3 / jobs.max(1) as f64;
-            println!("a prompt's moves by the copy engine (KEYHOLE_READ_MOVES_DMA): {jobs} chunks of {:.1} moves; a chunk waited {:.3} ms for the queue's mark and {:.3} ms for its copies; the GPU waited for them at {} layers' experts; the main thread waited {:.1} ms in all for room, {:.1} ms for every chunk to be done; {} events", moves as f64 / jobs.max(1) as f64, per(marks), per(copies), self.waits, 1e3 * self.spent[0], 1e3 * self.spent[1], self.events.len());
+            println!("a prompt's moves by the copy engine (KEYHOLE_READ_MOVES_DMA): {jobs} chunks of {:.1} moves; a chunk waited {:.3} ms for the queue's mark and {:.3} ms for its copies; the GPU waited for them at {} layers' experts; the main thread waited {:.1} ms in all for room, {:.1} ms for every chunk to be done, {:.1} ms for the moves' reads, {:.1} ms for the thread's packing, and packed {:.1} ms; the thread packed {:.1} ms; {} events", moves as f64 / jobs.max(1) as f64, per(marks), per(copies), self.waits, 1e3 * self.spent[0], 1e3 * self.spent[1], 1e3 * self.spent[3], 1e3 * self.spent[4], 1e3 * self.spent[2], packing as f64 / 1e3, self.events.len());
         }
     }
 }
@@ -1000,10 +1044,20 @@ impl Qwen4 {
         self.store.get(&ups)?;
         let t1 = Instant::now();
         let by_engine = self.pieces.as_ref().is_some_and(|p| p.armed);
+        if let Some(p) = self.pieces.as_mut().filter(|p| p.armed) {
+            p.spent[3] += (t1 - t0).as_secs_f64();
+        }
+        // Packed by `Pieces`' thread (`pack_on_thread`): each stays in RAM, pinned, until it has.
+        let threaded = by_engine && pack_on_thread() && !self.store.kinds.is_empty();
+        if threaded {
+            for &id in &ups {
+                self.store.pin(id)?;
+            }
+        }
         for (ups, pairs) in ups.chunks(MOVES).zip(pairs.chunks(MOVES)) {
             match by_engine {
                 // Packed into the copy engine's RAM, which copies them beside the queue's work (`Pieces`).
-                true => self.move_up_dma(l, ups, pairs),
+                true => self.move_up_dma(l, ups, pairs, threaded),
                 // Each packed over the threads straight into the memory wgpu copies it into its slot
                 // from (`write_buffer_with`), where a packing of its own and a write had the main
                 // thread copy it once more (some 100 MB a layer of a long piece of the 35B).
@@ -1024,8 +1078,14 @@ impl Qwen4 {
             for &(up, down) in pairs {
                 let (up, down) = (l * experts + up, l * experts + down);
                 (self.slot[up], self.slot[down]) = (self.slot[down], NONE);
-                self.store.give(up as u32);
+                if !threaded {
+                    self.store.give(up as u32);
+                }
             }
+        }
+        if threaded {
+            let p = self.pieces.as_mut().expect("armed (`move_up`)");
+            p.pending.push_back((p.given, ups.clone()));
         }
         self.gpu.queue.write_buffer(&self.slots[l], 0, &slot_bytes(&self.slot[l * experts..][..experts]));
         self.stats.ssd += (t1 - t0).as_secs_f64();
@@ -1039,7 +1099,7 @@ impl Qwen4 {
     /// chunk's copies given to its thread, which has the engine copy them once the GPU is done with
     /// all it was given before (`Pieces::mark`). The layer's experts wait for them on the GPU
     /// (`pieces_wait`). The tables are the caller's, as in `move_up`.
-    fn move_up_dma(&mut self, l: usize, ups: &[u32], pairs: &[(usize, usize)]) {
+    fn move_up_dma(&mut self, l: usize, ups: &[u32], pairs: &[(usize, usize)], threaded: bool) {
         let (experts, own) = (self.experts, self.ones[l]);
         let hot = self.copier.as_ref().expect("the copy engine's part (`pieces_arm`)").hot[l];
         let p = self.pieces.as_mut().expect("armed (`move_up`)");
@@ -1047,10 +1107,62 @@ impl Qwen4 {
         for (c, (ups, pairs)) in ups.chunks(PIECE_CHUNK).zip(pairs.chunks(PIECE_CHUNK)).enumerate() {
             let places: Vec<usize> = (0..ups.len()).map(|_| p.place()).collect();
             let at: Vec<usize> = places.iter().map(|&k| p.ring.1 + k * p.stride).collect();
-            // Safety: each place is `stride` bytes of the ring, its own, and no copy reads it (`place`).
-            unsafe { pack_to(&self.store, ups, &at, own) };
+            let pack = match threaded {
+                // The thread packs them, as `pack_to` would (`pack_on_thread`).
+                true => ups
+                    .iter()
+                    .zip(&at)
+                    .map(|(&id, &at)| {
+                        let kinds = self.store.kinds[id as usize / experts];
+                        let matrices = [0, 1, 2].map(|part| {
+                            let m = self.store.matrix(id, part);
+                            (m.as_ptr() as usize, m.len(), kinds[part])
+                        });
+                        Packing { matrices, at, bytes: crate::kquant_kernels::Layout::new(self.store.cols, self.store.ff, kinds).bytes(), own }
+                    })
+                    .collect(),
+                false => {
+                    // Safety: each place is `stride` bytes of the ring, its own, and no copy reads it (`place`).
+                    let t0 = Instant::now();
+                    unsafe { pack_to(&self.store, ups, &at, own) };
+                    p.spent[2] += t0.elapsed().as_secs_f64();
+                    vec![]
+                }
+            };
             let regions = pairs.iter().zip(&places).map(|(&(_, down), &k)| (p.ring.2, (k * p.stride) as u64, hot, self.slot[l * experts + down] as u64 * own as u64, own as u64)).collect();
-            p.give(&self.gpu, l, &places, regions, (c + 1) * PIECE_CHUNK >= count);
+            p.give(&self.gpu, l, &places, regions, (c + 1) * PIECE_CHUNK >= count, pack);
+        }
+    }
+
+    /// The moved experts that `Pieces`' thread packs (`pack_on_thread`) leave RAM once it has: at the
+    /// start of a piece's layer's experts (`layer_experts`), those whose jobs were given before the
+    /// previous such start, so that the thread has had a layer's CPU experts' time; or with `all`,
+    /// every one (`pieces_done`). One that left VRAM again meanwhile stays in RAM, unpinned. Waits for
+    /// the thread where it has not packed them yet. The points follow from the calls alone, so RAM
+    /// holds the same experts whatever the thread's speed.
+    pub(super) fn pieces_gives(&mut self, all: bool) {
+        let Some(p) = self.pieces.as_mut() else { return };
+        let cut = if all { p.given } else { p.cut };
+        while p.pending.front().is_some_and(|&(job, _)| job <= cut) {
+            let (job, ups) = p.pending.pop_front().expect("one");
+            if p.packed.load(std::sync::atomic::Ordering::Acquire) < job {
+                let t0 = Instant::now();
+                while p.packed.load(std::sync::atomic::Ordering::Acquire) < job {
+                    std::thread::yield_now();
+                }
+                p.spent[4] += t0.elapsed().as_secs_f64();
+            }
+            // An expert moved twice is given once; one that left VRAM again stays in RAM, unpinned.
+            let held: Vec<u32> = ups.into_iter().filter(|&up| self.store.holds(up)).collect();
+            for up in held {
+                match self.slot[up as usize] != NONE {
+                    true => self.store.give(up),
+                    false => self.store.unpin(up),
+                }
+            }
+        }
+        if !all {
+            p.cut = p.given;
         }
     }
 
@@ -1060,7 +1172,7 @@ impl Qwen4 {
         let on = pieces_wanted() && !self.still && count >= self.trades && self.copier.is_some() && self.gpu.dma.is_some();
         if on && self.pieces.is_none() {
             let stride = self.ones.iter().copied().max().unwrap_or(0).max(self.store.expert_bytes());
-            self.pieces = Some(Pieces::new(&self.gpu, self.layers, stride));
+            self.pieces = Some(Pieces::new(&self.gpu, self.layers, stride, self.store.cols, self.store.ff));
         }
         if let Some(p) = self.pieces.as_mut() {
             p.armed = on;
@@ -1104,6 +1216,7 @@ impl Qwen4 {
     /// moves there until `pieces_arm`: before anything other than a piece's layers reads or moves
     /// what VRAM holds. Returns whether it was given any since the last call.
     fn pieces_done(&mut self) -> bool {
+        self.pieces_gives(true);
         let Some(p) = self.pieces.as_mut() else { return false };
         p.armed = false;
         if p.waited == p.given {
