@@ -284,6 +284,7 @@ pub struct Store {
     /// slot -> the GPU may still read its bytes (`gpu_reading`); and how to wait until it has.
     gpu_reads: Vec<bool>,
     gpu_read: Option<Box<dyn Fn()>>,
+    gpu_waited: (usize, f64), // writes into a slot the GPU might still read that waited for it, and their seconds
     /// Experts put in RAM from such memory, not read from the file.
     pub from_vram: usize,
     t0: Instant,
@@ -474,6 +475,7 @@ impl Store {
             copied: None,
             gpu_reads: vec![false; slots],
             gpu_read: None,
+            gpu_waited: (0, 0.0),
             from_vram: 0,
             t0,
             log: match std::env::var_os("KEYHOLE_SSD_LOG") {
@@ -628,6 +630,9 @@ impl Drop for Store {
         }
         if self.hurried != [0; 2] {
             eprintln!("reads waited for: {} moved to the front of the line, {} already taken by a thread", self.hurried[0], self.hurried[1]);
+        }
+        if self.gpu_waited.0 > 0 {
+            eprintln!("writes into slots the GPU might still read: {} waited for it, {:.1} ms in all", self.gpu_waited.0, 1e3 * self.gpu_waited.1);
         }
         if self.read_ahead[0] > 0 {
             eprintln!("read ahead: {} experts, {} of them asked for while still in RAM", self.read_ahead[0], self.read_ahead[1]);

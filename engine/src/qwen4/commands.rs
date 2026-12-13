@@ -633,6 +633,9 @@ fn back(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usize) 
 /// A run that `generate` kept (--save) and another follows (--follow): the prompt, the tokens
 /// written, and the logits each was chosen from. In the file: three u32 (prompt length, tokens
 /// written, vocabulary), the prompt, the tokens written, then the logits [written][vocabulary] f32.
+/// A file that ends after the tokens written is a text to write and no run's (made by hand, say
+/// to have a reply copy its own context as a session's calls do): it is followed, and compared
+/// with nothing.
 struct Saved {
     prompt: Vec<u32>,
     written: Vec<u32>,
@@ -644,7 +647,7 @@ impl Saved {
         let bytes = std::fs::read(path)?;
         let words: Vec<u32> = bytes.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         let (p, w, v) = (words[0] as usize, words[1] as usize, words[2] as usize);
-        assert_eq!(words.len(), 3 + p + w + w * v, "{} is not a saved run", path.display());
+        assert!(words.len() == 3 + p + w + w * v || words.len() == 3 + p + w, "{} is not a saved run", path.display());
         let (prompt, written) = (words[3..3 + p].to_vec(), words[3 + p..3 + p + w].to_vec());
         Ok(Saved { prompt, written, logits: words[3 + p + w..].iter().map(|&b| f32::from_bits(b)).collect() })
     }
@@ -686,10 +689,35 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     }
     let t0 = Instant::now();
     let logits = m.batch(&prompt, false)?;
+    // KEYHOLE_PARK_PROBE=FILE (park.rs): the prompt's context parked, another conversation (FILE's tokens) read from
+    // position 0, and the prompt's taken back before anything is written; with --follow against a run without it, the
+    // logits of every written token are the same to the bit where parking is exact.
+    if let Some(other) = std::env::var_os("KEYHOLE_PARK_PROBE") {
+        let other: Vec<u32> = std::fs::read(&other)?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+        let t = Instant::now();
+        let parked = m.park(0).ok_or_else(|| io::Error::other(format!("the context was not parked: {}", m.park_refused().unwrap_or("?"))))?;
+        m.gpu.wait();
+        let (pos, bytes, parked_s) = (parked.pos, parked.bytes, t.elapsed().as_secs_f64());
+        let t = Instant::now();
+        m.reset();
+        m.batch(&other, false)?;
+        let other_s = t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        m.unpark(parked, &prompt)?;
+        m.gpu.wait();
+        println!(
+            "parked: {pos} positions, {:.3} GB in RAM, in {parked_s:.3} s; another conversation's {} tokens read in {other_s:.2} s; taken back in {:.3} s",
+            bytes as f64 / 1e9,
+            other.len(),
+            t.elapsed().as_secs_f64()
+        );
+    }
     // --foresight OUT.bin: h′, the picks and VRAM's experts of every written position (foresight.rs);
     // the record from here on, the prompt read as without it.
     let mut foresight = file("--foresight").map(|p| super::foresight::Foresight::create(&p, &m, prompt.len())).transpose()?;
     m.record = foresight.is_some();
+    // --passes OUT.bin: every run's picks, the ones taken back too, VRAM's experts and the moves (foresight.rs `Passes`).
+    let mut passes = file("--passes").map(|p| super::foresight::Passes::create(&p, &mut m, prompt.len())).transpose()?;
     let written_only = file("--learn-written");
     let mut learned: Vec<u16> = m.routed.iter().filter(|_| written_only.is_none()).map(|&e| e as u16).collect();
     let (prompt_s, prompt_stats) = (t0.elapsed().as_secs_f64(), std::mem::take(&mut m.stats));
@@ -748,6 +776,9 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         if let (Some(f), Some((held, first))) = (foresight.as_mut(), traced) {
             f.pass(&m, &held, first, |p| if p < prompt.len() { prompt[p] } else { written[p - prompt.len()] })?;
         }
+        if let Some(p) = passes.as_mut() {
+            p.drain(&mut m)?;
+        }
         while firsts.len() < FIRSTS.len() && run >= FIRSTS[firsts.len()] {
             let s = &m.stats;
             firsts.push((run, t0.elapsed().as_secs_f64(), s.from_vram, s.from_vram + s.from_ram + s.from_ssd));
@@ -758,13 +789,16 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         f.finish()?;
         m.record = false;
     }
+    if let Some(p) = passes.take() {
+        p.finish(&mut m)?;
+    }
     if let Some(path) = learn.or(written_only.as_deref()) {
         Trace::write_wide(path, m.layers, m.used, m.experts, &learned)?;
     }
     if let Some(path) = file("--save") {
         Saved { prompt: prompt.clone(), written: written.clone(), logits: all.clone() }.write(&path, m.vocab)?;
     }
-    if let Some(f) = &follow {
+    if let Some(f) = follow.as_ref().filter(|f| !f.logits.is_empty()) {
         let (mut sum, mut same) = (0.0, 0);
         for t in 1..tokens {
             let (k, s) = kl(&f.logits[t * m.vocab..][..m.vocab], &all[t * m.vocab..][..m.vocab]);
@@ -933,6 +967,7 @@ pub fn command(args: &[String]) -> io::Result<()> {
             eprintln!("       engine dump MODEL.gguf WARM.bin SEQS.bin OUT.bin --head HEAD.gguf [--batch N]   for every position of each sequence, the");
             eprintln!("              model's residual (what the head reads, and the output layer's input), for training a head (lab/headtrain.py)");
             eprintln!("              [--foresight OUT.bin]  h′, picks and VRAM's experts of every written position, for lab/foresight.py (slower: not for speeds)");
+            eprintln!("              [--passes OUT.bin]  every run's picks, the positions taken back too, VRAM's experts and the moves, for lab/placement.py");
             eprintln!("              [--learn-written OUT.bin]  the routing of the written tokens alone, for a warm-up of what the model writes (then: --warm-written)");
             eprintln!("              [--save RUN.bin | --follow RUN.bin]   keep the run, or write a kept run's tokens and say how far from its logits");
             eprintln!("              [--temperature T] [--top-p P] [--top-k K] [--seed S]   each written token drawn as the server draws (sampling.rs), from seed S (1)");

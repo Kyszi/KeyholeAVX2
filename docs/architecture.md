@@ -202,12 +202,14 @@ positions; `results/qwen-read.md`, "What holds today"):
 
 **A long piece** (`LONG`, `--long`) computes VRAM's experts by expert, and RAM's most picked too, through a scratch
 buffer: those 32 positions or more picked (`--scratch-from`), as many as leave the CPU no longer than the GPU
-(`batch.rs`, `scratch_choice`, `Balance`; `KEYHOLE_BALANCE=0`); the CPU computes the rest, and where RAM holds every
+(`batch.rs`, `scratch_choice`, `Balance`, the CPU's prices of the K-quants by an expert's bytes; `KEYHOLE_BALANCE=0`,
+`KEYHOLE_BALANCE_BYTES=0`); the CPU computes the rest, and where RAM holds every
 expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too (`KEYHOLE_VRAM_CPU=0`). Where RAM holds
 three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's RAM as its own memory and lays the
-scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`; `KEYHOLE_SCRATCH_RAM=0`); the
-driver takes that RAM, some 5 s on a thread of its own, when a long piece first meets VRAM holding less than a third of
-the experts. On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
+scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
+`KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a
+long piece first meets VRAM holding less than half of the experts (`KEYHOLE_SCRATCH_SHARE=N`: less than 1/N; a third
+until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
 which take a thread a row: `engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`) run on the card's matrix units, in
 kernels the engine writes as SPIR-V since wgpu's shader language has no cooperative matrices (`engine/src/mma.rs`;
 `KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`): a position's blocks are summed exactly in int32, then in one fixed order in f32,
@@ -273,7 +275,12 @@ the engine goes back to a copy of the state.
 - **Exact:** after going back the engine computes what a fresh read of the same tokens computes, to the bit wherever
   that read repeats to the bit (no piece through the scratch).
 
-Files: `qwen4/keep.rs` (`keep`, `rewind`, `restart`), `room.rs` (`leaves`), `engine/src/server.rs`.
+- **Another conversation** overwrites the context's positions, unless `KEYHOLE_PARK=N` (off unless set) parks the
+  context in RAM first and puts the same bytes back in the same places when its conversation returns: the bits of a
+  context never parked, not with `KEYHOLE_KVRAM` in use (`results/park.md`).
+
+Files: `qwen4/keep.rs` (`keep`, `rewind`, `restart`), `room.rs` (`leaves`), `qwen4/park.rs` and `server/park.rs`
+(`park`, `unpark`, the switch before a read), `engine/src/server.rs`.
 
 ## Pictures
 
@@ -387,7 +394,7 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/cli/` | `checks.rs` (`check`, `kernels`, `tokcheck`, `servecheck`), `tools.rs` (`keep`, `tokens`), `chat.rs`, `serve.rs`, `job.rs` (the app's tools in Windows jobs) |
 | `engine/src/lib.rs` | the list of the engine's modules |
 | `engine/src/qwen4.rs` | the model's type, its constants, and the header that explains the whole path (read it first) |
-| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `rows.rs` (embeddings and n-gram rows), `quants.rs` (unsloth's files at the load), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`), `commands.rs`; `tests.rs` |
+| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent, the head's keys and values as homes of experts: `KEYHOLE_HEAD_ROOM`), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `park.rs` (a context parked in RAM and taken back, `KEYHOLE_PARK`), `rows.rs` (embeddings and n-gram rows), `quants.rs` (unsloth's files at the load), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`; `run --passes`: every run's picks, VRAM's experts and the moves, for `lab/placement.py`), `commands.rs`; `tests.rs` |
 | `engine/src/qwen4_kernels.rs` and `qwen4_kernels/` | the GPU kernels, in WGSL: `products.rs`, `mixer.rs`, `delta.rs` (the linear attention), `delta_chunk.rs` (a long run's delta rule by chunks), `attention.rs`, `indexer.rs`, `long_scores.rs`, `kvram.rs`, `ple.rs` (the n-gram update), `router.rs` (the picks), `experts.rs` (VRAM's experts, a long piece's by expert), `few.rs`; `tests.rs` |
 | `engine/src/mma.rs` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it |
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
@@ -407,7 +414,7 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/tokenizer.rs` and `tokenizer/` | text to tokens and back, as llama.cpp gives them; `letters.rs`, the Unicode classes it needs |
 | `engine/src/sampling.rs` | the next token from the logits: the most likely, or a draw with temperature, top-k and top-p |
 | `engine/src/json.rs` | a JSON parser and writer of the engine's own |
-| `engine/src/server.rs` and `server/` | `engine serve`: `http.rs`, `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
+| `engine/src/server.rs` and `server/` | `engine serve`: `http.rs`, `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself), `park.rs` (conversations parked in RAM while another is served, `KEYHOLE_PARK`); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
 | `engine/src/make.rs` and `make/` | `engine make`: the files made on this PC, byte for byte as llama-quantize made them |
 | `engine/src/bin/kbench/` | the kernel benchmark: a token's GPU part without the model file, RAM's rate, each rewrite's bits against the kernel it replaced (`main.rs` lists the names) |
 | `engine/src/bin/vramtake.rs` | takes the GPU's memory in steps beside an engine and prints Windows' counters (`results/qwen-vram.md`) |

@@ -100,7 +100,7 @@ static JOB: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut()); // the call's 
 static TASKS: AtomicUsize = AtomicUsize::new(0);
 static LEFT: AtomicUsize = AtomicUsize::new(0); // tasks of the call not yet taken
 static DONE: AtomicUsize = AtomicUsize::new(0); // tasks of the call finished
-static WORKERS: OnceLock<Vec<(Thread, &'static AtomicBool)>> = OnceLock::new(); // each with whether it sleeps, or is about to
+static WORKERS: OnceLock<(Vec<(Thread, &'static AtomicBool)>, usize)> = OnceLock::new(); // each with whether it sleeps, or is about to; and how many look (the first ones)
 
 /// Workers that look for the next call before they sleep, and for how long. The calls of a
 /// token being written are 0.3 to 0.6 ms apart (the GPU's part of a layer), so those workers
@@ -123,9 +123,16 @@ const LOOK: Duration = Duration::from_millis(1);
 /// other), the first core left to the caller, and every worker looking for a call between calls.
 /// On a Ryzen 9 5900X that took a call 14 to 16 us for 39 to 44 and wrote 163.05 tok/s for 153.65
 /// (results/rx9070xt-host.md). Else, as before, the hardware threads but FREE and the caller's,
-/// LOOKERS of them looking. Where each task runs, not what it computes: the same bits. Off by
-/// default: on the RX 7900 GRE's PC (a Ryzen 7 7800X3D, 7 workers for 11) it wrote no faster
-/// (218.57 tok/s for 219.16), and it is not measured on a CPU without two threads a core.
+/// LOOKERS of them looking. Where each task runs, not what it computes: the same bits. Off unless
+/// set: on the RX 7900 GRE's PC (a Ryzen 7 7800X3D, 7 workers for 11) it wrote no faster at first
+/// (218.57 tok/s for 219.16). Since a call's wake-ups are shared it does where the CPU's experts
+/// are what a pass waits for, deep in a context: UD-Q5_K_M wrote a reply that copies eight pieces
+/// of its context at 192.72 tok/s for 187.8 after 85,354 positions (the CPU's experts of a pass of
+/// eight 14.46 ms for 15.47) and read that prompt as fast, and UD-IQ4_XS 272.82 for 266.27 with
+/// the cache halved for both. In a real session of Claude Code on the engine, beside the app, its
+/// experts were no faster (43.1 us an expert for 43.4): under 1%, so no launcher sets it
+/// (results/qwen4-35b.md, "A real session on the half cache and the pinned pool"). Only where
+/// every core has two threads numbered side by side (`paired`): elsewhere the pool stays as it is.
 struct Shape {
     workers: usize,
     lookers: usize,
@@ -133,9 +140,20 @@ struct Shape {
 }
 
 fn shape(threads: usize) -> Shape {
-    let pin = std::env::var_os("KEYHOLE_POOL_PIN").is_some_and(|v| v == "1");
+    let pin = std::env::var_os("KEYHOLE_POOL_PIN").is_some_and(|v| v == "1") && paired(threads);
     let workers = if pin { (threads / 2).saturating_sub(1) } else { threads.saturating_sub(1 + FREE) };
     Shape { workers, lookers: if pin { workers } else { LOOKERS }, pin }
+}
+
+/// Windows' SYSTEM_LOGICAL_PROCESSOR_INFORMATION: the logical processors of one core, cache or
+/// node as a mask, what it is (0: a core), and its particulars, which nothing here reads.
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Processors {
+    mask: usize,
+    relationship: u32,
+    rest: [u64; 2],
 }
 
 #[cfg(windows)]
@@ -143,6 +161,55 @@ fn shape(threads: usize) -> Shape {
 extern "system" {
     fn GetCurrentThread() -> isize;
     fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
+    fn GetLogicalProcessorInformation(buffer: *mut Processors, length: *mut u32) -> i32;
+}
+
+/// Whether each of this PC's cores has two threads that Windows numbers side by side, logical
+/// processors 2k and 2k + 1, as the pinned shape takes it (`shape`): not so on a processor with
+/// one thread a core, or with cores of both kinds, or where Windows does not say.
+#[cfg(windows)]
+fn paired(threads: usize) -> bool {
+    let mut bytes = 0u32;
+    // Safety: asked with no buffer, the call only says how many bytes its answer takes.
+    unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut bytes) };
+    let mut all = vec![Processors { mask: 0, relationship: 0, rest: [0; 2] }; bytes as usize / std::mem::size_of::<Processors>()];
+    // Safety: a buffer of the bytes the call asked for.
+    if all.is_empty() || unsafe { GetLogicalProcessorInformation(all.as_mut_ptr(), &mut bytes) } == 0 {
+        return false;
+    }
+    let cores: Vec<usize> = all.iter().filter(|p| p.relationship == 0).map(|p| p.mask).collect();
+    pairs(&cores, threads)
+}
+
+/// `paired` on Linux, from each processor's thread siblings in sysfs: the same question, so a
+/// processor whose threads are not numbered side by side keeps the unpinned pool.
+#[cfg(target_os = "linux")]
+fn paired(threads: usize) -> bool {
+    if threads > usize::BITS as usize {
+        return false;
+    }
+    let mut cores: Vec<usize> = Vec::new();
+    for cpu in 0..threads {
+        let Ok(list) = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")) else { return false };
+        let mut mask = 0usize;
+        for part in list.trim().split(',') {
+            let (first, last) = match part.split_once('-') {
+                Some((a, b)) => (a.parse::<usize>(), b.parse::<usize>()),
+                None => (part.parse::<usize>(), part.parse::<usize>()),
+            };
+            let (Ok(first), Ok(last)) = (first, last) else { return false };
+            if last >= usize::BITS as usize {
+                return false;
+            }
+            for lp in first..=last {
+                mask |= 1 << lp;
+            }
+        }
+        if !cores.contains(&mask) {
+            cores.push(mask);
+        }
+    }
+    pairs(&cores, threads)
 }
 
 /// Holds this thread to one logical processor, where the platform takes it. The numbering is
@@ -162,9 +229,15 @@ fn pin_to(lp: usize) {
     }
 }
 
-/// A worker: runs the calls' tasks; between calls it sleeps until `run` wakes it, a looker
-/// only once it has found nothing for LOOK.
-fn worker(looks: bool, asleep: &'static AtomicBool) {
+/// `paired` of the cores' masks: as many cores as half the threads, each a pair 2k, 2k + 1.
+fn pairs(cores: &[usize], threads: usize) -> bool {
+    threads % 2 == 0 && cores.len() == threads / 2 && cores.iter().all(|&m| m.count_ones() == 2 && m.trailing_zeros() % 2 == 0 && m >> m.trailing_zeros() == 0b11)
+}
+
+/// A worker: runs the calls' tasks; between calls it sleeps until a call wakes it, a looker
+/// only once it has found nothing for LOOK. A worker that finds a call awake first wakes those
+/// asleep, with the caller (`wake`).
+fn worker(index: usize, looks: bool, asleep: &'static AtomicBool) {
     loop {
         take();
         let since = Instant::now();
@@ -172,7 +245,8 @@ fn worker(looks: bool, asleep: &'static AtomicBool) {
             spin_loop();
         }
         if LEFT.load(Relaxed) > 0 {
-            continue; // a call came meanwhile
+            wake(index + 1); // a call came meanwhile
+            continue;
         }
         // `run` sets LEFT and then reads this flag; this thread sets the flag and then reads
         // LEFT: one of the two sees the other, so a call never leaves a worker asleep.
@@ -182,6 +256,60 @@ fn worker(looks: bool, asleep: &'static AtomicBool) {
         }
         asleep.store(false, SeqCst);
     }
+}
+
+/// Wakes the workers asleep when a call came, each by the first of the call's threads to claim
+/// it: the caller (`at` 0), and the workers that found the call awake, the lookers (worker i at
+/// i + 1), each from its own place among the sleepers. The caller looks at every worker after it
+/// set LEFT, so none is left asleep; the others only take wake-ups off it. A wake-up costs its thread some 2 us
+/// (an unpark), and the caller woke the eight sleepers alone, 17 to 22 us of each call before it
+/// took a task of its own (`kbench calls` with the pool's times, a build not kept).
+fn wake(at: usize) {
+    let (workers, lookers) = pool();
+    let (n, sleepers) = (workers.len(), workers.len() - lookers);
+    let from = lookers + (at + lookers) % (lookers + 1) * sleepers / (lookers + 1);
+    for k in 0..n {
+        let (w, asleep) = &workers[(from + k) % n];
+        // A call sets LEFT and then reads this flag (here); a worker sets the flag and then reads
+        // LEFT: one of the two sees the other. The swap gives a worker asleep to one thread to wake.
+        if asleep.load(SeqCst) && asleep.swap(false, SeqCst) {
+            w.unpark();
+        }
+    }
+}
+
+/// The pool's workers, made at its first call.
+fn pool() -> &'static (Vec<(Thread, &'static AtomicBool)>, usize) {
+    WORKERS.get_or_init(|| {
+        let threads = thread::available_parallelism().map_or(1, |n| n.get());
+        let s = shape(threads);
+        let one = |i: usize| {
+            let asleep: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false))); // as long as the program, like its worker
+            let (looks, pin) = (i < s.lookers, s.pin.then_some(2 * (i + 1) % threads));
+            let body = move || {
+                if let Some(lp) = pin.filter(|&lp| lp < usize::BITS as usize) {
+                    pin_to(lp);
+                }
+                worker(i, looks, asleep)
+            };
+            (thread::spawn(body).thread().clone(), asleep)
+        };
+        ((0..s.workers).map(one).collect(), s.lookers.min(s.workers))
+    })
+}
+
+/// The threads a call runs on: the pool's workers and the caller.
+pub(crate) fn threads() -> usize {
+    pool().0.len() + 1
+}
+
+/// Rows a task of `experts_many` takes of a matrix of `rows` rows: the matrix in as many tasks as
+/// a call has threads, in fours (the K-quant kernels' rows at once), so that a call of one expert
+/// takes its gate and up in one round of the threads and its down in one. In tasks of 32 rows of
+/// gate and up, and of down as many bytes, the call of one took two rounds of each, the second on
+/// 4 and 8 of the 12 threads.
+pub(crate) fn task_rows(rows: usize) -> usize {
+    rows.div_ceil(threads()).div_ceil(4) * 4
 }
 
 /// Runs tasks of the current call until none are left to take.
@@ -210,30 +338,13 @@ pub(crate) fn run_then(tasks: usize, f: &(dyn Fn(usize) + Sync), taken: &dyn Fn(
         taken();
         return;
     }
-    let threads = thread::available_parallelism().map_or(1, |n| n.get());
-    let workers = WORKERS.get_or_init(|| {
-        let s = shape(threads);
-        let one = |i: usize| {
-            let asleep: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false))); // as long as the program, like its worker
-            let (looks, pin) = (i < s.lookers, s.pin.then_some(2 * (i + 1) % threads));
-            let body = move || {
-                if let Some(lp) = pin.filter(|&lp| lp < usize::BITS as usize) {
-                    pin_to(lp);
-                }
-                worker(looks, asleep)
-            };
-            (thread::spawn(body).thread().clone(), asleep)
-        };
-        (0..s.workers).map(one).collect()
-    });
+    pool();
     let _one = CALL.lock().unwrap();
     JOB.store(&f as *const _ as *mut (), Relaxed);
     TASKS.store(tasks, Relaxed);
     DONE.store(0, Relaxed);
     LEFT.store(tasks, SeqCst);
-    for (w, _) in workers.iter().filter(|(_, asleep)| asleep.load(SeqCst)) {
-        w.unpark();
-    }
+    wake(0);
     take();
     // A panic here, as in a task (`take`), would leave the workers running tasks through the
     // caller's `f` after its frame is gone.
@@ -243,6 +354,19 @@ pub(crate) fn run_then(tasks: usize, f: &(dyn Fn(usize) + Sync), taken: &dyn Fn(
     while DONE.load(Acquire) < tasks {
         spin_loop();
     }
+}
+
+/// `f(&mut [make(0), ..., make(n - 1)])`, the slice on the stack for up to 8 (a written run's
+/// positions), else in a Vec: a task's rows of its expert's pairs without allocating.
+pub(crate) fn on_rows<T: Default, R>(n: usize, mut make: impl FnMut(usize) -> T, f: impl FnOnce(&mut [T]) -> R) -> R {
+    if n > 8 {
+        return f(&mut (0..n).map(make).collect::<Vec<T>>());
+    }
+    let mut rows: [T; 8] = Default::default();
+    for (i, row) in rows.iter_mut().take(n).enumerate() {
+        *row = make(i);
+    }
+    f(&mut rows[..n])
 }
 
 /// y = W x for rows of a matrix as RAM holds it: as stored, or the 3-bit form with these levels.
@@ -337,13 +461,26 @@ pub fn experts(store: &Store, ids: &[u32], x: &[f32], work: &mut Work) {
     });
 }
 
-/// Buffers for `experts_many`: per (expert, input) pair a row of activations and of the model's width.
+/// Buffers for `experts_many`: per (expert, input) pair a row of activations and of the model's
+/// width; and the call's plan, kept from one call to the next, so that a call allocates nothing
+/// once calls of its sizes have been made.
 #[derive(Default)]
 pub struct Many {
     act: Vec<f32>,
     up: Vec<f32>,
     pub out: Vec<f32>, // [pair][the model's width]
     kq: crate::kquants::Many, // a store of K-quants' (kquants::experts_many)
+    plan: Vec<Plan>,          // [expert of the call]
+    rows: Vec<usize>,         // [pair]: its row of x
+    ready: Vec<AtomicUsize>,  // [expert of the call]: chunks of its activations done
+}
+
+/// An expert of a call as its tasks take it.
+struct Plan {
+    matrices: [(usize, usize); 3], // each matrix's address and bytes in RAM
+    levels: [usize; 3],            // the address of each matrix's levels (`Store::levels`), or 0
+    first: usize,                  // its first pair
+    pairs: usize,
 }
 
 /// Runs each expert of `jobs` (an expert in RAM, and the rows of `x` it takes, x being
@@ -351,9 +488,9 @@ pub struct Many {
 /// input) pair in the order of `jobs`, work.out[k] = down(act(gate x, up x)), the same to
 /// the bit as `experts` gives for that input alone.
 ///
-/// The same list of tasks as `experts`, each task taking all the inputs of its expert. A store
-/// of K-quants has its experts computed by kquants::experts_many, the same list of tasks on that
-/// file's packings, whose activation is this one's Act::Silu.
+/// The list of tasks of `experts`, each matrix in tasks of `task_rows` rows, each task taking all
+/// the inputs of its expert. A store of K-quants has its experts computed by kquants::experts_many,
+/// the same list of tasks on that file's packings, whose activation is this one's Act::Silu.
 pub fn experts_many(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[f32], work: &mut Many) {
     experts_many_then(store, jobs, x, work, &|| {})
 }
@@ -364,53 +501,72 @@ pub(crate) fn experts_many_then(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[
     if !store.kinds.is_empty() {
         assert!(store.act == Act::Silu, "K-quant experts combine gate and up by silu");
         let kinds = |id: u32| store.kinds[id as usize / store.experts];
-        let experts: Vec<crate::kquants::Expert> = jobs.iter().map(|(id, rows)| crate::kquants::Expert { matrices: [0, 1, 2].map(|part| (store.matrix(*id, part), kinds(*id)[part])), rows: rows.clone() }).collect();
-        crate::kquants::experts_many(store.cols, store.ff, &experts, x, &mut work.kq);
+        crate::kquants::experts_by(store.cols, store.ff, jobs.len(), |e| ([0, 1, 2].map(|part| (store.matrix(jobs[e].0, part), kinds(jobs[e].0)[part])), &jobs[e].1[..]), x, &mut work.kq);
         std::mem::swap(&mut work.out, &mut work.kq.out);
         taken();
         return;
     }
     let (n, ff, format, kind) = (store.cols, store.ff, store.format, store.act);
-    let (row, rows_out) = ([0, 1, 2].map(|part| store.row_bytes(part)), down_rows(store));
-    let (chunks_in, chunks_out) = (ff.div_ceil(ROWS), n.div_ceil(rows_out));
-    let first: Vec<usize> = jobs.iter().scan(0, |at, (_, rows)| Some(std::mem::replace(at, *at + rows.len()))).collect();
-    let pairs = jobs.iter().map(|(_, rows)| rows.len()).sum::<usize>();
+    let (row, rows_in, rows_out) = ([0, 1, 2].map(|part| store.row_bytes(part)), task_rows(ff), task_rows(n));
+    let (chunks_in, chunks_out) = (ff.div_ceil(rows_in), n.div_ceil(rows_out));
+    work.plan.clear();
+    work.rows.clear();
+    for (id, rows) in jobs {
+        let matrices = [0, 1, 2].map(|part| store.matrix(*id, part)).map(|m| (m.as_ptr() as usize, m.len()));
+        let levels = [0, 1, 2].map(|part| store.levels(*id, part).map_or(0, |l| l as *const Levels as usize));
+        assert!(rows.iter().all(|&r| (r + 1) * n <= x.len()), "an expert takes a row that x does not have");
+        work.plan.push(Plan { matrices, levels, first: work.rows.len(), pairs: rows.len() });
+        work.rows.extend_from_slice(rows);
+    }
+    let pairs = work.rows.len();
     work.act.resize(pairs * ff, 0.0);
     work.up.resize(pairs * ff, 0.0);
     work.out.resize(pairs * n, 0.0);
-    let matrix: Vec<[&[u8]; 3]> = jobs.iter().map(|&(id, _)| [0, 1, 2].map(|part| store.matrix(id, part))).collect();
-    let levels: Vec<[Option<&Levels>; 3]> = jobs.iter().map(|&(id, _)| [0, 1, 2].map(|part| store.levels(id, part))).collect();
-    let inputs: Vec<Vec<&[f32]>> = jobs.iter().map(|(_, rows)| rows.iter().map(|&r| &x[r * n..][..n]).collect()).collect();
+    if work.ready.len() < jobs.len() {
+        work.ready.resize_with(jobs.len(), || AtomicUsize::new(0));
+    }
+    work.ready[..jobs.len()].iter().for_each(|r| r.store(0, Relaxed));
     // The threads write disjoint rows of these, so they go as addresses.
     let (act, up, out) = (work.act.as_mut_ptr() as usize, work.up.as_mut_ptr() as usize, work.out.as_mut_ptr() as usize);
-    let ready: Vec<AtomicUsize> = jobs.iter().map(|_| AtomicUsize::new(0)).collect(); // chunks of each expert's activations done
+    let (plan, rows, ready) = (&work.plan, &work.rows, &work.ready);
     let half = jobs.len() * chunks_in;
     run_then(half + jobs.len() * chunks_out, &|task| {
         let (e, c) = if task < half { (task / chunks_in, task % chunks_in) } else { ((task - half) / chunks_out, (task - half) % chunks_out) };
-        let (rows, len) = if task < half { (c * ROWS..(c * ROWS + ROWS).min(ff), ff) } else { (c * rows_out..(c * rows_out + rows_out).min(n), n) };
-        let w = |part: usize| &matrix[e][part][rows.start * row[part]..rows.end * row[part]];
-        // The task's rows of each of its expert's pairs in a buffer of [pair][len].
-        let mine = |buffer: usize| -> Vec<&mut [f32]> {
-            let at = |i: usize| unsafe { (buffer as *mut f32).add((first[e] + i) * len + rows.start) };
-            (0..inputs[e].len()).map(|i| unsafe { std::slice::from_raw_parts_mut(at(i), rows.len()) }).collect()
+        let (now, len) = if task < half { (c * rows_in..(c * rows_in + rows_in).min(ff), ff) } else { (c * rows_out..(c * rows_out + rows_out).min(n), n) };
+        let p = &plan[e];
+        let w = |part: usize| {
+            // Safety: the expert's matrix as the store gave it, which outlives the call.
+            let m = unsafe { std::slice::from_raw_parts(p.matrices[part].0 as *const u8, p.matrices[part].1) };
+            &m[now.start * row[part]..now.end * row[part]]
         };
+        // Safety: as the store gave them, if any, which outlive the call.
+        let levels = |part: usize| unsafe { (p.levels[part] as *const Levels).as_ref() };
+        // The task's rows of pair i of its expert in a buffer of [pair][len]. Safety: rows `now` of
+        // the expert's pairs, which no other task writes.
+        let mine = |buffer: usize, i: usize| unsafe { std::slice::from_raw_parts_mut((buffer as *mut f32).add((p.first + i) * len + now.start), now.len()) };
         if task < half {
-            let (mut gates, mut ups) = (mine(act), mine(up));
-            gemv_many(format, levels[e][0], w(0), &inputs[e], &mut gates);
-            gemv_many(format, levels[e][1], w(1), &inputs[e], &mut ups);
-            for (gate, up) in gates.iter_mut().zip(&ups) {
-                for (a, u) in gate.iter_mut().zip(up.iter()) {
-                    *a = kind.of(*a, *u);
-                }
-            }
+            on_rows(p.pairs, |i| &x[rows[p.first + i] * n..][..n], |xs| {
+                on_rows(p.pairs, |i| mine(act, i), |gates| {
+                    on_rows(p.pairs, |i| mine(up, i), |ups| {
+                        gemv_many(format, levels(0), w(0), xs, gates);
+                        gemv_many(format, levels(1), w(1), xs, ups);
+                        for (gate, up) in gates.iter_mut().zip(ups.iter()) {
+                            for (a, u) in gate.iter_mut().zip(up.iter()) {
+                                *a = kind.of(*a, *u);
+                            }
+                        }
+                    })
+                })
+            });
             ready[e].fetch_add(1, Release);
         } else {
             while ready[e].load(Acquire) < chunks_in {
                 spin_loop(); // its gate and up tasks were all taken before this one
             }
-            let acts: Vec<&[f32]> = (0..inputs[e].len()).map(|i| unsafe { std::slice::from_raw_parts((act as *const f32).add((first[e] + i) * ff), ff) }).collect();
-            let mut ys = mine(out);
-            gemv_many(format, levels[e][2], w(2), &acts, &mut ys);
+            // Safety: every task that writes these activations is done (ready).
+            on_rows(p.pairs, |i| unsafe { std::slice::from_raw_parts((act as *const f32).add((p.first + i) * ff), ff) }, |acts| {
+                on_rows(p.pairs, |i| mine(out, i), |ys| gemv_many(format, levels(2), w(2), acts, ys))
+            });
         }
     }, taken);
 }
@@ -418,6 +574,15 @@ pub(crate) fn experts_many_then(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pinned_shape_only_where_every_core_is_a_pair_of_neighbours() {
+        assert!(pairs(&[0b11, 0b1100, 0b11_0000, 0b1100_0000], 8));
+        assert!(!pairs(&[0b1, 0b10, 0b100, 0b1000], 4)); // one thread a core
+        assert!(!pairs(&[0b11, 0b1100, 0b1_0000, 0b10_0000], 6)); // cores of both kinds
+        assert!(!pairs(&[0b101, 0b1010], 4)); // two threads a core, not numbered side by side
+        assert!(!pairs(&[0b11, 0b1100], 8)); // fewer cores than half the threads
+    }
 
     #[test]
     fn decodes_a_q8_block_by_hand() {

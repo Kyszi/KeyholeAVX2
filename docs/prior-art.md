@@ -1982,6 +1982,43 @@ here is priced in [negative-results.md](negative-results.md) (rows of 2026-12-11
 - Chips and Cheese, https://chipsandcheese.com/2024/01/28/examining-amds-rdna-4-changes-in-llvm/ (read): RDNA's GLC, SLC
   and DLC bits as cache controls.
 
+## Faster decoding for one user, a search of 2026-12-13
+
+The same question two days on: papers and posts of recent weeks, for anything exact on the files users already have.
+Read by a model with a fetch tool, each page's first part (some 40,000 characters: abstract, introduction, method)
+unless said; some from search summaries only. Each idea that fit is priced in [negative-results.md](negative-results.md)
+(rows of 2026-12-13); none was built.
+
+- **A pass's length by its cost:** EVICT, https://arxiv.org/abs/2605.00342; SpecFit, https://arxiv.org/abs/2610.15417
+  (offloaded MoE, Qwen3-30B-A3B: +21.6% over EAGLE-3 on CNN/DM, +7% on GSM8K); EcoSpec, https://arxiv.org/abs/2607.12696;
+  HybridSpec, https://arxiv.org/abs/2611.04055 (a pass's time follows its distinct layer-expert pairs, a correlation of
+  0.999). There each further position brings experts over PCIe. Here at 99,820 positions a further position costs
+  2.2 to 4.7 ms against 7.3 a token, and the head's floor of 0.5 already sits where a draft pays: "The head's floors
+  raised deep in a context".
+- **Draft trees on hybrids of linear attention:** https://arxiv.org/abs/2608.01651, https://arxiv.org/abs/2608.20961,
+  https://arxiv.org/abs/2607.08642, https://arxiv.org/abs/2609.23900 (search summaries); a lossless check of several
+  drafts, UniVer, https://arxiv.org/abs/2605.04543 (+7.5% kept length). A second candidate brings some 0.07 tokens for
+  its position here: "Draft trees".
+- **The CPU and the GPU sharing RAM's experts:** Apto, https://arxiv.org/abs/2611.01859 (a queue worked from both ends).
+  Built here the same day and taken out, no gain: "The GPU's share of a written pass's RAM experts".
+- **A checkpoint at any position:** FrontierReplay, https://arxiv.org/abs/2611.26020 (the delta rule replayed from the
+  checkpoint before). Bounded by a session's reads: "A checkpoint at any position". Checkpoints kept in 8 bits
+  (StateTier) change the output.
+- **Exact top-k on the GPU:** https://arxiv.org/abs/2609.08450 (search summary): the indexer's choice is under 1% of a
+  pass here.
+- **A copy of the context in another view:** tenyak's pull request 61 (shadow views of the context, JSON-escaped and as
+  a diff: +4.5% geomean there). Here the view without Claude Code's line numbers: "Copies from the context that run on
+  past a file's line numbers", at most 1.3%.
+- **llama.cpp on RDNA4,** https://github.com/ggml-org/llama.cpp/discussions/21043 (read to 39,936 of 112,754
+  characters): an AMD Radeon AI PRO R9700, 81% of its bandwidth on a dense Q4_K_M model by the author's reckoning (bytes
+  a token times tokens a second), 56 to 61% on Qwen3.5-35B-A3B; from rows a workgroup (`rm_kq`), AMDVLK's graphics queue
+  and PCIe link power management (+10.8% for RADV on a dense model). Here the fixed weights read at some 85%, and
+  `powercfg` shows the reference PC's Link State Power Management off already.
+- **Left out:** Semantic Gravity Fields, https://arxiv.org/abs/2612.17084 (a lossy field in place of the cache);
+  KTransformers' expert deferral and Basalt's expert skipping (they change the computation); draft models and
+  predictors trained anew (DFlash 2, DSpark, EcoSpec's predictor) and files packed anew (MoE-Direct): files users do
+  not have.
+
 ## What is taken, what looks open
 
 | Idea | Status |
@@ -2022,8 +2059,10 @@ here is priced in [negative-results.md](negative-results.md) (rows of 2026-12-11
 | Reading a model's tool calls in shapes next to its template's, and writing a reply again once when it ends in markup that is no call | Taken: Strata's `tool_call_recovery` and `tool_markup_retry`, from a corpus of another model's turns as a coding agent. |
 | Expert slots lent to a prompt's buffers while it is read, and refilled after | Taken: Strata's prompt path (`docs/PREFILL_HEAD_ALIAS.md`). |
 | A place kept where the system prompt and the tools end, so that every conversation that starts so is read from there | Taken: Strata's conversation cache keeps its oldest checkpoint, at the end of the system prompt, for good; llama.cpp's server reuses the prefix a request shares with the last (`cache_prompt`) and keeps context checkpoints (`--ctx-checkpoints`); Anthropic's prompt caching caches the prefix that ends at a breakpoint, `tools` and `system` first. Here one checkpoint of the recurrent state, among the engine's eight, that the server pins. |
+| A conversation's keys, values and recurrent state parked in RAM when another conversation comes, and put back when it returns | Taken: llama.cpp's server keeps a prompt cache in RAM (`--cache-ram N`, "set the maximum cache size in MiB (default: 8192 ...)"; `--cache-idle-slots`, "save idle slots to the prompt cache on new task"), and saves or restores a slot's cache to a file (`--slot-save-path`, `POST /slots/{id}?action=save|restore`); its `tools/server/README.md` on master read on 2026-12-13. vLLM's automatic prefix caching and SGLang's RadixAttention keep prefixes across requests (from memory, not read for this). Here one or N whole contexts in the process's pageable RAM, put back into the same places, so the bits are a never-parked context's ([results/park.md](../results/park.md)). |
 | A CPU pool's threads pinned a core each and polling for work | Taken: llama.cpp's threadpool (`--cpu-mask`, `--cpu-strict`, `--poll`). |
 | A drafting head over a list of tokens, its experts in 2 bits | Taken: Strata (`--draft-vocab`, `mtp_pack.py`). |
+| Drafts copied from a view of the context without the line numbers Claude Code's Read puts in | Taken in kind: tenyak's shadow views of the context (its pull request 61). Here replayed: at most 1.3% ([negative-results.md](negative-results.md)). |
 | Scoring a trick against harder quantization at equal bytes | Not seen in the parts read. This is our Rule 2. |
 | A fixed per-token time budget that picks what to read | Not found. |
 | 10 tok/s for a model larger than RAM plus VRAM on 16 GB + 32 GB | Not found in print (figures there: 0.6 to 2.2 tok/s). **Measured here: llama.cpp b12675 does it for gpt-oss-120b, 12.1 tok/s warm.** Not open for this model. |

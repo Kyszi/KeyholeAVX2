@@ -57,14 +57,15 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `kvcache.py` | the sparse attention's chosen blocks, as an engine of 2026-12-05 wrote them down (`KEYHOLE_CHOICES`, which this engine does not have), against VRAM holding the recent positions and a cache of chosen blocks: what keeping old keys and values in RAM would read over the card's link (`results/kv-ram.md`) |
 | `qquants.py` | a file of Qwen4-35B-A3B in other packings (unsloth's, `docs/quants.md`) against the 8-bit file, tensor by tensor: each packing within its rounding of the same weights, which holds the decoders to a reading through another |
 | `qhot.py` | which experts VRAM should hold while the model writes in a session, and with what warm-up |
-| `qhot_sessions.py` | the sessions `qhot.py` replays, each token marked as read or written |
+| `qhot_sessions.py` | the sessions `qhot.py` replays, each token marked as read or written; `lines`: the same with the line numbers of Claude Code's Read taken out |
 | `qcoact.py` | whether knowing which experts are picked together would put more of a reply in VRAM |
 | `qstart.py` | what a reply finds in memory when it starts, and what could be put there |
 | `qdrive.py` | what never waiting reads from the drive behind a written token, how much of it is wasted, and what a faster token leaves the drive |
 | `qcache.py` | the processor's cache as a tier: how well a guess names the experts the CPU will compute |
 | `qcachetrace.py` | the same question on a run's recorded routing (`engine run --learn`), with the engine's rule for what VRAM holds replayed: the layer's lately used RAM experts as the guess |
 | `foresight.py` | whether a small network on h′ could name a written token's misses (the picks VRAM does not hold) a token or a layer ahead, on traces of `engine run --foresight` (`results/foresight.md`: no gain) |
-| `qlookup.py` | drafts copied from the context: what a checking pass would have accepted |
+| `placement.py` | the moves' rule replayed on a recording of `engine run --passes` (every run's picks, the positions taken back too, VRAM's experts, the moves), checked call by call against the engine's, and rules that count an expert once a pass or count the positions taken back: the RAM experts a written token each leaves the CPU (`results/qwen4-35b.md`: no gain) |
+| `qlookup.py` | drafts copied from the context: what a checking pass would have accepted; `lines`: and copied from the context without Read's line numbers too (`docs/negative-results.md`: at most 1.3%) |
 | `qparts.py` | where two traces of the engine (`KEYHOLE_TRACE`) first part in their picks, and whether it is a tie |
 | `tiersim.py` | a routing trace replayed through this PC's tiers, for gpt-oss (whose engine is gone: kept as it was, a text the Qwen sessions read) |
 | `sim.py` | the tier rules and a clock fitted to this PC: a recorded run of gpt-oss's engine (gone) replayed under other settings; kept as it was, a text the Qwen sessions read (`qkeep_texts.py`, `qquality.py`) |
@@ -81,7 +82,9 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `pagecheck.mjs`, `pageprobe.mjs` | a page a session wrote, opened in this PC's Edge without a window: its console, its controls worked one by one, frames a second, pictures; and whether its canvas answers a drag and its own buttons, pixel by pixel over time |
 | `session_log.py` | what a session's context was made of, from the server's log alone: by request, by kind of token, by the context held; and what taking stale parts out of the history would have cost (arithmetic, not a run) |
 | `logparts.py` | where a served session's written tokens went, from the engine's log: the milliseconds a token by part, by the context held and by the session's thirds |
+| `shareprice.py` | the GPU computing a share of a written run's RAM experts, priced on a session's log: its hand-off tables by run length, and what the share would save with the copy engine's measured times (`results/qwen4-35b.md`) |
 | `logpasses.py` | a served session's passes by the positions they checked, its drafts made and kept, and its reads by the tokens run, from the same log |
+| `logdepth.py` | the same log by the context its requests had: what was written by kind, the passes by their length with their parts, the blocks the cache of old keys read from RAM, and the reads; for setting two sessions side by side (`results/qwen4-35b.md`, "A real session on the half cache and the pinned pool") |
 | `adlclocks.py` | the GPU's clocks, activity, power and temperatures as its driver reads them, every tenth of a second while a run goes on: whether the card boosts while the engine writes (`docs/benchmarks.md`, "The reference PC") |
 | `agent.py`, `agent.sh` | a yardstick of what a coding agent needs, asked through `engine serve` |
 | `tasks.py` | a yardstick of questions whose answers are known by construction, made from a seed (`check`: its self-check) |

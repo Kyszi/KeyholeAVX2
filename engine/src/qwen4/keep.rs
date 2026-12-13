@@ -11,6 +11,23 @@ pub(super) struct Checkpoint {
     state: Buffer,            // in RAM (`Gpu::host`): one copy of each buffer of `carried`, end to end
 }
 
+impl Checkpoint {
+    /// The RAM it takes (`park`).
+    pub(super) fn size(&self) -> u64 {
+        self.state.size()
+    }
+
+    /// Its parts for `park`: where it is, the n-gram tokens, and its memory.
+    pub(super) fn parts(self) -> (usize, [Option<u32>; 2], Buffer) {
+        (self.pos, self.before, self.state)
+    }
+
+    /// One made again from `parts` (`unpark`).
+    pub(super) fn from_parts(pos: usize, before: [Option<u32>; 2], state: Buffer) -> Checkpoint {
+        Checkpoint { pos, before, state }
+    }
+}
+
 /// Where a step's moves have the GPU copy the experts they take out of VRAM (`Qwen4::back`):
 /// memory in RAM the CPU reads (`Gpu::host`), an expert's room for each move a call of `trade`
 /// can make, as VRAM holds them (kernels::pack_expert); and the event the GPU sets once a
@@ -236,7 +253,7 @@ impl Qwen4 {
         // that left for it (`make_room`) come back with the others. The rows lent, if a long
         // piece had their whole room: their holes get back what they held then, after the rows'
         // last use of them (`lend_back`).
-        self.first = self.kept_first;
+        (self.first, self.head_first) = (self.kept_first, self.kept_head_first);
         if let Some(lend) = self.lend.as_mut().filter(|lend| lend.out) {
             lend.out = false;
             let g = &mut self.grouped;
@@ -276,7 +293,7 @@ impl Qwen4 {
         }
         self.in_vram = self.slot.iter().filter(|&&slot| slot != NONE).count();
         let lent = self.lend.as_ref().map(|lend| lend.buffer); // the rows' block, which holds no keys
-        assert!(self.slot.iter().enumerate().all(|(id, &slot)| slot == NONE || slot as usize >= below(self.first, one, self.ones[id / experts]) || Some(self.home[id / experts]) == lent), "an expert is back where the keys go");
+        assert!(self.slot.iter().enumerate().all(|(id, &slot)| slot == NONE || slot as usize >= below(self.first_of(self.home[id / experts]), one, self.ones[id / experts]) || Some(self.home[id / experts]) == lent), "an expert is back where the keys go");
         self.lent_right();
         Ok(read + self.store.restore()?)
     }

@@ -127,6 +127,12 @@ pub(super) struct Plan {
 /// `cpu_layer`'s products over a layer's experts, fitted to two splits of each file: IQ4_NL 13.6 to
 /// 20.4 ms for 125 to 149 experts and 1,134 to 1,777 pairs, the K-quants 10.2 to 16.7 ms for 115 to
 /// 150 and 859 to 1,735), on the GPU a pair of the experts by expert (0.68 to 0.71 us, 1.12 to 1.15).
+/// The K-quants' CPU prices are UD-IQ4_XS's (`KQ_PRICED_BYTES`), and a layer whose expert takes more
+/// bytes is priced that much higher (`Qwen4::balance`): UD-Q5_K_M's experts of 2,301,952 bytes took
+/// the CPU 0.022 ms an expert and 0.0106 a pair (or 0.0119 a pair at 0.012 an expert, the byte's
+/// price), where UD-IQ4_XS's prices said 0.009 and 0.0088, so the CPU, a pair's bound on a session's
+/// text there, was given experts the scratch would have taken (results/qwen-read.md, "UD-Q5_K_M's
+/// long read: the scratch from RAM and the balance").
 #[derive(Clone, Copy)]
 pub(super) struct Balance {
     cpu_expert: f64,
@@ -150,6 +156,8 @@ const BALANCE_BESIDE: f64 = 0.005;
 /// say 16.1 and 17.1 (results/qwen-read.md, "A long piece's delta rule by chunks"): priced so high,
 /// the CPU was given experts the GPU would have finished sooner, and the pair waited for it.
 const BALANCE_UP_CHUNKED: f64 = 0.0088;
+/// The bytes of the expert whose CPU the K-quants' prices of `Balance` are: UD-IQ4_XS's.
+const KQ_PRICED_BYTES: f64 = 1_703_936.0;
 
 /// What the GPU's layer up to its picks costs a position of the other piece, at no context
 /// (`BALANCE_UP`, `BALANCE_UP_CHUNKED`). KEYHOLE_BALANCE_UP=MS: MS for both.
@@ -830,6 +838,7 @@ impl Qwen4 {
     pub(super) fn layer_experts(&mut self, p: &mut Part, l: usize, ahead: Vec<u32>, uses: &[usize], with: Settle, joint: Option<&mut Joint>) -> io::Result<Settling> {
         let (count, d, experts, n) = (p.count, self.d, self.experts, p.whole);
         let clock = if p.who == 0 { self.times.as_ref().and_then(|t| t.piece_pool) } else { None };
+        self.pieces_gives(false); // the moved experts the copy engine's thread has packed leave RAM (moves.rs)
         let mark = Instant::now();
         // A half of a piece that trades: the whole's counts and picks, and what the first half chose.
         let (all, whole, mut made, choice) = match joint {
@@ -1266,15 +1275,20 @@ impl Qwen4 {
         Ok((sent, late, lent))
     }
 
-    /// What a long piece's experts cost where they go (`Balance`): where the GPU takes the store's RAM
-    /// and the experts are Qwen4-35B-A3B's (2,048 by 512), IQ4_NL's or the K-quants'. None with
-    /// KEYHOLE_BALANCE=0, and for other experts, which no measurement here has priced.
-    fn balance(&self) -> Option<Balance> {
+    /// What a long piece's experts of layer `l` cost where they go (`Balance`): where the GPU takes the
+    /// store's RAM and the experts are Qwen4-35B-A3B's (2,048 by 512), IQ4_NL's or the K-quants', these
+    /// priced by the layer's expert's bytes (KEYHOLE_BALANCE_BYTES=0: at UD-IQ4_XS's prices, as before).
+    /// None with KEYHOLE_BALANCE=0, and for other experts, which no measurement here has priced.
+    fn balance(&self, l: usize) -> Option<Balance> {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        static BYTES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let on = *ON.get_or_init(|| std::env::var("KEYHOLE_BALANCE").map_or(true, |v| v != "0"));
         let shape = self.store.cols == 2048 && self.store.ff == 512;
+        // The CPU's prices of the K-quants by the layer's expert's bytes against UD-IQ4_XS's, whose they are.
+        let bytes = *BYTES.get_or_init(|| std::env::var("KEYHOLE_BALANCE_BYTES").map_or(true, |v| v != "0"));
+        let scale = if bytes { (0..3).map(|part| self.store.layer_bytes(l, part)).sum::<usize>() as f64 / KQ_PRICED_BYTES } else { 1.0 };
         match (on && shape, self.store.kinds.is_empty(), self.store.format) {
-            (true, false, _) => Some(Balance { cpu_expert: 0.009, cpu_pair: 0.0088, gpu_pair: 0.00113 }),
+            (true, false, _) => Some(Balance { cpu_expert: 0.009 * scale, cpu_pair: 0.0088 * scale, gpu_pair: 0.00113 }),
             (true, true, Format::Iq4nl) => Some(Balance { cpu_expert: 0.019, cpu_pair: 0.0099, gpu_pair: 0.0007 }),
             _ => None,
         }
@@ -1293,7 +1307,7 @@ impl Qwen4 {
     fn scratch_choice(&self, l: usize, uses: &[usize], other: usize) -> (Vec<usize>, Vec<usize>) {
         let experts = self.experts;
         let cold = |e: usize| uses[e] > 0 && self.slot[l * experts + e] == NONE;
-        let balance = self.direct.as_ref().and_then(|_| self.balance()).filter(|_| other > 0 && self.scratch_from.is_none());
+        let balance = self.direct.as_ref().and_then(|_| self.balance(l)).filter(|_| other > 0 && self.scratch_from.is_none());
         let from = if balance.is_some() { 1 } else { self.scratch_threshold() };
         let mut rest: Vec<usize> = (0..experts).filter(|&e| uses[e] >= from && cold(e)).collect();
         rest.sort_by_key(|&e| (std::cmp::Reverse(uses[e]), e));
@@ -1349,8 +1363,8 @@ impl Qwen4 {
     /// `long_experts` and `through_scratch` make, in the same order, and the same bytes in each
     /// expert's place: `long_experts` computes them in the same rounds. `uses`, `whole` and `chosen`:
     /// as `long_experts`'s (a half of a piece that trades, `Joint`). None where the GPU took no RAM,
-    /// the piece has no scratch, the scores hold too few, or VRAM holds a third of the experts or more
-    /// (`scratch_copied`): there the GPU is what a pair waits on, and the scratch is packed as before.
+    /// the piece has no scratch, the scores hold too few, or `scratch_copied` says no (direct.rs): there
+    /// the scratch is packed as before.
     #[allow(clippy::too_many_arguments)]
     fn scratch_plan(&mut self, who: usize, l: usize, uses: &[usize], other: usize, whole: bool, chosen: Option<&(Vec<bool>, Vec<usize>)>, laps: &mut [f64; 10]) -> io::Result<Option<Plan>> {
         let (experts, one, slots) = (self.experts, self.store.expert_bytes(), self.grouped.slots);
@@ -1449,7 +1463,7 @@ impl Qwen4 {
 
     /// `these` experts of layer `l` of a long piece through the scratch, as many at a time as it
     /// holds: read if RAM lacks them (waited for), laid out in the scratch by the GPU from RAM
-    /// where it took the RAM that holds them and VRAM holds few experts (direct.rs,
+    /// where it took the RAM that holds them (direct.rs,
     /// `scratch_copied`), or else packed into memory the GPU copies from, and computed there for the
     /// positions that picked them (`grouped`). Either way an expert's place in the scratch holds the
     /// same bytes. A pair's second piece packs into memory of its own (`Pair::from`), so that neither

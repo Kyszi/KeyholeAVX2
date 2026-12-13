@@ -309,12 +309,15 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_PORT` | `code.sh`, the app | the engine's port | 8080 |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
+| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words turn it on past a context of 131,072), the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)) | none: a second conversation overwrites the first's positions |
+| `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
+| `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
 | `KEYHOLE_MCP` | `code.sh`, the app | the name of one stdio MCP server of `~/.claude.json`, given to Claude Code ([app.md](app.md), "An MCP server") | none |
 | `KEYHOLE_NODE` | `code.sh` | the Node.js that runs the tools' servers (the app gives its own) | `node` on the PATH |
 | `KEYHOLE_SERVED=1` | `code.sh` | Claude Code alone, on an engine that runs already on `KEYHOLE_PORT` (the app's): no rig, no server | the engine is started |
 | `KEYHOLE_SIMD` | the engine | `avx2` or `scalar`: the CPU's kernels on that path on a processor that has more, to check it; the same bits, slower | the best the processor has |
-| `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X, no faster on the project's PC; the same bits ([results/rx9070xt-host.md](../results/rx9070xt-host.md)) | the processor's threads but four and the caller's |
+| `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/rx9070xt-host.md](../results/rx9070xt-host.md)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/qwen4-35b.md](../results/qwen4-35b.md), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
 | `KEYHOLE_DRY` | `chat.sh`, `refresh.sh` | anything: print what would run; take no rig, read no model | the command runs |
 | `KEYHOLE_RIG_HELD=1` | `chat.sh`, `refresh.sh` | the caller holds the rig already (a job of `rig.sh`): no lock is taken | the lock is taken |
 
@@ -336,8 +339,8 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units | every Flash-Next word | on |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
-The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_WRITTEN`,
-`KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG` (`app/settings.mjs`). The app and `code.sh` start the engine with
+The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`,
+`KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG` (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
 prints what a measurement needs; each is named in the code where its feature is and in the feature's record.

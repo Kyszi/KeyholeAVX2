@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B on the engine: the gate and the first speeds
 
-**Status:** measured from 2026-12-04 to 2026-12-11, each later section dated in its title, one rig job at a time on
+**Status:** measured from 2026-12-04 to 2026-12-13, each later section dated in its title, one rig job at a time on
 the PC of `rig.json`, on the files of [docs/qwen4-35b.md](../docs/qwen4-35b.md) section 1. The engine runs the model
 exactly against the lab's reference, with and without its drafting head, and never waiting. The first sections'
 speeds are first measurements of each mode, not a speed of record; no control was run.
@@ -141,6 +141,9 @@ later section of the same measure.
 | 2026-12-11 | [Where a written pass's time goes on release 0.1.8 (2026-12-11)](#where-a-written-passs-time-goes-on-release-018-2026-12-11) | 251.20 tok/s, 4.22 tokens a pass | holds |
 | 2026-12-11 | [The DFlash 2 draft model of 2026-12-09 against the drafting head: fewer tokens a pass at every depth (2026-12-11, not built)](#the-dflash-2-draft-model-of-2026-12-09-against-the-drafting-head-fewer-tokens-a-pass-at-every-depth-2026-12-11-not-built) | 3.21 tokens a pass on code for the head's 4.15 | negative |
 | 2026-12-11 | [The experts' VRAM buffers mapped again, on UD-IQ4_XS: the slowdown is gone, and they gain nothing (2026-12-11)](#the-experts-vram-buffers-mapped-again-on-ud-iq4_xs-the-slowdown-is-gone-and-they-gain-nothing-2026-12-11) | 246.24 and 240.28 tok/s mapped, 246.67 and 247.64 not | negative |
+| 2026-12-13 | [The GPU's share of a written pass's RAM experts, priced: some 4.6% of the writing at a long context (2026-12-13, not built)](#the-gpus-share-of-a-written-passs-ram-experts-priced-some-46-of-the-writing-at-a-long-context-2026-12-13-not-built) | 4.6% of a real session's writing, priced; a fetch of 1 to 4 experts 147 to 454 us | priced; built after it and taken out: no gain on the same text |
+| 2026-12-13 | [A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated (2026-12-13)](#a-call-of-the-cpus-experts-its-wake-ups-shared-a-task-a-thread-nothing-allocated-2026-12-13) | UD-Q5_K_M 199.76 and 201.85 tok/s for 188.45 and 193.00 | holds |
+| 2026-12-13 | [The GPU's share of a written pass's RAM experts, built: no gain on the same text (2026-12-13)](#the-gpus-share-of-a-written-passs-ram-experts-built-no-gain-on-the-same-text-2026-12-13) | the same 1,100 tokens 182.27 and 185.81 tok/s with it, 182.24 and 187.20 without | negative |
 
 ## The files the gate reads
 
@@ -2945,3 +2948,766 @@ $E run $MUX $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens
 
 `KEYHOLE_BAR=0` stays in the app's and `chat.sh`'s words for this model: one moving part fewer, for no speed. Outputs
 in `results/cache/lead/bar/` (not shipped).
+
+## The GPU's share of a written pass's RAM experts, priced: some 4.6% of the writing at a long context (2026-12-13, not built)
+
+Where VRAM holds few experts, the CPU's experts are what a written pass waits for. In a real session of Claude Code
+on the engine (UD-Q5_K_M as the app starts it, `--ctx 262144` with `KEYHOLE_KV16=1 KEYHOLE_KVRAM=1`, 102 requests up to
+153,251 tokens, 91,159 tokens written at 149.34 tok/s, `KEYHOLE_TIMES=1`), the GPU was idle until the CPU's sums for
+160 s of the 610 s of writing. The CPU's link to RAM gives it some 66 GB/s, and the GPU's copies from RAM do not pass
+through that link ([qwen-kernels.md](qwen-kernels.md), "RAM that the GPU can read by itself"): so the GPU could fetch
+a few of a layer's RAM experts over its own link and compute them while the CPU computes the rest. This section prices
+that on the session's own numbers with copy times measured today. Nothing of it is built.
+
+**What a written layer holds.** The session's log has, after each reply, the hand-off by run length and by the count
+of the CPU's experts in a layer. Summed over the session (`python -I lab/shareprice.py LOG 610`; LOG is the session's
+log, not shipped), us a layer:
+
+| run length | layers | the CPU's experts a layer | the CPU's part | its experts | the GPU's experts | the GPU idle |
+|---|---|---|---|---|---|---|
+| 1 | 101,272 | 1.07 | 66.9 | 58.7 | 54.0 | 47.4 |
+| 2 | 171,771 | 2.14 | 119.6 | 108.5 | 73.6 | 77.9 |
+| 3 | 111,710 | 3.23 | 167.6 | 153.9 | 91.8 | 106.0 |
+| 4 | 261,958 | 4.46 | 220.6 | 203.6 | 108.4 | 143.9 |
+| 5 | 25,685 | 5.63 | 280.8 | 259.4 | 128.8 | 180.7 |
+| 6 | 41,820 | 7.13 | 335.7 | 313.2 | 147.4 | 215.7 |
+| 7 | 51,879 | 8.54 | 389.9 | 364.8 | 167.3 | 248.1 |
+| 8 | 210,987 | 10.39 | 479.5 | 450.3 | 190.9 | 313.2 |
+| all | 977,083 | 5.20 | 252.3 | 234.2 | 117.9 | 164.1 |
+
+(A count of six experts or more is the CPU's experts' time over the session's 41.9 us an expert.)
+
+**What a fetch takes.** `kbench dmashare 40` (`engine/src/bin/kbench/dmashare.rs`, one rig job): 1 GiB of RAM the
+process allocated, taken by the GPU as the store's RAM is (`gpu::Importer`), and G experts of 2,301,952 bytes at random
+places in it copied by the copy engine (`Dma::copy`) into VRAM; on the CPU's clock from the call to the CPU seeing the
+copies' event, the median of 40; "beside": the copies given 30 us after a kernel that reads 192 MB of VRAM was
+submitted. The call itself took 7.4 to 9.4 us.
+
+| G | 1 | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|
+| alone, us | 109.3 | 191.6 | 268.3 | 346.5 | 505.8 | 667.3 |
+| beside a kernel reading VRAM, us | 146.9 | 265.2 | 373.1 | 454.1 | 614.0 | 776.4 |
+| beside, GB/s | 15.7 | 17.4 | 18.5 | 20.3 | 22.5 | 23.7 |
+
+Twelve threads reading 4 GB of locked RAM (as the CPU's experts read the store) read 65.9 GB/s alone, and 64.6, 64.3,
+62.9 and 62.3 GB/s while the copy engine fetched 1, 2, 3 and 4 experts every 500 us: some 6 to 7% slower while the
+copies run, not the 18% of copies at their full rate (28.8 GB/s, [qwen-kernels.md](qwen-kernels.md)).
+
+**The price.** `lab/shareprice.py` takes each (run length, count) of the table above: before, a layer after its picks
+waits for the larger of the GPU's experts and the CPU's part; with g of the CPU's n experts given to the GPU, the CPU
+sees the picks and calls the copy engine (5 us), the copies take the "beside" time of g, the CPU tells the GPU (10 us),
+the GPU computes them after its own VRAM experts (5 us an expert; the runs of this file's VRAM experts took 3.0 to 3.4
+us an expert), while the CPU computes the other n - g, 1.07 times slower for as long as the copies run; every layer
+of a run length where the share is on pays 8 us more for its dispatch and wait, and a run length where it saves
+nothing keeps it off. The best g for each:
+
+| runs of | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| us a layer saved | (off: -5.5) | 2.4 | 9.7 | 19.2 | 31.4 | 37.5 | 53.5 | 76.6 |
+| s of the session | | 0.42 | 1.08 | 5.04 | 0.81 | 1.57 | 2.77 | 16.16 |
+
+27.85 s of 610: **4.6% of the writing**, most of it in runs of 4 and 8 positions. With nothing paid for the share's
+dispatch, 5.8%; with copies at the "alone" times, 7.3%; with the CPU 1.2 times slower while the copies run, 2.0%; with
+copies a third slower than measured (200 us for one, 120 more each), 2.5% (the same command with `COPIES SLOW OVER`
+after 610). So it pays where runs are long and the CPU's experts many: at the load of a long context, on a file whose
+experts are large. The same model on single replies' own tables (`run` prints the hand-off table too; the runs of
+[kv-ram.md](kv-ram.md), "The cache's size against the experts it keeps in VRAM"): 4.0% and 2.5% of the writing for a
+reply of 600 tokens drawn at 106,000 positions where RAM served 17.1% of the picks, 0.7% for one of 400 tokens at
+128,000 where it served 9.9%.
+
+**What it needs, by the code as it is.**
+
+1. **The store's RAM taken by the GPU.** `direct.rs` takes it for a long read, in pieces of a GiB up to `RAM_GB` (14 GB
+   of UD-Q5_K_M's 16.3), on a thread of its own (5 to 7 s, a reply beside it some 5% slower). The share would take it
+   the same way and give the GPU only experts whose slots lie in the part taken; the store already holds back its
+   writes into a slot the GPU may still read (`Store::gpu_reading`).
+2. **The experts laid out as the GPU's K-quant kernels read them.** The copy engine copies an expert's bytes as RAM
+   holds them into a slot of VRAM, and a kernel splits them into the packing the VRAM experts have
+   (`kquant_kernels.rs`: each block's body, then its tail). `direct.rs`'s `KSPLIT` does this for IQ4_XS, Q4_K and Q5_K;
+   UD-Q5_K_M's down is Q6_K (its body the first 208 bytes of a block, its tail its d), which no kernel lays out yet.
+3. **The written run.** On a layer's picks the CPU gives the GPU g of its experts by a rule of the run length and the
+   count (the table above: none in runs of one position); writes a table of the share's picks for the GPU in the VRAM
+   experts' `routed` form (the share's experts at their slots, every other pick none); calls the copy engine with an
+   event; and sets the share's event once the copies' is set (an event set by the copy engine's queue is not one
+   wgpu's queue may wait on). The layer's commands, and those of the runs made ahead, have after the VRAM experts a
+   wait for that event, the VRAM experts' kernels bound to the share's slots and table, and the share's sum added to
+   the layer's beside the CPU's. The CPU leaves those experts out of its own call.
+
+**Exactness.** The GPU's K-quant kernels and the CPU's do not give the same bits for an expert (`results/quants.md`:
+within 1e-5), so a run's sums would follow the share's rule as they follow the hot set. It would be behind a switch,
+off unless set, the gates run with it off as they are, and with it on a `--still` gate of its own.
+
+**Not checked.** The model takes each (run length, count)'s mean, not each layer's; the share's own kernels were not
+timed (5 us an expert taken from the VRAM experts'), nor the CPU's 10 us to relay the copies' end; the copies were
+timed from RAM the process allocated, not the store's own, beside a kernel reading VRAM rather than the VRAM experts'
+kernels, and not beside the moves, whose leavers the same copy engine copies (a share's copy given behind them waits);
+the CPU's time an expert was taken as the same whatever the count. Measured in November on Flash-Next's 4-bit experts
+(2,764,800 bytes), a share of a layer's RAM experts copied after its picks lost (one expert a submission 160 us alone
+and 250 to 360 beside a queue reading VRAM, where the CPU computed a layer's RAM experts in 130 to 185 us); here a pass
+of eight positions leaves the CPU 450 us of experts a layer, which is what makes room for the copies. The session and
+the runs priced here predate the cheaper call of the CPU's experts (the next section): with it the CPU's part of a
+layer is shorter by some of its call's cost, the GPU waits less, and the share would save somewhat less than priced.
+
+## A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated (2026-12-13)
+
+On UD-Q5_K_M as the app starts it, the code reply's fit of the CPU's experts (`KEYHOLE_TIMES`) gave 43 to 72 us a
+call beside 41 to 47 us an expert (four runs in two sittings, below), and the GPU was idle 0.96 to 1.33 ms of a
+token's 3.7 to 4.1 until the CPU's sums. An
+expert of this file is 2.30 MB (gate and up in Q5_K, down in Q6_K or Q5_K), read at about RAM's rate; what a call
+costs beside its experts is what was taken apart here.
+
+**Where a call's time went.** `kbench calls`, a new command: the engine's own `cpu::experts_many` on 1,727 of the
+file's experts in 4 GB of locked RAM, calls of N experts of one layer (1 to 4) with M inputs each (1, 2, 4, 8), the
+experts at random (with `hot`, the same ones every call, whose bytes are then in the processor's cache), the caller
+spinning 120 us between two calls as it does while the GPU computes a layer; us at the median of 150 calls a shape.
+With timers in the pool and in the call, in a build that was not kept:
+
+```
+kbench calls $MU5 4 120
+kbench calls $MU5 4 120 hot
+```
+
+- The call's lists before the pool's call (7 + 2N vectors, and two more in every task): 1.4 to 2.9 us.
+- The three workers that look for a call between calls (cpu.rs `LOOKERS`) took their first task 0.1 to 0.2 us in.
+- The caller then woke the eight sleeping workers one at a time, 17.2 to 22.4 us of every call before it took a task
+  of its own, some 2.2 us an unpark; the last of them took its first task 20.8 to 27.1 us into the call.
+- From the last task's end to the caller's return, 0.1 us.
+- A call of one expert of one input took 68.9 us from RAM and 64.0 from the cache for its 2.30 MB, 34 GB/s: it is
+  not bound by RAM. Its gate and up went in 16 tasks of 32 rows on 12 threads, two rounds, the second on 4 threads
+  while the others held a task of down that waited for the last of them. Four experts took 173.2 us, 54 GB/s.
+
+**What was built** (`engine/src/cpu.rs`, `engine/src/kquants.rs`). Every product is the one it was, on the same
+rows, in the same order, so the bits do not move; where each task runs and how many rows it takes changed.
+
+1. **Nothing allocated in a call.** Each expert's place in RAM, its pairs and its readiness count are kept in the
+   call's buffers (`cpu::Many`, `kquants::Many`) from call to call, and a task's rows of its pairs are on the stack
+   for up to 8 pairs (`cpu::on_rows`; a prompt's pieces, with more, take a Vec as before). The engine's K-quant call no
+   longer makes a list of its experts with their rows copied (`kquants::experts_by`).
+2. **The wake-ups shared.** The caller and the lookers that find the call each wake sleepers from their own place in
+   the list, a sleeper claimed by a swap of its flag (`cpu::wake`). The caller still looks at every flag after it set
+   the call, as before, so no worker is left asleep; the lookers only take wake-ups off it. With timers: the caller's
+   wake-ups 4.1 to 7.4 us, the last worker in 9.4 to 15.8 us into the call, the lookers' first task 4.3 to 6.0 us in.
+3. **A task a thread.** Each matrix of an expert goes in as many tasks as a call has threads (`cpu::task_rows`, 12 on
+   this PC: gate and up 44 rows a task, down 172), where gate and up went in 16 tasks of 32 rows and down in 20 of
+   104 rows (16 of 128 where down is Q5_K). A call of one expert is then one round of gate and up and one of down.
+
+**`kbench calls` by part** (a build with a switch for each part, not kept, in one job in this order; the allocations
+gone in all five; "as before" is gate and up in tasks of 32 rows and down in as many bytes, 104 rows of Q6_K, and a
+task of down of 44 rows' bytes is 144 rows; from RAM, us at the median of 150 calls; two runs of one shape differed
+by up to some 4 us):
+
+| N x M | as before | wake-ups shared | tasks of 44 rows, down 144 | both | both, down in tasks of 172 (as built) |
+|---|---|---|---|---|---|
+| 1 x 1 | 64.1 | 68.5 | 70.3 | 61.9 | 59.3 |
+| 1 x 2 | 71.6 | 75.5 | 73.3 | 69.6 | 60.7 |
+| 1 x 4 | 102.2 | 100.2 | 109.4 | 95.8 | 84.2 |
+| 1 x 8 | 192.4 | 192.4 | 188.6 | 172.7 | 157.2 |
+| 2 x 1 | 98.3 | 91.7 | 95.6 | 94.1 | 96.4 |
+| 2 x 2 | 95.4 | 101.9 | 99.1 | 95.0 | 97.2 |
+| 3 x 1 | 127.2 | 125.0 | 126.4 | 122.5 | 122.4 |
+| 3 x 4 | 183.7 | 174.4 | 185.1 | 183.6 | 167.7 |
+| 4 x 1 | 166.3 | 161.4 | 165.9 | 161.8 | 163.3 |
+| 4 x 4 | 238.5 | 229.0 | 241.4 | 219.3 | 221.9 |
+| 4 x 8 | 488.4 | 505.4 | 489.8 | 488.0 | 485.3 |
+
+Outside the engine neither part alone gains, and together they gain on calls of one expert only: there the call's
+time is its critical path, the lookers' two rounds of gate and up, which shared wake-ups do not shorten and which a
+task a thread shortens only once the other threads are there in time for it. From two experts on, a call is near
+RAM's rate (four of one input 54 to 58 GB/s) in every form.
+
+**The engine.** The code reply of record ([docs/benchmarks.md](../docs/benchmarks.md), `ENV` as given there), 3,000
+tokens with `KEYHOLE_TIMES=1`, the build of `6c309e3` and this one in turn, before, after, after, before, in one rig
+job; in the first sitting the build with switches (above) set as built, in the second the build as committed:
+
+```
+env $ENV KEYHOLE_TIMES=1 $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 3000 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8
+```
+
+| | before | this change |
+|---|---|---|
+| written, first sitting, tok/s | 203.89, 204.96 | 211.68, 210.07 |
+| written, second sitting, tok/s | 188.45, 193.00 | 199.76, 201.85 |
+| the CPU's experts' fit, us a call and us an expert (second sitting) | 72 and 46.8, 68 and 46.7 | 66 and 42.0, 51 and 42.9 |
+| the same, first sitting | 46 and 41.4, 43 and 42.8 | 30 and 41.1, 35 and 41.1 |
+| the GPU idle until the CPU's sums, ms a token of (second sitting) | 1.33 of 4.07, 1.23 of 3.96 | 1.07 of 3.80, 1.02 of 3.75 |
+| the same, first sitting | 0.99 of 3.72, 0.96 of 3.69 | 0.83 of 3.56, 0.86 of 3.59 |
+
+All eight runs wrote the same 3,000 tokens in 540 passes, with 4,532 experts in VRAM at the load. The GPU's own parts
+did not move (the layers up to their picks 1.39 to 1.40 ms a token, the shared and VRAM experts 1.12): the gain, 3.2%
+and 5.3% on each sitting's means, is the GPU's wait for the CPU, 0.13 and 0.24 ms a token shorter. The two sittings
+differ by some 8% in both builds (an expert 41 to 43 us in the first, 42 to 47 in the second), which is why only runs
+of one job are compared.
+
+By the RAM experts a layer's CPU computes (`KEYHOLE_TIMES`'s hand-off table, weighted over all the runs' layers), the
+CPU's experts in us a layer, the second sitting, before and after:
+
+| RAM experts in the layer | 1 | 2 | 3 | 4 | 5 | 6 or more |
+|---|---|---|---|---|---|---|
+| layers of the reply | 2,769 | 2,588 | 2,416 | 2,030 | 1,816 | 7,648 |
+| before | 122.1, 108.1 | 162.9, 157.6 | 235.1, 203.7 | 260.7, 256.6 | 303.2, 306.5 | 515.6, 516.8 |
+| this change | 96.9, 89.8 | 148.8, 135.7 | 196.2, 177.4 | 245.5, 231.1 | 281.1, 262.7 | 461.7, 456.5 |
+
+In the engine every size of call gains, where outside it only calls of one expert did. Why was not taken apart (in
+the engine the sleepers sleep through the GPU's part of a layer, and the caller, the main thread, has its own work
+between calls). The parts in the engine, with the switches' build, one run each in this order in one job, the same
+reply and tokens:
+
+| the build with switches | written, tok/s | us a call and us an expert | the GPU idle, ms a token | a layer of 1, 2, 3 RAM experts, us |
+|---|---|---|---|---|
+| no allocations alone | 199.85 | 67 and 41.9 | 1.07 | 104.5, 149.4, 183.5 |
+| and the wake-ups shared | 205.66 | 40 and 42.7 | 0.94 | 87.5, 123.6, 167.0 |
+| and a task a thread (not shared) | 204.07 | 51 and 42.2 | 0.99 | 87.6, 137.9, 180.5 |
+| all three | 206.25 | 38 and 43.0 | 0.93 | 75.4, 121.1, 171.4 |
+
+So in the engine the shared wake-ups give most of it and a task a thread a part, unlike outside it; one run each,
+so the order of the middle two is within the spread.
+
+**UD-IQ4_XS**, the same reply, before, after, after, before in one job: 237.70 and 235.26 tok/s before, 239.16 and
+236.14 after, the same 3,000 tokens in 711 passes, 6,294 experts in VRAM at the load. Here VRAM serves nearly all the
+picks: the CPU's experts take 0.46 to 0.55 ms a token and the GPU waits 0.24 to 0.30 ms of 3.03 to 3.08 for them, and
+the gain, 0.5% on the means, is inside one run's spread. A layer whose CPU computed 2 or 3 experts took 93.8 and 107.7,
+120.1 and 132.4 us after, for 100.4 and 107.1, 139.9 and 151.1 before; one of one expert 62.9 and 82.4 for 67.9 and
+74.6 (7,962 such layers in the reply).
+
+```
+env $ENV KEYHOLE_TIMES=1 $E run $MUX $C/qwen4-35b/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 3000 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8
+```
+
+**At a full context's load** (UD-Q5_K_M, `KEYHOLE_KV16=1 KEYHOLE_KVRAM=1` beside `ENV`, `--ctx 262144`, 1,500 tokens,
+before, after, after, before in one job; 4,069 experts in VRAM): 164.00 and 157.88 tok/s before, 165.74 and 166.89
+after, 3.3% on the means, the same 1,500 tokens in 384 passes; the GPU idle until the CPU's sums 1.64 and 1.84 ms a
+token before, 1.58 and 1.54 after. A layer whose CPU computed 1, 2 or 3 experts took 80.1 and 80.3, 120.5 and 123.7,
+163.3 and 164.3 us after, for 90.4 and 104.1, 126.8 and 150.4, 175.7 and 202.2 before.
+
+```
+env $ENV KEYHOLE_TIMES=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 1500 --ctx 262144 --ram-gb 16 --head $HEAD4Q --draft 8
+```
+
+**The bits.** `cargo test --release --offline` every line 0 failed (`kquants`'s test of an expert's three products
+now makes three calls with the same buffers, the plan of one kept for the next, and an expert of 11 inputs, whose
+rows go in a Vec). The gates, the build as committed with the day's other changes merged:
+
+```
+$E verify $MU5 $C4/warm-wiki-300.bin $CQ/q5km/model-check-prose.bin --vram-gb 9 --still [--batch 46]
+$E verify $MUX $C4/warm-wiki-300.bin $CQ/iq4xs/model-check-prose.bin --vram-gb 9 --still [--batch 46]
+$E verify $MQ4E $C4/warm-wiki-300.bin $C4/iq4/model-check-prose.bin --vram-gb 9 --still [--batch 46]
+engine/target/release/kbench.exe rewrites
+```
+
+UD-Q5_K_M with 3,909 experts in VRAM: all 1,840 picks the same, KL −2.2e-10, `bca5f6ec7b18dfa3` a token at a time and
+as a batch of 46; UD-IQ4_XS with 5,281: all 1,840, KL −1.0e-9, `ccedd55e2892fec9` both; the 4-bit-experts file
+(IQ4_NL, `cpu.rs`'s own call) with 5,086: all 1,840, KL 1.3e-9, `7b1ae35bde8da98a` both; `rewrites` "the same bits".
+
+**Not checked:** a CPU of more or fewer threads (on the Ryzen 9 5900X of [rx9070xt-host.md](rx9070xt-host.md) a call
+has 20 threads, so an expert's gate and up would go in 19 tasks of 28 rows); `KEYHOLE_POOL_PIN=1`, where every
+worker looks and none sleeps; `KEYHOLE_SIMD=avx2` (the same rows on the same kernels, so the same bits are expected,
+not run); drawn text, a served session; Flash-Next; a prompt's read, which goes through the
+same call with more inputs an expert (the code prompt was read at 822 to 872 tok/s with this change for 745 to 873
+without, right after the load, where a read waits for the drive). The call of one expert of many inputs is slow for
+another reason, its products: 8 inputs took 157 to 207 us of an expert's 2.30 MB, where its bytes take some 40.
+
+## The GPU's share of a written pass's RAM experts, built: no gain on the same text (2026-12-13)
+
+The share priced in the section before was built behind a switch, `KEYHOLE_GPU_SHARE=N` (a module of its own and hooks
+in the written run's CPU part, its commands and the load), measured as below, and taken out: the engine as shipped
+has none of it, and the commands below that set its switches ran on that build. At the load the GPU takes the store's RAM as its own (`direct.rs`, `take_now`: 13.9 GB
+in 13 pieces in 3.0 to 3.9 s at `--vram-gb 9`, 10.7 GB in 10 pieces in 1.6 s at the app's load of a context of 262,144,
+where the driver took no more). In a run of 3 positions or more (`KEYHOLE_GPU_SHARE_FROM`), once the CPU has a layer's
+picks it gives the GPU up to N of its RAM experts, the most picked first, as many as end the layer soonest by
+measured times (the copies', the CPU's experts', the GPU's own); the copy engine copies them from RAM into VRAM as
+the file stores them, and the VRAM experts' kernels compute them, Q6_K read as stored (`kquant_kernels::as_stored`,
+the same weights and so the same bits as VRAM's layout gives) and the down adding into the VRAM experts' sum
+(`experts_out_adding`). UD-IQ4_XS's layers are laid out from a room by `direct.rs`'s kernel instead. The CPU leaves
+the GPU's experts out of its own sum.
+
+The parts, in order of a layer: the CPU sees the picks, chooses (`Sharing::give`: the experts RAM holds whole in the
+RAM the GPU took, the most picked first, ties by id), writes the share's routed table into VRAM it writes, and gives
+the copy engine the experts' bytes with an event; a thread of its own sees that event and sets the layer's event
+for the GPU's queue, which cannot wait on one the copy engine sets. The layer's commands (`encode_layer`, so the runs
+made ahead too) have, after the VRAM experts, a wait for that event and a pass of the share's two kernels, four rows
+a workgroup. A layer where the CPU gives nothing sets the event at once and writes no table when the last one held
+no pick.
+
+**The bits.** With the switch off every gate prints its hash (below). With it on, the Q5 gate in runs of 8 with the
+share in every layer it may (`KEYHOLE_GPU_SHARE=3 KEYHOLE_GPU_SHARE_FROM=1 KEYHOLE_GPU_SHARE_RULE=all`, 12.9% of all
+picks computed by the share, 14.04 experts a token): all 1,840 picks the same, KL −2.2e-10, the same most likely
+token at 46 of 46, `404f834f37e19379` on five runs of four builds (the layout from a room and the files' form read
+as stored both gave it); a token at a time (18.3% of the picks) `7bdd0800297f59f4`, in runs of 4 (15.0%)
+`1d513f6ed2cd6f3e`, each with every pick and the same KL. UD-IQ4_XS, its layers laid out from the room: all 1,840 picks, KL −1.0e-9, `49f373948dd4cba4` in runs of 8 (6.9% of the picks).
+A run's bits now follow which experts went where: a run of 8 and eight steps do not give the same bits with the
+switch on.
+
+```
+KEYHOLE_GPU_SHARE=3 KEYHOLE_GPU_SHARE_FROM=1 KEYHOLE_GPU_SHARE_RULE=all $E verify $MU5 $C4/warm-wiki-300.bin $CQ/q5km/model-check-prose.bin --vram-gb 9 --still [--batch 8 | --batch 4]
+```
+
+**The speed.** The code reply of record at the app's load (4,069 experts in VRAM, the command of the section
+before with `KEYHOLE_TIMES=1`, `[KEYHOLE_GPU_SHARE=3]`, and `--tokens 1500` or `1100`), each set of runs one rig job.
+On 1,500 tokens it looked like a gain: 181.56, 179.20 and 180.76 tok/s for 168.58, 166.32 and 170.41 without (off,
+on, on, off, off, on), the GPU idle until the CPU's sums 1.04 to 1.10 ms a token for 1.46 to 1.58. But the text
+parts at token 1,178: the share's sums round otherwise, a near tie goes the other way, and the 322 tokens after it
+are other tokens in 380 passes for 384. On the same text, the first 1,100 tokens (272 passes in every run):
+
+| runs (one rig job each, in this order) | tok/s | ms a pass | the GPU idle until the CPU's sums, ms a token |
+|---|---|---|---|
+| off, G=3, G=2, G=4, G=3 with copies 200/140 us, off, G=3 | 182.24; 182.27; 184.95; 184.62; 183.12; 187.20; 185.81 | 22.16; 22.18; 21.85; 21.89; 22.07; 21.59; 21.77 | 1.16; 1.12; 1.06; 1.07; 1.10; 1.04; 1.03 |
+| off, the share from runs of 6, from 8, from 6 with copies 250/180, off, from 6 | 180.68; 175.25; 176.92; 177.73; 180.49; 176.66 | 22.36; 22.95; 22.81; 22.74; 22.37; 22.78 | 1.20; 1.31; 1.28; 1.26; 1.20; 1.28 |
+| off, the share's commands with no expert given (copies of 99,999 us), G=3, off, the same, G=3 | 186.65; 182.00; 183.05; 185.98; 180.60; 185.56 | 21.64; 22.20; 22.06; 21.65; 22.28; 21.75 | 1.04; 1.16; 1.09; 1.05; 1.19; 1.04 |
+
+At `--vram-gb 7.6` (3,301 experts in VRAM, as a long context leaves them), the same 1,200 tokens (off, G=3, three
+times): 174.47, 171.92 and 175.48 tok/s off, 169.82, 170.40 and 175.30 on; 23.14, 23.48 and 23.02 ms a pass off,
+23.62, 23.52 and 22.88 on (297 passes off, 299 on: the head's drafts differ a little with the sums).
+
+With the day's other work merged (`direct.rs`'s scratch below half of the experts, the cheaper call of the CPU's
+experts), against the engine of that main as built and this build without the switch, one rig job each
+(main, off, on, main, on, off): on 1,500 tokens 172.75, 172.81, 169.74, 172.69, 167.79 and 171.26 tok/s (the share's
+text parting at token 1,431, 391 passes for 381); on the same 1,100 tokens 179.23, 182.37, 184.02, 186.21, 185.13 and
+185.90 (272 passes with the share, 273 without).
+
+**Why.** The last rows of the table take it apart. The share's commands alone, with no expert ever given, cost a pass 0.56 to
+0.63 ms (22.20 and 22.28 for 21.64 and 21.65): the GPU idle 0.12 to 0.14 ms a token longer (each layer's wait for its
+event, a pass, and two kernels whose workgroups find no pick) and the CPU's encoding 0.10 to 0.12 longer (0.62 for
+0.50 to 0.52 ms a token). Giving experts then wins back 0.14 to 0.53 ms of it (22.06 and 21.75): the GPU took 5.83
+experts a token, 2.6% of the picks, and the CPU's experts took 1.26 to 1.30 ms a token for 1.41 to 1.44, but each of
+its own slower beside the copies (42.5 to 43.0 us an expert for 39.4 to 39.9) and its part 0.08 ms a token longer for
+choosing and giving them (`asking the store` 0.14 for 0.06). The copies were not slow: from the CPU's call to the
+copy engine's event seen, 130, 208 and 288 us for 1, 2 and 3 experts (2,112, 1,274 and 587 copies), under `kbench
+dmashare`'s 147, 265 and 373 beside a kernel. More experts a layer did not help (G=4 and 6: 170.67 and 170.77 tok/s
+on 1,500 tokens, for 174.10 and 174.53 off and 182.49 with G=3, the text parting at token 1,241), nor the share in
+long runs alone.
+
+**Tried: the share after the layer's join.** The GPU's wait for the copies, and its pass, were taken out: the CPU
+sets its own event once the copies are done (it sees the copy engine's event itself), and the share's kernels go at
+the start of the next layer's first pass, behind the join, whose wait then makes all memory seen (as the copy
+engine's copies need). Encoding cost nothing more (0.52 to 0.53 ms a token for 0.51), but the share now ran on the
+critical path behind the CPU's sum, and the stronger join made the layers up to their picks 1.81 to 1.86 ms a token
+for 1.61: on the same 1,100 tokens 179.04 and 173.38 tok/s with G=3, 177.32 with no expert given, for 185.74 and
+182.60 off (one rig job: off, G=3, none given, off, G=3, G=4 at 173.70). Taken out again. Nor did making the commands
+of every run length ahead (`KEYHOLE_MADE_RUNS=8`, which takes the encoding off the CPU's way): 184.59 tok/s with the
+share and 186.56 without, for 184.92 and 186.46 and 184.82 as built (one job: off, off made ahead, share made ahead,
+share, off).
+
+**What it would take.** The share's experts saved the CPU 0.14 to 0.16 ms a token of its experts' 1.41 to 1.44, and
+its fixed parts cost about as much. A share without them would gain some 1.5 to 2.5% here, and more only where layers
+hold more RAM experts than the code reply's at this load (5.8 experts a token went to the GPU, 2.6% of the picks);
+the CPU's experts' 8% slowdown beside the copies stays whatever the form. Not built: the copy engine's event set straight on the GPU's queue (Vulkan does not allow it across queues; a
+semaphore splits the submission, 49 us), and a kernel spinning on a word in RAM for the copies, which would leave the
+copy engine's writes unordered against the kernels' reads.
+
+**Not checked:** a long context's load itself (`--vram-gb 7.6` stands in for it), a real session, drawn text,
+Flash-Next, the 8-bit file and the 4-bit-experts file (whose experts the share does not take: IQ4_NL and Q8_0),
+another card or CPU, the share on a prompt's short pieces (runs of up to 8 positions go through it as written runs
+do). The rule's times are this PC's, measured on UD-Q5_K_M.
+
+Taken out: no gain to keep it for, and some 900 lines of hooks in the written run. Outputs in
+`results/cache/gpushare/` (not shipped).
+
+## Counting an expert once a pass in the moves' rule: more RAM reads, not fewer (2026-12-13, replayed, not built)
+
+Writing on UD-Q5_K_M at a long context's load waits for the CPU's RAM experts: in a real session of Claude Code on the
+engine (the app's load for 262,144, `KEYHOLE_TIMES=1`) the GPU was idle until the CPU's sums for 161.5 s of the 656.6
+s in which it wrote 99,873 tokens (its hand-off tables), 125.5 s of it in layers with 6 or more RAM experts. The CPU
+reads a RAM expert once a run, whatever the number of the run's positions that picked it (`cpu::experts_many`; that
+session's log: 22 us a call and some 43.5 us an expert), but the moves count a pick a position (`tiers::Recent`: each
+use counts 1 and fades to half in 32 tokens, fed once for each position that stays): an expert five positions of one
+pass picked counts 5. Counting it once a pass would weigh what it costs the CPU. And the moves never see the positions
+a pass takes back, which the CPU computes all the same (the replies below checked 7,177 to 7,523 positions for 6,000
+tokens written).
+
+**What was recorded.** `engine run ... --passes OUT.bin` (`engine/src/qwen4/foresight.rs`, `Passes`; off unless given)
+writes, while the reply is written, every run of the model: the experts VRAM holds as its layers find them (after the
+moves that arrive late land, and after the context's keys make room), every position's picks (the ones taken back
+too), the positions that stay, and each call of the moves (`trade_plan`) with its pairs. It sets no `record`: the run
+computes what it computes without it. `lab/placement.py` replays the moves' rule on it, as the engine has it: `Recent`
+in f32, a call a run over the positions that stayed, a position at a time, its picks counted and then `trades` (a
+layer's RAM pick used most lately for its VRAM expert used least lately, where it leads by more than 2; 8 a position,
+the largest leads first; 64 a call), the one leaving VRAM gone at once and the one coming VRAM's at the second run
+after its call (`Late`), neither a candidate meanwhile.
+
+```
+# One rig job each. UD-Q5_K_M at the app's load for 262,144: --ram-gb 20, of which KEYHOLE_KVRAM's old keys take
+# 3.69 GB and the store 16.3 (7,047 experts), as in the session (--ram-gb 16 leaves the store 12.3 GB, 5,318
+# experts, too few for the moves to arrive late: 2 a position, at once).
+KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_REJECT=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 KEYHOLE_WARM=share \
+  $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin PROMPT --tokens 6000 --ctx 262144 --ram-gb 20 --head $HEAD4Q --draft 8 --passes OUT.bin
+# code: PROMPT $F/qwen-code-prompt.bin (1,354 tokens), the most likely token
+# chat: PROMPT $C/qwen-keep/chat.bin (10,000 tokens), --temperature 1 --top-p 0.95 --top-k 20 --seed 1
+# chat at 8 GB: the chat's command with --vram-gb 8, for about the 3,432 experts VRAM keeps at a full context's load
+python -I lab/placement.py OUT.bin [OUT.bin ...] --more
+```
+
+| | code | chat | chat at 8 GB |
+|---|---|---|---|
+| experts in VRAM at the load | 4,126 | 3,921 | 3,475 |
+| written | 175.01 tok/s | 153.24 tok/s | 176.72 tok/s |
+| runs (positions checked) | 1,725 (7,523) | 2,032 (7,177) | 1,558 (7,428) |
+| the written picks from RAM, the engine's line | 10.7% (SSD 0.0%) | 15.9% (0.0%) | 15.6% (0.0%) |
+| the GPU idle until the CPU's sums, its hand-off table | 895 us a token | 1,430 | 1,399 |
+
+**The replay against the engine.** From the engine's own state at each call (its VRAM, the experts on their way, its
+`Recent`), the replayed rule chose the engine's pairs at 1,724 of 1,724 calls of the code reply (27,489 pairs), 2,031
+of 2,031 of the chat (34,994) and 1,556 of 1,557 at 8 GB (25,999 of 26,000 pairs). VRAM's experts at each run follow
+from the run before's and the engine's moves at 1,721 of 1,724 runs, 2,028 of 2,031 and 1,554 of 1,557; the other three
+of each are where the context's keys took a buffer's slots (`make_room`: 20 experts left VRAM, and the moves on their way
+landed a run early, `copied`), which the replay takes from the recording. Replayed alone from the first run's VRAM,
+the engine's rule then holds the engine's VRAM at every run (no expert differs; at 8 GB one at most), and leaves the CPU
+the engine's RAM experts to the third decimal (35.374, 48.689 and 48.794 a written token, for 48.793). Its share of the
+picks from RAM is the engine's line (10.77%, 15.91%, 15.64%), and its layers with 6 or more RAM experts by run length
+are the hand-off table's within its rounding (runs of 8: 42.0% and 42.0% on the code, 73.8% and 73.8% on the chat; runs
+of 4: 11.4% for 11.5%, 25.7% for 25.8%). The GPU's idle, priced a layer at a time as the larger of the CPU's experts (22
+us and 43.5 us an expert) and the GPU's (31 us and 2.9 us a VRAM expert, the session's fits), comes out 8%, 7% and 17%
+above the measured idle (967, 1,535 and 1,640 us a token): a measure between rules, not of time.
+
+**The rules.** Each from the same first VRAM, with the engine's budget (8 moves a position, 64 a call, arriving late),
+fade (half in 32 tokens) and lead (2) but where named. "w = W": an expert's first pick of a call (a run's positions that
+stayed) adds 1, each further pick W: w = 0 counts it once a pass. "Taken back": what the positions a run took back do;
+"once", an expert only they picked adds 1 at the call's end; "counted", each adds its picks as a position that stayed,
+but the clock counts only the tokens written, and moves nothing; "each", each also moves as a position that stayed.
+Moves a written token, and RAM experts a written token against the engine's rule:
+
+| rule | code | chat | chat at 8 GB |
+|---|---|---|---|
+| per pick (the engine's) | 4.58; 35.374 | 5.83; 48.689 | 4.33; 48.794 |
+| w = 0.5 | 4.31; +0.35% | 5.57; -0.15% | 4.05; +0.88% |
+| w = 0.25 | 4.10; +0.84% | 5.38; +0.15% | 3.89; +1.58% |
+| **once a pass (w = 0)** | 3.79; **+2.01%** | 5.08; **+0.78%** | 3.75; **+2.70%** |
+| once a pass, taken back once | 4.33; -1.91% | 5.44; -1.05% | 4.02; -2.89% |
+| per pick, taken back once | 5.01; -3.16% | 6.08; -1.62% | 4.54; -4.09% |
+| per pick, taken back counted | 5.04; -3.25% | 6.09; -1.77% | 4.54; -4.34% |
+| per pick, taken back each | 5.64; -6.17% | 6.74; -4.42% | 5.09; -7.95% |
+| once a pass, taken back each | 4.74; -4.39% | 5.88; -3.09% | 4.36; -6.19% |
+| per pick, 16 moves a position | 4.85; -2.63% | 6.71; -4.04% | 4.74; -5.22% |
+| per pick, lead 1 | 7.03; -1.08% | 7.34; -0.19% | 6.60; -0.87% |
+| per pick, half in 16 tokens | 3.89; +1.56% | 5.42; +1.40% | 4.18; +1.88% |
+| per pick, half in 64 tokens | 4.59; -0.04% | 5.43; -0.03% | 3.87; -0.04% |
+| taken back each, lead 1 | 8.41; -7.50% | 8.53; -4.59% | 7.87; -8.42% |
+| taken back each, lead 4 | 2.45; +3.16% | 3.55; +3.01% | 2.62; +1.39% |
+| taken back each, half in 16 | 5.01; -5.19% | 6.42; -3.55% | 5.22; -6.22% |
+| taken back each, half in 64 | 5.30; -5.71% | 6.00; -3.93% | 4.31; -7.62% |
+| taken back each, 4 moves a position | 4.31; +1.72% | 4.43; +5.38% | 3.93; +2.66% |
+
+A set fixed in hindsight for the whole reply, with no moves (each layer's most picked, as many as VRAM held at the first
+run), leaves the CPU 47.664, 62.108 and 69.427 RAM experts a written token ranked by picks, 47.097, 61.474 and 68.687
+ranked by the runs that picked them: by runs 1.0 to 1.2% fewer, and both 26 to 42% more than the moves.
+
+**What it says.**
+
+1. **Counting an expert once a pass reads more, not less:** +0.8 to +2.7% RAM experts a written token, with 13 to 17%
+   fewer moves. An expert several positions of a pass picked is picked again by the passes after it: within a half-life
+   of 32 tokens the further picks are the locality the moves live on, and the cost's unit (a pass) predicts the next
+   passes' less well than the picks do. Between the two, w = 0.5 and 0.25 land within -0.2 to +1.6%.
+2. **What the moves do not see costs more: the positions taken back.** Their picks counted as positions that stayed,
+   RAM's experts a written token fall 1.8 to 4.3%; moving on them too, 4.4 to 8.0%. But that also makes 16 to 23% more
+   moves a token, and the engine's own rule given 16 moves a position for 8 (6 to 15% more moves a token) falls 2.6
+   to 5.2%: on the chat at the app's load most of it is the moves' number (-4.04% at 6.71 moves a token for -4.42% at
+   6.74). 16 moves a step for 8 was measured before: RAM's share of the picks 10% lower at 3,955 experts
+   in VRAM, and the writing no faster, its planning and packing longer
+   ([negative-results.md](../docs/negative-results.md), "16 moves a step for 8, where they arrive late").
+3. **In time, the best rule at the app's load ("per pick, taken back each") is worth about 1.3%.** It leaves the CPU
+   100 and 98 us a token less of its experts (1,655 for 1,756 on the code, 2,257 for 2,355 on the chat), and the GPU,
+   by the idle model scaled to the measured idle, about 76 and 82 us a token less of 5,714 and 6,526; at 8 GB about
+   137 us of 5,659 (2.4%). That is before the cost of its 0.8 to 1.1 more moves a token (each packed from RAM, 2.30 MB,
+   beside the next run, and copied over the card's link).
+
+**Not built.** No rule cut RAM's experts a written token by 5% on both texts at the app's load: counting once a pass,
+the rule asked about, read more; the best, the positions taken back counted and moved on, 6.17% on the code and 4.42%
+on the chat, with 23% and 16% more moves, inside a measured record of more moves that did not pay. `--passes` and the
+replay stay for the next rule.
+
+**Not checked:** a real session's own recording (these are replies of 6,000 tokens after prompts of 1,354 and 10,000;
+`--vram-gb 8` stands in for a deep context's count of VRAM experts, not for its other parts); the time of the moves
+themselves (the replay counts them); the bits of the picks under another placement (a pick at a near tie may move when
+an expert is computed elsewhere; the replay holds the recorded picks); the experts RAM did not hold (up to 960 at the
+code's first runs, read from the drive when picked: the replay treats every expert VRAM lacks as RAM's, which the
+engine's pairs agreed with at every call but one); the half-life and `LEAD` beyond the values in the table, each
+alone; Flash-Next and the other files. Recordings in `results/cache/placement/` (not shipped).
+
+### Two losing rules together, priced in time before building (2026-12-13, later)
+
+Counting once a pass reads more but moves less; moving on the positions taken back reads less but moves more. Together
+("once a pass, taken back each") the table above gives 4.39%, 3.09% and 6.19% fewer RAM experts a written token with
+0.7 to 3.5% more moves, the way two parts of the CPU's call (its wake-ups shared, a task a thread) each lost alone and
+won together. Before building it, it was priced in time with the replay's own model, with "once a pass, taken back
+once" beside it, against a bar set first: about 1% of a written token at the app's load.
+
+The first recordings were not kept, so the three replies were recorded again with the commands above on release
+0.1.11's engine. The chat at 8 GB followed the first recording run for run (48.793 RAM experts a written token, 177.84
+tok/s); the code reply and the chat parted from theirs (the code reply 1,075 runs for 1,725 at 236.02 tok/s, the chat
+2,421 runs for 2,032 at 156.85 tok/s with 3,904 experts in VRAM), so their rows are new texts. Each rule's GPU idle
+by the model is scaled to the idle each reply measured (its hand-off table: 661.1, 770.0 and 1,347.7 us a token,
+against the model's 856.5, 891.3 and 1,639.9 for the engine's rule) and taken as a share of the reply's time a token
+(4,236.9, 6,375.5 and 5,623.0 us):
+
+| rule | code: moves a token; RAM experts a written token; the time a token saved | chat | chat at 8 GB |
+|---|---|---|---|
+| per pick (the engine's) | 3.34; 30.171; - | 4.01; 32.831; - | 4.33; 48.794; - |
+| once a pass, taken back each | 2.78; -1.86%; **0.41%** | 4.15; -1.32%; **0.19%** | 4.36; -6.19%; **1.91%** |
+| once a pass, taken back once | 2.66; -1.24%; 0.28% | 3.86; -0.18%; -0.02% | 4.02; -2.89%; 0.95% |
+| per pick, taken back each | 3.80; -1.34%; 0.19% | 4.85; -2.90%; 0.46% | 5.09; -7.95%; 2.34% |
+| taken back each, half in 64 tokens | 3.30; -4.13%; 0.78% | 4.33; -2.70%; 0.41% | 4.31; -7.62%; 2.14% |
+
+```
+python -I lab/placement.py results/cache/placement/code.bin results/cache/placement/chat.bin results/cache/placement/chat8.bin --more
+```
+
+**Not built.** At the app's load as a session begins (3,900 to 4,100 experts in VRAM) no rule is worth 1% of a written
+token (0.2 to 0.8%); only at the deep context's count are they worth 1 to 2.3%, before the moves' own time. A rule's
+replay also moves with its text: counting once a pass alone read 2.01% more on the first code text and 0.20% less on
+this one, so differences of a point or two between rules on one text are not settled.
+
+## What a session's calls cost deep in a context, and a reply that copies its context (2026-12-13)
+
+**Taken back the same day:** a real session showed neither the half cache nor the pinned pool faster, and neither
+is the default; what stays is the benchmark, read with that section beside it, and the fix of point 4
+([below](#a-real-session-on-the-half-cache-and-the-pinned-pool-no-gain-both-off-again-2026-12-13-later)).
+
+**A real session, by its passes.** A real session of Claude Code on the engine on UD-Q5_K_M (the app's settings for a
+context of 262,144, `KEYHOLE_TIMES=1`; 146 requests, 99,873 tokens written, contexts up to 174,045) took the engine 772
+s: 657 writing (calls 64,542 tokens in 400 s, thinking 33,674 in 244 s, answers 1,657 in 12 s), 89 reading 75,330
+prompt tokens, 26 encoding pictures. Of the 648 s its 26,624 passes took, by the log's own tables:
+
+| part of a pass | share of the passes' time |
+|---|---|
+| the layers up to their picks, on the GPU | 33.7% |
+| the GPU idle until the CPU's sums | 24.9% |
+| the shared and VRAM experts, on the GPU | 19.7% |
+| from the layers' end to the wait for the logits (the head's drafts) | 8.4% |
+| the output | 5.0% |
+| the caller's picks | 2.1% |
+
+Of the GPU's 161 s idle, 147 were layers where the CPU's part took longer than the GPU's experts, 4 the CPU late for its
+picks, 10 the rest. The passes of 8 positions, which a call's text gets, were 37.9% of the time and 42.7% of the tokens:
+40.2 ms a pass of 6.91 tokens, of it the GPU idle 13.13 and the CPU's experts 18.04; in 31.2 of such a pass's 40 layers
+RAM held 6 experts or more of the picks (the CPU's part 572 us, the GPU's experts 187, the GPU idle 407). RAM served
+13.0% of the picks written under 50,000 positions of context and 17.6 to 18.0% past 100,000, where 3,432 experts are
+left in VRAM of the load's 4,152.
+
+**The benchmark replies do not show it.** The code reply at the same settings (`docs/benchmarks.md`) takes 27.0 ms a
+pass of 8 with 3.99 idle, the session-like chat 29.7 with 6.26, and RAM serves 10% of their picks: one reply of one kind
+keeps its experts in VRAM, where a session's calls are about one file after another. So a change that eases the CPU's
+part looks smaller on those replies than it is in a session.
+
+**A reply that copies its context.** `lab/copytext.py` makes a text of pieces taken from a prompt at even distances,
+far ones in turn, and `run --follow` writes it (a kept run without logits: `commands.rs`, `Saved`): the copies from the
+context are kept, so the passes are long as a call's are, and the text changes every 250 tokens as a session's does.
+After this repository's first 84,000 tokens of text and the code prompt (85,354 positions, past the cache's 81,920),
+eight pieces of 250: RAM serves 18.4% of the picks, and a pass of 8 takes 39.5 ms with 10.8 idle and 15.6 of the CPU's
+experts: the session's. The text is the same in every run, so two runs of one build differ by under 1%.
+
+```
+head -c $((84000 * 4)) $C/lead/repo-text.bin > deep.bin; cat $F/qwen-code-prompt.bin >> deep.bin    # or 148,646 tokens: 150,000 positions
+python -I lab/copytext.py deep.bin copy8.save 8 250
+KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 \
+[KEYHOLE_KVRAM_SLOTS=S] [KEYHOLE_POOL_PIN=1] \
+  $E run $MU5 $C/qwen4-35b/warm-wiki-1200.bin deep.bin --tokens 0 --ctx 262144 --ram-gb 20 --batch 1024 --head $HEAD4Q --draft 8 --follow copy8.save
+# UD-IQ4_XS: its file and --ram-gb 15, as the app gives it. One run a rig job.
+```
+
+| file, positions | the cache's slots, the pool | written, tok/s | the prompt, tok/s | RAM's share of the picks | a pass of 8: ms; the GPU idle; the CPU's experts; up to the picks |
+|---|---|---|---|---|---|
+| UD-Q5_K_M, 85,354 | 20,480 | 187.33, 188.26, 190.49 | 1,414.40, 1,372.18, 1,399.63 | 18.4% | 39.5, 39.3, 38.7; 10.82, 10.65, 10.26; 15.59, 15.35, 15.31; 10.6 |
+| | 20,480, pinned | 192.72 | 1,372.01 | 18.4% | 38.5; 9.78; 14.46; 10.63 |
+| | 15,360 | 194.43 | 1,383.33 | 16.9% | 38.1; 9.46; 14.27; 10.91 |
+| | 10,240 | 199.11 | 1,328.77 | 15.6% | 36.9; 8.13; 13.47; 11.23 |
+| | **10,240, pinned** | **201.81, 200.45, 202.28** | 1,350.25, 1,342.83, 1,319.11 | 15.6% | 36.5; 7.65; 12.39; 11.27 |
+| | 5,120 | 198.93 | 1,154.48 | 14.5% | 37.0; 7.24; 12.60; 12.08 |
+| UD-Q5_K_M, 150,000 | 20,480 | 182.50 | 1,330.47 | 19.5% | 41.6; 11.77; 16.28; 11.56 |
+| | 10,240 | 191.86 | 1,252.90 | 16.7% | 39.7; 9.62; 14.30; 12.28 |
+| | **10,240, pinned** | **196.65** | 1,253.24 | 16.7% | 38.6; 8.60; 13.39; 12.31 |
+| UD-IQ4_XS, 85,354 | 20,480 | 260.61 | 1,443.86 | 9.9% | 28.4; 3.78; 6.62; 10.57 |
+| | **20,480, pinned** | **268.33** | 1,463.44 | 9.9% | 27.4; 2.85; 6.11; 10.59 |
+| | 10,240 | 266.27 | 1,370.62 | 7.9% | 27.6; 2.63; 5.48; 11.26 |
+| | 10,240, pinned | 272.82, 277.52 | 1,381.53, 1,380.25 | 7.8% | 27.0, 26.6; 2.15, 1.78; 5.01, 4.96; 11.3 |
+
+**What it says, and what changed.**
+
+1. **Half the cache where the experts are large.** A cache of 10,240 slots a layer keeps 360 more of UD-Q5_K_M's
+   experts in VRAM past 40,960 positions: the reply 5.5% faster at 85,354 positions and 5.1% at 150,000, the prompt 4.8
+   and 5.8% slower (a run's attention in parts of 19 positions for 39, and more of its blocks from RAM). A session reads
+   for an eighth of the time it writes. A quarter of the cache writes no faster (its misses cost the layers what the
+   experts give) and reads 17.5% slower. UD-IQ4_XS, with 1.70 MB an expert, gains 2.2% and reads 5.1% slower: it keeps
+   20,480. The engine now takes 10,240 where an expert of the model is larger than 2 MB (`kvram.rs`, `SLOTS_LARGER`;
+   `KEYHOLE_KVRAM_SLOTS` says otherwise), and the app's reckoning of RAM follows (`app/fit.mjs`): the same RAM in all.
+2. **The pinned pool.** A worker pinned to each core but one, all looking for a call (`KEYHOLE_POOL_PIN=1`), writes
+   2.6% faster on UD-Q5_K_M and 3.0% on UD-IQ4_XS, the CPU's experts of a pass of 8 6 to 8% shorter, and reads as fast.
+   The launchers set it for Qwen4-35B-A3B's exact modes; the engine takes it only where every core has two threads
+   numbered side by side (`cpu.rs`, `paired`).
+3. **Both: 200.45 to 202.28 tok/s for 187.33 to 190.49 on UD-Q5_K_M at 85,354 positions (+7%), 196.65 for 182.50 at
+   150,000 (+7.8%).**
+4. **The GPU's RAM for the scratch left no room for what came after.** With 10,240 slots the first run stopped after
+   its read: `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`. The GPU took pieces of the store's RAM until the
+   driver refused one, and the driver's limit (the RAM of the pools, of the host buffers and of what it takes, on
+   Windows half the PC's RAM) then had under 0.23 GB left where the default had 0.84 to 1.07 by the sizes' chance. A
+   piece is now taken only while the driver would give a GiB more after it (`direct.rs`, `HOST_MARGIN`; `gpu.rs`,
+   `Importer::host_room`): 9 pieces for 10 at these settings, the prompt read as fast (1,399.63 tok/s).
+5. **A long pass in halves does not pay as built.** The code reply with VRAM held to 3,301 experts (`--vram-gb 7.6`),
+   `KEYHOLE_HALVES` unset: a pass of 8 took 27.26 ms of layers for 27.82 in one piece (up to the picks 12.10 ms for
+   9.45, the GPU idle 6.42 for 9.64, the CPU's experts 17.54 for 15.22) and the reply 187.56 tok/s for 199.80, a run in
+   halves having neither the state in two copies nor `KEYHOLE_FEW`. With no waits the two halves' layers would take
+   some 21 ms.
+
+**Exact.** The gates on this build print their recorded hashes: UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
+`ccedd55e2892fec9`, the 4-bit-experts file with experts moving `8186ed5c33755dce`; the unit tests pass (225). The
+cache's size and the pool's shape change where a sum is computed, not what it is.
+
+**Not checked:** a real session on the new defaults; the files between (UD-Q4_K_M, the XL files, the 8-bit file, which
+take the half cache by their experts' size); contexts past 150,000 and under 85,354; a reply drawn, or of thinking
+(short passes, where the GPU waits less); the pinned pool on other processors than this PC's and the RX 9070 XT's
+host's; Flash-Next, which has neither.
+
+## A real session on the half cache and the pinned pool: no gain, both off again (2026-12-13, later)
+
+The section above was "not checked: a real session on the new defaults". It is checked here: a real session of Claude
+Code on the engine on UD-Q5_K_M with the half cache and the pool pinned (the app's settings for a context of 262,144,
+`KEYHOLE_TIMES=1`; 93 requests, 78,052 tokens written, contexts up to 135,989), beside the session of the section
+above, of the same day on the same PC, with the whole cache and the pool as it was (146 requests, 99,873 tokens, up to
+174,045). The two sessions did different work, so they are set side by side a kind of pass at a time and a part of the
+context at a time, by a script that keeps the passes apart (new):
+
+```
+python -I lab/logdepth.py LOG         # a session's log by its context: what was written by kind, the passes by their length, the reads
+```
+
+**As a whole** the second session wrote 154.15 tok/s for 152.10 (calls 164.5 for 161.3, thinking 140.5 for 137.9), and
+read 871.4 tok/s for 847.0. That is inside what two sessions differ by.
+
+**A pass at a time**, the whole cache and then the half cache with the pinned pool, ms a pass:
+
+| context | passes of 1 to 3 | of 4 | of 5 to 7 | of 8 |
+|---|---|---|---|---|
+| under 40,960 (neither cache in use) | 13.18, 13.26 | 18.62, 19.29 | 26.24, 26.57 | 30.74, 33.24 (38 and 401 passes) |
+| 40,960 to 81,920 (the half cache in use) | 14.89, **15.52** | 21.94, **22.11** | 29.54, **29.66** | 36.71, **37.41** |
+| 81,920 to 136,000 (both in use) | 15.04, **14.61** | 21.98, **21.09** | 31.95, **30.14** | 42.27, **41.65** |
+
+Slower by 0.4 to 4.2% where only the half cache is in use, faster by 1.5 to 5.7% past 81,920, the same or slower
+under 40,960, where the pinned pool is the one difference. Weighed by where these two sessions wrote, nothing.
+
+**Why.** Past 81,920 positions the passes of 8, the whole cache and then the half:
+
+| a pass of 8, ms | whole cache | half cache, pinned |
+|---|---|---|
+| the pass | 42.27 | 41.65 |
+| the GPU idle until the CPU's sums | 15.05 | 13.11 |
+| the CPU's experts | 19.72 | 17.78 |
+| the layers up to their picks | 10.60 | 12.07 |
+| the shared and VRAM experts | 7.62 | 7.86 |
+| RAM's share of the picks | 18.8% | 13.9% |
+| blocks read from RAM a layer a run (the reads' parts among them) | 13.3 | 80.3 |
+
+1. **The experts did what they were kept for.** RAM served 13.9% of the picks for 18.8%, and the GPU waited 13.11 ms
+   of a pass of 8 for 15.05, 3.28 for 5.15 of a pass of 4, 1.52 for 2.48 of a pass of 1 to 3, 6.48 for 9.07 of one of
+   5 to 7: some 6% of the passes' time there.
+2. **The half cache took most of it back in the layers up to their picks:** 12.07 ms for 10.60 a pass of 8, 8.74 for
+   7.92 a pass of 4, 7.01 for 6.42 a pass of 1 to 3. From 40,960 to 81,920, where the whole cache is not yet in use and
+   costs nothing, 11.61 for 10.32, 8.41 for 7.64 and 6.70 for 6.11, with 16.0 blocks a layer a run read from RAM. The
+   whole cache shows the same at its own depth: past 136,000 it reads 39.6 blocks a layer a run and a pass of 8 takes
+   11.86 ms up to its picks.
+3. **The benchmark had priced the cache's misses too low.** Its reply reads 188 blocks a layer a run from RAM with the
+   half cache, more than the session's, but when a copied piece begins, and its passes of 8 gave the layers up to
+   their picks 11.23 ms for 10.62. A natural reply after the same prompt (the model's own code reply, kept and
+   followed) reads 60.4 blocks a layer a run for 1.9 and gives 11.08 for 10.54, its layers 23.98 ms for 24.90.
+   `kbench kvcache 15` today: ten layers' `resolve` and `gather` of one position 187 us with no block to read, 211
+   with 8, 234 with 16, 275 with 32, 397 with 64, 631 with 128, and 382 with none where each layer makes its queue of
+   slots again (`KBENCH_M`, `KBENCH_QUEUE=0`; the step between 16 and 32 blocks of results/kv-ram.md is not there
+   today). By those rates a session's misses are a few tenths of a millisecond a pass, where the session shows 1.3 to
+   1.5: **not explained.**
+4. **The pinned pool is worth a benchmark's 2.6% only where nothing else runs.** Over the whole session a call of the
+   CPU's experts took 18 us for 22 and an expert 43.1 us for 43.4; in the benchmark 16 to 17 us a call and 39.4 to
+   39.6 an expert for 20 to 21 and 41.8 to 42.4. Beside the app and Claude Code the pinned workers' experts are no
+   faster, and a pass saves its 40 calls' 4 us each: under 1%, for seven cores that never rest while the engine
+   writes.
+
+**So both are off again.** The cache is 20,480 slots for every file (`kvram.rs`; the rule by an expert's size is taken
+out, `KEYHOLE_KVRAM_SLOTS` sets it as before), the app's reckoning and `chat.sh` are as they were, and the launchers no
+longer set `KEYHOLE_POOL_PIN` (the engine still takes it, where every core has two threads numbered side by side).
+What stays from the section above: the driver's room kept free beside the scratch (`direct.rs`, `HOST_MARGIN`),
+`run --follow` on a text without logits, `lab/copytext.py`, and the benchmark, read with this section beside it: it
+prices experts kept in VRAM well and a cache's misses badly.
+
+**What the session does say: experts in VRAM are worth their room, where no cache pays for it.** The buffers made at
+the load for every position of `--ctx` (the head's keys and values, the indexer's pooled keys and scores, the rotary
+table: some 1.2 GB at 262,144) could take the experts' room only as the context fills, as the sparse layers' keys do.
+Stood in for by the same benchmark at `--ctx 131072`, where they are half the size (4,470 experts in VRAM at the load
+for 4,197, and 3,750 for 3,477 once the cache's rows are full), in one sitting:
+
+| | `--ctx 262144` | `--ctx 131072` |
+|---|---|---|
+| the reply, tok/s | 183.21 | **200.20** |
+| the prompt, tok/s | 1,387.84 | 1,382.89 |
+| RAM's share of the picks | 18.3% | 16.3% |
+| a pass of 8, ms | 40.3 | 36.9 |
+| its layers up to their picks | 10.61 | 10.47 |
+| the GPU idle until the CPU's sums | 10.99 | 8.65 |
+| the CPU's experts | 15.51 | 13.91 |
+| the engine's parts of a pass of 8 (around its layers) | 32.23 | 29.81 |
+
+7.5% by the engine's parts and 9.3% by the reply, with nothing read from RAM for it and the prompt read as fast. The
+stand-in also has RAM for 870 more experts (its pools are smaller), and a pass waited 0.56 ms for reads for 1.03. On a
+drawn chat this was "too small" (`docs/negative-results.md`); on the passes a session writes it is the largest thing
+left.
+
+**Not checked:** the half cache past 136,000 positions in a session; either setting alone in a session (the pinned pool
+under 40,960 is the nearest); why a session's passes pay more for a miss than the benchmarks'; the stand-in's gain
+with the pools at their size for 262,144.
+
+## The drafting head's keys and values as homes of experts (`KEYHOLE_HEAD_ROOM`, 2026-12-13, off unless set)
+
+The head's keys and its values are two buffers made at the load for the whole `--ctx`, at the same 1,024 bytes a
+position (16-bit keys) as a layer's: 268 MB each at 262,144, so 537 MB of VRAM that a context of 100,000 positions
+uses less than half of. The ten attention layers' keys share their buffers with experts already, the experts above the
+keys' reach and leaving as it grows (`room.rs`, `make_room`). `KEYHOLE_HEAD_ROOM=1` does the same with the head's two:
+each is the home of whole layers whose experts fit its slots past the head's first batch, the head's keys reach their
+own slots (every position's, whatever `KEYHOLE_KVRAM` caps, and 16 more for the draft steps past a run's), the experts
+below it move up or leave VRAM as a layer's do, and they come back when a context starts again at position 0. The
+kernels and their bindings are unchanged: the head's buffers stay its keys and values from byte 0, and the layers
+homed there read their experts from them by slot. Not taken where the experts differ in size by layer (the shared
+buffers' dealing by size wants every buffer's layers), with `KEYHOLE_LEND`, or with the moves packed straight into
+VRAM (`KEYHOLE_BAR`, which the 35B words set to 0); the load says so.
+
+Measured on UD-Q5_K_M with the app's settings at 262,144 (KV16, KVRAM, the head's 4-bit copy, `KEYHOLE_BAR=0`), the
+first 99,820 tokens of a Claude Code session served by the engine (`lab/qhot_sessions.py tokens`) and 1,500 tokens
+drawn as the app draws, kept once and followed by every run (scratch `run.sh`, the command of "The head's floors
+raised deep in a context" in `docs/negative-results.md`):
+
+| run | experts in VRAM at the load, after the prompt | RAM's share of the reply's picks | per token: ms, the CPU's experts, the GPU idle for them | written tok/s |
+|---|---|---|---|---|
+| off | 4,201, 3,481 | 14.5% | 7.261, 1.982, 1.334 | 137.56 |
+| off, again | 4,200, 3,480 | 14.6% | 7.007, 1.859, 1.262 | 142.70 |
+| on, the layers with most experts that fit (`lenders`) | 4,429, 3,620 | 14.9% | 7.292, 2.025, 1.413 | 137.10 |
+| on, the layers with fewest experts first (`fewest`) | 4,377, 3,614 | 14.3% | 7.086, 1.825, 1.259 | 140.93 |
+
+Two runs without it differ by 3.6% in time a token (the experts a load fits follow the VRAM free then), so the times
+do not resolve the change; the picks do, as the text is the same. The first choice, two layers of some 114 experts
+each, the ones whose picks spread widest, kept 139 experts more in VRAM after the prompt and gave VRAM fewer of the
+reply's picks: those two layers held 73 experts each where the others held some 91. Three layers with fewest experts
+(176 at the load, 134 more than without it after the prompt) took 2% of the picks off RAM at 99,820 positions, which at this depth is worth some 0.5 to 1% of the writing;
+earlier in a context more of the head's slots are free (up to 234 experts at the start), at a full context none. The
+choice is `fewest` (`layout.rs`).
+
+The bits. With `--vram-gb 9 --still` the same 3,909 experts are in VRAM either way, 149 of them in the head's buffers
+with the switch: the code prompt and 64 tokens with the head at a context of 262,144 followed the run without it at
+63 of 63 tokens, KL 0.00e0. Deep, the followed reply above was 99.3 and 99.5% the same token (KL 1.68e-3 with the first
+choice), as a run whose VRAM holds other experts is (`--still`, the warm-up's experts: 99.5%, KL 1.02e-3; the second
+run without the switch: 99.5%). A context grown into the head's buffers, parked, another read from position 0 and the
+first taken back (`KEYHOLE_PARK_PROBE`, 20,000 positions): 139 experts came back with the restart and left again with
+the take-back, every assertion held, and the 64 tokens followed the kept run at 63 of 63, KL 5.92e-5. Without the
+switch the gates print their hashes (UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`); `cargo test` 231
+passed.
+
+What the emulation promised and why this is less: `--ctx 131072` in place of 262,144 kept 273 experts more in VRAM,
+spread over all 40 layers by the load, and the reply that copies its context wrote 9.3% faster at 85,354 positions
+("A real session on the half cache and the pinned pool"). Here the room is in two buffers, so it goes to whole
+layers, and those layers lose it as the context grows. Spread over every layer, it would need a layer's experts in
+two buffers, which every expert kernel would have to read.
+
+**In a real session** (the same evening, UD-Q5_K_M in the app at 262,144, one task given twice; `lab/logdepth.py`):
+with the switch the load kept 4,368 experts in VRAM for 4,189, 176 of them in the head's buffers, and the session's 94
+requests wrote 68,797 tokens at 160.6 tok/s. Against the same task's first 24 requests without it, by kind and depth:
+calls under 40,960 positions 175.6 tok/s for 179.8, thinking 156.1 for 156.4, calls from 40,960 to 81,920 176.8 for
+176.7; RAM's share of the picks under 40,960 10.6% for 13.1%. Past 81,920 only the run with it has requests: calls
+160.6, where a session of the morning without it (another task) wrote 159.6. So nothing a session shows: the speeds
+by kind are those without it, within some 2%. The run took 502 s of the model's time where the afternoon's took 574,
+but it wrote 12% fewer tokens (the draw took another path), and the afternoon's had the half cache, which was slower
+from 40,960 to 81,920 ("A real session on the half cache and the pinned pool"). Left off.

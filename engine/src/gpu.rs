@@ -543,6 +543,41 @@ impl Importer {
             }
         }
     }
+
+    /// Whether the driver would still give `bytes` of RAM to buffers the CPU sees (`Gpu::host`):
+    /// it takes them, in parts of a GiB at most, and gives them back at once. The RAM a device
+    /// takes (`import`) and the RAM of its host buffers come out of one limit (on Windows, half
+    /// the PC's RAM), which no query reports before an allocation fails.
+    pub fn host_room(&self, bytes: u64) -> bool {
+        use vk::MemoryPropertyFlags as M;
+        const PART: u64 = 1 << 30;
+        unsafe {
+            let usage = vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST;
+            let Ok(buffer) = self.raw.create_buffer(&vk::BufferCreateInfo::default().size(1 << 16).usage(usage), None) else { return false };
+            let need = self.raw.get_buffer_memory_requirements(buffer);
+            self.raw.destroy_buffer(buffer, None);
+            let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
+            let want = M::HOST_VISIBLE | M::HOST_COHERENT;
+            let Some(index) = (0..types.len()).find(|&i| need.memory_type_bits & 1 << i != 0 && types[i].property_flags.contains(want) && !types[i].property_flags.contains(M::DEVICE_LOCAL)) else {
+                return false;
+            };
+            let mut taken = vec![];
+            let mut left = bytes;
+            while left > 0 {
+                let part = left.min(PART);
+                match self.raw.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(part).memory_type_index(index as u32), None) {
+                    Ok(memory) => taken.push(memory),
+                    Err(_) => break,
+                }
+                left -= part;
+            }
+            let all = left == 0;
+            for memory in taken {
+                self.raw.free_memory(memory, None);
+            }
+            all
+        }
+    }
 }
 
 impl Gpu {

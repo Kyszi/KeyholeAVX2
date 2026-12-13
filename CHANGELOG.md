@@ -1,19 +1,29 @@
 # Changelog
 
-## Unreleased
+## Not yet released
 
 ### The engine (`engine/`)
 
-- **Contexts past 262,144.** The engine loads a context past 262,144 positions: naga no longer panics at 524,288;
-  the indexer's choice takes 32,688 bytes of workgroup memory at every context up to some 780,000 (it took 36.9 to
-  45.1 KB up to 262,144, more than the 32 KB the RX 9070 XT's and the RX 7900 GRE's drivers give); `KEYHOLE_KVRAM` is
-  on by itself past 262,144; and the load names the largest context that fits where one does not. The same blocks
-  are chosen, and every gate prints the hash it printed. On the reference PC a prompt of 280,000 tokens at 524,288
-  was read at 1,337.90 tok/s and written after at 120.98, 0 faults (`results/kv-ram.md`, "Past 262,144 in the
-  engine"). Contributed by Sharkjpg (pull request #3).
-- **`run --foresight`**: every written position's h′, picks and the experts VRAM held, for `lab/foresight.py`, which
-  asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
-  unless given. Contributed by Sharkjpg (pull request #4).
+- **Fixed: a run could stop with `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`** after a long read on a file
+  with K-quant experts, where the pools of old keys and values were larger than the default's. The GPU took pieces of
+  the experts' RAM until the driver refused one, which left what came after as little room as the sizes' chance gave;
+  a piece is now taken only while a GiB more would be given after it.
+- `KEYHOLE_POOL_PIN=1` is taken only on a processor whose every core has two threads numbered side by side.
+- `run --follow` takes a text without logits, and `lab/copytext.py` makes one that copies pieces of its prompt: a reply
+  written in the long passes a session's calls get, the same in every run.
+- **The drafting head's keys and values as homes of experts** (`KEYHOLE_HEAD_ROOM=1`, off unless set; also among the
+  app's further switches). The head's two buffers, made for the whole context, hold the experts of a few layers,
+  those with fewest in VRAM, in what the context has not reached, as the attention layers' do; they leave as its keys
+  reach them. On UD-Q5_K_M at 262,144: 176 experts more at the load, 134 after 99,820 positions, where they took 2% of
+  a reply's picks off RAM; the same bits for the same experts in VRAM (`results/qwen4-35b.md`).
+- **Conversations parked in RAM** (`KEYHOLE_PARK=N`, off unless set). Where a client sends two conversations in turn,
+  as Claude Code's main agent and its side requests can, `engine serve` copies the context a prompt would throw away
+  into RAM and puts the same bytes back in the same places when its conversation returns, instead of reading its
+  prompt again: the bits of a context never parked. A scripted session of two conversations on an RX 9070 XT took
+  116.7 s for 270.8. Not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words past a context of
+  131,072), the never-waiting mode, or after a picture; it parks only where 1.5 GB of RAM stays free
+  (`results/park.md`). Contributed by Sharkjpg (pull request #7). A copy back into the GPU now checks the parked
+  bytes' length before it copies.
 
 - **The engine's command line runs on Linux.** The store's memory is mmap and mlock there, its reads
   are O_DIRECT where the filesystem takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C
@@ -27,6 +37,71 @@
 
 ### The app (`app/`)
 
+- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only
+  parts given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by
+  zenity or kdialog; the terminal for Claude Code), and a release as a `.tar.gz` folder with its own Node.js
+  (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Pictures work in it
+  (`results/linux.md`). No one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
+
+
+### Records
+
+- `results/qwen4-35b.md`, "What a session's calls cost deep in a context, and a reply that copies its context" and "A
+  real session on the half cache and the pinned pool": a cache of half the size and the pinned pool won 7% on that
+  reply and nothing in a real session, and are not the default; `lab/logdepth.py` reads a session's log a kind of pass
+  at a time. `docs/negative-results.md`: both entries, a pass of eight in halves (no gain as built), and the buffers
+  sized for the whole context, which the copied reply prices at 7 to 9%.
+- `docs/negative-results.md`: copies from the context that run on past the line numbers Claude Code's Read puts before
+  a file's lines, replayed on four sessions (`lab/qlookup.py C lines`, `lab/qhot_sessions.py lines`): nothing on two
+  sessions served by the engine, at most 1.3% more tokens a pass on calls. `lab/qkeep_texts.py` cuts a rendering at
+  each message's start when asked, so that two renderings cut a reply alike, and never starts a piece with `@`, which
+  the engine's command line reads as a file's name.
+- `docs/negative-results.md`: the head's floors raised deep in a context, measured on a drawn reply after 99,820
+  tokens of a Claude Code session: 0.75 for the first three drafts 1.3% slower, 0.95 past the third the same passes;
+  the floors of 0.5 and 0.9 stay. Also there: the moves kept out of the CPU's expert window (the CPU's experts some
+  2.5% slower beside them, under 1% of a pass), draft trees (a second candidate brings some 0.07 tokens a position
+  where 0.3 to 0.65 pay), and a checkpoint at any position by replaying the delta rule (bounded by a session's reads,
+  12% of its time); the summary tables list the five.
+
+## 0.1.11 (2026-12-13)
+
+### The engine (`engine/`)
+
+- **Contexts past 262,144.** The engine loads a context past 262,144 positions: naga no longer panics at 524,288;
+  the indexer's choice takes 32,688 bytes of workgroup memory at every context up to some 780,000 (it took 36.9 to
+  45.1 KB up to 262,144, more than the 32 KB the RX 9070 XT's and the RX 7900 GRE's drivers give); `KEYHOLE_KVRAM` is
+  on by itself past 262,144; and the load names the largest context that fits where one does not. The same blocks
+  are chosen, and every gate prints the hash it printed. On the reference PC a prompt of 280,000 tokens at 524,288
+  was read at 1,337.90 tok/s and written after at 120.98, 0 faults (`results/kv-ram.md`, "Past 262,144 in the
+  engine"). Contributed by Sharkjpg (pull request #3).
+- **`run --foresight`**: every written position's h′, picks and the experts VRAM held, for `lab/foresight.py`, which
+  asks whether a small network could name a token's misses ahead: not with h′ alone (`results/foresight.md`). Off
+  unless given. Contributed by Sharkjpg (pull request #4).
+- **A call of the CPU's experts costs less beside its bytes**: the workers asleep are woken by every thread of the
+  call that finds it, not by the caller alone; a matrix goes in as many tasks as the call has threads; and a call
+  allocates nothing. A reply on UD-Q5_K_M is written 3.2 to 5.3% faster, the GPU waiting less for the CPU's sums
+  (the code reply 199.76 and 201.85 tok/s for 188.45 and 193.00); UD-IQ4_XS as before. No bit moves
+  (`results/qwen4-35b.md`, "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated").
+- **UD-Q5_K_M's long reads, and UD-Q4_K_M's**: the GPU lays Q6_K experts out from RAM (`KEYHOLE_SCRATCH_Q6K=0`: not),
+  so these files get the balance of a long piece's experts between the GPU and the CPU, priced by their experts'
+  bytes (`KEYHOLE_BALANCE_BYTES=0`); the scratch is laid out from RAM while VRAM holds under half of the experts on
+  the K-quant files with experts larger than UD-IQ4_XS's (`KEYHOLE_SCRATCH_SHARE`); and RAM's slots the GPU has read
+  are freed as each piece of its work ends (`KEYHOLE_SCRATCH_EARLY=0`). A session-shaped read of 50,000 tokens at
+  262,144: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; this repository's text as before
+  (`results/qwen-read.md`, "UD-Q5_K_M's long read: the scratch from RAM and the balance").
+- **A long piece's moves packed on the copy engine's thread** (`KEYHOLE_MOVES_PACKER=0`: on the main thread), for the
+  K-quant files: 3.8 to 5.3% more read on every file and both texts tried (UD-Q5_K_M's session-shaped 50,000 tokens
+  1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48); a shorter piece packs its moves on the main thread, as before
+  (`results/qwen-read.md`, "A long piece's moves packed on the copy engine's thread"). With the changes above, that read
+  on UD-Q5_K_M goes at 1,167.7 tok/s for 0.1.10's 1,035.4, and the 100,000-token prompt at 1,307 to 1,469 tok/s on the
+  files of the README's table (`results/vs-llamacpp.md`, "Keyhole 0.1.11").
+- **`KEYHOLE_WARM_SHARE`**: the CPU's share of the picks from which `KEYHOLE_WARM=share` gives a written run the cache
+  warm-up (a fifth, as before). Measured: in every run it wrote no faster (`docs/negative-results.md`).
+- **`kbench calls`** and **`kbench dmashare`**: the CPU experts' call in a written pass's shapes, and the copy engine
+  fetching experts from RAM beside a kernel.
+
+### The app (`app/`)
+
 - **A context of 524,288** ("512k tokens") for Qwen4-35B-A3B's exact modes of the files in 4 to 6 bits, chosen by
   hand: the old positions' keys and values in RAM, 9.06 GB of the RAM for experts there, so that a file holds every
   expert only with more RAM locked (the RAM row offers the figure). Not for the 8-bit files or the never-waiting mode.
@@ -35,16 +110,15 @@
   said 19. The figures up to 262,144 are as they were there.
 - **The Start page** shows the RAM's figure for the context chosen on it, before a start, and also has the **Vision**
   switch and the mode's **LoRA adapter**, as the Settings screen has them.
-- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only
-  parts given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by
-  zenity or kdialog; the terminal for Claude Code), and a release as a `.tar.gz` folder with its own Node.js
-  (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Pictures work in it
-  (`results/linux.md`). No one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
 
 ### Records
 
 - `docs/negative-results.md`: a learned guess of a token's misses (pull request #4), and a run that finds every block
   in the cache stopping its slots' choice there, measured as too small (pull request #5); both by Sharkjpg.
+- What a written token reads from RAM on UD-Q5_K_M, priced: the KVRAM cache's size, the processor's level-3 cache,
+  buffers grown with the context, under 3% each (`results/kv-ram.md`, `results/qwen4-35b.md`); the GPU computing a
+  share of a written pass's RAM experts, priced at 4.6%, built, and no faster on the same text (`docs/negative-results.md`).
+- The drafting head past 262,144 on an RX 9070 XT (`results/kv-ram.md`; pull request #6 by Sharkjpg).
 
 ## 0.1.10 (2026-12-12)
 
