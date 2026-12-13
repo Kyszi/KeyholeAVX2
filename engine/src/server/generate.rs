@@ -96,7 +96,7 @@ impl Server {
     /// times; the client sees only what follows. Else, and after the last try, the reply ends without the call,
     /// with a line that says so (`HELD_LINE`).
     pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
-        let Request { prompt, pictures, marks, tools, mut sampler, limit, no_tools, restart, at, made, edge: shed_edge, .. } = r;
+        let Request { prompt, pictures, marks, tools, mut sampler, limit, stops: stop_seqs, no_tools, restart, at, made, edge: shed_edge, .. } = r;
         // The request is served from here: the server remembers how far its conversation is shed. Not before: a request
         // refused for its pictures, or whose client went before its stream began, would else leave a shed remembered
         // that no reply reported (`keyhole_shed`), and the same request sent again would be rendered short without it.
@@ -191,6 +191,9 @@ impl Server {
         let mut told = t1; // when a "now" line last said how far the reply is
         let (vocab, tok) = (&self.vocab, &self.tok);
         let mut guard = Guard { off: self.shed.is_none(), ..Guard::default() };
+        // The request's `stop` sequences (stops.rs): the answer's text is held back where it could begin one, and the
+        // reply ends where one is written, as at <|im_end|>. None given: every piece goes out as it comes.
+        let mut stopper = super::stops::Stops::new(stop_seqs);
         // Each token is said, then run: by a step, or with the head by a pass (`Qwen4::write`),
         // which runs the tokens picked after it too while they are the ones the head drafted,
         // and asks for each in turn as a step's caller would. A pass counts by the kind of
@@ -222,6 +225,7 @@ impl Server {
                 // is open stays as it is, unclosed (`qwen::Reader::rest`).
                 let length = !stop && (written == room || looped.is_some());
                 let pieces = if length { reader.rest() } else { reader.push(next, &gguf::bytes(vocab, &[next]), stop) };
+                let (pieces, stopped) = stopper.pass(pieces, length || stop);
                 let mut sent = false;
                 for piece in pieces {
                     match &piece {
@@ -248,10 +252,10 @@ impl Server {
                 if !sent {
                     *alive = *alive && say(None, guard.calls);
                 }
-                if length {
+                if length && !stopped {
                     return Some("length");
                 }
-                if stop {
+                if stop || stopped {
                     return Some(if answer.calls.is_empty() { "stop" } else { "tool_calls" });
                 }
                 if let Some(r) = repeats.as_mut() {

@@ -112,9 +112,11 @@ of this page.
   at the size the encoder takes until the prompt's pictures are encoded, so a request with more is refused with a
   message that says so (`engine/src/server/pictures.rs`, `MOST_PICTURES`). A context of 262,144 tokens holds 255
   pictures at the cap of 1,024 tokens; smaller pictures could be more.
-- **Not understood:** `n`, `stop`, `response_format`, `logprobs`, and parts of a message that are neither text nor
+- **Not understood:** `n`, `response_format`, `logprobs`, and parts of a message that are neither text nor
   pictures (`engine/src/server.rs`). A conversation that ends with an assistant's message is taken as finished, not
-  continued.
+  continued. `stop` (chat completions) ends the reply's answer where it writes one of the sequences, with
+  finish_reason "stop"; the Messages API's `stop_sequences` are not read, and a sequence in the thinking or in a
+  call's arguments does not end the reply (`engine/src/server/stops.rs`).
 - **One set of sampling values, with thinking on or off.** The model's makers recommend temperature 1.0, top-p 0.95
   and top-k 20 with thinking on, which is what the model file carries and the server uses, and temperature 0.7, top-p
   0.8, top-k 20 and a presence penalty of 1.5 with thinking off (`https://huggingface.co/Qwen/Qwen3.8-Flash-Next`,

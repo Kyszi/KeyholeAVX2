@@ -133,7 +133,8 @@
 //! (0, 1] and a max_tokens below 1 are refused with a message that names the field and its range (`request`).
 //! A conversation that does not leave room for a
 //! token in the context (--ctx) is refused with the API's `context_length_exceeded`; a reply that
-//! reaches the end of the context stops there with finish_reason "length". Not understood: `n`, `stop`,
+//! reaches the end of the context stops there with finish_reason "length". `stop` ends the answer's text
+//! where it writes one of the sequences (server/stops.rs). Not understood: `n`,
 //! `response_format`, `logprobs`, parts of content that are neither text nor pictures, and a conversation that ends with
 //! an assistant message (llama.cpp continues that message; here it is a finished message like any other).
 //!
@@ -209,6 +210,7 @@ mod pictures;
 mod repeats;
 mod request;
 mod shed;
+mod stops;
 #[cfg(test)]
 mod tests;
 
