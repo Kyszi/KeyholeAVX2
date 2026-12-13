@@ -16,6 +16,16 @@ impl Checkpoint {
     pub(super) fn size(&self) -> u64 {
         self.state.size()
     }
+
+    /// Its parts for `park`: where it is, the n-gram tokens, and its memory.
+    pub(super) fn parts(self) -> (usize, [Option<u32>; 2], Buffer) {
+        (self.pos, self.before, self.state)
+    }
+
+    /// One made again from `parts` (`unpark`).
+    pub(super) fn from_parts(pos: usize, before: [Option<u32>; 2], state: Buffer) -> Checkpoint {
+        Checkpoint { pos, before, state }
+    }
 }
 
 /// Where a step's moves have the GPU copy the experts they take out of VRAM (`Qwen4::back`):

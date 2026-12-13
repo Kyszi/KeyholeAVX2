@@ -16,6 +16,12 @@
 //! The checkpoints past that place go with the parked context, so that it can still go back a little
 //! within itself when it is taken back (a reply's held-back newline), and those up to it stay.
 //!
+//! The parked bytes are in the process's own pageable memory (`Vec<u8>`), not in memory the GPU sees:
+//! pinned buffers count against Windows' budget of RAM shared with the GPU (about half of it), which the
+//! store and the scratch already take, and a served session of 3.7 GB parked that way failed its next
+//! submission ("Not enough memory left", results/park.md). They go through one staging buffer of STAGE
+//! bytes each way.
+//!
 //! Not parked: a context with KEYHOLE_KVRAM (its old positions live in its own pools), one that
 //! has seen a picture since the load (the rotary table's rows then follow the pictures' places,
 //! which the other conversation overwrites), and the never-waiting mode (its `restart` puts
@@ -29,13 +35,17 @@ pub struct Parked {
     /// Its positions: the next token was at this one.
     pub pos: usize,
     before: [Option<u32>; 2],
-    state: Buffer,      // what `carried` holds at `pos`, as a checkpoint keeps it
-    parts: Vec<Buffer>, // in RAM, the bytes of `filed(pos)`, in its order
-    checkpoints: Vec<Checkpoint>,
+    /// Every part's bytes end to end in the order `parts` gives them: what `carried` holds at `pos`, the
+    /// buffers filed by position up to `pos`, then each checkpoint's state.
+    bytes_held: Vec<u8>,
+    checkpoints: Vec<(usize, [Option<u32>; 2], u64)>, // each checkpoint kept: its place, n-gram tokens, state's bytes
     pinned: [Option<usize>; 2],
     /// The RAM it takes.
     pub bytes: u64,
 }
+
+/// The staging buffer's bytes through which parked bytes go, each way.
+const STAGE: u64 = 64 << 20;
 
 /// Why no context can be parked or taken back, or None: KEYHOLE_KVRAM (`kvram`: its old positions
 /// live in its own pools, which parking does not copy), a picture seen since the load (`turned`: the
@@ -77,38 +87,77 @@ impl Qwen4 {
         filed
     }
 
+    /// The bytes a park of the context now would take in RAM, with its checkpoints past `shared`.
+    pub fn park_bytes(&self, shared: usize) -> u64 {
+        let state: u64 = self.carried(0).map(|(_, one, _, _)| one).sum();
+        let filed: u64 = self.filed_upto(self.pos).iter().map(|&(_, b)| b).sum();
+        state + filed + self.checkpoints.iter().filter(|c| c.pos > shared).map(|c| c.size()).sum::<u64>()
+    }
+
+    /// Copies `parts` (a buffer, the offset in it, the bytes) out of GPU-visible memory into `out`, in their
+    /// order, through a staging buffer of STAGE bytes: each chunk copied by the GPU and waited for.
+    fn read_out(&self, parts: &[(&Buffer, u64, u64)], out: &mut Vec<u8>) {
+        let (stage, at) = self.gpu.host(STAGE, true);
+        for &(buffer, from, bytes) in parts {
+            let mut done = 0;
+            while done < bytes {
+                let n = (bytes - done).min(STAGE);
+                let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+                enc.copy_buffer_to_buffer(buffer, from + done, &stage, 0, n);
+                self.gpu.submit([enc.finish()]);
+                self.gpu.wait();
+                out.extend_from_slice(unsafe { std::slice::from_raw_parts(at, n as usize) });
+                done += n;
+            }
+        }
+    }
+
+    /// The reverse of `read_out`: `parts` filled from `bytes` in their order.
+    fn write_in(&self, parts: &[(&Buffer, u64, u64)], bytes: &[u8]) {
+        let (stage, at) = self.gpu.host(STAGE, false);
+        let mut taken = 0usize;
+        for &(buffer, to, size) in parts {
+            let mut done = 0;
+            while done < size {
+                let n = (size - done).min(STAGE);
+                unsafe { std::ptr::copy_nonoverlapping(bytes[taken..].as_ptr(), at, n as usize) };
+                let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+                enc.copy_buffer_to_buffer(&stage, 0, buffer, to + done, n);
+                self.gpu.submit([enc.finish()]);
+                self.gpu.wait();
+                (done, taken) = (done + n, taken + n as usize);
+            }
+        }
+        assert!(taken == bytes.len(), "a parked context of another size");
+    }
+
     /// Copies the context into RAM and gives it, with its checkpoints past `shared` (the positions
-    /// the next prompt keeps, which stay the context's own); the context is otherwise as it was.
-    /// None, and nothing changed, where `park_refused` says why. The copies are submitted and not
-    /// waited for: whatever runs next comes after them on the queue, and `unpark`'s copies back
-    /// come after them too.
+    /// the next prompt keeps, which stay the context's own; the memory of those that leave goes back
+    /// to the engine's spare); the context is otherwise as it was. None, and nothing changed, where
+    /// `park_refused` says why, or where the RAM for it is not there (`Vec::try_reserve`). Waits for
+    /// the GPU: what was submitted before is in the copy.
     pub fn park(&mut self, shared: usize) -> Option<Parked> {
         if self.park_refused().is_some() {
             return None;
         }
         let pos = self.pos;
-        let one: u64 = self.carried(0).map(|(_, one, _, _)| one).sum();
-        let state = self.spare.pop().filter(|s| s.size() == one).unwrap_or_else(|| self.gpu.host(one, false).0);
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        let mut filled = 0;
-        for (buffer, one, from, _) in self.carried(pos) {
-            enc.copy_buffer_to_buffer(buffer, from, &state, filled, one);
-            filled += one;
-        }
-        let mut parts = vec![];
-        for (buffer, bytes) in self.filed_upto(pos) {
-            let part = self.gpu.host(bytes, false).0;
-            enc.copy_buffer_to_buffer(buffer, 0, &part, 0, bytes);
-            parts.push(part);
-        }
-        self.gpu.submit([enc.finish()]);
+        let mut held = Vec::new();
+        held.try_reserve_exact(self.park_bytes(shared) as usize).ok()?;
+        self.gpu.wait();
         let after = self.checkpoints.iter().position(|c| c.pos > shared).unwrap_or(self.checkpoints.len());
-        let checkpoints = self.checkpoints.split_off(after);
-        let bytes = one + parts.iter().map(|p| p.size()).sum::<u64>() + checkpoints.iter().map(|c| c.size()).sum::<u64>();
-        // The places that stay whatever `leaves` says go with the checkpoints they name.
-        let pinned = self.pinned.map(|stay| stay.filter(|&p| checkpoints.iter().any(|c| c.pos == p)));
+        let leaving: Vec<(usize, [Option<u32>; 2], Buffer)> = self.checkpoints.split_off(after).into_iter().map(|c| c.parts()).collect();
+        {
+            let mut parts: Vec<(&Buffer, u64, u64)> = self.carried(pos).map(|(buffer, one, from, _)| (buffer, from, one)).collect();
+            parts.extend(self.filed_upto(pos).into_iter().map(|(buffer, bytes)| (buffer, 0, bytes)));
+            parts.extend(leaving.iter().map(|(_, _, state)| (state, 0, state.size())));
+            self.read_out(&parts, &mut held);
+        }
+        let checkpoints = leaving.iter().map(|(p, b, state)| (*p, *b, state.size())).collect::<Vec<_>>();
+        self.spare.extend(leaving.into_iter().map(|(_, _, state)| state));
+        let pinned = self.pinned.map(|stay| stay.filter(|&p| checkpoints.iter().any(|c| c.0 == p)));
         self.pinned = self.pinned.map(|stay| stay.filter(|&p| p <= shared));
-        Some(Parked { pos, before: self.before, state, parts, checkpoints, pinned, bytes })
+        let bytes = held.len() as u64;
+        Some(Parked { pos, before: self.before, bytes_held: held, checkpoints, pinned, bytes })
     }
 
     /// Takes back a parked context, whatever the engine holds now (it is forgotten, as by
@@ -123,7 +172,7 @@ impl Qwen4 {
         assert!(tokens.len() == parked.pos, "the parked context's tokens");
         // What written tokens used (`written`, which ranks a piece's trades) is the engine's, not the
         // conversation's: `reset` would put it back to the warm-up's, and the replies after a switch
-        // then wrote 66 to 81 tok/s where they wrote 110 to 150 without parking (results/park.md).
+        // then wrote 50 to 81 tok/s where they wrote 96 to 158 without parking (results/park.md).
         let written = self.written.clone();
         self.reset();
         self.written.copy_from_slice(&written);
@@ -131,24 +180,26 @@ impl Qwen4 {
         // bring back the experts a longer context had sent away (`come_back`), so not from 0.
         self.pos = parked.pos;
         self.make_room(parked.pos)?;
-        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-        for ((buffer, bytes), part) in self.filed_upto(parked.pos).into_iter().zip(&parked.parts) {
-            assert!(part.size() == bytes, "a parked part of another size");
-            enc.copy_buffer_to_buffer(part, 0, buffer, 0, bytes);
+        // Its checkpoints' memory: the spare's, of their size, or new.
+        let states: Vec<Buffer> = parked.checkpoints.iter().map(|&(_, _, size)| match self.spare.iter().position(|s| s.size() == size) {
+            Some(i) => self.spare.swap_remove(i),
+            None => self.gpu.host(size, false).0,
+        }).collect();
+        self.gpu.wait();
+        {
+            // Each buffer's first copy gets the parked state, as `rewind` puts a checkpoint's.
+            let mut parts: Vec<(&Buffer, u64, u64)> = self.carried(parked.pos).map(|(buffer, one, _, to)| (buffer, to, one)).collect();
+            parts.extend(self.filed_upto(parked.pos).into_iter().map(|(buffer, bytes)| (buffer, 0, bytes)));
+            parts.extend(states.iter().map(|s| (s, 0, s.size())));
+            self.write_in(&parts, &parked.bytes_held);
         }
-        // Each buffer's first copy gets the parked state, as `rewind` puts a checkpoint's.
-        let mut from = 0;
-        for (buffer, one, _, to) in self.carried(parked.pos) {
-            enc.copy_buffer_to_buffer(&parked.state, from, buffer, to, one);
-            from += one;
-        }
-        self.gpu.submit([enc.finish()]);
         (self.before, self.ring, self.guess, self.broken) = (parked.before, 0, None, false);
-        (self.checkpoints, self.pinned) = (parked.checkpoints, parked.pinned);
-        self.spare.push(parked.state);
+        self.checkpoints = parked.checkpoints.iter().zip(states).map(|(&(pos, before, _), state)| Checkpoint::from_parts(pos, before, state)).collect();
+        self.pinned = parked.pinned;
         if let Some(lookup) = &mut self.lookup {
             lookup.put(0, tokens);
         }
         Ok(())
     }
 }
+
