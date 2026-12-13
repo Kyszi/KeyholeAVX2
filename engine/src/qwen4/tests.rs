@@ -597,3 +597,58 @@ fn the_heads_buffers_take_the_layers_with_fewest_experts() {
     assert_eq!(fewest(&[80, 90], 75), vec![false, false]);
     assert_eq!(fewest(&[10, 10, 10], 30), vec![true, true, true]);
 }
+
+/// KEYHOLE_BALANCE_PRICES (batch.rs `prices_asked`): three to six numbers of ms, none negative; the
+/// first three the balance's, then the GPU's layer up to its picks, an expert laid out, the CPU's work
+/// beside its experts. Anything else is no prices, and the reference PC's stay.
+#[test]
+fn balance_prices_are_three_to_six_ms() {
+    use super::batch::{prices_asked, Balance};
+    let p = prices_asked("0.03, 0.014,0.00084").unwrap();
+    assert_eq!(p.balance, Balance { cpu_expert: 0.03, cpu_pair: 0.014, gpu_pair: 0.00084 });
+    assert_eq!((p.up, p.laid, p.beside), (None, None, None));
+    let p = prices_asked("0.03,0.014,0.00084,0.0093,0.01,0.005").unwrap();
+    assert_eq!((p.up, p.laid, p.beside), (Some(0.0093), Some(0.01), Some(0.005)));
+    for bad in ["", "0.03", "0.03,0.014", "0.03,0.014,x", "0.03,-0.014,0.001", "1,2,3,4,5,6,7", "0.03,0.014,inf"] {
+        assert_eq!(prices_asked(bad), None, "{bad:?}");
+    }
+}
+
+/// The balance (batch.rs `priced`, `balanced`) on a long piece's layer shaped as the RX 9070 XT's
+/// read of 17,814 tokens has it (pieces of 2,048 in pairs, some 110 experts of RAM picked 2,440 times,
+/// the rest of the 20,480 picks in VRAM): at the reference PC's prices the CPU looks the shorter side
+/// and the scratch takes nothing, as measured; at that PC's own (results/vram-scratch-balance.md) the
+/// CPU is the bound and the scratch takes the most picked of RAM's experts until it no longer is, or
+/// until `most`. Where the GPU is the bound at any prices, nothing.
+#[test]
+fn the_balance_sends_ram_experts_to_the_gpu_by_its_prices() {
+    use super::batch::{balanced, priced, Balance};
+    // 110 experts of RAM, the most picked first, 2,440 pairs in all.
+    let mut picks: Vec<usize> = (0..110).map(|i| 4 + 120 * 9 / (i + 9) / 2).collect();
+    let extra = 2_440 - picks.iter().sum::<usize>();
+    picks[0] += extra;
+    assert_eq!(picks.iter().sum::<usize>(), 2_440);
+    let (positions, other, vram) = (2_048, 2_048, 20_480 - 2_440);
+    // The reference PC's: K-quant prices of UD-IQ4_XS's experts, BALANCE_UP_CHUNKED, LAID, BESIDE.
+    let reference = Balance { cpu_expert: 0.009, cpu_pair: 0.0088, gpu_pair: 0.00113 };
+    let (cpu, gpu) = priced(reference, 0.0088, 0.005, &picks, vram, other, positions);
+    assert!(cpu < gpu, "the reference PC's prices: the CPU {cpu:.1} ms, the GPU {gpu:.1}");
+    assert_eq!(balanced(reference, 0.010, &picks, 56, cpu, gpu).0, 0);
+    // This PC's, fitted to its read.
+    let host = Balance { cpu_expert: 0.03, cpu_pair: 0.014, gpu_pair: 0.00084 };
+    let (cpu, gpu) = priced(host, 0.0093, 0.005, &picks, vram, other, positions);
+    assert!(cpu > gpu, "the host's prices: the CPU {cpu:.1} ms, the GPU {gpu:.1}");
+    let (k, cpu_after, gpu_after) = balanced(host, 0.010, &picks, 56, cpu, gpu);
+    assert!(k > 0 && k < 56, "{k} experts to the scratch");
+    assert!(cpu_after <= gpu_after, "balanced: the CPU {cpu_after:.1} ms, the GPU {gpu_after:.1}");
+    // One fewer would leave the CPU the bound: the scratch takes no more than it needs.
+    let (_, c, g) = balanced(host, 0.010, &picks[..k - 1], 56, cpu, gpu);
+    assert!(c > g);
+    // At most `most`, and none where the rows leave no room.
+    assert_eq!(balanced(host, 0.010, &picks, 3, cpu, gpu).0, 3);
+    assert_eq!(balanced(host, 0.010, &picks, 0, cpu, gpu).0, 0);
+    // A GPU slow enough to be the bound takes none, whatever the CPU's prices.
+    let slow = Balance { gpu_pair: 0.01, ..host };
+    let (cpu, gpu) = priced(slow, 0.0093, 0.005, &picks, vram, other, positions);
+    assert_eq!(balanced(slow, 0.010, &picks, 56, cpu, gpu).0, 0);
+}

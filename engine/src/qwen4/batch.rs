@@ -136,11 +136,85 @@ pub(super) struct Plan {
 /// price), where UD-IQ4_XS's prices said 0.009 and 0.0088, so the CPU, a pair's bound on a session's
 /// text there, was given experts the scratch would have taken (results/qwen-read.md, "UD-Q5_K_M's
 /// long read: the scratch from RAM and the balance").
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Balance {
-    cpu_expert: f64,
-    cpu_pair: f64,
-    gpu_pair: f64,
+    pub(super) cpu_expert: f64,
+    pub(super) cpu_pair: f64,
+    pub(super) gpu_pair: f64,
+}
+
+/// KEYHOLE_BALANCE_PRICES=CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP[,LAID[,BESIDE]]], in ms: `Balance`'s prices
+/// and BALANCE_UP's, BALANCE_LAID's and BALANCE_BESIDE's for the PC the engine runs on, where the
+/// built-in ones are the reference PC's (an RX 7900 GRE beside a CPU with AVX-512). A K-quant file's
+/// CPU prices are an expert of UD-IQ4_XS's bytes, scaled by each layer's as the built-in ones
+/// (`Qwen4::balance`). With KEYHOLE_TIMES each piece prints what the balance priced its layers at and
+/// how many experts and pairs the CPU took, beside what the CPU measured, to fit them by. Unset: the
+/// reference PC's, as before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Prices {
+    pub(super) balance: Balance,
+    pub(super) up: Option<f64>,
+    pub(super) laid: Option<f64>,
+    pub(super) beside: Option<f64>,
+}
+
+/// KEYHOLE_BALANCE_PRICES's value (`Prices`): three to six numbers, none negative; None otherwise.
+pub(super) fn prices_asked(v: &str) -> Option<Prices> {
+    let n: Vec<f64> = v.split(',').map(|s| s.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
+    if !(3..=6).contains(&n.len()) || n.iter().any(|x| !x.is_finite() || *x < 0.0) {
+        return None;
+    }
+    Some(Prices { balance: Balance { cpu_expert: n[0], cpu_pair: n[1], gpu_pair: n[2] }, up: n.get(3).copied(), laid: n.get(4).copied(), beside: n.get(5).copied() })
+}
+
+/// The prices KEYHOLE_BALANCE_PRICES gives (`Prices`); a value that does not parse is said once and
+/// left out.
+fn prices() -> Option<Prices> {
+    static SET: std::sync::OnceLock<Option<Prices>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let v = std::env::var("KEYHOLE_BALANCE_PRICES").ok()?;
+        let p = prices_asked(&v);
+        if p.is_none() {
+            eprintln!("KEYHOLE_BALANCE_PRICES={v}: not three to six numbers of ms (CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP[,LAID[,BESIDE]]]); the built-in prices");
+        }
+        p
+    })
+}
+fn balance_laid() -> f64 {
+    prices().and_then(|p| p.laid).unwrap_or(BALANCE_LAID)
+}
+fn balance_beside() -> f64 {
+    prices().and_then(|p| p.beside).unwrap_or(BALANCE_BESIDE)
+}
+
+/// What the balance predicts a long piece's layer costs each side, in ms (`scratch_choice`): the CPU
+/// its RAM experts (`picks`: how many positions picked each), the GPU the other piece's layer up to its
+/// picks (`up` a position of its `other`), the VRAM experts' `vram` pairs, less what the CPU does
+/// besides its experts for each of the piece's `positions`.
+pub(super) fn priced(b: Balance, up: f64, beside: f64, picks: &[usize], vram: usize, other: usize, positions: usize) -> (f64, f64) {
+    let cpu: f64 = picks.iter().map(|&n| b.cpu_expert + b.cpu_pair * n as f64).sum();
+    (cpu, up * other as f64 + b.gpu_pair * vram as f64 - beside * positions as f64)
+}
+
+/// How many of RAM's experts (`picks`, the most picked first) the scratch takes, at most `most`: one
+/// after another while the CPU's predicted time is longer than the GPU's, each moving its price from
+/// the CPU to the GPU, laid out (`laid`) and computed there. Returns them and the two times after.
+pub(super) fn balanced(b: Balance, laid: f64, picks: &[usize], most: usize, mut cpu: f64, mut gpu: f64) -> (usize, f64, f64) {
+    let mut k = 0;
+    while k < picks.len().min(most) && cpu > gpu {
+        let n = picks[k] as f64;
+        (cpu, gpu) = (cpu - b.cpu_expert - b.cpu_pair * n, gpu + laid + b.gpu_pair * n);
+        k += 1;
+    }
+    (k, cpu, gpu)
+}
+
+thread_local! {
+    /// With KEYHOLE_TIMES, per piece of a pair (A, B): the balance's choices summed over its layers
+    /// (`scratch_choice`): calls; the CPU's and the GPU's predicted ms; the experts of RAM the CPU kept
+    /// and their pairs; the scratch's; VRAM's experts lent to the CPU and their pairs. Printed and
+    /// emptied by `piece_times`.
+    static PRICED: std::cell::RefCell<[[f64; 9]; 2]> = const { std::cell::RefCell::new([[0.0; 9]; 2]) };
 }
 
 /// What the GPU does while a long piece of a pair has its CPU experts computed, besides its experts
@@ -167,7 +241,7 @@ const KQ_PRICED_BYTES: f64 = 1_703_936.0;
 fn balance_up(other: usize) -> f64 {
     static UP: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
     let set = *UP.get_or_init(|| std::env::var("KEYHOLE_BALANCE_UP").ok().and_then(|v| v.parse().ok()));
-    set.unwrap_or(if super::delta_chunk_from().is_some_and(|from| other >= from) { BALANCE_UP_CHUNKED } else { BALANCE_UP })
+    set.or_else(|| prices().and_then(|p| p.up)).unwrap_or(if super::delta_chunk_from().is_some_and(|from| other >= from) { BALANCE_UP_CHUNKED } else { BALANCE_UP })
 }
 /// What the CPU's predicted time is left short of the GPU's where it takes VRAM's experts (ms): a
 /// misjudged expert there makes the CPU the bound, where the GPU was. KEYHOLE_BALANCE_SLACK=MS sets
@@ -1130,6 +1204,13 @@ impl Qwen4 {
             let [read, moves, hot, reads, pack, sent, cpu, late, pairs, room] = p.laps.map(|s| s / layers as f64);
             let [drive, settled] = p.split.map(|s| 1e3 * s / layers as f64);
             println!("  {name}, ms a layer: until the picks are read {:.1}, the moves and the shared expert {:.1}, the VRAM experts' tables {:.1}, for the scratch: reads {:.1}, until the GPU has copied what was packed before {:.1}, packing {:.1}, the copy and tables {:.1} (of all four {:.1} for experts that were still to be read); the CPU's experts {:.1} (waiting for the drive {drive:.1}, computing and adding {:.1}, the moves that waited for the layer and RAM's room {settled:.1})", 1e3 * read, 1e3 * moves, 1e3 * hot, 1e3 * reads, 1e3 * room, 1e3 * pack, 1e3 * sent, 1e3 * late, 1e3 * cpu, 1e3 * cpu - drive - settled);
+            // The balance's prices against the CPU's time above (KEYHOLE_BALANCE_PRICES, `Prices`).
+            let [calls, cpu_ms, gpu_ms, kept, kept_pairs, sent, sent_pairs, lent, lent_pairs] = PRICED.with(|q| std::mem::take(&mut q.borrow_mut()[p.who.min(1)]));
+            if calls > 0.0 {
+                let [cpu_ms, gpu_ms, kept, kept_pairs, sent, sent_pairs, lent, lent_pairs] = [cpu_ms, gpu_ms, kept, kept_pairs, sent, sent_pairs, lent, lent_pairs].map(|x| x / calls);
+                let asked = if prices().is_some() { "KEYHOLE_BALANCE_PRICES's" } else { "the reference PC's" };
+                println!("  {name}, the balance at {asked} prices, a layer: the CPU {cpu_ms:.1} ms for {kept:.1} experts of RAM, {kept_pairs:.0} pairs; the GPU {gpu_ms:.1} ms meanwhile; the scratch {sent:.1} experts, {sent_pairs:.0} pairs; then VRAM's lent to the CPU {lent:.1} experts, {lent_pairs:.0} pairs");
+            }
             let [before, after, bytes] = p.moved.map(|n| n as f64 / layers as f64);
             println!("  {name}: moves a layer before its experts {before:.1}, after them {after:.1}; {:.1} MB a layer", bytes / 1e6);
             if p.who > 0 {
@@ -1279,7 +1360,7 @@ impl Qwen4 {
         // or chosen here.
         let (rest, cpu) = match &plan {
             Some(plan) => (vec![], plan.cpu.clone()),
-            None => self.scratch_choice(l, uses, other),
+            None => self.scratch_choice(who, l, uses, other),
         };
         let mut lent = vec![false; experts];
         cpu.iter().for_each(|&e| lent[e] = true);
@@ -1355,9 +1436,11 @@ impl Qwen4 {
         // The CPU's prices of the K-quants by the layer's expert's bytes against UD-IQ4_XS's, whose they are.
         let bytes = *BYTES.get_or_init(|| std::env::var("KEYHOLE_BALANCE_BYTES").map_or(true, |v| v != "0"));
         let scale = if bytes { (0..3).map(|part| self.store.layer_bytes(l, part)).sum::<usize>() as f64 / KQ_PRICED_BYTES } else { 1.0 };
+        // KEYHOLE_BALANCE_PRICES: the host's prices instead (`Prices`).
+        let host = prices().map(|p| p.balance);
         match (on && shape, self.store.kinds.is_empty(), self.store.format) {
-            (true, false, _) => Some(Balance { cpu_expert: 0.009 * scale, cpu_pair: 0.0088 * scale, gpu_pair: 0.00113 }),
-            (true, true, Format::Iq4nl) => Some(Balance { cpu_expert: 0.019, cpu_pair: 0.0099, gpu_pair: 0.0007 }),
+            (true, false, _) => Some(host.map_or(Balance { cpu_expert: 0.009 * scale, cpu_pair: 0.0088 * scale, gpu_pair: 0.00113 }, |h| Balance { cpu_expert: h.cpu_expert * scale, cpu_pair: h.cpu_pair * scale, gpu_pair: h.gpu_pair })),
+            (true, true, Format::Iq4nl) => Some(host.unwrap_or(Balance { cpu_expert: 0.019, cpu_pair: 0.0099, gpu_pair: 0.0007 })),
             _ => None,
         }
     }
@@ -1372,7 +1455,7 @@ impl Qwen4 {
     /// scratch, the CPU takes VRAM's experts that RAM holds as well, the most picked first, while
     /// they leave it `balance_slack` short of the GPU's (returned second): on a text whose picks VRAM
     /// serves well, the GPU is what a pair waits on. Off with KEYHOLE_BALANCE=0.
-    fn scratch_choice(&self, l: usize, uses: &[usize], other: usize) -> (Vec<usize>, Vec<usize>) {
+    fn scratch_choice(&self, who: usize, l: usize, uses: &[usize], other: usize) -> (Vec<usize>, Vec<usize>) {
         let experts = self.experts;
         let cold = |e: usize| uses[e] > 0 && self.slot[l * experts + e] == NONE;
         let balance = self.direct.as_ref().and_then(|_| self.balance(l)).filter(|_| other > 0 && self.scratch_from.is_none());
@@ -1382,17 +1465,14 @@ impl Qwen4 {
         if let Some(b) = balance {
             let positions = uses.iter().sum::<usize>() / self.used;
             let vram: usize = (0..experts).filter(|&e| self.slot[l * experts + e] != NONE).map(|e| uses[e]).sum();
-            let mut cpu: f64 = rest.iter().map(|&e| b.cpu_expert + b.cpu_pair * uses[e] as f64).sum();
+            let picks: Vec<usize> = rest.iter().map(|&e| uses[e]).collect();
             let up = balance_up(other) + BALANCE_DEPTH * self.pos as f64 / 1e3;
-            let mut gpu = up * other as f64 + b.gpu_pair * vram as f64 - BALANCE_BESIDE * positions as f64;
+            let (cpu, gpu) = priced(b, up, balance_beside(), &picks, vram, other, positions);
             // Where the rows leave the scratch no room (pieces of a few positions, a check's), none.
-            let (mut k, most) = (0, if self.grouped.slots == 0 { 0 } else { direct::STAGED });
-            while k < rest.len().min(most) && cpu > gpu {
-                let n = uses[rest[k]] as f64;
-                (cpu, gpu) = (cpu - b.cpu_expert - b.cpu_pair * n, gpu + BALANCE_LAID + b.gpu_pair * n);
-                k += 1;
-            }
+            let most = if self.grouped.slots == 0 { 0 } else { direct::STAGED };
+            let (k, mut cpu, mut gpu) = balanced(b, balance_laid(), &picks, most, cpu, gpu);
             rest.truncate(k);
+            let (before_cpu, before_gpu) = (cpu, gpu);
             let mut lent = vec![];
             if (k == 0 || balance_slack() < 0.0) && cpu + balance_slack() < gpu && self.vram_to_cpu() {
                 let mut held: Vec<usize> = (0..experts).filter(|&e| uses[e] > 0 && self.slot[l * experts + e] != NONE && self.store.holds((l * experts + e) as u32)).collect();
@@ -1405,6 +1485,11 @@ impl Qwen4 {
                         lent.push(e);
                     }
                 }
+            }
+            if self.times.is_some() {
+                let kept = &picks[k..];
+                let row = [1.0, before_cpu, before_gpu, kept.len() as f64, kept.iter().sum::<usize>() as f64, k as f64, picks[..k].iter().sum::<usize>() as f64, lent.len() as f64, lent.iter().map(|&e| uses[e]).sum::<usize>() as f64];
+                PRICED.with(|p| p.borrow_mut()[who.min(1)].iter_mut().zip(row).for_each(|(a, b)| *a += b));
             }
             return (rest, lent);
         }
@@ -1444,7 +1529,7 @@ impl Qwen4 {
         if !self.scratch_copied() || slots == 0 {
             return Ok(None);
         }
-        let (rest, cpu) = self.scratch_choice(l, uses, other);
+        let (rest, cpu) = self.scratch_choice(who, l, uses, other);
         // By what RAM holds, a read on its way too (`long_experts`); a piece's second half takes the
         // first's (`Joint`).
         let (there, late): (Vec<usize>, Vec<usize>) = match chosen {
