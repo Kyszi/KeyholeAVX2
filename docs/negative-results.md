@@ -692,6 +692,18 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   get one kept at 0.44 or more (an added position costs 1.74 ms, 10.4% of a pass of 16.8, so it must bring 0.44 tokens);
   the copy put over the head's chain in mid-pass, where its match is long and the head unsure, under 1%. Each can be
   replayed on recorded sessions with `lab/qlookup.py` before anything is built. Not built ([prior-art.md](prior-art.md#faster-decoding-for-one-user-a-search-of-2026-12-11)).
+- **Copies from the context that run on past a file's line numbers** (replayed, 2026-12-13). Claude Code's Read puts
+  each line's number and a tab before it (`12\t`), so a copy of a file's lines into a call meets the next line's number
+  at each line's end and stops there. Replayed with a second context to copy from, the same conversation with those
+  numbers taken out of the tools' results (`python -I lab/qhot_sessions.py lines MODEL OUT NAME=RECORD.jsonl`, beside
+  `tokens`; then `python -I lab/qlookup.py C lines`: each pass copies from the longer of the two runs, from the
+  numberless one where they tie), on four Claude Code sessions cut into Qwen4-35B-A3B's tokens. Two sessions served by
+  the engine that wrote programs from scratch (86,660 and 79,068 tokens written) gain nothing: calls 2.37 and 1.94
+  tokens a pass with 7 drafts either way, since the text they edit is their own, written earlier without numbers. Two
+  sessions on this repository with a hosted model, which read and edited existing code: the one with 76 Reads and 72
+  Edits (330 line ends in their old strings; 125,532 tokens written) calls 3.16 to 3.20 (+1.3%), 3.20 to 3.24 in all;
+  the other 2.76 either way. The copies alone, without the head's drafts, which take some of those line starts
+  already. At most 1.3%: not built.
 
 ## The mode that never waits
 

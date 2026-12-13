@@ -27,6 +27,11 @@
   reply and nothing in a real session, and are not the default; `lab/logdepth.py` reads a session's log a kind of pass
   at a time. `docs/negative-results.md`: both entries, a pass of eight in halves (no gain as built), and the buffers
   sized for the whole context, which the copied reply prices at 7 to 9%.
+- `docs/negative-results.md`: copies from the context that run on past the line numbers Claude Code's Read puts before
+  a file's lines, replayed on four sessions (`lab/qlookup.py C lines`, `lab/qhot_sessions.py lines`): nothing on two
+  sessions served by the engine, at most 1.3% more tokens a pass on calls. `lab/qkeep_texts.py` cuts a rendering at
+  each message's start when asked, so that two renderings cut a reply alike, and never starts a piece with `@`, which
+  the engine's command line reads as a file's name.
 
 ## 0.1.11 (2026-12-13)
 
