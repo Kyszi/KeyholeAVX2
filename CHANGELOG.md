@@ -18,6 +18,10 @@
 - `engine run` replays a session's reads with `KEYHOLE_READS` (its replies written with `KEYHOLE_READS_WRITE=1`), and
   `lab/readcycle.py` makes a cycle of reads after replies from a session's tokens and sums a run's log.
 
+- **Fixed: a long read could wait for good** on UD-Q5_K_M in the first prompts after the load, in the change above
+  before any release: where a long piece's scratch had more experts the GPU does not reach yet than the copy engine's
+  room and one round, its second packed round waited for memory that only the end of the same call frees. The copy
+  engine's round now comes after the packed ones; the reply is the same to the bit.
 - **Fixed: a run could stop with `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`** after a long read on a file
   with K-quant experts, where the pools of old keys and values were larger than the default's. The GPU took pieces of
   the experts' RAM until the driver refused one, which left what came after as little room as the sizes' chance gave;

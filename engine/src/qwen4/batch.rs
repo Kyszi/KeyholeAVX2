@@ -1485,6 +1485,43 @@ impl Qwen4 {
         let (raw, packed) = packed.split_at(if staged_raw() { packed.len().min(room).min(slots) } else { 0 });
         let mut hosted: Vec<direct::Hosted> = vec![];
         let mut free = None; // the event that says the copy engine has read that memory
+        for chunk in packed.chunks(slots) {
+            let (rounds, from) = match who {
+                0 => (self.grouped.rounds, &self.grouped.from),
+                _ => self.pair.as_ref().map(|pair| (pair.rounds, &pair.from)).expect("a pair's second piece"),
+            };
+            let turn = rounds % 2;
+            let (from, at, copied, asked) = from[turn].clone();
+            let t = Instant::now();
+            if asked {
+                self.gpu.wait_for_gpu(copied); // its memory is free once the GPU has copied what it held
+            }
+            self.gpu.reset(copied);
+            waited += t.elapsed().as_secs_f64();
+            let these: Vec<u32> = chunk.iter().map(|&k| ids[k]).collect();
+            // Safety: `from` holds as many experts as the scratch, is mapped for the program's life,
+            // and the GPU reads it only in the copies below, waited for before the next use.
+            pack(&self.store, &these, unsafe { std::slice::from_raw_parts_mut(at, these.len() * one) });
+            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.gpu_moment(&mut enc, l, who, "reaches the packed scratch");
+            chunk.iter().enumerate().for_each(|(j, &k)| enc.copy_buffer_to_buffer(&from, (j * one) as u64, &self.grouped.big, (k * one) as u64, one as u64));
+            self.gpu.signal_cpu(&mut enc, copied);
+            self.gpu_moment(&mut enc, l, who, "the packed scratch copied");
+            self.gpu.submit([enc.finish()]);
+            match who {
+                0 => {
+                    let g = &mut self.grouped;
+                    (g.from[turn].3, g.rounds) = (true, g.rounds + 1);
+                }
+                _ => {
+                    let pair = self.pair.as_mut().expect("a pair's second piece");
+                    (pair.from[turn].3, pair.rounds) = (true, pair.rounds + 1);
+                }
+            }
+        }
+        // The raw round after the packed ones: its memory is free again only once the submission at the end
+        // of this call has had the copy engine read it, so no round of this call may come after it on that
+        // memory (a second packed round there waited for it for good).
         if !raw.is_empty() {
             let (rounds, from, raws) = match who {
                 0 => (self.grouped.rounds, &self.grouped.from, self.grouped.from_raw),
@@ -1515,40 +1552,6 @@ impl Qwen4 {
                 crate::gpu::wrote_host();
             });
             free = Some(copied);
-            match who {
-                0 => {
-                    let g = &mut self.grouped;
-                    (g.from[turn].3, g.rounds) = (true, g.rounds + 1);
-                }
-                _ => {
-                    let pair = self.pair.as_mut().expect("a pair's second piece");
-                    (pair.from[turn].3, pair.rounds) = (true, pair.rounds + 1);
-                }
-            }
-        }
-        for chunk in packed.chunks(slots) {
-            let (rounds, from) = match who {
-                0 => (self.grouped.rounds, &self.grouped.from),
-                _ => self.pair.as_ref().map(|pair| (pair.rounds, &pair.from)).expect("a pair's second piece"),
-            };
-            let turn = rounds % 2;
-            let (from, at, copied, asked) = from[turn].clone();
-            let t = Instant::now();
-            if asked {
-                self.gpu.wait_for_gpu(copied); // its memory is free once the GPU has copied what it held
-            }
-            self.gpu.reset(copied);
-            waited += t.elapsed().as_secs_f64();
-            let these: Vec<u32> = chunk.iter().map(|&k| ids[k]).collect();
-            // Safety: `from` holds as many experts as the scratch, is mapped for the program's life,
-            // and the GPU reads it only in the copies below, waited for before the next use.
-            pack(&self.store, &these, unsafe { std::slice::from_raw_parts_mut(at, these.len() * one) });
-            let mut enc = self.gpu.device.create_command_encoder(&Default::default());
-            self.gpu_moment(&mut enc, l, who, "reaches the packed scratch");
-            chunk.iter().enumerate().for_each(|(j, &k)| enc.copy_buffer_to_buffer(&from, (j * one) as u64, &self.grouped.big, (k * one) as u64, one as u64));
-            self.gpu.signal_cpu(&mut enc, copied);
-            self.gpu_moment(&mut enc, l, who, "the packed scratch copied");
-            self.gpu.submit([enc.finish()]);
             match who {
                 0 => {
                     let g = &mut self.grouped;

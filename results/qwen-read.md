@@ -3107,10 +3107,23 @@ The replies went at 206.4 tok/s for 186.0, but that is mostly the task's: 3.709 
 drafts kept for 78.8%, and 17.97 ms a pass for 18.51 (2.9% less, with 5,994 experts in VRAM at the load for 5,582, 163
 of them in the drafting head's buffers). The cycle wrote its replies as fast with these rules as without them.
 
+**On UD-Q5_K_M the first build of these rules stopped for good** in the first prompt of a real session in the app:
+the second read (1,844 tokens after 1,337) after the GPU had taken 2 of the 13 pieces of the store's RAM, one thread
+spinning, twice. In `scratch_plan` the experts in RAM the GPU did not reach yet went through the copy engine first and
+the rest were packed in rounds of the scratch's experts after them; the copy engine's memory is free only once the
+call's last submission has it read, and a second packed round came back to that memory and waited for it. A run that
+takes every expert picked twice or more into the scratch (`--scratch-from 2`), three reads of 1,100 tokens after
+2,048 (a lone piece of 1,024 each), stopped the same way, at 100 s by the rig; with the copy engine's round after the
+packed ones it reads them in 1.36, 1.20 and 1.20 s, and the chat prompt's reply through the copy engine's path is the
+packed path's to the bit (249 of 249 tokens, KL 0.00e0). The replays above did not reach it, nor a run of the app's
+first prompt's shape on another text (a pair's scratch takes at most the copy engine's room of experts, and there the
+balance took none).
+
 ### Not done, not checked
 
-- A real session on UD-Q5_K_M: the one real session on this build was on UD-IQ4_XS (above); UD-Q5_K_M ran in the
-  replays only. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
+- A real session on UD-Q5_K_M with the mended build: the one real session on these rules was on UD-IQ4_XS (above);
+  UD-Q5_K_M ran in the replays only. The gates were not run again after the mending: pieces of 46 positions take no
+  scratch, so they do not reach it. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
   Flash-Next keeps its trades (its RAM does not hold its experts) and its halves (its products are not on the units).
 - A whole pair right after a reply is no faster: its GPU's layers up to their picks and VRAM experts are 30 of its
   42 ms, and VRAM serves 55 to 60% of the first piece's picks where it serves 72% a pair later.
