@@ -544,15 +544,17 @@ const RECORDED: usize = 256;
 /// product (k::TB). A longer run is a batch's piece (`piece`).
 const SHORT: usize = 8;
 /// From how many positions on a run computes the delta rule by chunks (qwen4_kernels/delta_chunk.rs),
-/// or None for never: 512, a prompt's long pieces, where steps, checking runs and shorter pieces keep
-/// the kernels they had, so that every gate prints its hash as before. KEYHOLE_DELTA_CHUNK=0: never;
+/// or None for never: 128 on this branch (strata/delta-chunk-128, results/strata/delta-chunk-128.md),
+/// where Strata's GDN starts its chunks; main has 512, a prompt's long pieces. Steps, checking runs and
+/// pieces under 128 keep the kernels they had, so every gate (pieces of 46) prints its hash as before;
+/// pieces of 128 to 511, a tool's result or a turn of a chat, do not compute the bits main does. KEYHOLE_DELTA_CHUNK=0: never;
 /// KEYHOLE_DELTA_CHUNK_FROM=N: from N positions (at least 9, past a short run), to check the chunks'
 /// arithmetic on a short prompt.
 fn delta_chunk_from() -> Option<usize> {
     static FROM: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     *FROM.get_or_init(|| {
         let on = std::env::var_os("KEYHOLE_DELTA_CHUNK").is_none_or(|v| v != "0");
-        on.then(|| std::env::var("KEYHOLE_DELTA_CHUNK_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(SHORT + 1))
+        on.then(|| std::env::var("KEYHOLE_DELTA_CHUNK_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(128).max(SHORT + 1))
     })
 }
 /// From this many positions on, a batch's piece computes its experts on the GPU by expert, the
