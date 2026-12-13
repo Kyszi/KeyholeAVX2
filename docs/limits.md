@@ -160,7 +160,10 @@ Claude Code's configuration (`docs/app.md`, "An MCP server"). Within limits:
 - **Qwen3.8-Flash-Next** has no such cache. In a real session at 131,072 the replies wrote 40.1 tok/s while the
   context held up to 20,500 tokens, and 24 to 29 tok/s at 115,000 to 127,000 held (`results/client.md`, S8). A reply
   after a long read starts slow: after a 16,458-token prompt its first 60 tokens were written at 20.2 tok/s (context
-  32,768) and 17.1 (131,072), because the read leaves the prompt's experts in VRAM (`results/qwen-kernels.md`).
+  32,768) and 17.1 (131,072), because the read leaves the prompt's experts in VRAM (`results/qwen-kernels.md`). Built
+  and not yet measured on the reference PC: after a read of 4,096 positions or more (`--post-read N`, 0 for the way
+  before) the read's uses are faded for the steps' moves and the reply's first 256 positions move up to the moves' room
+  each where moves arrive late (`engine/src/qwen4.rs`, "The hand-off from a long read").
 - **Reading a whole context again** goes at the speed of any prompt: Flash-Next's code prompt at 213.25 tok/s on
   release 0.1.3 ([results/now.md](../results/now.md)), 138.5 for the 18,513 tokens after a compaction in an earlier
   session (`results/client.md`).

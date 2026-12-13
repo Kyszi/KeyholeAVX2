@@ -50,6 +50,7 @@ fn open_budget(args: &[String], warm: &Path, ctx: usize, batch: usize, budget: O
         m.scratch_from = Some(number("--scratch-from", SCRATCH_FROM as f64) as usize);
     }
     m.trades = number("--trades", m.trades as f64) as usize;
+    m.post_read = number("--post-read", m.post_read as f64) as usize;
     if args.iter().any(|a| a == "--no-wait") {
         m.never_wait(number("--no-wait", 0.0) as usize, number("--wanted", 1.0) as usize)?;
         (m.stand, m.wait, m.share) = (number("--stand", m.stand as f64) as u32, number("--wait-heaviest", m.wait as f64) as u32, number("--wait-share", 0.0) as f32);
@@ -944,6 +945,7 @@ pub fn command(args: &[String]) -> io::Result<()> {
             eprintln!("       a batch's piece of --long N positions or more ({LONG}) computes its experts on the GPU by expert, those of RAM");
             eprintln!("       that --scratch-from N positions picked ({SCRATCH_FROM}) through a scratch: not a step's bits");
             eprintln!("       a piece of fewer than --trades N positions ({TRADES}) trades no experts between RAM and VRAM (0: every piece trades)");
+            eprintln!("       after a read of --post-read N positions or more ({POST_READ}; 0: never) the reply's first {POST_BURST} positions move more experts where moves arrive late, the read's uses faded (KEYHOLE_POST_BURST, KEYHOLE_POST_AGE)");
             eprintln!("       engine against MODEL.gguf WARM.bin PROMPT.bin LOGITS.gguf...  against llama.cpp's logits (llama-results) at every position");
             eprintln!("       engine back MODEL.gguf WARM.bin PROMPT.bin [--at D] [--tokens N] [--ctx N]  the context going back: the prompt and N tokens (16), then a prompt that");
             eprintln!("              differs at token D read from the latest checkpoint before it, against the same read from zero (the same bits with --still and a pinned hot set)");

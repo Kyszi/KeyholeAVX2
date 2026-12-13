@@ -157,6 +157,7 @@ impl Qwen4 {
         self.fits(&[token])?;
         self.lend_back()?; // the rows lent: a read is over when a token is written
         self.begin()?;
+        self.post_read(); // the reply after a long read (moves.rs)
         let tally = self.tally();
         self.step_inner(&[token], false, false)?;
         self.wrote(tally);
@@ -194,7 +195,9 @@ impl Qwen4 {
             }
         }
         let after = self.tally();
-        self.turn[0] += self.routed.len() / (layers * used);
+        let positions = self.routed.len() / (layers * used);
+        self.burst = self.burst.saturating_sub(positions);
+        self.turn[0] += positions;
         (0..4).for_each(|i| self.turn[1 + i] += after[i] - tally[i]);
     }
 

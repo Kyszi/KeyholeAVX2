@@ -575,3 +575,26 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     // Pieces too short to pair once cut: as before.
     assert_eq!(lengths(700, 650), [650, 50]);
 }
+
+/// The burst after a long read (`post_read`) moves all the moves' memory holds where moves
+/// arrive late, and changes nothing elsewhere: not where they do not, not with --moves 0, not
+/// out of the burst.
+#[test]
+fn a_reply_after_a_long_read_moves_more_only_where_moves_arrive_late() {
+    use super::{moves::step_moves, BY_MODE, LATE_MOVES, MOVES};
+    for no_wait in [false, true] {
+        for late in [false, true] {
+            for moves in [BY_MODE, 0, 2, 8, 100] {
+                let plain = step_moves(moves, no_wait, late, false, 64);
+                let burst = step_moves(moves, no_wait, late, true, 64);
+                let want = match moves {
+                    BY_MODE if late => LATE_MOVES.max(MOVES[no_wait as usize]),
+                    BY_MODE => MOVES[no_wait as usize],
+                    n => n,
+                };
+                assert_eq!(plain, want);
+                assert_eq!(burst, if late && want != 0 { want.max(64) } else { want });
+            }
+        }
+    }
+}

@@ -30,6 +30,9 @@ pub fn open_qwen(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usiz
     if let Some(i) = args.iter().position(|a| a == "--trades") {
         m.trades = args.get(i + 1).and_then(|v| v.parse().ok()).expect("--trades needs a number"); // a piece of fewer positions trades no experts (qwen4.rs)
     }
+    if let Some(i) = args.iter().position(|a| a == "--post-read") {
+        m.post_read = args[i + 1].parse().expect("--post-read needs a number"); // the hand-off from a long read to its reply (qwen4.rs; 0: none)
+    }
     // Never waiting for the SSD while writing, with qwen4::command's flags (its module documentation).
     let never = args.iter().any(|a| a == "--no-wait");
     if never {

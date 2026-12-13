@@ -328,6 +328,9 @@ impl Qwen4 {
         }
         // What a caller can send wrong is refused before anything changes.
         self.fits(tokens)?;
+        // A read ends the burst of moves after the read before (`post_read`), and counts toward
+        // the next reply's hand-off.
+        (self.read_since, self.burst) = (self.read_since + tokens.len(), 0);
         let entered = Instant::now(); // with KEYHOLE_TIMES, the read's parts (the line at the end)
         (self.scratch_read(0), self.scratch_read(1)); // what the GPU has read of the batch before frees its slots
         // The moves a pass left to the next one's first draft step (`moves_made`), by its own picks,
