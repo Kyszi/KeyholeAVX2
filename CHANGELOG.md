@@ -14,7 +14,8 @@
   of pieces as before) and 6.1% less on UD-IQ4_XS, the replies written as fast; a fresh read of 50,000 tokens went
   at 1,269 tok/s for 1,173. The gates print their hashes. Each has a switch (`--trades 256`, `KEYHOLE_WRITTEN=rank`,
   `KEYHOLE_TRADING_HALVES=1`, `KEYHOLE_PICKS_LEAD=2`, `KEYHOLE_SCRATCH_RAW=0`). In a real session on UD-IQ4_XS, reads
-  of 256 to 1,023 tokens went 23 to 48% faster by their size, and the reads of the session before would take 6.4% less.
+  of 256 to 1,023 tokens went 23 to 48% faster by their size, and the reads of the session before would take 6.4% less;
+  on UD-Q5_K_M 7.8% less, the reads of 1,024 to 4,095 tokens 9 to 12% faster.
 - `engine run` replays a session's reads with `KEYHOLE_READS` (its replies written with `KEYHOLE_READS_WRITE=1`), and
   `lab/readcycle.py` makes a cycle of reads after replies from a session's tokens and sums a run's log.
 

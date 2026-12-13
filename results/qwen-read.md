@@ -50,7 +50,7 @@ every expert VRAM lacks (`--trades N`; elsewhere from 256); the experts written 
 64th of its positions (`KEYHOLE_PICKS_LEAD=2`: of 2). A long piece that trades goes alone (`KEYHOLE_TRADING_HALVES=1`: as its halves), and a long
 piece's scratch experts in RAM the GPU does not reach go through the copy engine as the file has them
 (`KEYHOLE_SCRATCH_RAW=0`): reads after a reply 8.4% shorter in a cycle of them on UD-Q5_K_M, a fresh 50,000 tokens 8.2%
-faster, and in a real session on UD-IQ4_XS the reads of 256 to 1,023 tokens 23 to 48% faster
+faster, and in real sessions the reads 6.4% shorter on UD-IQ4_XS and 7.8% on UD-Q5_K_M on the same mix of reads
 ([2026-12-14](#a-sessions-reads-after-its-replies-2026-12-14)).
 A long piece's last bits are not a step's: its sums follow what RAM holds and how the work is split. A piece that trades
 has its moves copied by the card's copy engine beside the queue's work, the layer's next experts waiting on the GPU for
@@ -118,7 +118,7 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-12 | [A long piece's delta rule by chunks](#a-long-pieces-delta-rule-by-chunks-2026-12-12) | 50,000 tokens: UD-IQ4_XS 1,441.09 tok/s for 1,231.47; UD-Q5_K_M no faster | holds: the default |
 | 2026-12-13 | [UD-Q5_K_M's long read: the scratch from RAM and the balance](#ud-q5_k_ms-long-read-the-scratch-from-ram-and-the-balance-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; UD-IQ4_XS as before | holds: the default |
 | 2026-12-13 | [A long piece's moves packed on the copy engine's thread](#a-long-pieces-moves-packed-on-the-copy-engines-thread-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48, UD-Q4_K_M 1,303.15 for 1,238.12, UD-IQ4_XS 1,344.39 and 1,346.54 for 1,285.52 and 1,297.73 | holds: the default |
-| 2026-12-14 | [A session's reads after its replies](#a-sessions-reads-after-its-replies-2026-12-14) | after a reply, with the replies written: the cycle's 24 reads 22.28 s for 24.32 on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% shorter, a whole pair as before), 20.75 for 22.11 on UD-IQ4_XS; a fresh 50,000 tokens 1,269 tok/s for 1,173; in a real session on UD-IQ4_XS, the reads of the session before 6.4% shorter at its speeds by size | holds: the defaults |
+| 2026-12-14 | [A session's reads after its replies](#a-sessions-reads-after-its-replies-2026-12-14) | after a reply, with the replies written: the cycle's 24 reads 22.28 s for 24.32 on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% shorter, a whole pair as before), 20.75 for 22.11 on UD-IQ4_XS; a fresh 50,000 tokens 1,269 tok/s for 1,173; in real sessions, the reads of the session before 6.4% shorter at its speeds by size on UD-IQ4_XS, 7.8% on UD-Q5_K_M | holds: the defaults |
 
 ## In short
 
@@ -2899,10 +2899,11 @@ finds what they cost that a fresh read does not, and changes four rules and one 
 - **A fresh read of 50,000 tokens** (the session-shaped text, nothing written before it), UD-Q5_K_M, two rig jobs,
   one in each order: 1,280.63 and 1,258.20 tok/s for 1,202.53 and 1,144.24, 8.2% more on the means, with 23,900
   moves for 40,800.
-- **In a real session** of Claude Code on UD-IQ4_XS (80 requests, to a prompt of 120,620 tokens), against the last
-  one on that file before this build: reads of 256 to 1,023 tokens 23 to 48% faster by their size, of 4,096 and more
-  6%, a whole pair and the reads under 256 tokens as before; the reads of the session before take 6.4% less at these
-  speeds, some 0.9% of a session.
+- **In real sessions** in the app's chat, against the last one on the same file before these rules: on UD-IQ4_XS (80
+  requests, to a prompt of 120,620 tokens) reads of 256 to 1,023 tokens 23 to 48% faster by their size, of 4,096 and
+  more 6%, a whole pair and the reads under 256 tokens as before, and the reads of the session before take 6.4% less
+  at these speeds, some 0.9% of a session; on UD-Q5_K_M (134 requests, after the mending below) 7.8% less, reads of
+  1,024 to 4,095 tokens 9 to 12% faster too.
 - **The bits.** The 46-token gates print their hashes; the copy engine's raw path gives the reply the packed path
   gives, to the bit (249 of 249 tokens, KL 0.00e0); all five together are as far from the behaviour before as a
   control that changes only the order of the experts' sums (98.0% and KL 2.07e-3 for 97.6% and 3.11e-3).
@@ -3077,9 +3078,9 @@ A fresh read of 50,000 tokens (the session-shaped text of the sections before, `
 
 ### In a real session
 
-A real session of Claude Code on the engine in the app on this build (UD-IQ4_XS, exact, a context of 262,144, the
-head drafting, `KEYHOLE_HEAD_ROOM=1`; 80 requests, to a prompt of 120,620 tokens), against the last real session on the
-same file before it (2026-12-13: 111 requests, to 141,058 tokens, without `KEYHOLE_HEAD_ROOM`), each read by its size
+A real session in the app's chat on this build (UD-IQ4_XS, exact, a context of 262,144, the head drafting,
+`KEYHOLE_HEAD_ROOM=1`; 80 requests, to a prompt of 120,620 tokens), against the last real session on the same file
+before it (2026-12-13: 111 requests, to 141,058 tokens, without `KEYHOLE_HEAD_ROOM`), each read by its size
 from the two logs' request lines (`python -I lab/readcycle.py session BEFORE.log AFTER.log`):
 
 | tokens a read | before: requests | tokens | tok/s | this build: requests | tokens | tok/s |
@@ -3119,11 +3120,35 @@ packed path's to the bit (249 of 249 tokens, KL 0.00e0). The replays above did n
 first prompt's shape on another text (a pair's scratch takes at most the copy engine's room of experts, and there the
 balance took none).
 
+On UD-Q5_K_M with the mended build, a real session in the app's chat (the same settings, without
+`KEYHOLE_HEAD_ROOM`; 134 requests, 152,215 tokens held at its end), against the session of 2026-12-13 on the build
+before these rules ([What a session reads](#what-a-session-reads), with `KEYHOLE_HEAD_ROOM`, which changed nothing
+measurable there; 94 requests), by `lab/readcycle.py session`:
+
+| tokens a read | before: requests | tokens | tok/s | mended build: requests | tokens | tok/s |
+|---|---|---|---|---|---|---|
+| under 32 | 8 | 157 | 228 | 8 | 175 | 269 |
+| 32 to 63 | 33 | 1,424 | 334 | 42 | 1,774 | 346 |
+| 64 to 127 | 15 | 1,228 | 442 | 25 | 2,099 | 442 |
+| 128 to 255 | 7 | 1,284 | 546 | 18 | 3,263 | 558 |
+| 256 to 511 | 5 | 1,769 | 478 | 11 | 4,200 | 624 |
+| 512 to 1,023 | 3 | 2,543 | 718 | 4 | 2,654 | 769 |
+| 1,024 to 2,047 | 10 | 12,441 | 1,020 | 9 | 9,816 | 1,108 |
+| 2,048 to 4,095 | 10 | 23,440 | 1,024 | 13 | 29,602 | 1,142 |
+| 4,096 and more | 3 | 25,482 | 1,200 | 4 | 20,842 | 1,259 |
+| all | 94 | 69,768 | 947 | 134 | 74,425 | 955 |
+
+The reads of the session before at these speeds by size take 67.92 s for 73.64, **7.8% less** (against the twelve
+requests of that evening's session without `KEYHOLE_HEAD_ROOM`, 8.1% less); reading was 13.6% of this session's
+reading and writing, so some 1.1% of a session. Unlike the cycle, the reads of 1,024 to 4,095 tokens, one or two pairs
+and a last piece, went 9 to 12% faster, deeper in the context on the means than before (90,241 positions for 82,048);
+the reads of 4,096 and more 5%, shallower (16,668 for 28,254); the reads under 256 tokens as before. The replies
+went at 156.9 tok/s for 160.6: 3.474 tokens a pass for 3.663 (the task's drafts, 79.1% kept for 80.4%), 22.14 ms a
+pass for 22.81.
+
 ### Not done, not checked
 
-- A real session on UD-Q5_K_M with the mended build: the one real session on these rules was on UD-IQ4_XS (above);
-  UD-Q5_K_M ran in the replays only. The gates were not run again after the mending: pieces of 46 positions take no
-  scratch, so they do not reach it. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
+- The gates were not run again after the mending: pieces of 46 positions take no scratch, so they do not reach it. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
   Flash-Next keeps its trades (its RAM does not hold its experts) and its halves (its products are not on the units).
 - A whole pair right after a reply is no faster: its GPU's layers up to their picks and VRAM experts are 30 of its
   42 ms, and VRAM serves 55 to 60% of the first piece's picks where it serves 72% a pair later.
