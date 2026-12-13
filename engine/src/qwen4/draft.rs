@@ -599,6 +599,7 @@ impl Qwen4 {
             if !behind() {
                 self.head_run(self.pos, &[], 0, false, Some(0), 1);
             }
+            self.passes_kept(1);
             (1, picking, back)
         } else {
             self.step_inner(&run, true, true)?;
@@ -611,6 +612,7 @@ impl Qwen4 {
                 kept += 1;
             }
             let (picking, back) = (picking.elapsed().as_secs_f64(), Instant::now());
+            self.passes_kept(kept);
             self.take_back(&run, kept, before)?;
             (kept, picking, back)
         };

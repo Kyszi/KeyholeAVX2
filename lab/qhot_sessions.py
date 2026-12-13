@@ -5,6 +5,7 @@ into tokens by the engine, each token marked as read or written.
     python lab/qhot_sessions.py serve MODEL WARM OUT.json TASK SECONDS [SERVER FLAGS]   a rig job: the model writes a session
     python lab/qhot_sessions.py qa RECORDS.jsonl TASKS.json EFFORT OUT.json             answers the model wrote earlier, as one chat
     python lab/qhot_sessions.py tokens MODEL OUT_DIR NAME=FILE ...                      a rig job (it reads the vocabulary)
+    python lab/qhot_sessions.py lines MODEL OUT_DIR NAME=FILE ...                       the same, Read's line numbers taken out
 
 `serve` starts `engine serve`, sends what Claude Code sends in a `--bare` session (the system prompt and the three
 tools of results/cache/client/tune-default/001.json, over /v1/messages) with TASK's first question, and answers the
@@ -21,6 +22,11 @@ format (.bin: lab/qkeep_texts.py's chat). The conversation is rendered as engine
     engine run MODEL WARM OUT_DIR/NAME.bin --tokens 1 --ctx 16384 --learn OUT_DIR/NAME-picks.bin
 
 records its routing (a rig job; exact, so it does not depend on the tiers).
+
+`lines` writes OUT_DIR/NAME-lines.bin and NAME-lines-kinds.bin likewise, from the same conversation with the number
+Claude Code's Read puts before each line of a file ("12\t") taken out of every tool result most of whose lines have
+one: the text the model writes when it copies those lines into a call (lab/qlookup.py, `lines`). The model's own
+turns are the same tokens in both.
 """
 import json
 import os
@@ -86,9 +92,19 @@ def arguments(given):
     return {}
 
 
-def render(conv):
+def numberless(result):
+    """A tool's result without the number Claude Code's Read puts before each line ("12\t"), where most of its lines
+    have one; any other result as it is."""
+    lines = result.split("\n")
+    if 2 * sum(bool(re.match(r"\d+\t", line)) for line in lines) < len(lines):
+        return result
+    return re.sub(r"(?m)^\d+\t", "", result)
+
+
+def render(conv, numbers=True):
     """The conversation as engine/src/qwen.rs renders it at effort xhigh, the assistant's last turn included
-    (server/messages.rs says how a request's blocks become messages)."""
+    (server/messages.rs says how a request's blocks become messages). numbers=False: Read's line numbers taken out of
+    the tools' results (`numberless`)."""
     trim = lambda s: s.strip(" \t\n\x0b\x0c\r")
     system = trim("\n".join(b["text"] for b in blocks(conv.get("system")) if not b["text"].startswith("x-anthropic-billing-header:")))
     out = ["<|im_start|>system\n" + XHIGH]
@@ -119,7 +135,8 @@ def render(conv):
                     out.append("<|im_end|>\n" * results + "<|im_start|>user\n" + plain(trim(said)) + "<|im_end|>\n")
                     said, results = "", False
                 result = "Error: " * bool(b.get("is_error")) + "\n".join(p.get("text", "") for p in blocks(b.get("content")))
-                out.append(("" if results else "<|im_start|>user") + "\n<tool_response>\n" + plain(trim(result)) + "\n</tool_response>")
+                result = trim(result) if numbers else numberless(trim(result))  # after the trim: a first line keeps its indent
+                out.append(("" if results else "<|im_start|>user") + "\n<tool_response>\n" + plain(result) + "\n</tool_response>")
                 results = True
         if said:
             out.append("<|im_end|>\n" * results + "<|im_start|>user\n" + plain(trim(said)) + "<|im_end|>\n")
@@ -287,16 +304,19 @@ def serve(model, warm, out, task, seconds, *flags):
         print("".join(conv["log"]) + f"{out}: {len(conv['requests'])} requests in {time.time() - start:.0f} s")
 
 
-def tokens(model, out, *files):
+def tokens(model, out, *files, numbers=True):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     marks = qkeep_texts.tokens(model, MARKS)
     assert len(marks) == 5, marks
     for name, path in (f.split("=", 1) for f in files):
         if path.endswith(".bin"):
+            assert numbers, "a token file has no tools' results to take numbers out of"
             ids = list(np.frombuffer(Path(path).read_bytes(), "<u4"))
         else:
-            ids = qkeep_texts.tokens(model, render(record(path) if path.endswith(".jsonl") else json.loads(Path(path).read_text(encoding="utf-8"))))
+            conv = record(path) if path.endswith(".jsonl") else json.loads(Path(path).read_text(encoding="utf-8"))
+            ids = qkeep_texts.tokens(model, render(conv, numbers), at=("<|im_start|>",))  # a reply is cut the same in both renderings
+            name += "" if numbers else "-lines"
         kinds = kinds_of(ids, marks)
         (out / f"{name}.bin").write_bytes(struct.pack(f"<{len(ids)}I", *ids))
         (out / f"{name}-kinds.bin").write_bytes(kinds.tobytes())
@@ -326,11 +346,19 @@ def _checks():
     assert tool("Edit", {"file_path": "rig.sh", "old_string": "no such text in it"}, [])[1] and not tool("Edit", {"file_path": "/repo/scratch/new.py", "old_string": ""}, [])[1]
     assert "rig.sh" in bash("ls -la /repo", []) and bash("cat > /repo/a.py << 'EOF'\nx\nEOF", ["ran"]) == "" and bash("python -m pytest", ["ran"]) == "ran"
     assert bash("grep -n 'exit status 75' /repo/rig.sh", []).startswith("rig.sh:") and local("/repo/.git/config") is None
+    read = "1\tfn a() {\n2\t    b();\n3\t}\n\n<system-reminder>x</system-reminder>"
+    assert numberless(read) == "fn a() {\n    b();\n}\n\n<system-reminder>x</system-reminder>" and numberless("12\tone line of a bash\nand two\nthree") == "12\tone line of a bash\nand two\nthree"
+    conv["messages"][2]["content"][0]["content"] = read
+    assert render(conv, numbers=False) == text.replace("<tool_response>\na\n", "<tool_response>\n" + numberless(read) + "\n")
+
+
+def lines(model, out, *files):
+    tokens(model, out, *files, numbers=False)
 
 
 if __name__ == "__main__":
     _checks()
-    command = {"serve": serve, "qa": qa, "tokens": tokens}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    command = {"serve": serve, "qa": qa, "tokens": tokens, "lines": lines}.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command:
         command(*sys.argv[2:])
     else:

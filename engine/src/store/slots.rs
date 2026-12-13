@@ -52,7 +52,9 @@ impl Store {
     fn empty(&mut self, slot: usize) -> io::Result<()> {
         if self.gpu_reads[slot] {
             if let Some(wait) = self.gpu_read.as_ref() {
+                let t0 = std::time::Instant::now();
                 wait(); // every read the GPU was given is done: none of the marks holds any more
+                self.gpu_waited = (self.gpu_waited.0 + 1, self.gpu_waited.1 + t0.elapsed().as_secs_f64());
             }
             self.gpu_reads.fill(false);
         }

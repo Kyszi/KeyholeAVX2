@@ -205,6 +205,7 @@ mod format;
 mod generate;
 mod http;
 mod messages;
+mod park;
 mod pictures;
 mod repeats;
 mod request;
@@ -218,7 +219,7 @@ pub use request::{prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
 use http::{error, read_request, reply};
 use pictures::{Eyes, Look};
-use repeats::{own, Turn};
+use repeats::Turn;
 use request::{request, Render, Request};
 use shed::Edge;
 
@@ -237,6 +238,7 @@ pub struct Server {
     edge: Edge,         // how far the conversation the server holds is shed
     served: usize,
     moments: Moments, // with KEYHOLE_TIMES, a request's moments for its line of parts (`Moments::line`)
+    parked: Vec<park::Slot>, // conversations parked in RAM (KEYHOLE_PARK, server/park.rs)
 }
 
 /// A request's moments, for the line of its parts that the server prints with KEYHOLE_TIMES after its stream's
@@ -277,13 +279,13 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default() }
+        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![] }
     }
 
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
     /// (`request`, `rendered`); the model's own turns are those the context holds.
     fn read(&self, body: &Json, prompt: Render) -> Result<Request, String> {
-        request(&self.tok, self.format, self.sampling, self.m.vocab, body, prompt, &mut |before, m| own(&self.turns, &self.held, before, m), (self.shed, self.edge))
+        request(&self.tok, self.format, self.sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
     }
 
     /// The pictures of a request that its prompt holds (`see`): not those that the short form no longer shows.
@@ -301,6 +303,7 @@ impl Server {
             eprintln!("the checkpoints' memory made: {:.0} MB of RAM in {:.1} ms", bytes as f64 / 1e6, 1e3 * t0.elapsed().as_secs_f64());
         }
         eprintln!("serving {} on http://{}/v1, a context of {} tokens; unless a request says otherwise, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
+        self.park_said();
         for s in listener.incoming() {
             let Ok(s) = s else { continue };
             self.moments.accepted = Some(Instant::now());

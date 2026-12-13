@@ -166,7 +166,9 @@ pub fn kv_cache(runs: usize) {
     let gpu = Gpu::new().expect("a GPU");
     let f = |v: usize| v as f64;
     let resolve = gpu.kernel(&k::resolve(SLOTS), &[("BUDGET", f(BUDGET)), ("SLOTS", f(SLOTS)), ("WORDS", f(blocks / 32))]);
-    let gather = gpu.kernel(&k::gather(), &[("VEC", f(4 * KEY / 16)), ("GROUPS", k::GATHER_GROUPS as f64)]);
+    // KBENCH_GROUPS=N: `gather` in N workgroups for the engine's 256.
+    let groups: u32 = std::env::var("KBENCH_GROUPS").ok().and_then(|v| v.parse().ok()).unwrap_or(k::GATHER_GROUPS);
+    let gather = gpu.kernel(&k::gather(), &[("VEC", f(4 * KEY / 16)), ("GROUPS", groups as f64)]);
     let bytes = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|w| w.to_le_bytes()).collect() };
     let mut x = 0x2545_f491_4f6c_dd1du64;
     let mut next = |n: usize| {
@@ -198,7 +200,9 @@ pub fn kv_cache(runs: usize) {
     let pool = gpu.stamps(2);
     let busy = [gpu.storage(256 << 20), gpu.storage(256 << 20)];
     println!("resolve and gather of a token at position {POS}: a cache of {SLOTS} blocks a layer holding the latest, 512 chosen (128 of them the latest in a row), m of them in the pool, and the token's own block new");
-    for m in [0usize, 8, 16, 32, 64, 128] {
+    // KBENCH_M=0,16,24: the counts of blocks in the pool to time.
+    let counts: Vec<usize> = std::env::var("KBENCH_M").ok().map_or(vec![0, 8, 16, 32, 64, 128], |v| v.split(',').filter_map(|m| m.parse().ok()).collect());
+    for m in counts {
         let mut chosen: std::collections::BTreeSet<u32> = (top - 128..top).map(|b| b as u32).collect();
         while chosen.len() < BUDGET - m {
             chosen.insert((latest + next(SLOTS)) as u32);
@@ -246,7 +250,7 @@ pub fn kv_cache(runs: usize) {
                         if with_gather {
                             pass.set_pipeline(&gather);
                             pass.set_bind_group(0, &b[1], &[]);
-                            pass.dispatch_workgroups(k::GATHER_GROUPS, 1, 1);
+                            pass.dispatch_workgroups(groups, 1, 1);
                         }
                     }
                 }

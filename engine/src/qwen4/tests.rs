@@ -575,3 +575,25 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     // Pieces too short to pair once cut: as before.
     assert_eq!(lengths(700, 650), [650, 50]);
 }
+
+/// Parking refuses every engine state it cannot copy whole (`park::refused`): KEYHOLE_KVRAM, a picture
+/// seen, never waiting; and only those.
+#[test]
+fn parking_refuses_what_it_cannot_copy() {
+    use super::park::refused;
+    assert_eq!(refused(false, false, false), None);
+    for (kvram, turned, no_wait) in [(true, false, false), (false, true, false), (false, false, true), (true, true, true)] {
+        assert!(refused(kvram, turned, no_wait).is_some(), "{kvram} {turned} {no_wait}");
+    }
+    assert!(refused(true, true, true).unwrap().contains("KEYHOLE_KVRAM"), "the first reason is said");
+}
+
+/// The head's buffers take whole layers with fewest experts in VRAM first, as many as fit
+/// (`layout::fewest`, `Qwen4::head_room`); a layer with none is never taken.
+#[test]
+fn the_heads_buffers_take_the_layers_with_fewest_experts() {
+    use super::layout::fewest;
+    assert_eq!(fewest(&[50, 0, 30, 40, 100], 75), vec![false, false, true, true, false]);
+    assert_eq!(fewest(&[80, 90], 75), vec![false, false]);
+    assert_eq!(fewest(&[10, 10, 10], 30), vec![true, true, true]);
+}

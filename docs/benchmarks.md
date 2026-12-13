@@ -39,9 +39,9 @@ The PC every number below was measured on. One other PC has run the engine ([lim
 
 ## Qwen4-35B-A3B
 
-Release 0.1.8's engine (2026-12-11), each file as the app starts it, a context of 32,768 unless a row says otherwise,
+Release 0.1.11's engine (2026-12-13), each file as the app starts it, a context of 32,768 unless a row says otherwise,
 the most likely token written, one run each unless a row says more ([results/vs-llamacpp.md](../results/vs-llamacpp.md),
-"Keyhole 0.1.8"). The app's settings for these files, `ENV` below:
+"Keyhole 0.1.11"). The rows that were not measured on 0.1.11 say which release their numbers are from. The app's settings for these files, `ENV` below:
 
 ```
 ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1"
@@ -50,21 +50,21 @@ env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $C/qwen4-35b/wiki-1200.bin
 KEYHOLE_SPARE_GB=0.6 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share   $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin p100k.bin --tokens 2 --ctx 131072 --ram-gb R --head $HEAD4Q   # a long read
 ```
 
-`R` is 16 GB, 17 for UD-Q6_K_XL. `$C/qwen4-35b/wiki-1200.bin` (the first 1,200 tokens of the warm-up's article) and
+`R` is 16 GB, 17 for UD-Q6_K_XL; the engine is the release's own build, as `app/release/pack.mjs` makes it. `$C/qwen4-35b/wiki-1200.bin` (the first 1,200 tokens of the warm-up's article) and
 `p100k.bin` (the first 100,000 tokens of this repository's `docs/*.md` and then `engine/src/`'s Rust files, each in
 the order of their names, put into tokens with `$E tokens $MUX @TEXT OUT`; `results/vs-llamacpp.md`, "Keyhole 0.1.4")
 are not tracked.
 
 | What | Result | Command or record | Not checked |
 |---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens | UD-IQ4_XS **249.40 and 249.32 tok/s** (6,216 to 6,220 experts in VRAM), UD-Q4_K_XL **244.56**, UD-Q6_K_XL **188.15**; the release's own build 250.41 on UD-IQ4_XS | writing, above | drawn text; the other files on 0.1.8 |
-| The same without the drafting head, UD-IQ4_XS | **111.82 tok/s**; with it in the same sitting 251.20, 711 passes of 16.8 ms, 4.22 tokens a pass | `results/qwen4-35b.md`, "Where a written pass's time goes on release 0.1.8" | a second run |
-| A tool's result: 1,200 tokens read in pieces of 150, and of 300 | UD-IQ4_XS **669.40** and **818.39 tok/s**, UD-Q4_K_XL 827.90 and 865.48, UD-Q6_K_XL 814.14 and 788.45 | a tool's result, above | the 4-bit-experts and 8-bit files on 0.1.8 |
-| A long read: 100,000 tokens at a context of 131,072 | UD-IQ4_XS **1,276.57 tok/s**, UD-Q4_K_XL 1,230.12, UD-Q6_K_XL 1,158.04; the 4-bit-experts file 1,308.08 on 0.1.5 | a long read, above; for 0.1.5, `results/vs-llamacpp.md`, "Keyhole 0.1.5" | a context of 262,144 on 0.1.8 |
-| A scripted agent session: eight requests, each adding a tool's result | UD-IQ4_XS **9.2 s** (4.5 reading, 4.5 writing), UD-Q6_K_XL 15.1 s; the same replies as 0.1.7's, 0 faults | `lab/session.py session` at temperature 0 (`results/vs-llamacpp.md`, "Keyhole 0.1.8") | a served session of Claude Code on 0.1.8 |
-| Drawn replies (a chat, a session's thinking), the 4-bit-experts file | 142 to 174 tok/s, 1.8 to 2.2 tokens a pass | [results/now.md](../results/now.md); `results/qwen4-35b.md`, "The drafting head trained on the model's own replies" | on 0.1.8's engine |
+| Writing: the code prompt's reply of 3,000 tokens | UD-IQ4_XS **247.57 tok/s** (6,380 experts in VRAM), UD-Q4_K_XL **246.43** (5,048), UD-Q5_K_M **227.46** (4,588), UD-Q6_K_XL **192.92** (4,024); on 0.1.8 UD-IQ4_XS 249.40 and 249.32, UD-Q4_K_XL 244.56, UD-Q6_K_XL 188.15 | writing, above | drawn text; the other files on 0.1.11 |
+| The same without the drafting head, UD-IQ4_XS (release 0.1.8) | **111.82 tok/s**; with it in the same sitting 251.20, 711 passes of 16.8 ms, 4.22 tokens a pass | `results/qwen4-35b.md`, "Where a written pass's time goes on release 0.1.8" | a second run |
+| A tool's result: 1,200 tokens read in pieces of 150, and of 300 | UD-IQ4_XS **652.93 to 663.40** and **802.09 to 802.74 tok/s**, UD-Q4_K_XL 819.30 and 851.78, UD-Q5_K_M 783.51 and 778.41, UD-Q6_K_XL 808.28 to 810.98 and 775.13 to 779.82 | a tool's result, above | the 4-bit-experts and 8-bit files on 0.1.11 |
+| A long read: 100,000 tokens at a context of 131,072 | UD-IQ4_XS **1,443.74 tok/s**, UD-Q4_K_XL 1,366.25, UD-Q5_K_M 1,306.91, UD-Q6_K_XL 1,274.74; the 4-bit-experts file 1,469.04. A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,167.7 (0.1.10: 1,035.4) | a long read, above; `results/qwen-read.md`, the sections of 2026-12-13 | a context of 262,144 on the other files on 0.1.11 |
+| A scripted agent session: eight requests, each adding a tool's result (release 0.1.8) | UD-IQ4_XS **9.2 s** (4.5 reading, 4.5 writing), UD-Q6_K_XL 15.1 s; the same replies as 0.1.7's, 0 faults | `lab/session.py session` at temperature 0 (`results/vs-llamacpp.md`, "Keyhole 0.1.8") | a served session of Claude Code on 0.1.8 |
+| Drawn replies (a chat, a session's thinking), the 4-bit-experts file (before 0.1.8) | 142 to 174 tok/s, 1.8 to 2.2 tokens a pass | [results/now.md](../results/now.md); `results/qwen4-35b.md`, "The drafting head trained on the model's own replies" | on 0.1.11's engine |
 | Sessions in the app at a context of 262,144, the exact words (old positions' keys in RAM past 131,072) | the 4-bit-experts file 168 to 175 tok/s and UD-Q6_K_XL 127 to 130 from 132,000 to 255,000 tokens held | `results/kv-ram.md`, "Two sessions in the app" | the replies differ, so these are not one prompt's speeds |
-| llama.cpp b12977 on UD-IQ4_XS, the code prompt, 250 tokens (2026-12-05) | **45.53 tok/s** written at its best placement (`-ngl 99 -ncmoe 18`), 32.43 with its own drafting head; the prompt read at 674.49 (its automatic fit). Keyhole's 249.40 is **5.5 times** that | `$L/llama-bench.exe -m $MUX -ngl 99 -ncmoe 10,14,18 -p 1354 -n 250 -r 1` and the other placements of `results/vs-llamacpp.md`, "The sitting of 2026-12-05" | its ROCm build, other batch sizes; llama.cpp on the other files |
+| llama.cpp b12977 on UD-IQ4_XS, the code prompt, 250 tokens (2026-12-05) | **45.53 tok/s** written at its best placement (`-ngl 99 -ncmoe 18`), 32.43 with its own drafting head; the prompt read at 674.49 (its automatic fit). Keyhole's 249.40 (release 0.1.8; 247.57 on 0.1.11) is **5.4 to 5.5 times** that | `$L/llama-bench.exe -m $MUX -ngl 99 -ncmoe 10,14,18 -p 1354 -n 250 -r 1` and the other placements of `results/vs-llamacpp.md`, "The sitting of 2026-12-05" | its ROCm build, other batch sizes; llama.cpp on the other files |
 | Exactness: each file against the lab's 32-bit reference of its own weights, 46 tokens | all 1,840 picks the lab's: the 8-bit file KL −1.2e-9, the same most likely token at 46 of 46, hash `c01cb1a95f03ab1d`; the 4-bit-experts file KL 1.3e-9, `7b1ae35bde8da98a`; UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL `0327825f23a1ce3d` | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`; the others in `results/README.md`, "The gates" | the gates at a long context; the uncensored copy has no gate hash |
 | How far each file is from the 8-bit file (mean KL on the code reply) | the 4-bit-experts file 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2, UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3 | [quants.md](quants.md); `results/quants.md`, "How far from the 8-bit file" | the files on tasks |
 | A context past 131,072: 16-bit keys and values against 32-bit at 120,000 positions, the 4-bit-experts file | the same most likely token at 237 of 249 (95.2%), KL 8.31e-3; written 89.47 tok/s for 80.06 | `results/qwen4-35b.md`, "16-bit keys and values at 120,000 positions" | other lengths |
@@ -112,7 +112,7 @@ F=engine/fixtures
 MUX=models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 HEAD4Q=models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf
 MFLASH=models/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf
-# Qwen4-35B-A3B's code reply as the app writes it: 249.40 tok/s on 0.1.8
+# Qwen4-35B-A3B's code reply as the app writes it: 247.57 tok/s on 0.1.11
 env KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1 \
   $E run $MUX $F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 3000 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8
 $E tokcheck $MFLASH $F/qwen-texts.bin                              # every text of the fixture (329 of 329) cut into tokens as llama.cpp cuts them

@@ -498,6 +498,7 @@ mod pairs; // a prompt's pieces two at a time
 mod rows; // embedding and n-gram rows
 mod quants; // unsloth's files: K-quants and IQ4_XS at the load
 mod keep; // checkpoints, rewind, restart
+mod park; // a conversation's context parked in RAM and taken back
 mod replay; // a refused draft's kept positions walked again in the recurrent layers
 mod picture; // pictures and their places
 mod times; // where the time goes
@@ -506,7 +507,7 @@ mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
 
-use layout::{spare, reach, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
+use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
 use encode::{enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
@@ -516,6 +517,7 @@ use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;
 use rows::{PAGE, RowReads, Ngram, Rows};
 pub use keep::Stay;
+pub use park::Parked;
 use keep::{Checkpoint, Back};
 pub use picture::Picture;
 use picture::{frequencies, rope_table};
@@ -585,8 +587,8 @@ pub fn pieces<T>(items: &[T], most: usize, pairs: usize) -> Vec<&[T]> {
 }
 const SCRATCH_FROM: usize = 32;
 /// The same where the copy engine copies the scratch's experts from RAM and the CPU packs none
-/// (qwen4/direct.rs, unless KEYHOLE_SCRATCH_RAM=0), while VRAM holds less than a third of the model's
-/// experts (`scratch_threshold`): 32, so that every output is as without it. From 24 the GPU takes
+/// (qwen4/direct.rs, unless KEYHOLE_SCRATCH_RAM=0; `scratch_threshold`), where no balance sizes the
+/// scratch: 32, so that every output is as without it. From 24 the GPU takes
 /// the experts that 24 to 31 positions picked for less than the CPU spends on them: at a full
 /// context's experts (1,899 of 10,240 in VRAM) the chat prompt read at 971.80 tok/s from 24
 /// positions, 894.17 from 32, 855.08 without the copy engine; but a piece's sums then follow another
@@ -656,8 +658,16 @@ const DEEP: f64 = 0.7;
 const DEEP_FROM: usize = 3;
 /// With KEYHOLE_HALVES=share, a pass's checking run goes in halves while the CPU computes at least
 /// this share of the picks of the runs before (`Qwen4::cpu_share`), and in one piece below it; with
-/// KEYHOLE_WARM=share, a run has the cache warm-up (`WarmUp`) likewise.
+/// KEYHOLE_WARM=share, a run has the cache warm-up (`WarmUp`) likewise (`warm_share_from`).
 const SHARE: f64 = 0.2;
+
+/// The CPU's share of the picks from which a run has the cache warm-up with KEYHOLE_WARM=share:
+/// SHARE unless KEYHOLE_WARM_SHARE gives another (0: every run, with the next runs' commands still
+/// made on their thread, which KEYHOLE_WARM=64 does not do).
+fn warm_share_from() -> f64 {
+    static FROM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_WARM_SHARE").ok().and_then(|v| v.parse().ok()).unwrap_or(SHARE))
+}
 /// Checkpoints of a sequence (`Qwen4::keep`, `rewind`): at most this many, each 118 MB of RAM
 /// (43 experts' worth) and none of VRAM; and behind a written token one is kept once this many
 /// positions have passed since the last. Eight, by the counts of a session of Claude Code that
@@ -952,6 +962,16 @@ pub struct Qwen4 {
     home: Vec<usize>,
     held: Vec<usize>,  // [shared buffer]: the experts the load put in it: as many are in it again when a context starts again (`come_back`)
     kept_first: usize, // never waiting, `first` when the mode was switched on: what `restart` puts back
+    /// KEYHOLE_HEAD_ROOM=1: the drafting head's keys and its values, each a buffer made for the
+    /// whole context at `key_bytes` a position, are homes of experts too, in what the context has
+    /// not reached (`open_with`): their places among the shared buffers (`home`), after the
+    /// attention layers' and the rows' block. The head files every position's, whatever
+    /// KEYHOLE_KVRAM caps, and its draft steps some past a run's: they reach `head_first` slots
+    /// (`make_room`, `head_reach`). None: the head's buffers hold its keys and values alone.
+    head_room: Option<[usize; 2]>,
+    head_first: usize,
+    kept_head_first: usize, // never waiting, as `kept_first`
+    head_room_note: Option<String>, // what the load says of KEYHOLE_HEAD_ROOM where it was asked for and not taken
     warm: Vec<u32>,    // [expert]: how often the warm-up used it: of experts used as little lately, the one that leaves VRAM first
     mover: Buffer,     // an expert's room in VRAM: one moves to another slot of its buffer through it (wgpu copies between two buffers only)
     room_x: usize,     // a position counts this many times for the room (KEYHOLE_ROOM_X; 1): for the gates, whose 46 tokens reach no slot
@@ -1100,6 +1120,8 @@ pub struct Qwen4 {
     ple_in: Buffer, // [position][d]: E, the token's n-gram rows
     state: Vec<Buffer>, // what a sequence carries: S, the convolution windows, the n-gram history; zeroed by `reset`
     raws: Vec<Buffer>,  // each attention layer's ring of the indexer's raw keys, `raw_ring` positions of it (k::IDX_PREP)
+    pooled: Vec<Buffer>, // each attention layer's pooled keys, a row of 128 a block of four positions (k::IDX_POOL): for `park`
+    filed: Vec<Buffer>,  // the shared buffers that hold the attention layers' keys and values from byte 0 on, `key_bytes` a position: for `park`
     raw_ring: usize,
     checkpoints: Vec<Checkpoint>, // of the sequence so far, by position (`keep`, `rewind`)
     pinned: [Option<usize>; 2],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
@@ -1136,6 +1158,9 @@ pub struct Qwen4 {
     /// With `record`, of the last `step` or `batch`: h′ and h of every position and layer,
     /// [position][layer][d] each.
     pub record: bool,
+    /// With `run --passes OUT.bin` (foresight.rs `Passes`), what the runs of the model and the
+    /// moves did since it was last written out; None without the flag.
+    passes: Option<Vec<u8>>,
     pub inputs: Vec<f32>,
     pub mixed: Vec<f32>,
     /// The picks of the last `step` or `batch`: [position][layer][used], best first.

@@ -17,6 +17,8 @@
 //!                                   both packings, on random rows: the same bits
 //!   kbench experts MODEL [GB] [GAP_US] [INPUTS]   the engine's own cpu::experts_many on the model's experts:
 //!                                   calls of 1 to 10 of them, a call's fixed cost and an expert's
+//!   kbench calls MODEL [GB] [GAP_US] [hot]   the same in a written pass's shapes: N experts of one layer
+//!                                   (1 to 4), M inputs each (1, 2, 4, 8); `hot`: the same N every call
 //!   kbench cached MODEL [GB] [GAP_US] [mixed]   the same on experts whose bytes are in the processor's
 //!                                   cache: computed a second time, or read first by other threads;
 //!                                   `mixed`: calls of which only some experts were read first
@@ -1142,6 +1144,20 @@ fn readers<'a>(s: &'a thread::Scope<'a, '_>, ram: &'a Ram, threads: usize, stop:
     }
 }
 
+/// `Ram` for the other parts of kbench (dmashare.rs): RAM set aside and locked as the store does.
+pub(crate) struct RamReading(Ram);
+
+impl RamReading {
+    pub(crate) fn new(bytes: usize) -> RamReading {
+        RamReading(Ram::new(bytes))
+    }
+}
+
+/// `readers` on a `RamReading`.
+pub(crate) fn readers_of<'a>(s: &'a thread::Scope<'a, '_>, ram: &'a RamReading, threads: usize, stop: &'a AtomicBool, read: &'a AtomicU64) {
+    readers(s, &ram.0, threads, stop, read)
+}
+
 /// What the GPU can read of RAM over its own link while the CPU reads RAM as fast as it can:
 /// `mb` MB that Vulkan set aside in RAM (gpu.host), copied into VRAM by the GPU, whole and in
 /// pieces of one of an expert's matrices; alone, then beside 8 and 12 threads on `gb` GB of
@@ -1192,4 +1208,63 @@ pub fn pcie(mb: usize, gb: f64) {
         let gpu_rates = if copies { (gbs(&whole, bytes as usize), gbs(&pieces, bytes as usize)) } else { ("idle".to_string(), String::new()) };
         println!("{threads:>12} {:>22} {:>24} {:>18.1}", gpu_rates.0, gpu_rates.1, cpu);
     }
+}
+
+/// The engine's own cpu::experts_many in the shapes of a written pass's calls: N experts of one
+/// layer (1 to 4), each taking M inputs (1, 2, 4, 8), taken at random among `gb` of the model's
+/// experts in RAM, or (`hot`) the same N every call, whose bytes are then in the processor's
+/// cache; the caller spinning `gap_us` between two, as it does while the GPU computes a layer. us
+/// at the median of 150 calls a shape, and the bytes' rate.
+pub fn calls(model: &std::path::Path, gb: f64, gap_us: f64, hot: bool) {
+    use keyhole_engine::store::Store;
+    let mut store = Store::open(model, (gb * 1e9) as usize, None).expect("the model's experts");
+    let total = store.layers * store.experts;
+    let held = store.slots.min(total) - 1;
+    let ids: Vec<u32> = (0..held).map(|i| (i * (total / held)) as u32).collect();
+    for chunk in ids.chunks(16) {
+        store.get(chunk).expect("reading experts");
+    }
+    let mut by_layer: Vec<Vec<u32>> = vec![vec![]; store.layers];
+    ids.iter().for_each(|&id| by_layer[id as usize / store.experts].push(id));
+    let layers: Vec<usize> = (0..store.layers).filter(|&l| by_layer[l].len() >= 8).collect();
+    println!("{held} experts in RAM{}; calls of N experts of one layer, M inputs each, {}, the caller spinning {gap_us:.0} us between two; us at the median of 150 calls a shape", if store.locked { ", locked" } else { ", NOT locked" }, if hot { "the same experts every call (in the cache)" } else { "at random" });
+    println!("{:>2} {:>2} {:>8} {:>6}", "N", "M", "us", "GB/s");
+    let x = floats(8 * store.cols, 1);
+    let mut many = keyhole_engine::cpu::Many::default();
+    let mut r = Rng::new(11);
+    for n in [1, 2, 3, 4] {
+        for m in [1, 2, 4, 8] {
+            let (mut times, mut rates) = (vec![], vec![]);
+            let same: Vec<(u32, Vec<usize>)> = by_layer[layers[0]][..n].iter().map(|&id| (id, (0..m).collect())).collect();
+            for i in 0..160 {
+                let t = Instant::now();
+                while t.elapsed().as_secs_f64() * 1e6 < gap_us {
+                    spin_loop();
+                }
+                let jobs = if hot {
+                    same.clone()
+                } else {
+                    let l = layers[(r.next() % layers.len() as u64) as usize];
+                    let mut jobs: Vec<(u32, Vec<usize>)> = vec![];
+                    while jobs.len() < n {
+                        let id = by_layer[l][(r.next() % by_layer[l].len() as u64) as usize];
+                        if jobs.iter().all(|j| j.0 != id) {
+                            jobs.push((id, (0..m).collect()));
+                        }
+                    }
+                    jobs
+                };
+                let bytes: usize = jobs.iter().map(|j| (0..3).map(|p| store.matrix(j.0, p).len()).sum::<usize>()).sum();
+                let t = Instant::now();
+                keyhole_engine::cpu::experts_many(&store, &jobs, &x, &mut many);
+                let us = t.elapsed().as_secs_f64() * 1e6;
+                if i >= 10 {
+                    times.push(us);
+                    rates.push(bytes as f64 / us / 1e3);
+                }
+            }
+            println!("{n:>2} {m:>2} {:>8.1} {:>6.1}", median(&times), median(&rates));
+        }
+    }
+    black_box(&many.out);
 }

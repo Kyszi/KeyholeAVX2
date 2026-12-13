@@ -21,6 +21,34 @@ pub(super) fn reach(positions: usize, ctx: usize, key_bytes: usize, one: usize) 
     (positions.min(ctx) * key_bytes).div_ceil(one)
 }
 
+/// The positions the drafting head's keys and values reach in a context of `positions`
+/// (`Qwen4::head_room`): its draft steps file theirs past a run's, as many as a pass drafts at
+/// most (draft.rs, `head_run` at `pos + drafts.len()`, and a chain's steps behind it), so the
+/// room counts twice SHORT more.
+pub(super) fn head_reach(positions: usize) -> usize {
+    positions + 2 * SHORT
+}
+
+/// Which layers, of `held` experts in VRAM each, one of the head's buffers holds (`Qwen4::head_room`):
+/// whole layers, those with fewest first, as many as fit its `room` slots. The context takes its
+/// slots as it grows, and a layer with few experts in VRAM is one whose picks few take, so its
+/// least used experts, which leave first, cost it the least. (With `lenders`' choice, the most
+/// experts that fit, the head's buffers took two layers of some 114 each, the ones whose picks
+/// spread widest; at 99,820 positions they held 73 each, and VRAM's share of a reply's picks was
+/// 85.1% for 85.5% without them, with 139 experts more in VRAM.)
+pub(super) fn fewest(held: &[usize], room: usize) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..held.len()).filter(|&l| held[l] > 0).collect();
+    order.sort_by_key(|&l| (held[l], l));
+    let (mut chosen, mut sum) = (vec![false; held.len()], 0);
+    for l in order {
+        if sum + held[l] > room {
+            break;
+        }
+        (chosen[l], sum) = (true, sum + held[l]);
+    }
+    chosen
+}
+
 /// The first slot of `own` bytes in a shared buffer that lies past the keys' room of `first`
 /// slots of `one` bytes (`Qwen4::first`, which counts in slots of the largest expert, `one`):
 /// where a buffer whose slots are smaller (`slot_sizes`) has its first expert.

@@ -97,16 +97,23 @@ impl Qwen4 {
         // VRAM, and the room stays as it is.
         let batch = if self.lend.is_some() { LEND_FROM } else { self.made };
         let start = need.max(reach(self.key_room(batch * self.room_x), self.ctx, self.key_bytes, one));
-        let coming_back = self.pos == 0 && start < self.first && !self.still;
-        if coming_back || need > self.first {
+        // The head's keys and values where their buffers are homes of experts (`head_room`): every
+        // position's whatever KEYHOLE_KVRAM caps, and some past a run's (`head_reach`).
+        let head = |positions: usize| reach(head_reach(positions * self.room_x), self.ctx, self.key_bytes, one);
+        let (need_head, start_head) = match self.head_room {
+            Some(_) => (head(positions), head(positions).max(head(batch))),
+            None => (0, 0),
+        };
+        let coming_back = self.pos == 0 && (start < self.first || start_head < self.head_first) && !self.still;
+        if coming_back || need > self.first || need_head > self.head_first {
             // The moves that arrive late are VRAM's before slots change hands (moves.rs `Late`):
             // a slot one of them is to come into holds no expert until then.
             self.copied();
         }
         if coming_back {
-            self.come_back(start)?;
+            self.come_back(start, start_head)?;
         }
-        if need <= self.first {
+        if need <= self.first && need_head <= self.head_first {
             return Ok(());
         }
         let t0 = Instant::now();
@@ -116,14 +123,16 @@ impl Qwen4 {
         for (id, &slot) in self.slot.iter().enumerate().filter(|&(id, &slot)| slot != NONE && Some(self.home[id / experts]) != lent) {
             held[self.home[id / experts]].push((id as u32, slot));
         }
+        // Each buffer's keys' reach: the head's two have their own (`head_room`).
+        let need_of = |b: usize| if self.head_room.is_some_and(|homes| homes.contains(&b)) { need_head } else { need };
         let (mut left, mut moved) = (0, 0);
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         // A buffer's own slots (`ones`): the keys' reach in them, `below` it.
         let own = |held: &[(u32, u32)]| self.ones[held[0].0 as usize / experts];
-        for held in held.iter_mut().filter(|held| held.iter().any(|&(_, slot)| (slot as usize) < below(need, one, own(held)))) {
+        for (b, held) in held.iter_mut().enumerate().filter(|(b, held)| held.iter().any(|&(_, slot)| (slot as usize) < below(need_of(*b), one, own(held)))) {
             held.sort_by(|a, b| self.recent.of(b.0).total_cmp(&self.recent.of(a.0)).then(self.warm[b.0 as usize].cmp(&self.warm[a.0 as usize])).then(a.0.cmp(&b.0)));
             let (buffer, size) = (&self.hot[held[0].0 as usize / experts], own(held));
-            let (stay, moves) = vacate(held, below(need, one, size) as u32, (buffer.size() / size as u64) as u32);
+            let (stay, moves) = vacate(held, below(need_of(b), one, size) as u32, (buffer.size() / size as u64) as u32);
             for &(i, to) in &moves {
                 let (id, from) = held[i];
                 enc.copy_buffer_to_buffer(buffer, from as u64 * size as u64, &self.mover, 0, size as u64);
@@ -140,10 +149,11 @@ impl Qwen4 {
         for l in 0..self.layers {
             self.gpu.queue.write_buffer(&self.slots[l], 0, &slot_bytes(&self.slot[l * experts..][..experts]));
         }
-        (self.first, self.in_vram) = (need, self.in_vram - left);
+        (self.first, self.head_first, self.in_vram) = (self.first.max(need), self.head_first.max(need_head), self.in_vram - left);
         // The kernels check no index: an expert below the keys' reach would be written over in silence.
-        assert!(self.slot.iter().enumerate().all(|(id, &slot)| slot == NONE || slot as usize >= below(need, one, self.ones[id / experts]) || Some(self.home[id / experts]) == lent), "an expert is left where the keys go");
-        let line = |ms: f64| format!("  the context's keys reach slot {need} of their buffers: {left} experts left VRAM, {moved} moved to other slots, in {ms:.1} ms");
+        assert!(self.slot.iter().enumerate().all(|(id, &slot)| slot == NONE || slot as usize >= below(self.first_of(self.home[id / experts]), one, self.ones[id / experts]) || Some(self.home[id / experts]) == lent), "an expert is left where the keys go");
+        let head = if self.head_room.is_some() { format!(", the head's slot {} of its two", self.head_first) } else { String::new() };
+        let line = |ms: f64| format!("  the context's keys reach slot {} of their buffers{head}: {left} experts left VRAM, {moved} moved to other slots, in {ms:.1} ms", self.first);
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             self.gpu.wait();
             println!("{} with the GPU's part", line(1e3 * t0.elapsed().as_secs_f64()));
@@ -169,7 +179,7 @@ impl Qwen4 {
     /// at a full context of 65,536, a position counted 1,100 times: 1,080 experts came back in
     /// 0.31 s, VRAM held the load's 3,707 again, and the prompt from zero then read in 1.12 s
     /// for 1.57, the 0.31 s among them; one run each.)
-    fn come_back(&mut self, first: usize) -> io::Result<()> {
+    fn come_back(&mut self, first: usize, first_head: usize) -> io::Result<()> {
         let (t0, one, experts) = (Instant::now(), self.store.expert_bytes(), self.experts);
         let (mut comers, mut free) = (vec![], 0); // each with its slot; and the slots that stay free
         let lent = self.lend.as_ref().map(|lend| lend.buffer); // the rows' block, which holds no keys
@@ -177,7 +187,9 @@ impl Qwen4 {
             let layers: Vec<usize> = (0..self.layers).filter(|&l| self.home[l] == b).collect();
             let Some(&l) = layers.first() else { continue };
             let (size, slots) = (self.ones[l], (self.hot[l].size() / self.ones[l] as u64) as usize); // its own slots (`ones`)
-            let first = below(first, one, size);
+            // The head's two buffers have their own reach (`head_room`).
+            let reached = if self.head_room.is_some_and(|homes| homes.contains(&b)) { first_head } else { first };
+            let first = below(reached, one, size);
             let ids: Vec<u32> = layers.iter().flat_map(|&l| (l * experts) as u32..((l + 1) * experts) as u32).collect();
             let taken: Vec<u32> = ids.iter().map(|&id| self.slot[id as usize]).filter(|&slot| slot != NONE).collect();
             let mut ram: Vec<u32> = ids.iter().copied().filter(|&id| self.slot[id as usize] == NONE && self.store.holds(id)).collect();
@@ -186,8 +198,11 @@ impl Qwen4 {
             free += self.held[b].min(slots.saturating_sub(first)).saturating_sub(taken.len() + back.len());
             comers.extend(back);
         }
-        // From here on the keys' room is `first` slots: every expert is at or above it, whatever fails below.
+        // From here on the keys' room is `first` slots (the head's, `first_head`): every expert is at or above it, whatever fails below.
         self.first = first;
+        if self.head_room.is_some() {
+            self.head_first = first_head;
+        }
         let mut packed = vec![0u8; 16.min(comers.len()) * one];
         for chunk in comers.chunks(16) {
             let ids: Vec<u32> = chunk.iter().map(|&(id, _)| id).collect();
@@ -208,8 +223,11 @@ impl Qwen4 {
             self.in_vram += chunk.len();
             self.gpu.wait();
         }
+        // The kernels check no index: none came back below a buffer's keys (the head's: `head_first`).
+        assert!(self.slot.iter().enumerate().all(|(id, &slot)| slot == NONE || slot as usize >= below(self.first_of(self.home[id / experts]), one, self.ones[id / experts]) || Some(self.home[id / experts]) == lent), "an expert came back where the keys go");
         let short = if free > 0 { format!(" ({free} slots stay free: RAM holds no more of their layers' experts)") } else { String::new() };
-        let line = format!("  the context starts again: the keys' room goes back to slot {first} of their buffers, {} experts came into VRAM from RAM{short}, {} are in VRAM, in {:.1} ms with the GPU's part", comers.len(), self.in_vram, 1e3 * t0.elapsed().as_secs_f64());
+        let head = if self.head_room.is_some() { format!(", the head's to slot {first_head} of its two") } else { String::new() };
+        let line = format!("  the context starts again: the keys' room goes back to slot {first} of their buffers{head}, {} experts came into VRAM from RAM{short}, {} are in VRAM, in {:.1} ms with the GPU's part", comers.len(), self.in_vram, 1e3 * t0.elapsed().as_secs_f64());
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             println!("{line}");
         } else if std::env::var_os("KEYHOLE_TURNS").is_some() {
@@ -221,7 +239,18 @@ impl Qwen4 {
     /// Whether the keys and values of the context's first `positions` lie below every expert
     /// (`first`): what a run asserts before it files them, as the kernels check no index.
     pub(super) fn has_room(&self, positions: usize) -> bool {
-        self.key_room(positions) * self.key_bytes <= self.first * self.store.expert_bytes()
+        let one = self.store.expert_bytes();
+        let head = self.head_room.is_none() || head_reach(positions).min(self.ctx) * self.key_bytes <= self.head_first * one;
+        self.key_room(positions) * self.key_bytes <= self.first * one && head
+    }
+
+    /// The keys' room, in slots of the largest expert, of the shared buffer `b`: `first`, or for
+    /// the head's two buffers where they are homes of experts, `head_first` (`head_room`).
+    pub(super) fn first_of(&self, b: usize) -> usize {
+        match self.head_room {
+            Some(homes) if homes.contains(&b) => self.head_first,
+            _ => self.first,
+        }
     }
 
     /// The positions a run may file in the batch's rows now: all of theirs, or, lent
@@ -408,7 +437,9 @@ impl Qwen4 {
     /// or that they all have a slot to move to and stay (a pinned hot set).
     pub fn leaving(&self) -> Option<String> {
         let (one, experts) = (self.store.expert_bytes(), self.experts);
-        let full = reach(self.key_room(self.ctx), self.ctx, self.key_bytes, one);
+        // A full context's reach in each buffer: the head's two have their own (`head_room`).
+        let (full, full_head) = (reach(self.key_room(self.ctx), self.ctx, self.key_bytes, one), reach(self.ctx, self.ctx, self.key_bytes, one));
+        let full_of = |b: usize| if self.head_room.is_some_and(|homes| homes.contains(&b)) { full_head } else { full };
         let lent = self.lend.as_ref().map(|lend| lend.buffer); // the rows' block, which holds no keys
         let keyed: Vec<usize> = (0..self.slot.len()).filter(|&id| self.slot[id] != NONE && Some(self.home[id / experts]) != lent).collect();
         let mut held = vec![(0, 0); self.home.iter().max().map_or(0, |&b| b + 1)]; // [buffer]: its experts, its slots
@@ -418,12 +449,25 @@ impl Qwen4 {
             size[b] = self.ones[id / experts];
             held[b] = (held[b].0 + 1, (self.hot[id / experts].size() / size[b] as u64) as usize);
         }
-        let stay: usize = held.iter().zip(&size).map(|(&(count, slots), &size)| count.min(slots.saturating_sub(below(full, one, size)))).sum();
-        let under = keyed.iter().filter(|&&id| (self.slot[id] as usize) < below(full, one, self.ones[id / experts])).count();
-        match stay < keyed.len() {
+        let stay: usize = held.iter().zip(&size).enumerate().map(|(b, (&(count, slots), &size))| count.min(slots.saturating_sub(below(full_of(b), one, size)))).sum();
+        let under = keyed.iter().filter(|&&id| (self.slot[id] as usize) < below(full_of(self.home[id / experts]), one, self.ones[id / experts])).count();
+        let keys = match stay < keyed.len() {
             true => Some(format!("  {} of the experts in VRAM are where a full context's keys and values go: they leave as it fills, a buffer's one every {} positions, and {stay} stay", keyed.len() - stay, one / self.key_bytes)),
             false if under > 0 => Some(format!("  {under} of the experts in VRAM are where a full context's keys and values go: each has a slot to move to as it fills, and all {stay} stay")),
             false => None,
+        };
+        // KEYHOLE_HEAD_ROOM: what the head's two buffers hold, or why they hold nothing but its keys and values.
+        let head = match self.head_room {
+            Some(homes) => {
+                let layers = (0..self.layers).filter(|&l| homes.contains(&self.home[l])).count();
+                let held = keyed.iter().filter(|&&id| homes.contains(&self.home[id / experts])).count();
+                Some(format!("  the drafting head's keys and values share their buffers with {held} experts of {layers} layers (KEYHOLE_HEAD_ROOM): they leave as its keys reach them, all by a full context"))
+            }
+            None => self.head_room_note.clone(),
+        };
+        match (keys, head) {
+            (Some(keys), Some(head)) => Some(format!("{keys}\n{head}")),
+            (keys, head) => keys.or(head),
         }
     }
 

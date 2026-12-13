@@ -83,7 +83,7 @@ impl Qwen4 {
     /// Whether the next run has the cache warm-up (`WarmUp`; with KEYHOLE_WARM=share only while the
     /// CPU computes SHARE of the picks or more, `cpu_share`).
     pub(super) fn warming(&self) -> bool {
-        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= SHARE)
+        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= super::warm_share_from())
     }
 
     /// Writes a line to the trace, if one is kept.
@@ -116,7 +116,7 @@ impl Qwen4 {
         }
         self.copied(); // the moves that arrive late are VRAM's before what VRAM holds is kept (moves.rs `Late`)
         self.store.keep();
-        (self.kept, self.kept_first) = (self.slot.clone(), self.first);
+        (self.kept, self.kept_first, self.kept_head_first) = (self.slot.clone(), self.first, self.head_first);
         Ok(())
     }
 
@@ -319,6 +319,7 @@ impl Qwen4 {
         }
         self.record_room();
         self.make_room(self.pos + count)?;
+        self.passes_begun(); // run --passes: VRAM's experts as this run's layers find them
         (self.routed.clear(), self.inputs.clear(), self.mixed.clear());
         self.routed.resize(count * layers * used, NONE);
         if self.record {
@@ -695,6 +696,7 @@ impl Qwen4 {
         encoding += mark.elapsed().as_secs_f64();
         let layers_done = layers_done.expect("a model of layers");
         self.layered(); // the moves that arrive late may be packed now (moves.rs `Late`)
+        self.passes_picked(); // run --passes: every position's picks
         // A pass's head behind the output, while the CPU waits for the logits and picks (`behind`):
         // a checking run's catch-up of its every position after the first, as if all stay, with
         // the run's residuals saved for `take_back`; a run of one position's last layer written

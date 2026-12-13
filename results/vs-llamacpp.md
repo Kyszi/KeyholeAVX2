@@ -11,6 +11,31 @@ of 3,000 tokens (the next sections); llama.cpp's was not, its build being the sa
 its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a sweep; the table
 gives its best of each.
 
+## Keyhole 0.1.11, the release's engine (2026-12-13)
+
+The 0.1.11 release's engine, built as `app/release/pack.mjs` says, each file as the app starts it at a context of
+32,768 (UD-Q6_K_XL with 17 GB of RAM, the others 16): the commands of "Keyhole 0.1.8" below, with
+`E=results/cache/release/target/release/keyhole-engine.exe`. One run a file; the long reads a rig job each.
+
+| File | writing, the code reply of 3,000 tokens | a tool's result in pieces of 150, 300 | the 100,000-token prompt at 131,072 |
+|---|---|---|---|
+| UD-IQ4_XS | **247.57** tok/s (6,380 experts in VRAM) | 652.93 to 663.40, 802.09 to 802.74 | **1,443.74** (5,704) |
+| UD-Q4_K_XL | **246.43** (5,048) | 819.30, 851.78 | **1,366.25** (4,513) |
+| UD-Q5_K_M | **227.46** (4,588) | 783.51, 778.41 | **1,306.91** (4,109) |
+| UD-Q6_K_XL | **192.92** (4,024) | 808.28 to 810.98, 775.13 to 779.82 | **1,274.74** (3,593) |
+| the 4-bit-experts file | | | **1,469.04** (5,249) |
+
+Against 0.1.8 (below): writing as before on UD-IQ4_XS and UD-Q4_K_XL, UD-Q6_K_XL 2.5% more; a tool's result as before;
+the long reads 11 to 13% faster (0.1.10's delta rule by chunks and even pieces, 0.1.11's moves packed on the copy
+engine's thread and, on the K-quant files, the balance with Q6_K laid out from RAM). The engine first built for the
+release read UD-Q6_K_XL's pieces of 300 at 669.45 and 671.64 tok/s for the engine before's 779.85 and 778.08: its
+moves' packing thread made a short piece's GPU wait ([qwen-read.md](qwen-read.md), "A long piece's moves packed on
+the copy engine's thread"); the release packs a short piece's moves on the main thread, and the table is its.
+
+The release's engine printed the gates' hashes: UD-IQ4_XS `ccedd55e2892fec9`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M
+`60a33d67c58763ac`, each also as a batch of 46; the 4-bit-experts file `7b1ae35bde8da98a` and moving
+`8186ed5c33755dce`; Flash-Next `f6619eb5c28cdb77`; `tokcheck` 329 of 329, `servecheck` 27 of 27.
+
 ## Keyhole 0.1.8, three of unsloth's files (2026-12-11)
 
 The 0.1.7 release's engine (the zip's `bin/keyhole-engine.exe`) and 0.1.8's code (`main` at `044ba00`, the version

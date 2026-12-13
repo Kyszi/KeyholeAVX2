@@ -34,6 +34,7 @@ pub struct Call {
     pub arguments: String,
 }
 
+#[derive(Clone)]
 pub struct Tool {
     pub name: String,
     pub description: String,

@@ -2,7 +2,7 @@
 
 The current numbers in one place, each with where it was measured. The records around this page
 say how each came to be; when a newer measurement replaces one here, this page changes with it.
-Last brought up to date: on 2026-12-11, Qwen4-35B-A3B's section, with release 0.1.8's numbers. The Qwen3.8-Flash-Next
+Last brought up to date: on 2026-12-13, Qwen4-35B-A3B's section, with release 0.1.11's numbers. The Qwen3.8-Flash-Next
 sections were not measured again then, but the latest release numbers were put at their top: Flash-Next's sessions are of 2026-12-04, its code reply with the
 head and the moves of 2026-12-02 and 2026-12-04, the rest of 2026-11-30. The engine runs two families: Qwen4-35B-A3B and
 Qwen3.8-Flash-Next. The records of the models it no longer runs (gpt-oss, Ornith-1.5, Qwen3.8-27B) are in
@@ -15,18 +15,27 @@ S790 2 TB NVMe, Windows 11 (`rig.json`).
 
 Flash-Next's architecture smaller: 40 layers of 256 experts, 8 of them a token, 35 billion weights. Its record is
 [qwen4-35b.md](qwen4-35b.md), its files [quants.md](quants.md) (unsloth's) and [models.md](models.md). In 4 or 5 bits
-all its experts fit VRAM and RAM, so no token reads the drive. The numbers are single runs of release 0.1.8's engine
-(2026-12-11) as the app starts each file, the most likely token written, a context of 32,768 unless a line says
-otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.8"). How they came to be, round by round from 2026-12-05:
+all its experts fit VRAM and RAM, so no token reads the drive. The numbers are single runs of release 0.1.11's engine
+(2026-12-13) as the app starts each file, the most likely token written, a context of 32,768 unless a line says
+otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.11"). How they came to be, round by round from 2026-12-05:
 [archive/now-qwen4-35b-to-0.1.7.md](archive/now-qwen4-35b-to-0.1.7.md).
 
-| | UD-IQ4_XS | UD-Q4_K_XL | UD-Q6_K_XL |
-|---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens, tok/s | **249.40, 249.32** | 244.56 | 188.15 |
-| Experts in VRAM, of 10,240 | 6,216 to 6,220 | 4,874 to 4,895 | 3,919 |
-| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 669.40 | 827.90 | 814.14 |
-| The same in pieces of 300 | 818.39 | 865.48 | 788.45 |
-| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,276.57** | 1,230.12 | 1,158.04 |
+| | UD-IQ4_XS | UD-Q4_K_XL | UD-Q5_K_M | UD-Q6_K_XL |
+|---|---|---|---|---|
+| Writing: the code prompt's reply of 3,000 tokens, tok/s | **247.57** | 246.43 | 227.46 | 192.92 |
+| Experts in VRAM, of 10,240 | 6,380 | 5,048 | 4,588 | 4,024 |
+| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 652.93 to 663.40 | 819.30 | 783.51 | 808.28 to 810.98 |
+| The same in pieces of 300 | 802.09 to 802.74 | 851.78 | 778.41 | 775.13 to 779.82 |
+| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,443.74** | 1,366.25 | 1,306.91 | 1,274.74 |
+
+The 4-bit-experts file read the same 100,000 tokens at 1,469.04 tok/s.
+
+- **In 0.1.11** (2026-12-13): UD-Q5_K_M writes 3.2 to 5.3% faster at a context of 32,768 and 3.3% at a load of
+  262,144, from a call of the CPU's experts that shares its wake-ups and gives a task to a thread without allocating
+  ([qwen4-35b.md](qwen4-35b.md), "A call of the CPU's experts: its wake-ups shared, a task a thread, nothing
+  allocated"); UD-Q6_K_XL writes 2.5% more than on 0.1.8 and the other files as before. The long read of 100,000 tokens
+  is 11 to 13% faster than on 0.1.8. A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,167.7 tok/s for
+  0.1.10's 1,035.4 ([qwen-read.md](qwen-read.md), the sections of 2026-12-13).
 
 - **Reads in 0.1.10** (2026-12-12, against 0.1.9 in one sitting, as the app starts each file): 50,000 tokens at a
   context of 262,144 at 1,456.63 tok/s on UD-IQ4_XS (0.1.9: 1,252.19) and 1,333.94 on UD-Q5_K_M (1,202.39); the code
@@ -49,7 +58,7 @@ otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.8"). How they came to 
   255,000 tokens ([kv-ram.md](kv-ram.md), "Two sessions in the app"). The app offers 524,288 for the exact words of the
   files in 4 to 6 bits: a session there on UD-IQ4_XS wrote 157.6 tok/s from 262,144 to 388,292 tokens and read at 809
   ([kv-ram.md](kv-ram.md), "A session in the app at 524,288").
-- **The other files** were not measured on 0.1.8. Each file's mean KL from the 8-bit file on the code reply
+- **The other files** were not measured on 0.1.11. Each file's mean KL from the 8-bit file on the code reply
   ([quants.md](quants.md)): the IQ4_NL-experts file made on this PC 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2,
   UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3. The larger a file's experts, the
   fewer VRAM holds and the more the CPU computes at RAM's rate.
@@ -60,8 +69,8 @@ likely token at 46 of 46, KL −1.2e-9, hash `c01cb1a95f03ab1d`; the 4-bit-exper
 `7b1ae35bde8da98a`; unsloth's UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
 `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL
 `0327825f23a1ce3d` (the commands: [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates"; the results:
-[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.8's own engine printed
-UD-IQ4_XS's, UD-Q4_K_M's, the 4-bit-experts file's, the 8-bit file's and Flash-Next's.
+[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.11's own engine printed
+UD-IQ4_XS's, UD-Q5_K_M's, UD-Q4_K_M's, the 4-bit-experts file's and Flash-Next's.
 
 ### Where a pass's time goes
 
@@ -84,7 +93,12 @@ position it checks. A pass of four positions, 14.9 ms: the layers up to their pi
 - **On the larger files and at a long context, RAM.** The CPU computes the experts VRAM does not hold at RAM's 61 to
   63 GB/s. In a session on the 4-bit-experts file to 255,000 tokens, before the old positions' keys went to RAM, the GPU
   waited for them 10.6 of a pass of eight positions' 35.0 ms ([qwen4-35b.md](qwen4-35b.md), "What a pass's further
-  positions cost").
+  positions cost"). On UD-Q5_K_M at a context of 262,144 a real session's GPU waited 26% of its writing; the GPU computing a share
+  of a pass's RAM experts, fetched by its copy engine, was priced on 2026-12-13 at some 4.6% of that writing and is not
+  built yet ([qwen4-35b.md](qwen4-35b.md), "The GPU's share of a written pass's RAM experts, priced"); more experts in
+  VRAM by a smaller cache of old keys gave under 3% ([kv-ram.md](kv-ram.md), "The cache's size against the experts it
+  keeps in VRAM"), and the processor's L3 would keep none of them from one pass to the next
+  ([docs/negative-results.md](../docs/negative-results.md)).
 - **What was priced on 2026-12-11 and not built**, each under 2% ([docs/negative-results.md](../docs/negative-results.md)):
   a run's experts each read once, runs of more than 8 positions, the head's list with more tokens, a K-quant
   sub-block's scale taken out of its sum, the delta rule's sums in parallel parts.

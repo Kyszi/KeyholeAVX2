@@ -12,6 +12,7 @@ chat format with tool definitions, calls and results, the results being files of
 records each text's routing (a rig job each; exact, so it does not depend on the tiers).
 """
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -132,16 +133,25 @@ def prose():
     return text[start:start + 46000]
 
 
-def tokens(model, text):
-    """`text` cut into tokens by the engine, in pieces of at most 6000 characters that end at a line's end (the command line's limit)."""
+def cut(text):
+    """`text` in pieces of about 6000 characters that end at a line's end (the command line's limit). No piece starts
+    with @: the engine's command line reads such an argument as a file's name."""
     pieces, piece = [], ""
     for line in text.splitlines(keepends=True):
-        if piece and len(piece) + len(line) > 6000:
+        if piece and len(piece) + len(line) > 6000 and not line.startswith("@"):
             pieces.append(piece)
             piece = ""
         piece += line
     pieces.append(piece)
-    one = lambda piece: [int(x) for x in subprocess.run([str(ENGINE), "tokens", model, piece], capture_output=True, text=True, check=True).stdout.split()]
+    return pieces
+
+
+def tokens(model, text, at=()):
+    """`text` cut into tokens by the engine, a piece at a time (`cut`). With `at`, the text is parted first before each
+    of those marks, so that what lies between two of them is cut into the same pieces wherever it stands."""
+    parts = re.split("(?=" + "|".join(map(re.escape, at)) + ")", text) if at else [text]
+    pieces = [piece for part in parts if part for piece in cut(part)]
+    one = lambda piece:[int(x) for x in subprocess.run([str(ENGINE), "tokens", model, piece], capture_output=True, text=True, check=True).stdout.split()]
     with ThreadPoolExecutor(8) as pool:
         return [t for part in pool.map(one, pieces) for t in part]
 

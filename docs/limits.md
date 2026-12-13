@@ -175,7 +175,10 @@ Claude Code's configuration (`docs/app.md`, "An MCP server"). Within limits:
 - **Going back to a checkpoint keeps the room** the context had taken in VRAM, and the context fills it again. When a
   context starts again at position 0 (a prompt read from zero after a compaction or a clear), the experts come back
   (`engine/src/qwen4.rs`, `make_room` and `come_back`). A second conversation between two requests of the first
-  overwrites the first's positions (`results/qwen.md`).
+  overwrites the first's positions (`results/qwen.md`), unless `KEYHOLE_PARK=N` parks them in RAM (off by default;
+  [results/park.md](../results/park.md): the same bits, a switch in 0.3 to 1.4 s, 50 KB of RAM a position, 30 with
+  `KEYHOLE_KV16`; it parks only where 1.5 GB of RAM stays free, which on a 32 GB PC took `--ram-gb 12`; not with
+  `--shed`, `KEYHOLE_KVRAM` in use, or after a picture).
 
 ## What a compaction costs
 

@@ -755,6 +755,7 @@ impl Qwen4 {
         let last: Vec<(Buffer, Buffer, u64)> = [(&x, dd), (&fsh, d), (&route_out, experts + 1), (&moe_gpu, d), (&cpu_in, d), (&w_ffn, inject)].iter().map(|&(from, count)| (from.clone(), floats(count), count as u64 * 4)).collect();
         let mut state = vec![hist.clone()];
         let mut raws = vec![]; // each attention layer's ring of raw keys
+        let mut pooleds = vec![]; // and its pooled keys (`park`)
         let mut late = vec![]; // each attention layer's runs on its keys and values: the layer, their two places in its `rest`, the norms
 
         let (mut layer, mut routers, mut hist_at) = (vec![], vec![], (0, 0));
@@ -812,6 +813,7 @@ impl Qwen4 {
                 let (idx_qnorm, idx_knorm) = (weights(&["indexer.q_norm.weight"], gguf::F32)?, weights(&["indexer.k_norm.weight"], gguf::F32)?);
                 let (raw, pooled) = (floats(raw_ring * 128), floats(ctx.div_ceil(4) * 128));
                 raws.push(raw.clone());
+                pooleds.push(pooled.clone());
                 rest.extend(w_in.iter().map(|(part, w)| prod(*part, w, &h, &qkv)));
                 // The keys and values share their buffers with the VRAM experts, which are sized
                 // once all else is loaded: the runs on them join then, at these places (below).
@@ -995,6 +997,10 @@ impl Qwen4 {
         // The head (docs/qwen4-mtp.md section 3), on the layers' buffers: a layer of the same
         // kernels, its input and its output mixer its own. All of it is in VRAM before the hot
         // set is sized, which so gets what the head leaves.
+        // KEYHOLE_HEAD_ROOM=1 (`Qwen4::head_room`): the head's keys and values are homes of experts too, so with a
+        // copy engine they are made where its copies reach them, as the shared buffers are (`Gpu::vram_raw`).
+        let head_room_asked = std::env::var_os("KEYHOLE_HEAD_ROOM").is_some_and(|v| v == "1");
+        let mut head_raw: Option<[vk::Buffer; 2]> = None;
         let head = match (head, head_kernels) {
             (Some((path, _, _)), Some((products, [input, experts_in, experts_out], top10, fused, best, next))) => {
                 let [eh, down, up, out_down, attn_in, attn_out, shared_in, shared_out, logits] = products;
@@ -1047,7 +1053,16 @@ impl Qwen4 {
                     kernels::split(&rows, &mut packed, 2, body);
                     gpu.weights(&packed)
                 });
-                let (cache_k, cache_v, raw, pooled) = (floats(kv_floats), floats(kv_floats), floats(head_ring * 128), floats(ctx.div_ceil(4) * 128));
+                let (cache_k, cache_v) = match head_room_asked && gpu.dma.is_some() {
+                    true => {
+                        let made = || gpu.vram_raw(kv_floats as u64 * 4).expect("VRAM for the head's keys and values");
+                        let ((k, k_raw, _), (v, v_raw, _)) = (made(), made());
+                        head_raw = Some([k_raw, v_raw]);
+                        (k, v)
+                    }
+                    false => (floats(kv_floats), floats(kv_floats)),
+                };
+                let (raw, pooled) = (floats(head_ring * 128), floats(ctx.div_ceil(4) * 128));
                 // Its experts, all of them in VRAM, each packed as `pack` packs one: its router picks
                 // among them all, and the CPU has no part in the head.
                 let matrix = hg.tensor(&name("ffn_gate_exps.weight"), head_typ).bytes() / experts; // its own (Q4_0 or Q8_0), whatever the model's experts are
@@ -1231,6 +1246,23 @@ impl Qwen4 {
         // and the engine copies only the ones that leave (`Qwen4::moves_dma`): not with KEYHOLE_BAR=0,
         // nor with the rows' block lent, whose experts are on memory of its own.
         let bar = gpu.dma.is_some() && gpu.has_mapped_vram() && block.is_none() && std::env::var_os("KEYHOLE_BAR").is_none_or(|v| v != "0");
+        // KEYHOLE_HEAD_ROOM=1 (`Qwen4::head_room`): the head's keys and its values, each made for the whole
+        // context at `key_bytes` a position as a layer's are (and so as many slots long as a full context's
+        // keys), are two more homes, after the shared buffers: each of whole layers whose experts fit its
+        // slots past the head's first batch, those with fewest experts first (`fewest`). Not where the slots differ
+        // by layer (the shared buffers' dealing by size wants every layer of a size in their whole number),
+        // with the rows lent, nor with the moves packed straight into VRAM, which these buffers are not.
+        let head_room: Result<[Buffer; 2], &str> = match (&head, head_room_asked) {
+            (_, false) => Err(""),
+            (None, true) => Err("there is no drafting head"),
+            _ if ones.iter().any(|&own| own != one) => Err("this file's experts differ in size by layer"),
+            _ if block.is_some() => Err("the batch's rows are lent (KEYHOLE_LEND)"),
+            _ if bar => Err("the moves are packed straight into VRAM (KEYHOLE_BAR)"),
+            (Some(h), true) => Ok([h.state[0].clone(), h.state[1].clone()]),
+        };
+        let head_first = reach(head_reach(max * room_x), ctx, key_bytes, one);
+        let head_slots = head_room.as_ref().map_or(0, |[k, _]| (k.size() / one as u64) as usize);
+        let head_holes = head_slots.saturating_sub(head_first); // each buffer's, at the load
         let (hot, recent, slot, home, held, shared_buffers, shared_raw, shared_at) = loop {
             tries += 1;
             // As many experts as fit with the keys: a buffer is as long as its keys at least, and
@@ -1245,12 +1277,23 @@ impl Qwen4 {
             // the same experts with slots by layer or without.
             let fits = room.max((shared as u64 * keys) as f64);
             let least = ones.iter().copied().min().unwrap_or(one);
-            let mut n = ((vram_bytes.max(0.0) / one as f64) as usize).min(((fits + (holes.len() * one) as f64).max(0.0) / least as f64) as usize);
+            let mut n = ((vram_bytes.max(0.0) / one as f64) as usize).min(((fits + ((holes.len() + 2 * head_holes) * one) as f64).max(0.0) / least as f64) as usize);
             let (hot, recent, home, held, own) = loop {
                 let (hot, recent) = plan(warm, n);
                 let held: Vec<usize> = hot.chunks(experts).map(|layer| layer.iter().filter(|&&h| h).count()).collect();
                 let lent = lenders(&held, holes.len());
-                let mut order: Vec<usize> = (0..layers).filter(|&l| !lent[l]).collect();
+                // The head's keys' buffer, then its values', each the home of the layers whose experts fit
+                // its slots past the head's first batch, those with fewest first (`fewest`), of those not taken before.
+                let (to_k, to_v) = match head_room.is_ok() {
+                    true => {
+                        let to_k = fewest(&held, head_holes);
+                        let rest: Vec<usize> = held.iter().zip(&to_k).map(|(&h, &k)| if k { 0 } else { h }).collect();
+                        let to_v = fewest(&rest, head_holes);
+                        (to_k, to_v)
+                    }
+                    false => (vec![false; layers], vec![false; layers]),
+                };
+                let mut order: Vec<usize> = (0..layers).filter(|&l| !lent[l] && !to_k[l] && !to_v[l]).collect();
                 order.sort_by_key(|&l| (held[l], l));
                 let mut home = vec![shared; layers]; // [layer]: the buffer its experts are in (`shared`: the rows' block)
                 if block.is_none() && ones.iter().any(|&own| own != one) {
@@ -1263,7 +1306,11 @@ impl Qwen4 {
                 } else {
                     deal_lent(&order, &held, &mut home[..], shared);
                 }
-                let held: Vec<usize> = (0..shared + block.is_some() as usize).map(|b| (0..layers).filter(|&l| home[l] == b).map(|l| held[l]).sum()).collect(); // [buffer]
+                for l in (0..layers).filter(|&l| to_k[l] || to_v[l]) {
+                    home[l] = shared + to_v[l] as usize; // the head's keys' buffer, or its values'
+                }
+                let homes = shared + block.is_some() as usize + 2 * head_room.is_ok() as usize;
+                let held: Vec<usize> = (0..homes).map(|b| (0..layers).filter(|&l| home[l] == b).map(|l| held[l]).sum()).collect(); // [buffer]
                 // [buffer]: its slots' bytes, those of its layers (`deal_by_size` gives each buffer layers of one size).
                 let own: Vec<usize> = (0..shared).map(|b| (0..layers).filter(|&l| home[l] == b).map(|l| ones[l]).max().unwrap_or(one)).collect();
                 assert!((0..layers).all(|l| home[l] >= shared || ones[l] == own[home[l]]), "a shared buffer with slots of two sizes");
@@ -1282,15 +1329,21 @@ impl Qwen4 {
             let sizes: Vec<u64> = held[..shared].iter().zip(&own).map(|(&held, &own)| size(held, spare, own)).collect();
             let mut slot = vec![NONE; layers * experts];
             let (mut next, mut lent) = (firsts.iter().map(|&first| first as u32).collect::<Vec<u32>>(), holes.iter());
+            let mut next_head = [head_first as u32; 2]; // the head's two buffers' (`head_room`)
             for (id, s) in slot.iter_mut().enumerate().filter(|(id, _)| hot[*id]) {
                 match home[id / experts] {
                     b if b < shared => {
                         *s = next[b];
                         next[b] += 1;
                     }
+                    b if head_room.is_ok() => {
+                        *s = next_head[b - shared];
+                        next_head[b - shared] += 1;
+                    }
                     _ => *s = *lent.next().expect("a hole for every expert whose home is the rows' block"),
                 }
             }
+            assert!(next_head.iter().all(|&next| next as usize <= head_slots.max(head_first)), "more experts in one of the head's buffers than it has slots");
             assert!(sizes.iter().all(|&bytes| bytes <= limit), "the experts and keys of a buffer do not fit one binding");
             // In wgpu's memory, whatever their size: these are dropped below, and memory of a buffer's own would stay (Gpu::own).
             // With a copy engine, which the moves' copies run on (`Qwen4::moves_dma`), on memory of their own
@@ -1317,6 +1370,10 @@ impl Qwen4 {
             let unmade: u64 = sizes[memories.len().max(buffers.len())..].iter().sum();
             buffers.extend(block.as_ref().map(|block| block.4.clone()));
             handles.extend(block.as_ref().map(|block| block.5));
+            if let Ok(pair) = &head_room {
+                buffers.extend(pair.iter().cloned());
+                handles.extend(head_raw.into_iter().flatten()); // with a copy engine: they are on memory of their own
+            }
             let over = match (before, gpu.vram()) {
                 (Some((_, start)), Some((budget, used))) if used as f64 + margin > budget as f64 => Some(budget as f64 - start as f64 - margin),
                 _ => None,
@@ -1641,7 +1698,7 @@ impl Qwen4 {
         let given = store.slots + (ram_given - ram_bytes) / one; // the experts the RAM given holds, the pool's share among them
         let direct = super::direct::Direct::new(&gpu, &mut store, (grouped.to.size() as usize / one).max(grouped.big_slots), given);
         if let Some((gb, pieces)) = direct.as_ref().and_then(|d| d.asked()).filter(|_| std::env::var_os("KEYHOLE_TIMES").is_some()) {
-            println!("  the scratch: its experts to be laid out by the GPU from {gb:.1} GB of the store's RAM in {pieces} pieces, taken on a thread of its own once a long read first finds VRAM holding less than a third of the experts");
+            println!("  the scratch: its experts to be laid out by the GPU from {gb:.1} GB of the store's RAM in {pieces} pieces, taken on a thread of its own once a long read first needs it");
         }
         // The hand-off's memory, for the positions of a short run.
         // With the picks that write h′ and themselves into it (k::pick_host), memory a kernel binds,
@@ -1702,6 +1759,11 @@ impl Qwen4 {
             home,
             held,
             kept_first: first,
+            head_room: head_room.is_ok().then_some([shared, shared + 1]),
+            // Without it, no reach of the head's counts (`make_room`, `has_room`): 0.
+            head_first: if head_room.is_ok() { head_first } else { 0 },
+            kept_head_first: if head_room.is_ok() { head_first } else { 0 },
+            head_room_note: head_room.as_ref().err().filter(|why| !why.is_empty()).map(|why| format!("  KEYHOLE_HEAD_ROOM asked for, not taken: {why}")),
             warm: warm_uses,
             mover,
             room_x,
@@ -1821,6 +1883,8 @@ impl Qwen4 {
             ple_in,
             state,
             raws,
+            pooled: pooleds,
+            filed: shared_buffers[..2 * late.len()].to_vec(),
             raw_ring,
             checkpoints: vec![],
             pinned: [None; 2],
@@ -1839,6 +1903,7 @@ impl Qwen4 {
             sum: vec![0.0; short * d],
             stats: Stats::default(),
             record: false,
+            passes: None,
             inputs: vec![],
             mixed: vec![],
             routed: vec![],
