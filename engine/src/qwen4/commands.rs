@@ -686,6 +686,29 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     }
     let t0 = Instant::now();
     let logits = m.batch(&prompt, false)?;
+    // KEYHOLE_PARK_PROBE=FILE (park.rs): the prompt's context parked, another conversation (FILE's tokens) read from
+    // position 0, and the prompt's taken back before anything is written; with --follow against a run without it, the
+    // logits of every written token are the same to the bit where parking is exact.
+    if let Some(other) = std::env::var_os("KEYHOLE_PARK_PROBE") {
+        let other: Vec<u32> = std::fs::read(&other)?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+        let t = Instant::now();
+        let parked = m.park(0).ok_or_else(|| io::Error::other(format!("the context was not parked: {}", m.park_refused().unwrap_or("?"))))?;
+        m.gpu.wait();
+        let (pos, bytes, parked_s) = (parked.pos, parked.bytes, t.elapsed().as_secs_f64());
+        let t = Instant::now();
+        m.reset();
+        m.batch(&other, false)?;
+        let other_s = t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        m.unpark(parked, &prompt)?;
+        m.gpu.wait();
+        println!(
+            "parked: {pos} positions, {:.3} GB in RAM, in {parked_s:.3} s; another conversation's {} tokens read in {other_s:.2} s; taken back in {:.3} s",
+            bytes as f64 / 1e9,
+            other.len(),
+            t.elapsed().as_secs_f64()
+        );
+    }
     // --foresight OUT.bin: h′, the picks and VRAM's experts of every written position (foresight.rs);
     // the record from here on, the prompt read as without it.
     let mut foresight = file("--foresight").map(|p| super::foresight::Foresight::create(&p, &m, prompt.len())).transpose()?;
