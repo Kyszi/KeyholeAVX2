@@ -148,9 +148,13 @@ What the model reads (a tool's result, a file) and what it writes use different 
 hot set for the read tokens served 19.8% of the written picks (`results/qwen-hot.md`, "What the kinds share").
 
 1. **A prompt's piece trades by its own counts** once a layer's picks are known: the experts it picked most that VRAM
-   lacks take the places of those it picked least (`tiers.rs`, `bulk`), but an expert written tokens used outranks
-   every expert they did not (`batch.rs`, `standing`; `KEYHOLE_WRITTEN=0`). A piece of fewer than 256 positions
-   (`TRADES`) trades nothing. The CPU packs each move into RAM of the copy engine's own, and the engine copies it into
+   lacks take the places of those it picked least (`tiers.rs`, `bulk`). Where RAM holds every expert VRAM lacks, the
+   experts written tokens used keep their places and the others trade among themselves, for a lead of a 64th of the
+   piece's positions (`batch.rs`, `written_keep`, `picks_lead`; `KEYHOLE_WRITTEN=rank`, `KEYHOLE_PICKS_LEAD=2`), and
+   only a piece of 1,024 positions trades (`TRADES_HELD`): a read after a reply then leaves the reply's experts where
+   they are (`results/qwen-read.md`, "A session's reads after its replies"). Elsewhere an expert written tokens used
+   outranks every expert they did not (`standing`; `KEYHOLE_WRITTEN=0`: the picks alone), and a piece of fewer than
+   256 positions (`TRADES`) trades nothing. The CPU packs each move into RAM of the copy engine's own, and the engine copies it into
    its slot beside the queue's work once a count the queue writes after each layer's experts says the slot is no
    longer read; the layer's next experts wait for those copies on the GPU (`moves.rs`, `move_up`, `Pieces`;
    `KEYHOLE_READ_MOVES_DMA=0`: wgpu's queue, in the line before the experts). On UD-Q5_K_M's 50,000 tokens at a full
@@ -189,8 +193,9 @@ all positions of a piece, each expert once for all positions that picked it. Two
 layers as a pair, the GPU on one piece's layer up to its picks while the CPU computes the other's experts, the drive
 reading a layer's experts once for both (`qwen4/pairs.rs`; `KEYHOLE_PAIRS=0`): Flash-Next's 12,500-token read took 24
 to 25% less time. A shorter piece of 32 or more goes as its two halves, one half's CPU experts under the other's layer
-(`pairs.rs`, `halves`; `KEYHOLE_HALVES_FROM`), a piece that trades too, its layer's choices made once by the whole
-piece's picks (`batch.rs`, `Joint`; `KEYHOLE_TRADING_HALVES=0`). By length (a piece read as halves counts a half's
+(`pairs.rs`, `halves`; `KEYHOLE_HALVES_FROM`), a piece that trades too where it is not long, its layer's choices
+made once by the whole piece's picks (`batch.rs`, `Joint`); a long piece that trades goes alone
+(`KEYHOLE_TRADING_HALVES=1`: as its halves). By length (a piece read as halves counts a half's
 positions; `results/qwen-read.md`, "What holds today"):
 
 | positions | how the experts are computed | bits |

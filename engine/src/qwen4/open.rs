@@ -1543,6 +1543,8 @@ impl Qwen4 {
         // of their rows the batch's own part only, which no expert is lent.
         let big_slots = max.min(LEND_FROM) * score_row * 4 / one;
         let short_in = kq_experts.is_none().then(|| (in_by_expert, hot_buffers.iter().map(|w| gpu.bind(&pipes[in_by_expert], &[&columns, w, &hm, &act_experts, &xrow])).collect()));
+        // The scratch's way in from RAM: memory the queue copies from, and the copy engine (its raw handle).
+        let from_hosts = [0, 1].map(|_| gpu.host_raw((p.size() / one as u64 * one as u64).max(256), true));
         let grouped = Grouped {
             kernels: grouped_kernels,
             parts: parts.clone(),
@@ -1571,10 +1573,8 @@ impl Qwen4 {
             slots: slots_now,
             to: p.clone(),
             sums: moe_gpu.clone(),
-            from: [0, 1].map(|_| {
-                let (buffer, at) = gpu.host((p.size() / one as u64 * one as u64).max(256), true);
-                (buffer, at, gpu.event(), false)
-            }),
+            from: from_hosts.clone().map(|(buffer, at, _)| (buffer, at, gpu.event(), false)),
+            from_raw: from_hosts.map(|(_, _, raw)| raw),
             rounds: 0,
             packed: vec![],
             short_in,
@@ -1617,6 +1617,7 @@ impl Qwen4 {
             let rows = [(&x, x2, dd), (&hm, hm2, d), (&route_out, &route2, experts + 1), (&w_ffn, &w2, inject), (&picked, &picked2, 3 * used)];
             let mut own: Vec<(Buffer, Buffer, u64)> = rows.iter().map(|&(to, from, words)| (to.clone(), from.clone(), 4 * words as u64)).collect();
             own.push((routed.clone(), routed2.clone(), 112));
+            let from_hosts2 = [0, 1].map(|_| gpu.host_raw((p.size() / one as u64 * one as u64).max(256), true));
             Box::new(super::pairs::Pair {
                 jobs,
                 params: params2,
@@ -1629,10 +1630,8 @@ impl Qwen4 {
                 scratch: (0..layers).map(|l| on2(l, &p)).collect(),
                 scratch_big: (0..layers).map(|l| on2(l, &grouped.big)).collect(),
                 sum: gpu.bind(&pipes[grouped_kernels[4]], &[&grouped.take, &picked2, &n, &moe_gpu]),
-                from: [0, 1].map(|_| {
-                    let (buffer, at) = gpu.host((p.size() / one as u64 * one as u64).max(256), true);
-                    (buffer, at, gpu.event(), false)
-                }),
+                from: from_hosts2.clone().map(|(buffer, at, _)| (buffer, at, gpu.event(), false)),
+                from_raw: from_hosts2.map(|(_, _, raw)| raw),
                 rounds: 0,
                 short_in: match kq_experts {
                     None => hot_buffers.iter().enumerate().map(|(l, w)| gpu.bind(&pipes[in_by_expert], &[&grouped.columns, w, home(l).1, &act_experts, &grouped.xrow])).collect(),
@@ -1794,7 +1793,7 @@ impl Qwen4 {
             back,
             long: LONG,
             scratch_from: None,
-            trades: TRADES,
+            trades: super::trades_from(store.slots, layers * experts, ids.len()),
             grouped,
             pair,
             moved_host,

@@ -93,6 +93,9 @@ pub(super) struct Grouped {
     /// are packed into and the GPU copies from, taken in turn; an event the GPU sets once it
     /// has copied one, and whether that copy was ever asked for.
     pub(super) from: [(Buffer, *mut u8, vk::Event, bool); 2],
+    /// The same two as the copy engine takes them: an expert in RAM the GPU does not reach goes there as the
+    /// file has it, and from there with the copy engine's others (`scratch_plan`, `staged_raw`).
+    pub(super) from_raw: [vk::Buffer; 2],
     pub(super) rounds: usize, // how many times the scratch was filled
     /// Of a piece's first half (`Joint`), the layer's rounds of the scratch: their experts and the
     /// memory of `from` each was packed into, which its second half copies from where it is intact.
@@ -186,6 +189,39 @@ pub(super) fn standing(written: u32, picked: usize, positions: usize) -> usize {
     (written as usize).min((1 << 24) / step - 1) * step + picked
 }
 
+/// Whether a piece's trades leave the experts that written tokens used where they are (`layer_experts`): yes
+/// unless KEYHOLE_WRITTEN is `rank` (ranked first by their written uses, `standing`, as before) or 0 (the
+/// piece's picks alone). Ranked, a piece's trades moved an expert written more often into VRAM over one
+/// written less often, whatever the piece picked: once a session had written, the first piece of a read after
+/// a reply put back what the reply's own moves (by the uses lately, `tiers::Recent`) had put out, some 800 to
+/// 1,900 experts a read, each packed, copied and its leaver read from the drive again, and the pieces after
+/// it moved nothing. Kept in place, a read after a reply moves none of them and the reply after it starts
+/// from what the one before left (results/qwen-read.md, "A session's reads after its replies").
+fn written_keep() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("KEYHOLE_WRITTEN").map_or(true, |v| v != "rank"))
+}
+
+/// The picks an expert out of VRAM must lead one in it by for a piece's trade, where the piece trades by its
+/// picks (`written_keep`): a 64th of the piece's positions, 16 for a piece of 1,024, and tiers::LEAD (2) at
+/// least, which is what a piece of 191 positions or fewer keeps; KEYHOLE_PICKS_LEAD=N: N for every piece (2: as
+/// before). A move costs its packing, its copy and, for the one that leaves, a read from the drive when it is
+/// next picked; with a lead of 2 a read of a session's 103,003 tokens in pieces of 1,024 made 116,008 moves and
+/// waited 10.1 s for the drive, with 16 56,244 and 2.2 s, and took 94.3 s for 103.9 (32: 95.6 s; 64: 97.5 s;
+/// results/qwen-read.md, "A session's reads after its replies").
+fn picks_lead(positions: usize) -> f32 {
+    static SET: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::env::var("KEYHOLE_PICKS_LEAD").ok().and_then(|v| v.parse().ok())).unwrap_or(((positions / 64) as f32).max(tiers::LEAD))
+}
+
+/// Whether a long piece's scratch experts in RAM the GPU does not reach go through the copy engine as the file
+/// has them (`scratch_plan`): yes unless KEYHOLE_SCRATCH_RAW=0 (packed over the threads and copied in the queue's
+/// line, as before).
+fn staged_raw() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("KEYHOLE_SCRATCH_RAW").map_or(true, |v| v != "0"))
+}
+
 /// A piece on its way through the layers (`piece`), or one of a pair's two (`pair`).
 pub(super) struct Part {
     pub(super) who: usize,   // 0: on the run's buffers; 1: a pair's second piece, on its own where it has them (`Pair`)
@@ -248,11 +284,18 @@ fn by_expert_from() -> usize {
     *FROM.get_or_init(|| std::env::var("KEYHOLE_BY_EXPERT_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(BY_EXPERT_FROM))
 }
 
-/// Whether a piece that trades goes as a pair of its halves (`Joint`): yes unless
-/// KEYHOLE_TRADING_HALVES is 0 (alone, as before).
-pub(super) fn trading_halves() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("KEYHOLE_TRADING_HALVES").map_or(true, |v| v != "0"))
+/// Whether a piece that trades goes as a pair of its halves (`Joint`). `units`: it is a long piece whose
+/// products take the card's matrix units; such a piece goes alone. As halves, both halves' picks are waited
+/// for before the first half's experts and the CPU computes the layer's experts once for each half, which
+/// paid while a lone piece's layer up to its picks was slow (21.7 ms for a piece of 757 before the units,
+/// with the card's clock slowed by its wait; results/qwen4-35b.md); with the units and the card kept busy
+/// (`Busy`), a session's reads of 512 to 1,023 tokens took 13.9% less time alone on UD-Q5_K_M and 18.8% on
+/// UD-IQ4_XS (results/qwen-read.md, "A long piece that trades goes alone"). A shorter piece that trades
+/// (256 to 511 positions) keeps its halves. KEYHOLE_TRADING_HALVES=1: every piece that trades as halves, as
+/// before; 0: none.
+pub(super) fn trading_halves(units: bool) -> bool {
+    static SET: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| std::env::var("KEYHOLE_TRADING_HALVES").ok().map(|v| v != "0")).unwrap_or(!units)
 }
 
 /// How a run's layer makes RAM's room once its experts are computed (`layer_experts`).
@@ -299,22 +342,28 @@ pub(super) struct FirstUsed {
     joint: bool, // the first half of a piece that trades (`Joint`)
 }
 
+/// `Qwen4::gpu_moment` where parts of the model are borrowed: with `timed` (KEYHOLE_TIMES) and
+/// KEYHOLE_TIMELINE, the GPU writes its clock at this point of `enc`.
+fn gpu_mark(gpu: &Gpu, timed: bool, enc: &mut wgpu::CommandEncoder, l: usize, who: usize, what: &'static str) {
+    if timeline().is_none() || !timed {
+        return;
+    }
+    GPU_LINE.with(|line| {
+        let mut line = line.borrow_mut();
+        let pool = *line.0.get_or_insert_with(|| gpu.stamps(GPU_MOMENTS));
+        let index = line.1.len() as u32;
+        if index < GPU_MOMENTS {
+            gpu.stamp(enc, pool, index, (index == 0).then_some(GPU_MOMENTS));
+            line.1.push((who, l, what));
+        }
+    });
+}
+
 impl Qwen4 {
     /// With KEYHOLE_TIMELINE, the GPU writes its clock at this point of `enc` once all before it
     /// is done (`timeline`): the moment `what` of run `who`'s layer `l`.
     fn gpu_moment(&self, enc: &mut wgpu::CommandEncoder, l: usize, who: usize, what: &'static str) {
-        if timeline().is_none() || self.times.is_none() {
-            return;
-        }
-        GPU_LINE.with(|line| {
-            let mut line = line.borrow_mut();
-            let pool = *line.0.get_or_insert_with(|| self.gpu.stamps(GPU_MOMENTS));
-            let index = line.1.len() as u32;
-            if index < GPU_MOMENTS {
-                self.gpu.stamp(enc, pool, index, (index == 0).then_some(GPU_MOMENTS));
-                line.1.push((who, l, what));
-            }
-        });
+        gpu_mark(&self.gpu, self.times.is_some(), enc, l, who, what);
     }
 
     /// `gpu_moment` in a submission of its own.
@@ -855,8 +904,22 @@ impl Qwen4 {
             (None, false) => {
                 let vram: Vec<bool> = (0..experts).map(|e| self.slot[l * experts + e] != NONE).collect();
                 let written = |e: usize| if self.written_first { self.written[l * experts + e] } else { 0 };
-                let score: Vec<usize> = (0..experts).map(|e| standing(written(e), all[e], n)).collect();
-                tiers::bulk(&score, &vram).into_iter().partition(|&(up, down)| all[down] == 0 || all[up] > all[down] + AGAIN)
+                // Where RAM holds every expert VRAM lacks (`held_whole`; Flash-Next's reads, which wait for the
+                // drive, keep the ranking: not measured there).
+                let pairs: Vec<(usize, usize)> = match self.written_first && written_keep() && self.held_whole() {
+                    // The experts written tokens used keep their places, in VRAM or out of it: the piece
+                    // trades the others among themselves, by its picks (`written_keep`).
+                    true => {
+                        let free: Vec<usize> = (0..experts).filter(|&e| written(e) == 0).collect();
+                        let (picked, held): (Vec<usize>, Vec<bool>) = free.iter().map(|&e| (all[e], vram[e])).unzip();
+                        tiers::bulk(&picked, &held, picks_lead(n)).into_iter().map(|(up, down)| (free[up], free[down])).collect()
+                    }
+                    false => {
+                        let score: Vec<usize> = (0..experts).map(|e| standing(written(e), all[e], n)).collect();
+                        tiers::bulk(&score, &vram, tiers::LEAD)
+                    }
+                };
+                pairs.into_iter().partition(|&(up, down)| all[down] == 0 || all[up] > all[down] + AGAIN)
             }
         };
         let moved = made.as_ref().map_or(!now.is_empty(), |m| m.moved);
@@ -884,7 +947,9 @@ impl Qwen4 {
         let chosen = made.as_ref().map(|m| (m.sent.clone(), m.late.clone()));
         let plan = if long { self.scratch_plan(p.who, l, all, p.other, whole.is_some(), chosen.as_ref(), &mut p.laps)? } else { None };
         let (since, planning) = (Instant::now(), planning.elapsed().as_secs_f64()); // the plan's time is the scratch's (laps 3 to 5)
+        moment(l, p.who, "the scratch planned");
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        self.gpu_moment(&mut enc, l, p.who, "reaches its experts");
         self.pieces_wait(&mut enc, l); // the moves' copies on the copy engine (moves.rs `Pieces`)
         if let Some(pool) = clock {
             self.gpu.stamp(&mut enc, pool, 4 * l as u32 + 2, None);
@@ -972,8 +1037,10 @@ impl Qwen4 {
         p.laps[7] += mark.elapsed().as_secs_f64();
         let read: usize = late.iter().map(|&e| uses[e]).sum();
         (self.stats.from_ram, self.stats.from_ssd) = (self.stats.from_ram - read, self.stats.from_ssd + read);
+        self.gpu_moment_alone(l, p.who, "reaches the CPU's sum");
         self.gpu.queue.write_buffer(&self.cpu_in, 0, bytes(&p.sums));
         self.pieces_mark(); // the GPU's work on the layer's experts given: a move may copy into their slots once it is done
+        self.gpu_moment_alone(l, p.who, "the CPU's sum copied in");
         moment(l, p.who, "the CPU's sum written");
         Ok(Settling { l, moved: now.len(), later, ids, sent, uses: uses.to_vec(), with, ahead, long })
     }
@@ -1241,6 +1308,7 @@ impl Qwen4 {
                 let places: Vec<(usize, u32)> = round.iter().enumerate().map(|(i, &e)| (e, (r * slots + i) as u32)).collect();
                 self.grouped(who, l, count, picks, &places, On::Big, whole);
             }
+            self.gpu_moment_alone(l, who, "the scratch's experts done");
             self.stats.cpu_experts += t0.elapsed().as_secs_f64();
             laps[5] += t0.elapsed().as_secs_f64();
             return Ok((sent, late, lent));
@@ -1350,8 +1418,13 @@ impl Qwen4 {
     /// made the code prompt's read slower: 173.39 tok/s for 196.48 without them.
     fn vram_to_cpu(&self) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let whole = self.store.slots >= (self.layers * self.experts).saturating_sub(self.in_vram);
-        whole && *ON.get_or_init(|| std::env::var("KEYHOLE_VRAM_CPU").map_or(true, |v| v != "0"))
+        self.held_whole() && *ON.get_or_init(|| std::env::var("KEYHOLE_VRAM_CPU").map_or(true, |v| v != "0"))
+    }
+
+    /// Whether RAM has room for every expert VRAM does not hold (Qwen4-35B-A3B's files in 4 to 6 bits at the
+    /// launchers' RAM): no pick then waits for the drive but for an expert a move put out of memory.
+    pub(super) fn held_whole(&self) -> bool {
+        self.store.slots >= (self.layers * self.experts).saturating_sub(self.in_vram)
     }
 
     /// Where the GPU takes RAM's experts itself (direct.rs): the experts of layer `l` of a long piece
@@ -1403,6 +1476,56 @@ impl Qwen4 {
         // Each expert's place among the scores is its place in `there`: round after round of `slots`.
         let (direct, packed): (Vec<usize>, Vec<usize>) = (0..ids.len()).partition(|&k| self.direct.as_ref().is_some_and(|d| d.lays_out(l) && d.reaches(self.store.ram_at(ids[k], 0))));
         let mut waited = 0.0;
+        // Of the experts in RAM the GPU does not reach, as many as the copy engine's room still holds after the
+        // ones it copies from RAM go there too, as the file has them (`staged_raw`): copied by the CPU into
+        // memory of the engine's own, a matrix a task, and by the copy engine from there beside the queue's
+        // work, where they were packed over the threads and copied in the queue's line (on a pair's first
+        // piece after a reply 1.8 ms of the queue a layer). The kernel lays them out with the others, the same bytes.
+        let room = self.direct.as_ref().filter(|d| d.lays_out(l)).map_or(0, |d| d.staged().saturating_sub(direct.len()));
+        let (raw, packed) = packed.split_at(if staged_raw() { packed.len().min(room).min(slots) } else { 0 });
+        let mut hosted: Vec<direct::Hosted> = vec![];
+        let mut free = None; // the event that says the copy engine has read that memory
+        if !raw.is_empty() {
+            let (rounds, from, raws) = match who {
+                0 => (self.grouped.rounds, &self.grouped.from, self.grouped.from_raw),
+                _ => self.pair.as_ref().map(|pair| (pair.rounds, &pair.from, pair.from_raw)).expect("a pair's second piece"),
+            };
+            let turn = rounds % 2;
+            let (_, at, copied, asked) = from[turn].clone();
+            let t = Instant::now();
+            if asked {
+                self.gpu.wait_for_gpu(copied); // its memory is free once the GPU has taken what it held
+            }
+            self.gpu.reset(copied);
+            waited += t.elapsed().as_secs_f64();
+            // (from, bytes, to): each matrix as RAM holds it, an expert's three one after another in its place.
+            let mut copies: Vec<(usize, usize, usize)> = vec![];
+            for (j, &k) in raw.iter().enumerate() {
+                let mut to = at as usize + j * one;
+                for part in 0..3 {
+                    let m = self.store.matrix(ids[k], part);
+                    copies.push((m.as_ptr() as usize, m.len(), to));
+                    to += m.len();
+                }
+                hosted.push((raws[turn], (j * one) as u64, l, (k * one) as u64));
+            }
+            // Safety: the places are in `from`'s memory, `one` bytes an expert and no two the same; RAM holds the matrices.
+            cpu::run(copies.len(), &|i| unsafe {
+                std::ptr::copy_nonoverlapping(copies[i].0 as *const u8, copies[i].2 as *mut u8, copies[i].1);
+                crate::gpu::wrote_host();
+            });
+            free = Some(copied);
+            match who {
+                0 => {
+                    let g = &mut self.grouped;
+                    (g.from[turn].3, g.rounds) = (true, g.rounds + 1);
+                }
+                _ => {
+                    let pair = self.pair.as_mut().expect("a pair's second piece");
+                    (pair.from[turn].3, pair.rounds) = (true, pair.rounds + 1);
+                }
+            }
+        }
         for chunk in packed.chunks(slots) {
             let (rounds, from) = match who {
                 0 => (self.grouped.rounds, &self.grouped.from),
@@ -1421,8 +1544,10 @@ impl Qwen4 {
             // and the GPU reads it only in the copies below, waited for before the next use.
             pack(&self.store, &these, unsafe { std::slice::from_raw_parts_mut(at, these.len() * one) });
             let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+            self.gpu_moment(&mut enc, l, who, "reaches the packed scratch");
             chunk.iter().enumerate().for_each(|(j, &k)| enc.copy_buffer_to_buffer(&from, (j * one) as u64, &self.grouped.big, (k * one) as u64, one as u64));
             self.gpu.signal_cpu(&mut enc, copied);
+            self.gpu_moment(&mut enc, l, who, "the packed scratch copied");
             self.gpu.submit([enc.finish()]);
             match who {
                 0 => {
@@ -1435,23 +1560,35 @@ impl Qwen4 {
                 }
             }
         }
-        if !direct.is_empty() {
+        if !direct.is_empty() || !hosted.is_empty() {
             // The most picked through the copy engine's room, where there is one (direct.rs `Staged`);
             // the others laid out from RAM. Nothing is written into their slots until the GPU has
             // read them (`Store::gpu_reading`).
+            let timed = self.times.is_some();
             let (d, store, gpu) = (self.direct.as_mut().expect("RAM the GPU took"), &mut self.store, &self.gpu);
             let (staged, other) = direct.split_at(d.staged().min(direct.len()));
             let place = |k: usize| (l, [0, 1, 2].map(|part| store.ram_at(ids[k], part)), (k * one) as u64);
             let (staged_at, other_at): (Vec<direct::Place>, Vec<direct::Place>) = (staged.iter().map(|&k| place(k)).collect(), other.iter().map(|&k| place(k)).collect());
             let mut enc = gpu.device.create_command_encoder(&Default::default());
-            if !staged.is_empty() {
-                let done = d.encode_staged(gpu, &mut enc, who, &staged_at);
-                d.reading_staged(gpu, store, who, &staged.iter().map(|&k| ids[k]).collect::<Vec<u32>>(), done);
+            gpu_mark(gpu, timed, &mut enc, l, who, "reaches the scratch from RAM");
+            if !staged.is_empty() || !hosted.is_empty() {
+                let done = d.encode_staged(gpu, &mut enc, who, &staged_at, &hosted, |enc| {
+                    // The copy engine has read the engine's own memory too: it is free for the next round.
+                    if let Some(free) = free {
+                        gpu.signal_cpu(enc, free);
+                    }
+                    gpu_mark(gpu, timed, enc, l, who, "the scratch's copies there")
+                });
+                if !staged.is_empty() {
+                    d.reading_staged(gpu, store, who, &staged.iter().map(|&k| ids[k]).collect::<Vec<u32>>(), done);
+                }
             }
+            gpu_mark(gpu, timed, &mut enc, l, who, "the scratch laid out from its room");
             if !other.is_empty() {
                 let event = d.reading(gpu, store, who, &other.iter().map(|&k| ids[k]).collect::<Vec<u32>>());
-                d.encode(gpu, &mut enc, 1, staged.len(), &other_at);
+                d.encode(gpu, &mut enc, 1, staged.len() + hosted.len(), &other_at);
                 gpu.kernels_done(&mut enc, event);
+                gpu_mark(gpu, timed, &mut enc, l, who, "the scratch's others laid out from RAM");
             }
             gpu.submit([enc.finish()]);
         }
@@ -1558,6 +1695,7 @@ impl Qwen4 {
             }
             let t2 = Instant::now();
             self.grouped(who, l, count, picks, &places, On::Scratch, whole);
+            self.gpu_moment_alone(l, who, "the late scratch's experts done");
             self.stats.ssd += (t1 - t0).as_secs_f64() - waited;
             self.stats.gpu += waited;
             self.stats.cpu_experts += t1.elapsed().as_secs_f64();

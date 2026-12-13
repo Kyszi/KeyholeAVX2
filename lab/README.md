@@ -85,6 +85,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | `shareprice.py` | the GPU computing a share of a written run's RAM experts, priced on a session's log: its hand-off tables by run length, and what the share would save with the copy engine's measured times (`results/qwen4-35b.md`) |
 | `logpasses.py` | a served session's passes by the positions they checked, its drafts made and kept, and its reads by the tokens run, from the same log |
 | `logdepth.py` | the same log by the context its requests had: what was written by kind, the passes by their length with their parts, the blocks the cache of old keys read from RAM, and the reads; for setting two sessions side by side (`results/qwen4-35b.md`, "A real session on the half cache and the pinned pool") |
+| `readcycle.py` | a session's reads after its replies for `engine run` with `KEYHOLE_READS`: `make`, a cycle of replies and reads of six sizes from a session's tokens; `sum`, a run's reads by size, several logs side by side |
 | `adlclocks.py` | the GPU's clocks, activity, power and temperatures as its driver reads them, every tenth of a second while a run goes on: whether the card boosts while the engine writes (`docs/benchmarks.md`, "The reference PC") |
 | `agent.py`, `agent.sh` | a yardstick of what a coding agent needs, asked through `engine serve` |
 | `tasks.py` | a yardstick of questions whose answers are known by construction, made from a seed (`check`: its self-check) |

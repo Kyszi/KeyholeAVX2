@@ -138,6 +138,14 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | Two pairs of even pieces for a pair and a short last piece | measured | lost | 909.83 and 917.29 tok/s for 1,039.26 and 1,016.19 | 2026-12-12 |
 | A pair's two pieces made even | measured | no gain | 980.13 and 980.19 tok/s for 995.88 and 975.80 | 2026-12-12 |
 | A checkpoint at any position, by replaying the delta rule | priced | not built | a real session's reads: 67.4 s of 573.7, the longest 9,171 tokens, most of it new text | 2026-12-13 |
+| RAM keeping the bytes of an expert a piece moves into VRAM | counted | not built | the spare slots would serve 6.5% more of 88,000 leaving experts | 2026-12-14 |
+| A long piece alone with its scratch sized by the balance | measured | no gain | reads of 512 to 1,023 tokens 3.97 s for 4.00 | 2026-12-14 |
+| A piece alone making all its moves after the layer | measured | lost | 4.16 s for 3.97 to 4.00 | 2026-12-14 |
+| The experts a piece's moves put out of VRAM read back into RAM at once | measured | not kept | a pair after a reply 36.7 to 44.4 ms a layer for 39.1 to 43.2, the drive waited for longer | 2026-12-14 |
+| A piece's trades by its picks alone in a session (`KEYHOLE_WRITTEN=0`) | measured | no gain | reads 15.12 s for 15.10, replies 209.81 s for 208.04 | 2026-12-14 |
+| Pieces of 256 positions and more as long ones | measured | no gain | reads of 256 to 511 tokens 3.48 s for 3.61 and 3.72 | 2026-12-14 |
+| A short piece alone, not as its halves | measured | lost | reads of 32 to 63 tokens 14.5% longer | 2026-12-14 |
+| A lead of 16 picks for a session's trades | measured | no gain there; kept for a fresh context's | reads 15.07 s for 15.10 with the replies written | 2026-12-14 |
 
 ### Small things on the GPU
 
@@ -260,7 +268,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 - [Fewer bits](#fewer-bits): all fixed weights in 4 bits; 3-bit experts in RAM; the output matrix in two steps, in the lab and with a bound by proof; GPTQ-style rounding; 8-bit experts beside 4-bit ones; `qwen-lean` as the default; Q4_0 or a table of levels; lossless packing; factored experts; the fixed weights and experts coded without loss (UD-IQ4_XS).
 - [Several tokens a pass](#several-tokens-a-pass): **the drafting head in the default mode (overturned on 2026-11-30: the default mode now takes it)**; a lighter head; drafts copied from the context; more drafts a pass; the head's output over a list as the default; the next layer's mask before B's experts; B computing A's experts first; drafts coupled to the sampler's draw; drafts kept by rejection sampling; drafts by the draw's number; the head's list with the tokens the model writes; a pass past 8 positions; block verification of a drawn chain; copies by counts, across sessions, or over the head's chain; copies past a file's line numbers; the head's floors raised deep in a context; draft trees.
 - [The mode that never waits](#the-mode-that-never-waits): waiting less than for the heaviest missing pick; other stand-ins; never waiting on Qwen4-35B-A3B; its experts in mapped VRAM; drafts copied from the context.
-- [Prompts](#prompts): smaller and larger batches; lent rows in the launchers' modes; more threads for a prompt's n-gram rows, and its readers without a lock; a short piece's VRAM experts by expert; the scratch where VRAM holds few experts; a piece's CPU sums written over the pool; a piece's moves before their layer copied a chunk at a time; the card kept busy where its wait is short; the scratch's RAM taken beside a read more gently; a long read's scratch from fewer positions; pieces of 8,192; the CPU taking VRAM's experts; the balance fitted to faster experts by expert; the long run's indexer scores in other forms; K-quant experts a thread a row in other packings; the scratch from RAM at any load (overturned in part); the balance's GPU pair at 0.74 us on UD-Q5_K_M; a long piece's moves laid out by the GPU; a checkpoint at any position by replaying the delta rule.
+- [Prompts](#prompts): smaller and larger batches; lent rows in the launchers' modes; more threads for a prompt's n-gram rows, and its readers without a lock; a short piece's VRAM experts by expert; the scratch where VRAM holds few experts; a piece's CPU sums written over the pool; a piece's moves before their layer copied a chunk at a time; the card kept busy where its wait is short; the scratch's RAM taken beside a read more gently; a long read's scratch from fewer positions; pieces of 8,192; the CPU taking VRAM's experts; the balance fitted to faster experts by expert; the long run's indexer scores in other forms; K-quant experts a thread a row in other packings; the scratch from RAM at any load (overturned in part); the balance's GPU pair at 0.74 us on UD-Q5_K_M; a long piece's moves laid out by the GPU; a checkpoint at any position by replaying the delta rule; around a session's reads after its replies: RAM's copies of moved experts, a piece alone balanced or moving after its layer, the leavers read back at once, trades by picks alone, pieces of 256 as long ones, a short piece without its halves, a lead of 16 in a session.
 - [Small things on the GPU](#small-things-on-the-gpu): kernel rewrites that kept the bits and did not pay, four on Flash-Next and seven at Qwen4-35B-A3B's shapes, and the sixteenth pass's; the twenty-first pass's fetches of more bytes, of other weights and beside other kernels; IQ4_XS's levels from workgroup memory for a prompt's read, and Q4_K's codes by one mask a word; IQ4_XS's levels picked from four words of signed bytes; the seventeenth and eighteenth passes' (a piece's attention with its queries read where used; a product's walk asking a word ahead; the halving by pairs on long rows); the nineteenth pass's (the convolution folded into the delta rule's relay; the indexer's product beside the attention's with no barrier; the attention by class reading its scores in loops, and its classes joined in registers; the relay of 2 or 8 threads a column; a step's new state written behind its picks); the twentieth pass's (a step's state written in place; a short run's products with several rows a workgroup; runs of 3 and 4 asking ahead in the larger products; the relay of Sᵀq̂ carrying the next position's Sᵀk̂); a written pass's hand-off written into RAM by its kernels in other forms (memory the card does not cache; every h′; h′ by hc_ffn_up's kernel); a K-quant sub-block's scale and minimum taken out of its sum; the delta rule's two sums as each group's own chain; the twenty-second pass's (a short run's experts each read once by kernels that scan its picks; down with the positions together, or asking for all its picks at once, or by eight threads a row; the shared expert's gate and up before the picks); a written run's experts each read once by kernels that find its shared experts on the GPU (down in three forms, and gate and up under six positions); on the matrix units, f16 limbs, larger tiles a subgroup, a block's four limbs summed apart, UD-IQ4_XS's and Flash-Next's experts by expert, other workgroups, and the limbs made once ahead of the products; the next layer's weights into the card's cache from a second queue, and loads past the caches (priced); a long piece's chunked delta rule with its chunk in workgroup memory, and its reads eight at a time.
 - [A step's commands and a prompt's trades](#a-steps-commands-and-a-prompts-trades): encoders filled at the load; the next step's commands made early; scratch for the 35B's pieces; the delta rule in registers; a piece that trades nothing.
 - [Small things in the server](#small-things-in-the-server): Qwen's own sentence at the thinking cap; temperature 0.6 for code; a scripted history to show the note copied into a call.
@@ -973,6 +981,34 @@ One line an area; every entry is below, in the order listed. Overturned ones are
   Code session of 2026-12-13 on UD-Q5_K_M (93 requests, a context up to 136,000 positions; `lab/logdepth.py`) reading
   took 67.4 s of the model's 573.7 and its longest read was 9,171 tokens, most of it new text: such a checkpoint
   could save a part of those 12% at most. Not built.
+- **Around a session's reads after its replies** (2026-12-14; the replays and the cycle of
+  [results/qwen-read.md](../results/qwen-read.md#a-sessions-reads-after-its-replies-2026-12-14), UD-Q5_K_M as the app
+  starts it at a context of 262,144; what was kept is there). Each a rig job against the run beside it:
+  - **RAM keeping the bytes of an expert a piece moves into VRAM** (counted, not built), so that it need not be read
+    from the drive when it leaves again: RAM has some 980 slots more than the experts VRAM lacks. Over the 88,000
+    moves of the session read with no reply written, the expert leaving had itself been moved in within the last
+    1,000 moves at 18% of them (11% within 62, which the packing thread's pin holds already; RAM still held 15%), in
+    1,001 to 2,000 at 28%, longer ago at 47%: the spare slots would hold what 6.5% more of them need.
+  - **A long piece alone with its scratch sized by the balance**, as a pair's piece has (measured, no gain): the
+    session's reads of 512 to 1,023 tokens in 3.97 s for 4.00. The piece's layer was not waiting for the CPU's experts
+    (4.6 ms) but for its moves' packing and copies before its VRAM experts (7.0 ms of 18.2 for 19 moves a layer).
+  - **A piece alone making all its moves after the layer** (measured, lost): those reads in 4.16 s for 3.97 to 4.00,
+    and those of 256 to 511 tokens in 3.90 s for 3.61. With no move before its experts the GPU still waited 5.6 ms a
+    layer between a piece's picks and its experts, for the scratch's copies, which now carried the moved experts' work.
+  - **The experts a piece's moves put out of VRAM read back into RAM at once** (measured, not kept), where a pair's
+    second piece waited 1.2 to 1.6 ms of its layer for the drive to bring back what its first piece's moves had just
+    put out: the cycle's first pairs after a reply at 36.7 to 39.6 ms a layer for six and 43.8 and 44.4 for two, for
+    39.1 to 43.2 before, and both pieces waited longer for the drive on average (1.21 and 2.24 ms for 0.21 and 1.18).
+    Leaving the written experts in place removed those moves instead.
+  - **A piece's trades by its picks alone in a session** (`KEYHOLE_WRITTEN=0`; measured, no gain): the session's
+    reads 15.12 s for 15.10, its replies 209.81 s for 208.04.
+  - **Pieces of 256 positions and more as long ones** (`--long 256` with the matrix units and the delta rule's
+    chunks from 256; measured, no gain): the session's reads of 256 to 511 tokens, read with no reply written, in
+    3.48 s for 3.61 and 3.72.
+  - **A short piece alone, not as its halves** (`KEYHOLE_HALVES_FROM=0`; measured, lost): reads of 32 to 63 tokens
+    14.5% longer, of 64 to 127 12.7%, of 128 to 255 25.8% (two reads). A piece that trades nothing keeps its halves.
+  - **A lead of 16 picks for a session's trades** (measured, no gain there): with the replies written the reads took
+    15.07 s for 15.10; it is kept for the trades by picks of a fresh context, where it gains.
 
 ## Small things on the GPU
 

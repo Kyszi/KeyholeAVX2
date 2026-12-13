@@ -688,7 +688,65 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         println!("  each written token drawn: {}{floor}", ["--temperature", "--top-p", "--top-k", "--seed"].map(|f| format!("{f} {}", number(f).map_or("-".into(), |v| v.to_string()))).join(" "));
     }
     let t0 = Instant::now();
-    let logits = m.batch(&prompt, false)?;
+    // KEYHOLE_READS=N,N,...: the prompt's last tokens as reads of their own after the rest, N tokens each in the
+    // order given, each timed: a session's reads of those sizes at the depth the rest leaves. KEYHOLE_READS=@KINDS.bin
+    // (lab/qhot_sessions.py `tokens`: a byte a token, 0 one the model read, 1 of its thinking, 2 of its answer, 3 of
+    // a call): the prompt as that session's calls, each run of tokens it read a read of its own, timed, and each
+    // reply read as a call of its own where the session wrote it, so that a read comes at its depth and after the
+    // text before it. With KEYHOLE_READS_WRITE=1 a reply is written as the session wrote it, token by token with the
+    // head's drafts kept where they are its tokens (the floors a call's where the pass begins in one), and timed
+    // too; KEYHOLE_READS_FROM=N: the calls that end at position N or before are read as one prompt first.
+    let asked = std::env::var("KEYHOLE_READS").unwrap_or_default();
+    let (calls, kinds): (Vec<(usize, bool)>, Vec<u8>) = match asked.strip_prefix('@') {
+        Some(kinds) => {
+            let kinds = std::fs::read(kinds)?;
+            assert!(kinds.len() == prompt.len(), "KEYHOLE_READS: {} kinds for a prompt of {} tokens", kinds.len(), prompt.len());
+            let mut calls: Vec<(usize, bool)> = kinds.chunk_by(|a, b| (*a == 0) == (*b == 0)).map(|run| (run.len(), run[0] == 0)).collect();
+            // The calls before KEYHOLE_READS_FROM as one read.
+            let from = std::env::var("KEYHOLE_READS_FROM").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let (mut first, mut taken) = (0, 0);
+            while taken < calls.len() && first + calls[taken].0 <= from {
+                first += calls[taken].0;
+                taken += 1;
+            }
+            if taken > 1 {
+                calls.splice(..taken, [(first, false)]);
+            }
+            (calls, kinds)
+        }
+        None => {
+            let reads: Vec<usize> = asked.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            let first = prompt.len().checked_sub(reads.iter().sum::<usize>()).filter(|&n| n > 0).expect("KEYHOLE_READS asks for more tokens than the prompt has after its first");
+            (std::iter::once((first, false)).chain(reads.into_iter().map(|n| (n, true))).collect(), vec![])
+        }
+    };
+    let writes = std::env::var_os("KEYHOLE_READS_WRITE").is_some_and(|v| v != "0");
+    let (mut logits, mut at) = (vec![], 0);
+    for &(n, read) in &calls {
+        let t = Instant::now();
+        let written = !read && writes && at > 0 && !kinds.is_empty();
+        if written {
+            let (reply, kind) = (&prompt[at..at + n], &kinds[at..at + n]);
+            let mut run = 0;
+            while run < n {
+                (m.sampled, m.draws) = (Some(kind[run] == 3), None);
+                m.write(reply[run], &mut |after, _| {
+                    run += 1;
+                    if run == n {
+                        logits = after.to_vec();
+                    }
+                    (reply[run.min(n - 1)], run < n)
+                })?;
+            }
+        } else {
+            logits = m.batch(&prompt[at..at + n], false)?;
+        }
+        let s = t.elapsed().as_secs_f64();
+        if calls.len() > 1 {
+            println!("{} of {n} tokens after {at}: {:.1} ms = {:.1} tok/s", if read { "read" } else if written { "written" } else { "text" }, 1e3 * s, n as f64 / s);
+        }
+        at += n;
+    }
     // KEYHOLE_PARK_PROBE=FILE (park.rs): the prompt's context parked, another conversation (FILE's tokens) read from
     // position 0, and the prompt's taken back before anything is written; with --follow against a run without it, the
     // logits of every written token are the same to the bit where parking is exact.

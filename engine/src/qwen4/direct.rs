@@ -387,6 +387,11 @@ struct Reading {
 /// starts in the scratch or among the indexer's scores.
 pub(super) type Place = (usize, [usize; 3], u64);
 
+/// An expert the copy engine takes from memory of the engine's own, where the CPU put it as the file has it,
+/// its three matrices one after another (`Direct::encode_staged`): that memory, the byte where the expert
+/// starts there, its layer, and the byte where its slot starts among the indexer's scores.
+pub(super) type Hosted = (vk::Buffer, u64, usize, u64);
+
 /// The store's RAM as the GPU's own memory, and what the scratch needs to lay experts out from it.
 pub(super) struct Direct {
     pieces: Vec<(Buffer, vk::Buffer, vk::DeviceMemory)>, // none until the taking is done (`adopt`)
@@ -612,9 +617,9 @@ impl Direct {
     ///
     /// The run's room and event are free again: the kernels of its previous layer that read them
     /// came before that layer's next one in the queue, whose picks are in hand.
-    pub(super) fn encode_staged(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, who: usize, experts: &[Place]) -> vk::Event {
+    pub(super) fn encode_staged(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, who: usize, experts: &[Place], hosted: &[Hosted], waited: impl FnOnce(&mut wgpu::CommandEncoder)) -> vk::Event {
         let s = self.staged.as_ref().expect("the copy engine's part");
-        assert!(experts.len() <= STAGED, "more experts than the copy engine's room holds");
+        assert!(experts.len() + hosted.len() <= STAGED, "more experts than the copy engine's room holds");
         let who = who.min(1);
         // Each expert's matrices one after the other in its place of the room, `one` bytes apart.
         let mut regions = vec![];
@@ -624,14 +629,20 @@ impl Direct {
                 regions.push((self.pieces[p].1, (at - p * self.piece) as u64, s.rooms[who].1, (k * self.one + sizes[..part].iter().sum::<usize>()) as u64, sizes[part] as u64));
             }
         }
+        // Those from the engine's own memory after them: the three matrices are one run of bytes there.
+        for (k, &(from, at, l, _)) in hosted.iter().enumerate() {
+            regions.push((from, at, s.rooms[who].1, ((experts.len() + k) * self.one) as u64, self.lays.sizes(l).iter().sum::<usize>() as u64));
+        }
+        let experts: Vec<(usize, u64)> = experts.iter().map(|&(l, _, slot_at)| (l, slot_at)).chain(hosted.iter().map(|&(_, _, l, slot_at)| (l, slot_at))).collect();
         gpu.reset(s.done[who]);
         // Safety: the copies read RAM that stays as it is until the event is set (`Store::gpu_reading`)
         // and write the run's room, which nothing else uses until the kernel below has read it.
         let copying = unsafe { s.dma.copy(&regions, None) };
         s.copies.as_ref().expect("the copy engine's thread").send((copying, s.done[who])).expect("the copy engine's thread");
         gpu.wait_for_copies(enc, s.done[who]);
+        waited(enc); // KEYHOLE_TIMELINE: the GPU's clock once the copies are there
         let mut params = vec![0u8; experts.len() * self.stride as usize];
-        for (k, &(l, _, slot_at)) in experts.iter().enumerate() {
+        for (k, &(l, slot_at)) in experts.iter().enumerate() {
             let sizes = self.lays.sizes(l);
             let src = [0, 1, 2].map(|part| (k * self.one + sizes[..part].iter().sum::<usize>()) / 4);
             let at = self.lays.at(l, src, slot_at as usize / 4);

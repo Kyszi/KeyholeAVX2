@@ -4,6 +4,19 @@
 
 ### The engine (`engine/`)
 
+- **A session's reads after its replies are shorter**, on the files whose experts VRAM and RAM hold (Qwen4-35B-A3B
+  in 4 to 6 bits). Once a session had written, the first piece of a read put back the experts written most often
+  over the ones the reply before had moved in, some 800 to 1,900 experts a read. Now the experts written tokens used
+  keep their places, a piece of fewer than 1,024 positions trades nothing, a long piece that trades goes alone and
+  not as its halves, a trade by picks takes a lead of a 64th of the piece's positions, and a long piece's scratch
+  experts in RAM the GPU does not reach go through the copy engine. With a session's replies written between the
+  reads, a cycle of 24 reads took 8.4% less on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% less, a whole pair
+  of pieces as before) and 6.1% less on UD-IQ4_XS, the replies written as fast; a fresh read of 50,000 tokens went
+  at 1,269 tok/s for 1,173. The gates print their hashes. Each has a switch (`--trades 256`, `KEYHOLE_WRITTEN=rank`,
+  `KEYHOLE_TRADING_HALVES=1`, `KEYHOLE_PICKS_LEAD=2`, `KEYHOLE_SCRATCH_RAW=0`); not yet run in a real session.
+- `engine run` replays a session's reads with `KEYHOLE_READS` (its replies written with `KEYHOLE_READS_WRITE=1`), and
+  `lab/readcycle.py` makes a cycle of reads after replies from a session's tokens and sums a run's log.
+
 - **Fixed: a run could stop with `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`** after a long read on a file
   with K-quant experts, where the pools of old keys and values were larger than the default's. The GPU took pieces of
   the experts' RAM until the driver refused one, which left what came after as little room as the sizes' chance gave;

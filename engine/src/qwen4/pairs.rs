@@ -60,6 +60,7 @@ pub(super) struct Pair {
     /// The scratch's way in for B, as `Grouped::from`: two buffers of its own, so that A's and
     /// B's packing wait each for its own copies only.
     pub(super) from: [(Buffer, *mut u8, vk::Event, bool); 2],
+    pub(super) from_raw: [vk::Buffer; 2], // the same memory as the copy engine takes it (`Grouped::from_raw`)
     pub(super) rounds: usize,
     /// As `Grouped::short_in`, on its own h′.
     pub(super) short_in: Vec<BindGroup>,
@@ -133,13 +134,15 @@ impl Qwen4 {
     /// before the first half's experts; the second half's CPU experts still run under the first's
     /// next layer. Served sessions' lone pieces of 256 to 1,024 positions (a picture's 757, a
     /// file's few hundred) were 31 to 70% of their reading, their GPU idle 25 to 50% of a layer for
-    /// the CPU's experts. KEYHOLE_TRADING_HALVES=0: such a piece goes alone, as before.
+    /// the CPU's experts. Since the matrix units a long piece that trades (512 positions or more) goes alone
+    /// where its products take them (`trading_halves`): only one of 256 to 511 positions goes as its halves.
+    /// KEYHOLE_TRADING_HALVES=1: every piece that trades, as before; 0: none.
     pub(super) fn halves(&self, run: &[u32]) -> Option<(usize, bool)> {
         static FROM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
         let from = *FROM.get_or_init(|| std::env::var("KEYHOLE_HALVES_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(HALVES_FROM));
         let (n, at) = (run.len(), run.len() / 2);
         let quiet = n < self.trades || self.still;
-        let fits = (quiet && n < self.long) || (!quiet && trading_halves());
+        let fits = (quiet && n < self.long) || (!quiet && trading_halves(n >= self.long && n >= crate::mma::from() && self.gpu.mma));
         (self.pair.is_some() && from > 0 && n >= from && fits && at > self.short && (!self.record || n <= self.recorded())).then_some((at, !quiet))
     }
 

@@ -37,6 +37,11 @@ The 4-bit-experts file read the same 100,000 tokens at 1,469.04 tok/s.
   is 11 to 13% faster than on 0.1.8. A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,167.7 tok/s for
   0.1.10's 1,035.4 ([qwen-read.md](qwen-read.md), the sections of 2026-12-13).
 
+- **Since 0.1.11, not released** (2026-12-14): a session's reads after its replies. With the replies written between
+  them, a cycle of 24 reads took 8.4% less on UD-Q5_K_M at a context of 262,144 and 6.1% less on UD-IQ4_XS (reads of
+  300 to 700 tokens some 20% less, a whole pair of pieces as before), the replies written as fast, and a fresh read
+  of 50,000 tokens went at 1,269 tok/s for 1,173: a read no longer puts back the experts the reply before moved out
+  ([qwen-read.md](qwen-read.md#a-sessions-reads-after-its-replies-2026-12-14)). Not yet run in a real session.
 - **Reads in 0.1.10** (2026-12-12, against 0.1.9 in one sitting, as the app starts each file): 50,000 tokens at a
   context of 262,144 at 1,456.63 tok/s on UD-IQ4_XS (0.1.9: 1,252.19) and 1,333.94 on UD-Q5_K_M (1,202.39); the code
   prompt in the app's pieces of 1,024 at 1,022.53 (797.85); pieces of 300 as before (587.51 for 587.42); writing as
