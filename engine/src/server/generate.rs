@@ -114,6 +114,11 @@ impl Server {
         } else {
             String::new()
         };
+        // KEYHOLE_PARK (park.rs): a parked conversation that holds more of this prompt is taken back, or the context
+        // is parked where the prompt throws much of it away.
+        if let Some(line) = self.switch(&prompt, &marks)? {
+            eprintln!("{id}: {line}");
+        }
         // Keep what the context holds of this prompt; run the rest.
         let kept = self.kept(&prompt, &marks);
         self.turns.retain(|t| t.to <= kept); // in the prompt as the context holds them, run again or not

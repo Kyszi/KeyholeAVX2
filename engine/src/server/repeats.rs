@@ -9,6 +9,7 @@ use crate::qwen;
 /// A turn the model wrote that the context holds: `held[from..to]`, from the `<|im_start|>` of the prompt it
 /// answered to its last token run (the one that ended the turn is not), the reply read from it, and the tools
 /// that prompt declared (whose defaults a client may fill into the turn's calls: `same`).
+#[derive(Clone)]
 pub(super) struct Turn {
     pub(super) from: usize,
     pub(super) to: usize,
