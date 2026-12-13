@@ -4,7 +4,7 @@
 # B's reply is A's, word for word. The most likely token every time (no --temperature), so two
 # builds that compute the same numbers write the same reply.
 #
-#   A=path/to/main/engine.exe B=path/to/branch/engine.exe \
+#   A=path/to/main/keyhole-engine.exe B=path/to/branch/keyhole-engine.exe \
 #   MODEL=path/to/Qwen4-35B-A3B-UD-IQ4_XS.gguf WARM=path/to/warm.bin PROMPT=path/to/prompt.bin \
 #   [A_ENV="KEYHOLE_KV16=1"] [B_ENV="KEYHOLE_KV8=1"] [ARGS="--ctx 262144 --batch 1024 --ram-gb 16"] \
 #   [TOKENS=200] [ROUNDS=2] [OUT=ab-out] bash results/strata/ab.sh

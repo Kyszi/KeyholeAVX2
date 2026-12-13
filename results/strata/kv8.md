@@ -59,8 +59,8 @@ Build this branch's engine and main's side by side, then, with your usual switch
 
 ```
 ENV="KEYHOLE_KVRAM=1 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share" \
-A=main/engine/target/release/engine.exe A_ENV="KEYHOLE_KV16=1" \
-B=kv8/engine/target/release/engine.exe  B_ENV="KEYHOLE_KV8=1" \
+A=main/engine/target/release/keyhole-engine.exe A_ENV="KEYHOLE_KV16=1" \
+B=kv8/engine/target/release/keyhole-engine.exe  B_ENV="KEYHOLE_KV8=1" \
 MODEL=Qwen4-35B-A3B-UD-IQ4_XS.gguf WARM=engine/fixtures/qwen4-35b-warm-wiki-1200.bin PROMPT=long.bin \
 ARGS="--ctx 262144 --batch 1024 --ram-gb 16" TOKENS=200 ROUNDS=2 bash results/strata/ab.sh
 ```
@@ -68,5 +68,5 @@ ARGS="--ctx 262144 --batch 1024 --ram-gb 16" TOKENS=200 ROUNDS=2 bash results/st
 It prints each run's prompt and reply tok/s, their means, and whether B's reply is A's word for word. With 8 bits
 the reply may differ; to see by how much, run it again with `SAVE=1`: B then writes A's tokens and prints the share
 of the same most likely token and the mean KL against A's logits. Worth a run too: `B_ENV="KEYHOLE_KV8=1
-KEYHOLE_KVRAM=0"` (262,144 positions' keys in VRAM, 2.85 GB) and `B_ENV="KEYHOLE_KV8=1 KEYHOLE_KVRAM_SLOTS=38912"`
+KEYHOLE_KVRAM=0"` (262,144 positions' keys in VRAM, 2.85 GB) and `B_ENV="KEYHOLE_KV8=1 KEYHOLE_KVRAM_SLOTS=38550"`
 (about the VRAM of 16 bits' default cache).
