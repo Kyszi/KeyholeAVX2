@@ -51,27 +51,83 @@ pub(super) fn best(parked: &[(usize, &[u32])], prompt: &[u32], kept: usize, upto
     (n >= kept + LEAST).then_some(i)
 }
 
+/// Why parking is off for a whole server, or None: no slots asked for (`slots`), --shed (its edge is of
+/// the conversation the context holds, and a parked one would come back with another's), or the engine's
+/// own refusal (`Qwen4::park_refused`). Said once in the log where slots were asked for.
+pub(super) fn off(slots: usize, shed: bool, engine: Option<&'static str>) -> Option<String> {
+    match (slots, shed, engine) {
+        (0, _, _) => Some("KEYHOLE_PARK is not set".into()),
+        (_, true, _) => Some("--shed is on (its edge is the context's own conversation's)".into()),
+        (_, _, Some(why)) => Some(why.into()),
+        _ => None,
+    }
+}
+
+/// What a switch does before a read (`plan`).
+#[derive(Debug, PartialEq)]
+pub(super) struct Plan {
+    /// Take back the parked conversation of this index.
+    pub(super) back: Option<usize>,
+    /// Park the context first.
+    pub(super) park: bool,
+    /// Why a context the prompt throws away was not parked, for the log: it is overwritten as without parking.
+    pub(super) not_parked: Option<&'static str>,
+}
+
+/// The switch before the read of `prompt` (the module's documentation), from the context's `held` tokens, the
+/// `kept` of them the prompt shares, and `live`: why the context itself cannot be parked (it holds pictures,
+/// or the engine is not where its tokens end), or None. `parked`: each parked conversation's index and tokens;
+/// `upto`: where the prompt's first picture begins, or its last token.
+pub(super) fn plan(parked: &[(usize, &[u32])], prompt: &[u32], held: usize, kept: usize, upto: usize, live: Option<&'static str>) -> Plan {
+    let back = best(parked, prompt, kept, upto);
+    let away = held >= LEAST && held - kept.min(held) >= LEAST;
+    Plan { back, park: away && live.is_none(), not_parked: live.filter(|_| away) }
+}
+
 impl Server {
+    /// Says once, at the start, why KEYHOLE_PARK is off where it was asked for.
+    pub(super) fn park_said(&self) {
+        if slots() > 0 {
+            match off(slots(), self.shed.is_some(), self.m.park_refused()) {
+                Some(why) => eprintln!("KEYHOLE_PARK={} asked for, but no conversation will be parked: {why}", slots()),
+                None => eprintln!("KEYHOLE_PARK={}: up to {} conversations parked in RAM (server/park.rs)", slots(), slots()),
+            }
+        }
+    }
+
     /// Before the read of `prompt` (the module's documentation): parks the context and takes back a parked
     /// conversation where that holds more of it, or parks the context where the prompt throws much of it away.
-    /// Returns a line for the log, or None where nothing changed.
+    /// Where parking is off it does nothing, but for freeing parked conversations the engine can no longer take
+    /// back (a picture seen since they were parked), which it says. Returns a line for the log, or None.
     pub(super) fn switch(&mut self, prompt: &[u32], marks: &[(usize, u64)]) -> io::Result<Option<String>> {
-        if slots() == 0 || self.shed.is_some() {
-            return Ok(None);
+        if let Some(why) = off(slots(), self.shed.is_some(), self.m.park_refused()) {
+            if self.parked.is_empty() {
+                return Ok(None);
+            }
+            let gone: usize = self.parked.drain(..).map(|s| s.held.len()).sum();
+            return Ok(Some(format!("parking is off from here on ({why}): the parked conversations' {gone} tokens are let go")));
         }
         let kept = self.kept(prompt, marks);
         let upto = marks.first().map_or(prompt.len() - 1, |m| m.0).min(prompt.len() - 1);
+        let live = if !self.pictured.is_empty() {
+            Some("the context holds pictures")
+        } else if self.m.pos != self.held.len() {
+            Some("the engine is not where the context's tokens end")
+        } else {
+            None
+        };
         let listed: Vec<(usize, &[u32])> = self.parked.iter().enumerate().map(|(i, s)| (i, s.held.as_slice())).collect();
-        let back = best(&listed, prompt, kept, upto);
-        let parkable = self.pictured.is_empty() && self.m.pos == self.held.len() && self.m.park_refused().is_none();
-        let away = parkable && self.held.len() >= LEAST && self.held.len() - kept >= LEAST;
-        if back.is_none() && !away {
-            return Ok(None);
+        let Plan { back, park, not_parked } = plan(&listed, prompt, self.held.len(), kept, upto, live);
+        let mut said = vec![];
+        if let Some(why) = not_parked {
+            said.push(format!("the context's {} tokens are not parked ({why}) and the prompt goes on from token {kept}", self.held.len()));
+        }
+        if back.is_none() && !park {
+            return Ok((!said.is_empty()).then(|| said.join("; ")));
         }
         let t0 = Instant::now();
         let taken = back.map(|i| self.parked.remove(i));
-        let mut said = vec![];
-        if away {
+        if park {
             while self.parked.len() >= slots() {
                 let oldest = (0..self.parked.len()).min_by_key(|&i| self.parked[i].used).expect("a parked conversation");
                 let gone = self.parked.remove(oldest);
@@ -85,10 +141,16 @@ impl Server {
         }
         if let Some(slot) = taken {
             let n = common(&slot.held, prompt);
-            said.push(format!("a parked conversation of {} tokens taken back, which holds {n} of the prompt where the context held {kept}", slot.held.len()));
-            self.m.unpark(slot.parked, &slot.held)?;
-            (self.held, self.turns) = (slot.held, slot.turns);
-            self.pictured.clear();
+            let len = slot.held.len();
+            // `unpark` refuses before it changes anything; the context then goes on as it is.
+            match self.m.unpark(slot.parked, &slot.held) {
+                Ok(()) => {
+                    said.push(format!("a parked conversation of {len} tokens taken back, which holds {n} of the prompt where the context held {kept}"));
+                    (self.held, self.turns) = (slot.held, slot.turns);
+                    self.pictured.clear();
+                }
+                Err(e) => said.push(format!("a parked conversation of {len} tokens let go, not taken back: {e}")),
+            }
         }
         self.m.gpu().wait();
         Ok(Some(format!("{} in {:.3} s", said.join("; "), t0.elapsed().as_secs_f64())))
@@ -103,7 +165,34 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
-    use super::{best, common, LEAST};
+    use super::{best, common, off, plan, Plan, LEAST};
+
+    #[test]
+    fn parking_is_off_where_it_cannot_be_exact() {
+        assert_eq!(off(1, false, None), None);
+        assert!(off(0, false, None).is_some());
+        assert!(off(2, true, None).unwrap().contains("--shed"));
+        assert!(off(1, false, Some("KEYHOLE_KVRAM keeps old positions in its own pools")).unwrap().contains("KEYHOLE_KVRAM"));
+        assert!(off(1, false, Some("a picture has been seen since the load")).unwrap().contains("picture"));
+    }
+
+    #[test]
+    fn a_context_that_holds_pictures_is_never_parked() {
+        let a: Vec<u32> = (0..5000).collect();
+        let other: Vec<u32> = (0..3000).map(|t| t + 100_000).collect();
+        // The prompt throws the context away: parked where it can be,
+        assert_eq!(plan(&[], &other, a.len(), 0, other.len() - 1, None), Plan { back: None, park: true, not_parked: None });
+        // and not where it holds pictures, which is said: the context is overwritten as without parking.
+        let p = plan(&[], &other, a.len(), 0, other.len() - 1, Some("the context holds pictures"));
+        assert_eq!(p, Plan { back: None, park: false, not_parked: Some("the context holds pictures") });
+        // A short context, or one the prompt keeps, is neither parked nor said.
+        assert_eq!(plan(&[], &other, LEAST - 1, 0, other.len() - 1, Some("x")), Plan { back: None, park: false, not_parked: None });
+        assert_eq!(plan(&[], &a, a.len(), a.len() - 1, a.len() - 1, None), Plan { back: None, park: false, not_parked: None });
+        // A parked one is taken back with the context parked; not past the prompt's first picture.
+        let prompt_a: Vec<u32> = a.iter().copied().chain([7]).collect();
+        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, prompt_a.len() - 1, None), Plan { back: Some(0), park: true, not_parked: None });
+        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, 100, None).back, None);
+    }
 
     #[test]
     fn a_parked_conversation_is_taken_back_where_it_holds_least_more() {

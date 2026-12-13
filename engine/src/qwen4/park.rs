@@ -37,18 +37,27 @@ pub struct Parked {
     pub bytes: u64,
 }
 
+/// Why no context can be parked or taken back, or None: KEYHOLE_KVRAM (`kvram`: its old positions
+/// live in its own pools, which parking does not copy), a picture seen since the load (`turned`: the
+/// rotary table's rows follow the pictures' places from then on, for good), the never-waiting mode
+/// (`no_wait`: its `restart` puts VRAM back to the switch).
+pub(super) fn refused(kvram: bool, turned: bool, no_wait: bool) -> Option<&'static str> {
+    if kvram {
+        Some("KEYHOLE_KVRAM keeps old positions in its own pools")
+    } else if turned {
+        Some("a picture has been seen since the load")
+    } else if no_wait {
+        Some("the never-waiting mode")
+    } else {
+        None
+    }
+}
+
 impl Qwen4 {
-    /// Why the context cannot be parked or taken back now, or None (the module's documentation).
+    /// Why the context cannot be parked or taken back now, or None (`refused`). `park` and `unpark`
+    /// check it themselves: neither changes anything where it says why.
     pub fn park_refused(&self) -> Option<&'static str> {
-        if self.kvram.is_some() {
-            Some("KEYHOLE_KVRAM keeps old positions in its own pools")
-        } else if self.turned {
-            Some("a picture has been seen since the load")
-        } else if self.no_wait {
-            Some("the never-waiting mode")
-        } else {
-            None
-        }
+        refused(self.kvram.is_some(), self.turned, self.no_wait)
     }
 
     /// The buffers filed by position that a context of `pos` positions has written, each with the
