@@ -514,6 +514,7 @@ mod pairs; // a prompt's pieces two at a time
 mod rows; // embedding and n-gram rows
 mod quants; // unsloth's files: K-quants and IQ4_XS at the load
 mod keep; // checkpoints, rewind, restart
+mod park; // a conversation's context parked in RAM and taken back
 mod replay; // a refused draft's kept positions walked again in the recurrent layers
 mod picture; // pictures and their places
 mod times; // where the time goes
@@ -532,6 +533,7 @@ use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;
 use rows::{PAGE, RowReads, Ngram, Rows};
 pub use keep::Stay;
+pub use park::Parked;
 use keep::{Checkpoint, Back};
 pub use picture::Picture;
 use picture::{frequencies, rope_table};
@@ -1139,6 +1141,8 @@ pub struct Qwen4 {
     ple_in: Buffer, // [position][d]: E, the token's n-gram rows
     state: Vec<Buffer>, // what a sequence carries: S, the convolution windows, the n-gram history; zeroed by `reset`
     raws: Vec<Buffer>,  // each attention layer's ring of the indexer's raw keys, `raw_ring` positions of it (k::IDX_PREP)
+    pooled: Vec<Buffer>, // each attention layer's pooled keys, a row of 128 a block of four positions (k::IDX_POOL): for `park`
+    filed: Vec<Buffer>,  // the shared buffers that hold the attention layers' keys and values from byte 0 on, `key_bytes` a position: for `park`
     raw_ring: usize,
     checkpoints: Vec<Checkpoint>, // of the sequence so far, by position (`keep`, `rewind`)
     pinned: [Option<usize>; 2],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
