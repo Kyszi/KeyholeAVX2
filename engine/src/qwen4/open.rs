@@ -1737,7 +1737,7 @@ impl Qwen4 {
             long: LONG,
             scratch_from: None,
             trades: TRADES,
-            post_read: POST_READ,
+            post_read: 0, // off unless asked for (--post-read POST_READ): not measured as a gain (results/merges-2026-12-13.md)
             read_since: 0,
             burst: 0,
             grouped,

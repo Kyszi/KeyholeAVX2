@@ -945,7 +945,7 @@ pub fn command(args: &[String]) -> io::Result<()> {
             eprintln!("       a batch's piece of --long N positions or more ({LONG}) computes its experts on the GPU by expert, those of RAM");
             eprintln!("       that --scratch-from N positions picked ({SCRATCH_FROM}) through a scratch: not a step's bits");
             eprintln!("       a piece of fewer than --trades N positions ({TRADES}) trades no experts between RAM and VRAM (0: every piece trades)");
-            eprintln!("       after a read of --post-read N positions or more ({POST_READ}; 0: never) the reply's first {POST_BURST} positions move more experts where moves arrive late, the read's uses faded (KEYHOLE_POST_BURST, KEYHOLE_POST_AGE)");
+            eprintln!("       after a read of --post-read N positions or more (0, the default: never; {POST_READ} as built) the reply's first {POST_BURST} positions move more experts where moves arrive late, the read's uses faded (KEYHOLE_POST_BURST, KEYHOLE_POST_AGE)");
             eprintln!("       engine against MODEL.gguf WARM.bin PROMPT.bin LOGITS.gguf...  against llama.cpp's logits (llama-results) at every position");
             eprintln!("       engine back MODEL.gguf WARM.bin PROMPT.bin [--at D] [--tokens N] [--ctx N]  the context going back: the prompt and N tokens (16), then a prompt that");
             eprintln!("              differs at token D read from the latest checkpoint before it, against the same read from zero (the same bits with --still and a pinned hot set)");

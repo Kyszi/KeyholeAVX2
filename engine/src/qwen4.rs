@@ -288,8 +288,8 @@
 //! a read's last piece of 59 (results/qwen-kernels.md, "A prompt's tail and a long read").
 //! A piece of TRADES positions or more trades as before.
 //!
-//! The hand-off from a long read to its reply (`post_read`; --post-read N, POST_READ 4,096;
-//! 0: none). After a prompt of 16,458 positions the first 60 tokens were written at 20.2
+//! The hand-off from a long read to its reply (`post_read`; --post-read N, e.g. POST_READ 4,096;
+//! 0, the default: none). After a prompt of 16,458 positions the first 60 tokens were written at 20.2
 //! tok/s for 39.2 after one of 1,354, with 24.7% of their picks in VRAM for 68.2%
 //! (results/qwen-kernels.md, "A long read: the cause I gave was wrong"): VRAM holds what the
 //! read's last trading piece picked most, and the steps' moves are slow to change that for
@@ -616,7 +616,8 @@ const SCRATCH_FROM_COPIED: usize = 32;
 /// 512 experts, where a tail of 19 has 190.
 const TRADES: usize = 256;
 /// A read of at least this many positions since the last written token hands its reply
-/// over (`Qwen4::post_read`, module documentation; --post-read N, 0: never): four pieces of
+/// over where asked for (`Qwen4::post_read`, module documentation; --post-read N; off by
+/// default, 0, since the RX 9070 XT's runs found no gain in it): four pieces of
 /// the server's 1,024, where the reply after a prompt of 1,354 found 68% of its picks in
 /// VRAM and the one after 16,458 found 25%.
 const POST_READ: usize = 4096;
@@ -1089,7 +1090,7 @@ pub struct Qwen4 {
     /// A piece of fewer positions trades no experts (TRADES; 0: every piece trades).
     pub trades: usize,
     /// The hand-off from a long read to its reply (`post_read`): a read of at least this many
-    /// positions since the last written token (POST_READ; --post-read N; 0: none) fades what
+    /// positions since the last written token (--post-read N, POST_READ the size it was built for; 0, the default: none) fades what
     /// the read counted for the steps' moves and lets the reply's first POST_BURST positions
     /// move as many experts as the moves' memory holds.
     pub post_read: usize,
