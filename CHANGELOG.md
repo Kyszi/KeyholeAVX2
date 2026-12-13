@@ -1,5 +1,25 @@
 # Changelog
 
+## Not yet released
+
+### The engine (`engine/`)
+
+- **Fixed: a run could stop with `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`** after a long read on a file
+  with K-quant experts, where the pools of old keys and values were larger than the default's. The GPU took pieces of
+  the experts' RAM until the driver refused one, which left what came after as little room as the sizes' chance gave;
+  a piece is now taken only while a GiB more would be given after it.
+- `KEYHOLE_POOL_PIN=1` is taken only on a processor whose every core has two threads numbered side by side.
+- `run --follow` takes a text without logits, and `lab/copytext.py` makes one that copies pieces of its prompt: a reply
+  written in the long passes a session's calls get, the same in every run.
+
+### Records
+
+- `results/qwen4-35b.md`, "What a session's calls cost deep in a context, and a reply that copies its context" and "A
+  real session on the half cache and the pinned pool": a cache of half the size and the pinned pool won 7% on that
+  reply and nothing in a real session, and are not the default; `lab/logdepth.py` reads a session's log a kind of pass
+  at a time. `docs/negative-results.md`: both entries, a pass of eight in halves (no gain as built), and the buffers
+  sized for the whole context, which the copied reply prices at 7 to 9%.
+
 ## 0.1.11 (2026-12-13)
 
 ### The engine (`engine/`)

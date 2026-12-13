@@ -633,6 +633,9 @@ fn back(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usize) 
 /// A run that `generate` kept (--save) and another follows (--follow): the prompt, the tokens
 /// written, and the logits each was chosen from. In the file: three u32 (prompt length, tokens
 /// written, vocabulary), the prompt, the tokens written, then the logits [written][vocabulary] f32.
+/// A file that ends after the tokens written is a text to write and no run's (made by hand, say
+/// to have a reply copy its own context as a session's calls do): it is followed, and compared
+/// with nothing.
 struct Saved {
     prompt: Vec<u32>,
     written: Vec<u32>,
@@ -644,7 +647,7 @@ impl Saved {
         let bytes = std::fs::read(path)?;
         let words: Vec<u32> = bytes.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         let (p, w, v) = (words[0] as usize, words[1] as usize, words[2] as usize);
-        assert_eq!(words.len(), 3 + p + w + w * v, "{} is not a saved run", path.display());
+        assert!(words.len() == 3 + p + w + w * v || words.len() == 3 + p + w, "{} is not a saved run", path.display());
         let (prompt, written) = (words[3..3 + p].to_vec(), words[3 + p..3 + p + w].to_vec());
         Ok(Saved { prompt, written, logits: words[3 + p + w..].iter().map(|&b| f32::from_bits(b)).collect() })
     }
@@ -772,7 +775,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     if let Some(path) = file("--save") {
         Saved { prompt: prompt.clone(), written: written.clone(), logits: all.clone() }.write(&path, m.vocab)?;
     }
-    if let Some(f) = &follow {
+    if let Some(f) = follow.as_ref().filter(|f| !f.logits.is_empty()) {
         let (mut sum, mut same) = (0.0, 0);
         for t in 1..tokens {
             let (k, s) = kl(&f.logits[t * m.vocab..][..m.vocab], &all[t * m.vocab..][..m.vocab]);

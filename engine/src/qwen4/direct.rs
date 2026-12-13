@@ -43,6 +43,9 @@ use super::*;
 /// store before it refused a piece (a measurement of 2026-11-30 that took RAM for the moves), and the
 /// engine's own memory in RAM for the GPU counts against the same half of RAM.
 const RAM_GB: f64 = 14.0;
+/// Bytes of RAM the driver must still give after a piece is taken, for the host buffers made
+/// later (a run's checkpoints, 118 MB each and eight at most; a queue's writes): a GiB.
+const HOST_MARGIN: u64 = 1 << 30;
 
 /// The kernel: an expert's three matrices from a piece of RAM, as the model file has them (each
 /// block of 32 weights two bytes of scale, then sixteen of weights), into its slot of the scratch
@@ -531,6 +534,14 @@ impl Direct {
             for (at, bytes) in pieces {
                 if stopped.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
+                }
+                // The driver gives a device RAM up to a limit its host buffers share, and pieces taken
+                // until it refused one left what came after no room: with a KEYHOLE_KVRAM cache of
+                // 10,240 slots (pools of 4.53 GB) ten pieces went as with 20,480, and a checkpoint's
+                // buffer after the read stopped the run (ERROR_OUT_OF_DEVICE_MEMORY). So a piece is
+                // taken only while the driver would give HOST_MARGIN more after it.
+                if !importer.host_room(bytes as u64 + HOST_MARGIN) {
+                    return true;
                 }
                 // Without this, a submission failed for want of memory soon after (results/qwen4-35b.md).
                 if !holder.holds(before, before + bytes) {

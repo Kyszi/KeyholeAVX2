@@ -123,9 +123,16 @@ const LOOK: Duration = Duration::from_millis(1);
 /// other), the first core left to the caller, and every worker looking for a call between calls.
 /// On a Ryzen 9 5900X that took a call 14 to 16 us for 39 to 44 and wrote 163.05 tok/s for 153.65
 /// (results/rx9070xt-host.md). Else, as before, the hardware threads but FREE and the caller's,
-/// LOOKERS of them looking. Where each task runs, not what it computes: the same bits. Off by
-/// default: on the RX 7900 GRE's PC (a Ryzen 7 7800X3D, 7 workers for 11) it wrote no faster
-/// (218.57 tok/s for 219.16), and it is not measured on a CPU without two threads a core.
+/// LOOKERS of them looking. Where each task runs, not what it computes: the same bits. Off unless
+/// set: on the RX 7900 GRE's PC (a Ryzen 7 7800X3D, 7 workers for 11) it wrote no faster at first
+/// (218.57 tok/s for 219.16). Since a call's wake-ups are shared it does where the CPU's experts
+/// are what a pass waits for, deep in a context: UD-Q5_K_M wrote a reply that copies eight pieces
+/// of its context at 192.72 tok/s for 187.8 after 85,354 positions (the CPU's experts of a pass of
+/// eight 14.46 ms for 15.47) and read that prompt as fast, and UD-IQ4_XS 272.82 for 266.27 with
+/// the cache halved for both. In a real session of Claude Code on the engine, beside the app, its
+/// experts were no faster (43.1 us an expert for 43.4): under 1%, so no launcher sets it
+/// (results/qwen4-35b.md, "A real session on the half cache and the pinned pool"). Only where
+/// every core has two threads numbered side by side (`paired`): elsewhere the pool stays as it is.
 struct Shape {
     workers: usize,
     lookers: usize,
@@ -133,15 +140,47 @@ struct Shape {
 }
 
 fn shape(threads: usize) -> Shape {
-    let pin = std::env::var_os("KEYHOLE_POOL_PIN").is_some_and(|v| v == "1");
+    let pin = std::env::var_os("KEYHOLE_POOL_PIN").is_some_and(|v| v == "1") && paired(threads);
     let workers = if pin { (threads / 2).saturating_sub(1) } else { threads.saturating_sub(1 + FREE) };
     Shape { workers, lookers: if pin { workers } else { LOOKERS }, pin }
+}
+
+/// Windows' SYSTEM_LOGICAL_PROCESSOR_INFORMATION: the logical processors of one core, cache or
+/// node as a mask, what it is (0: a core), and its particulars, which nothing here reads.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Processors {
+    mask: usize,
+    relationship: u32,
+    rest: [u64; 2],
 }
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentThread() -> isize;
     fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
+    fn GetLogicalProcessorInformation(buffer: *mut Processors, length: *mut u32) -> i32;
+}
+
+/// Whether each of this PC's cores has two threads that Windows numbers side by side, logical
+/// processors 2k and 2k + 1, as the pinned shape takes it (`shape`): not so on a processor with
+/// one thread a core, or with cores of both kinds, or where Windows does not say.
+fn paired(threads: usize) -> bool {
+    let mut bytes = 0u32;
+    // Safety: asked with no buffer, the call only says how many bytes its answer takes.
+    unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut bytes) };
+    let mut all = vec![Processors { mask: 0, relationship: 0, rest: [0; 2] }; bytes as usize / std::mem::size_of::<Processors>()];
+    // Safety: a buffer of the bytes the call asked for.
+    if all.is_empty() || unsafe { GetLogicalProcessorInformation(all.as_mut_ptr(), &mut bytes) } == 0 {
+        return false;
+    }
+    let cores: Vec<usize> = all.iter().filter(|p| p.relationship == 0).map(|p| p.mask).collect();
+    pairs(&cores, threads)
+}
+
+/// `paired` of the cores' masks: as many cores as half the threads, each a pair 2k, 2k + 1.
+fn pairs(cores: &[usize], threads: usize) -> bool {
+    threads % 2 == 0 && cores.len() == threads / 2 && cores.iter().all(|&m| m.count_ones() == 2 && m.trailing_zeros() % 2 == 0 && m >> m.trailing_zeros() == 0b11)
 }
 
 /// A worker: runs the calls' tasks; between calls it sleeps until a call wakes it, a looker
@@ -485,6 +524,15 @@ pub(crate) fn experts_many_then(store: &Store, jobs: &[(u32, Vec<usize>)], x: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pinned_shape_only_where_every_core_is_a_pair_of_neighbours() {
+        assert!(pairs(&[0b11, 0b1100, 0b11_0000, 0b1100_0000], 8));
+        assert!(!pairs(&[0b1, 0b10, 0b100, 0b1000], 4)); // one thread a core
+        assert!(!pairs(&[0b11, 0b1100, 0b1_0000, 0b10_0000], 6)); // cores of both kinds
+        assert!(!pairs(&[0b101, 0b1010], 4)); // two threads a core, not numbered side by side
+        assert!(!pairs(&[0b11, 0b1100], 8)); // fewer cores than half the threads
+    }
 
     #[test]
     fn decodes_a_q8_block_by_hand() {

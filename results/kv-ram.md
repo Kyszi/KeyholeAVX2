@@ -1160,3 +1160,54 @@ rule that sets the size by the load or by the CPU's share of the picks, which th
 not warrant; the emulation's gap (8.9% from pinned experts against 1.5% at a real context) beyond the reason given.
 All of it ran on the engine before the CPU's experts' call was made cheaper ([qwen4-35b.md](qwen4-35b.md), "A call of
 the CPU's experts"): with it the GPU waits less for the CPU, and more experts in VRAM are worth less than here.
+
+## Half the cache where the experts are large (2026-12-13)
+
+**Taken back the same day:** a real session did not show the gain, and every file has 20,480 slots again (the end of
+this section, and [qwen4-35b.md](qwen4-35b.md#a-real-session-on-the-half-cache-and-the-pinned-pool-no-gain-both-off-again-2026-12-13-later)).
+
+The section above weighed the smaller cache on a drawn chat reply, whose passes are short: 1.2 to 3.4% of a pass. A
+session's time is mostly its calls, in passes of 8 positions, and there the GPU waits for the CPU's experts a third of
+a pass: a real session of Claude Code on the engine on UD-Q5_K_M took 40.2 ms a pass of 8 with 13.1 idle, where RAM
+served 17.6 to 18.0% of the picks past 100,000 positions
+([qwen4-35b.md](qwen4-35b.md), "What a session's calls cost deep in a context, and a reply that copies its context").
+Measured on a reply shaped so (it copies eight pieces of its context; the commands and the whole table are there):
+
+| file, positions | slots | written, tok/s | the prompt, tok/s | RAM's share of the picks |
+|---|---|---|---|---|
+| UD-Q5_K_M, 85,354 | 20,480 | 187.33, 188.26, 190.49 | 1,414.40, 1,372.18, 1,399.63 | 18.4% |
+| | 15,360 | 194.43 | 1,383.33 | 16.9% |
+| | 10,240 | 199.11 | 1,328.77 | 15.6% |
+| | 5,120 | 198.93 | 1,154.48 | 14.5% |
+| UD-Q5_K_M, 150,000 | 20,480 | 182.50 | 1,330.47 | 19.5% |
+| | 10,240 | 191.86 | 1,252.90 | 16.7% |
+| UD-IQ4_XS, 85,354 | 20,480 | 260.61 | 1,443.86 | 9.9% |
+| | 10,240 | 266.27 | 1,370.62 | 7.9% |
+
+Half the cache writes UD-Q5_K_M's reply 5.5 and 5.1% faster and reads its prompt 4.8 and 5.8% slower; a session reads
+for an eighth of the time it writes (89 s for 657 in that session). A quarter gives the writing nothing more and takes
+17.5% of the reading. On UD-IQ4_XS, whose experts are 1.70 MB and of which VRAM holds 5,821, the half gives 2.2% for
+5.1%.
+
+**The rule** (`kvram.rs`, `SLOTS_LARGER`): 10,240 slots where an expert of the model's largest layer takes more than 2
+MB (UD-Q5_K_M and UD-Q4_K_M 2.30 MB, the XL files, the 8-bit file 3.34), 20,480 elsewhere (UD-IQ4_XS, the 4-bit-experts
+file 1.77); `KEYHOLE_KVRAM_SLOTS` sets it as before. The pools are then 4.53 GB at 262,144 for 3.69, out of `--ram-gb`,
+and 360 experts fewer need RAM once the context is full: the same RAM in all (`app/fit.mjs`). `chat.sh` gives UD-Q5_K_M
+20 GB past 131,072, as the app reckons it on a PC of 32 GB.
+
+The first run with 10,240 slots stopped after its read for want of RAM the driver would give (the GPU's pieces of the
+store's RAM had been taken until it refused one); that is repaired in the same change, and told in the section named
+above.
+
+**Not checked:** UD-Q4_K_M, the XL files and the 8-bit file, which take the half by their experts' size; contexts past
+150,000; a real session.
+
+**A real session did not show it, and the rule is taken out (2026-12-13, later).** A session of Claude Code on the
+engine with this cache (and the pool pinned) beside one of the same day with 20,480 slots, a kind of pass at a time:
+0.4 to 4.2% slower from 40,960 to 81,920 positions, where 20,480 slots are not yet in use and cost nothing, and 1.5 to
+5.7% faster from 81,920 to 136,000. The 360 experts gave the GPU's wait what they had promised (13.11 ms of a pass of 8
+for 15.05, RAM's share of the picks 13.9% for 18.8%), and the cache took most of it back: 80.3 blocks a layer a run
+read from RAM for 13.3, the layers up to their picks 12.07 ms a pass of 8 for 10.60. The copy benchmark's misses come
+when a copied piece begins and not in its passes of 8, so it priced them low. Every file has 20,480 slots again; the
+tables and what is not explained are in [qwen4-35b.md](qwen4-35b.md), "A real session on the half cache and the pinned
+pool".
