@@ -8,9 +8,6 @@ use super::*;
 /// for what the allocator rounds up. More than the budget, and Windows moves memory out to RAM.
 pub(super) const MARGIN: f64 = 0.5e9;
 
-/// The VRAM the load leaves free beside the engine: MARGIN, or KEYHOLE_SPARE_GB in the
-/// environment (in GB of 1e9 bytes), for a PC where another program takes GPU memory while the
-/// engine runs (results/qwen-vram.md). Each GB more is a GB of experts fewer in VRAM.
 /// KEYHOLE_KV8 in the environment (and not 0): the attention's keys and values filed as 8-bit
 /// integers with a scale for every 64 dims (k::kv8). Off unless asked for; no gate and no launcher
 /// asks.
@@ -31,6 +28,9 @@ pub(super) fn kv_words(kv: usize, dim: usize, kv16: bool) -> usize {
     }
 }
 
+/// The VRAM the load leaves free beside the engine: MARGIN, or KEYHOLE_SPARE_GB in the
+/// environment (in GB of 1e9 bytes), for a PC where another program takes GPU memory while the
+/// engine runs (results/qwen-vram.md). Each GB more is a GB of experts fewer in VRAM.
 pub(super) fn spare() -> f64 {
     std::env::var("KEYHOLE_SPARE_GB").ok().and_then(|v| v.parse::<f64>().ok()).filter(|gb| gb.is_finite() && *gb >= 0.0).map_or(MARGIN, |gb| gb * 1e9)
 }
