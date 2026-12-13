@@ -636,7 +636,7 @@ pub fn unstage() -> String {
     UNSTAGE.to_string()
 }
 
-/// `prep` (or its 16-bit form, k::kv16) for the cache: a run's rows from `pp.shift` on (a piece's
+/// `prep` (or its 16-bit or 8-bit form, k::kv16 and k::kv8) for the cache: a run's rows from `pp.shift` on (a piece's
 /// attention goes in parts, each with a `Pos` of its own), and each key and value filed at its slot's
 /// row (the table's, which `resolve` gave).
 pub fn kvram_prep(source: String) -> String {
@@ -656,7 +656,8 @@ pub fn kvram_prep(source: String) -> String {
         out += "\n";
     }
     out += "@group(0) @binding(8) var<storage, read> table: array<u32>;\n";
-    assert!(out.matches("(place * KV").count() == 2 && !out.contains("(pos * KV") && out.contains("group.y + pp.shift") && out.contains("let place"), "not `prep` as kvram_prep expects it");
+    let filed = out.matches("(place * KV").count(); // a key and a value, each one line (two each in 8 bits, k::kv8)
+    assert!((filed == 2 || filed == 4) && !out.contains("(pos * KV") && out.contains("group.y + pp.shift") && out.contains("let place"), "not `prep` as kvram_prep expects it");
     out
 }
 

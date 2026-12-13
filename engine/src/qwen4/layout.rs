@@ -11,6 +11,26 @@ pub(super) const MARGIN: f64 = 0.5e9;
 /// The VRAM the load leaves free beside the engine: MARGIN, or KEYHOLE_SPARE_GB in the
 /// environment (in GB of 1e9 bytes), for a PC where another program takes GPU memory while the
 /// engine runs (results/qwen-vram.md). Each GB more is a GB of experts fewer in VRAM.
+/// KEYHOLE_KV8 in the environment (and not 0): the attention's keys and values filed as 8-bit
+/// integers with a scale for every 64 dims (k::kv8). Off unless asked for; no gate and no launcher
+/// asks.
+pub(super) fn kv8() -> bool {
+    std::env::var_os("KEYHOLE_KV8").is_some_and(|v| v != "0")
+}
+
+/// The 4-byte words of one position's keys (or values) of one layer, `kv` heads of `dim`: in 32
+/// bits a word a dim, in 16 bits (`kv16`) half that, in 8 bits (`kv8`) a word for four dims and
+/// one for each 64's scale.
+pub(super) fn kv_words(kv: usize, dim: usize, kv16: bool) -> usize {
+    if kv8() {
+        kv * (dim / 4 + dim / 64)
+    } else if kv16 {
+        kv * dim / 2
+    } else {
+        kv * dim
+    }
+}
+
 pub(super) fn spare() -> f64 {
     std::env::var("KEYHOLE_SPARE_GB").ok().and_then(|v| v.parse::<f64>().ok()).filter(|gb| gb.is_finite() && *gb >= 0.0).map_or(MARGIN, |gb| gb * 1e9)
 }
@@ -170,7 +190,7 @@ pub(super) fn ledger(z: &Dims, weights: u64, head: Option<u64>, copies: (usize, 
     let rows = if lent { lay_out(&widths, max, LEND_FROM, one, PAGE).1 } else { widths.iter().map(|&w| (max * w) as u64).sum() };
     // Of them, the indexer's scores, a row a position as long as the context has blocks of four.
     let scores = if lent { 0 } else { (max * k::score_row(ctx) * 4) as u64 };
-    let kv_floats = (ctx * z.kv * z.dim / if kv16 { 2 } else { 1 }) as u64;
+    let kv_floats = (ctx * kv_words(z.kv, z.dim, kv16)) as u64;
     let pooled = ctx.div_ceil(4) as u64 * 128 * f;
     let raw = z.attention as u64 * k::raw_ring(ctx, max) as u64 * 128 * f;
     let recurrent = (z.layers - z.attention) as u64 * (copies.0 * 3 * (2 * z.keys + z.values) * z.dk + copies.1 * z.values * z.dk * z.dk) as u64 * f;

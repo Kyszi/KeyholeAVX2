@@ -975,6 +975,8 @@ pub struct Qwen4 {
     pub written_first: bool,
     /// The attention's keys and values are 16-bit floats (KEYHOLE_KV16; `open_with`).
     pub kv16: bool,
+    /// They are 8-bit integers, a scale for every 64 dims (KEYHOLE_KV8; `open_with`); kv16 is set too.
+    pub kv8: bool,
     turn: [usize; 8], // the tokens written since the last prompt, their picks from VRAM, RAM and the SSD, and those stood in for (KEYHOLE_TURNS); the passes that wrote them, the drafts made and kept
     /// Writing with the head, the passes since the load by the drafts each made and kept
     /// ([made][kept]), for `run`'s account of them.

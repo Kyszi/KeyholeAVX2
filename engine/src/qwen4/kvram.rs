@@ -73,14 +73,14 @@ fn pool_slots(ctx: usize, slots: usize) -> usize {
 }
 
 /// The RAM the pools take for a context of `ctx` positions, by the model file's header: every
-/// sparse-attention layer's keys and values of `pool_slots` blocks, in 16 or 32 bits as KEYHOLE_KV16
-/// says.
+/// sparse-attention layer's keys and values of `pool_slots` blocks, in 8, 16 or 32 bits as KEYHOLE_KV8
+/// and KEYHOLE_KV16 say.
 fn pool_bytes(g: &Gguf, ctx: usize, slots: usize) -> u64 {
     let int = |name: &str| g.ints.get(&format!("qwen4exp.{name}")).map_or(0, |&n| n as usize);
     let layers = int("block_count") - int("nextn_predict_layers");
     let sparse = (0..layers).filter(|l| g.tensors.contains_key(&format!("blk.{l}.attn_q.weight"))).count();
-    let width = if std::env::var_os("KEYHOLE_KV16").is_some_and(|v| v != "0") { 2 } else { 4 };
-    (2 * sparse * 4 * pool_slots(ctx, slots) * int("attention.head_count_kv") * int("attention.key_length") * width) as u64
+    let kv16 = std::env::var_os("KEYHOLE_KV16").is_some_and(|v| v != "0");
+    (2 * sparse * 4 * pool_slots(ctx, slots) * 4 * super::layout::kv_words(int("attention.head_count_kv"), int("attention.key_length"), kv16)) as u64
 }
 
 /// `resolve`'s source for a cache of `slots` in a context of `ctx` positions: past LONG with its

@@ -34,7 +34,7 @@ use products::{F32_WALK, BF16_WALK, product};
 pub use mixer::{after_moe, after_mixer, after_moe_at, after_mixer_at, head_in, lowrank, combine};
 pub use delta::{conv, delta, delta_held, delta_runs, delta_pieces, delta_chunks, delta_relay, delta_relay_each, delta_relay_hoisted, delta_relay_once, delta_replay};
 pub use delta_chunk::{DELTA_CHUNK, DELTA_BLOCK, delta_chunk_room, delta_chunk_prep, delta_chunk_walk, delta_chunk_norm};
-pub use attention::{prep, attend, attend_scores, attend_groups, attend_group, attend_class, attend_join, kv16};
+pub use attention::{prep, attend, attend_scores, attend_groups, attend_group, attend_class, attend_join, kv16, kv8};
 pub use indexer::{IDX_TILE, idx_prep, idx_pool, raw_ring, idx_scores, idx_select, idx_select_rows, SELECT_POOL, score_row};
 pub use long_scores::{LONG_WG, LONG_PER, idx_scores_long};
 pub use router::{pick, pick_host, pick_size, rule};

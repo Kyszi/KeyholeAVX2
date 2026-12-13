@@ -607,3 +607,91 @@ pub fn kv16(source: String) -> String {
     assert!(!out.contains("keys: array<vec4<f32>>") && !out.contains("keys: array<f32>") && (out.contains("pack2x16float") || out.contains("half4(keys[") || out.contains("half4(values[")), "not a kernel of the attention's keys and values, or no longer as kv16 expects it");
     out
 }
+
+/// A kernel of the attention (PREP, ATT_SCORES, ATTEND, ATTEND_CLASS or ATTEND_GROUP) with the
+/// keys and values it files or reads as 8-bit integers (KEYHOLE_KV8): each 64 dims of a key or a
+/// value share one f32 scale, their largest magnitude, and each dim is that scale times a signed
+/// byte over 127 (WGSL's pack4x8snorm and unpack4x8snorm). A position's key of one key head is 68
+/// words: 64 words of four bytes, then the four scales; its value the same. 272 bytes where 16
+/// bits take 512 and 32 bits 1,024. **Not the bits of the kernels as they are, nor kv16's**: a
+/// dim is rounded to within half a step of 1/127 of its group's largest. Only qwen4/open.rs's
+/// KEYHOLE_KV8 asks for it; without that switch nothing changes.
+pub fn kv8(source: String) -> String {
+    // PREP files them. Every thread of the workgroup computes its dim; the group's largest
+    // magnitude is folded within each 64, then a thread of every fourth dim packs four and a
+    // thread of every 64th files the scale. The value heads return early in PREP, so they get
+    // the same fold before their return.
+    const PACK: &str = r#"
+var<workgroup> q8m: array<f32, 256>; // a row's magnitudes, folded to each 64's largest
+var<workgroup> q8a: array<f32, 256>; // a row's dims over their 64's largest
+
+// Thread t's dim v of a row of 256: q8a and q8m ready for q8_word and q8_scale once it returns.
+fn q8_fold(t: u32, v: f32) {
+    q8m[t] = abs(v);
+    for (var half = 32u; half > 0u; half >>= 1u) {
+        workgroupBarrier();
+        if (t % 64u < half) {
+            q8m[t] = max(q8m[t], q8m[t + half]);
+        }
+    }
+    workgroupBarrier();
+    let m = q8m[t - t % 64u];
+    q8a[t] = select(0.0, v / m, m > 0.0);
+    workgroupBarrier();
+}
+
+// The word of dims t to t + 3 (t a multiple of 4).
+fn q8_word(t: u32) -> u32 {
+    return pack4x8snorm(vec4<f32>(q8a[t], q8a[t + 1u], q8a[t + 2u], q8a[t + 3u]));
+}
+"#;
+    const READ_KEYS: &str = r#"
+// Four of a key's dims: kv the key head's first vec4 (head * D4), i its row, k which four.
+fn q8key(kv: u32, i: u32, k: u32) -> vec4<f32> {
+    let r = (i * KV + kv / D4) * 68u;
+    return unpack4x8snorm(keys[r + k]) * bitcast<f32>(keys[r + 64u + k / 16u]);
+}
+"#;
+    const READ_VALUES: &str = r#"
+// Four of a value's dims, as q8key.
+fn q8val(kv: u32, i: u32, d: u32) -> vec4<f32> {
+    let r = (i * KV + kv / D4) * 68u;
+    return unpack4x8snorm(values[r + d]) * bitcast<f32>(values[r + 64u + d / 16u]);
+}
+"#;
+    let mut out = source;
+    let prep = out.contains("var<storage, read_write> keys: array<f32>;");
+    if prep {
+        let swaps: [(&str, String); 5] = [
+            ("var<storage, read_write> keys: array<f32>;", "var<storage, read_write> keys: array<u32>;".into()),
+            ("var<storage, read_write> values: array<f32>;", "var<storage, read_write> values: array<u32>;".into()),
+            ("var<workgroup> normed: array<f32, 256>;", format!("var<workgroup> normed: array<f32, 256>;{PACK}")),
+            (
+                "        values[(pos * KV + r) * DIM + t] = qkv[row + (2u * HEADS + KV + r) * DIM + t];",
+                "        q8_fold(t, qkv[row + (2u * HEADS + KV + r) * DIM + t]);\n        if (t % 4u == 0u) {\n            values[(pos * KV + r) * 68u + t / 4u] = q8_word(t);\n        }\n        if (t % 64u == 0u) {\n            values[(pos * KV + r) * 68u + 64u + t / 64u] = bitcast<u32>(q8m[t]);\n        }".into(),
+            ),
+            (
+                "        keys[(pos * KV + head - HEADS) * DIM + t] = o;",
+                "        q8_fold(t, o);\n        if (t % 4u == 0u) {\n            keys[(pos * KV + head - HEADS) * 68u + t / 4u] = q8_word(t);\n        }\n        if (t % 64u == 0u) {\n            keys[(pos * KV + head - HEADS) * 68u + 64u + t / 64u] = bitcast<u32>(q8m[t]);\n        }".into(),
+            ),
+        ];
+        for (from, to) in &swaps {
+            assert!(out.contains(*from), "not PREP as kv8 expects it: {from}");
+            out = out.replace(*from, to);
+        }
+        return out;
+    }
+    let (reads_keys, reads_values) = (out.contains("var<storage, read> keys: array<vec4<f32>>;"), out.contains("var<storage, read> values: array<vec4<f32>>;"));
+    assert!(reads_keys || reads_values, "not a kernel of the attention's keys and values, or no longer as kv8 expects it");
+    out = out.replace("var<storage, read> keys: array<vec4<f32>>;", "var<storage, read> keys: array<u32>;");
+    out = out.replace("var<storage, read> values: array<vec4<f32>>;", "var<storage, read> values: array<u32>;");
+    out = out.replace("keys[kv + i * KV * D4 + k]", "q8key(kv, i, k)");
+    out = out.replace("values[kv + whence[", "q8val(kv, whence[").replace("] * KV * D4 + d]", "], d)");
+    // The functions go after the last binding, where KV and D4 and the buffers are declared.
+    let last = out.rfind("@group(0) @binding(").expect("a kernel with bindings");
+    let end = last + out[last..].find('\n').expect("a binding's line");
+    let functions = format!("{}{}", if reads_keys { READ_KEYS } else { "" }, if reads_values { READ_VALUES } else { "" });
+    out.insert_str(end + 1, &functions);
+    assert!(!out.contains("keys[kv + i") && !out.contains("values[kv + whence") && (!reads_keys || out.contains("q8key(kv, ")) && (!reads_values || out.contains("q8val(kv, ")), "a read of the keys or values kv8 did not take");
+    out
+}
