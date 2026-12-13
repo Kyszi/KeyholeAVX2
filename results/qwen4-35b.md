@@ -3651,3 +3651,63 @@ left.
 **Not checked:** the half cache past 136,000 positions in a session; either setting alone in a session (the pinned pool
 under 40,960 is the nearest); why a session's passes pay more for a miss than the benchmarks'; the stand-in's gain
 with the pools at their size for 262,144.
+
+## The drafting head's keys and values as homes of experts (`KEYHOLE_HEAD_ROOM`, 2026-12-13, off unless set)
+
+The head's keys and its values are two buffers made at the load for the whole `--ctx`, at the same 1,024 bytes a
+position (16-bit keys) as a layer's: 268 MB each at 262,144, so 537 MB of VRAM that a context of 100,000 positions
+uses less than half of. The ten attention layers' keys share their buffers with experts already, the experts above the
+keys' reach and leaving as it grows (`room.rs`, `make_room`). `KEYHOLE_HEAD_ROOM=1` does the same with the head's two:
+each is the home of whole layers whose experts fit its slots past the head's first batch, the head's keys reach their
+own slots (every position's, whatever `KEYHOLE_KVRAM` caps, and 16 more for the draft steps past a run's), the experts
+below it move up or leave VRAM as a layer's do, and they come back when a context starts again at position 0. The
+kernels and their bindings are unchanged: the head's buffers stay its keys and values from byte 0, and the layers
+homed there read their experts from them by slot. Not taken where the experts differ in size by layer (the shared
+buffers' dealing by size wants every buffer's layers), with `KEYHOLE_LEND`, or with the moves packed straight into
+VRAM (`KEYHOLE_BAR`, which the 35B words set to 0); the load says so.
+
+Measured on UD-Q5_K_M with the app's settings at 262,144 (KV16, KVRAM, the head's 4-bit copy, `KEYHOLE_BAR=0`), the
+first 99,820 tokens of a Claude Code session served by the engine (`lab/qhot_sessions.py tokens`) and 1,500 tokens
+drawn as the app draws, kept once and followed by every run (scratch `run.sh`, the command of "The head's floors
+raised deep in a context" in `docs/negative-results.md`):
+
+| run | experts in VRAM at the load, after the prompt | RAM's share of the reply's picks | per token: ms, the CPU's experts, the GPU idle for them | written tok/s |
+|---|---|---|---|---|
+| off | 4,201, 3,481 | 14.5% | 7.261, 1.982, 1.334 | 137.56 |
+| off, again | 4,200, 3,480 | 14.6% | 7.007, 1.859, 1.262 | 142.70 |
+| on, the layers with most experts that fit (`lenders`) | 4,429, 3,620 | 14.9% | 7.292, 2.025, 1.413 | 137.10 |
+| on, the layers with fewest experts first (`fewest`) | 4,377, 3,614 | 14.3% | 7.086, 1.825, 1.259 | 140.93 |
+
+Two runs without it differ by 3.6% in time a token (the experts a load fits follow the VRAM free then), so the times
+do not resolve the change; the picks do, as the text is the same. The first choice, two layers of some 114 experts
+each, the ones whose picks spread widest, kept 139 experts more in VRAM after the prompt and gave VRAM fewer of the
+reply's picks: those two layers held 73 experts each where the others held some 91. Three layers with fewest experts
+(176 at the load, 134 more than without it after the prompt) took 2% of the picks off RAM at 99,820 positions, which at this depth is worth some 0.5 to 1% of the writing;
+earlier in a context more of the head's slots are free (up to 234 experts at the start), at a full context none. The
+choice is `fewest` (`layout.rs`).
+
+The bits. With `--vram-gb 9 --still` the same 3,909 experts are in VRAM either way, 149 of them in the head's buffers
+with the switch: the code prompt and 64 tokens with the head at a context of 262,144 followed the run without it at
+63 of 63 tokens, KL 0.00e0. Deep, the followed reply above was 99.3 and 99.5% the same token (KL 1.68e-3 with the first
+choice), as a run whose VRAM holds other experts is (`--still`, the warm-up's experts: 99.5%, KL 1.02e-3; the second
+run without the switch: 99.5%). A context grown into the head's buffers, parked, another read from position 0 and the
+first taken back (`KEYHOLE_PARK_PROBE`, 20,000 positions): 139 experts came back with the restart and left again with
+the take-back, every assertion held, and the 64 tokens followed the kept run at 63 of 63, KL 5.92e-5. Without the
+switch the gates print their hashes (UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`); `cargo test` 231
+passed.
+
+What the emulation promised and why this is less: `--ctx 131072` in place of 262,144 kept 273 experts more in VRAM,
+spread over all 40 layers by the load, and the reply that copies its context wrote 9.3% faster at 85,354 positions
+("A real session on the half cache and the pinned pool"). Here the room is in two buffers, so it goes to whole
+layers, and those layers lose it as the context grows. Spread over every layer, it would need a layer's experts in
+two buffers, which every expert kernel would have to read.
+
+**In a real session** (the same evening, UD-Q5_K_M in the app at 262,144, one task given twice; `lab/logdepth.py`):
+with the switch the load kept 4,368 experts in VRAM for 4,189, 176 of them in the head's buffers, and the session's 94
+requests wrote 68,797 tokens at 160.6 tok/s. Against the same task's first 24 requests without it, by kind and depth:
+calls under 40,960 positions 175.6 tok/s for 179.8, thinking 156.1 for 156.4, calls from 40,960 to 81,920 176.8 for
+176.7; RAM's share of the picks under 40,960 10.6% for 13.1%. Past 81,920 only the run with it has requests: calls
+160.6, where a session of the morning without it (another task) wrote 159.6. So nothing a session shows: the speeds
+by kind are those without it, within some 2%. The run took 502 s of the model's time where the afternoon's took 574,
+but it wrote 12% fewer tokens (the draw took another path), and the afternoon's had the half cache, which was slower
+from 40,960 to 81,920 ("A real session on the half cache and the pinned pool"). Left off.

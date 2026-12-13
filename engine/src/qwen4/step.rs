@@ -116,7 +116,7 @@ impl Qwen4 {
         }
         self.copied(); // the moves that arrive late are VRAM's before what VRAM holds is kept (moves.rs `Late`)
         self.store.keep();
-        (self.kept, self.kept_first) = (self.slot.clone(), self.first);
+        (self.kept, self.kept_first, self.kept_head_first) = (self.slot.clone(), self.first, self.head_first);
         Ok(())
     }
 

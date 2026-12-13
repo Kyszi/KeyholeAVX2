@@ -11,6 +11,11 @@
 - `KEYHOLE_POOL_PIN=1` is taken only on a processor whose every core has two threads numbered side by side.
 - `run --follow` takes a text without logits, and `lab/copytext.py` makes one that copies pieces of its prompt: a reply
   written in the long passes a session's calls get, the same in every run.
+- **The drafting head's keys and values as homes of experts** (`KEYHOLE_HEAD_ROOM=1`, off unless set; also among the
+  app's further switches). The head's two buffers, made for the whole context, hold the experts of a few layers,
+  those with fewest in VRAM, in what the context has not reached, as the attention layers' do; they leave as its keys
+  reach them. On UD-Q5_K_M at 262,144: 176 experts more at the load, 134 after 99,820 positions, where they took 2% of
+  a reply's picks off RAM; the same bits for the same experts in VRAM (`results/qwen4-35b.md`).
 - **Conversations parked in RAM** (`KEYHOLE_PARK=N`, off unless set). Where a client sends two conversations in turn,
   as Claude Code's main agent and its side requests can, `engine serve` copies the context a prompt would throw away
   into RAM and puts the same bytes back in the same places when its conversation returns, instead of reading its
@@ -32,6 +37,12 @@
   sessions served by the engine, at most 1.3% more tokens a pass on calls. `lab/qkeep_texts.py` cuts a rendering at
   each message's start when asked, so that two renderings cut a reply alike, and never starts a piece with `@`, which
   the engine's command line reads as a file's name.
+- `docs/negative-results.md`: the head's floors raised deep in a context, measured on a drawn reply after 99,820
+  tokens of a Claude Code session: 0.75 for the first three drafts 1.3% slower, 0.95 past the third the same passes;
+  the floors of 0.5 and 0.9 stay. Also there: the moves kept out of the CPU's expert window (the CPU's experts some
+  2.5% slower beside them, under 1% of a pass), draft trees (a second candidate brings some 0.07 tokens a position
+  where 0.3 to 0.65 pay), and a checkpoint at any position by replaying the delta rule (bounded by a session's reads,
+  12% of its time); the summary tables list the five.
 
 ## 0.1.11 (2026-12-13)
 

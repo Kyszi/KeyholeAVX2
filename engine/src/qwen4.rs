@@ -506,7 +506,7 @@ mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
 
-use layout::{spare, reach, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
+use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
 use encode::{enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
@@ -961,6 +961,16 @@ pub struct Qwen4 {
     home: Vec<usize>,
     held: Vec<usize>,  // [shared buffer]: the experts the load put in it: as many are in it again when a context starts again (`come_back`)
     kept_first: usize, // never waiting, `first` when the mode was switched on: what `restart` puts back
+    /// KEYHOLE_HEAD_ROOM=1: the drafting head's keys and its values, each a buffer made for the
+    /// whole context at `key_bytes` a position, are homes of experts too, in what the context has
+    /// not reached (`open_with`): their places among the shared buffers (`home`), after the
+    /// attention layers' and the rows' block. The head files every position's, whatever
+    /// KEYHOLE_KVRAM caps, and its draft steps some past a run's: they reach `head_first` slots
+    /// (`make_room`, `head_reach`). None: the head's buffers hold its keys and values alone.
+    head_room: Option<[usize; 2]>,
+    head_first: usize,
+    kept_head_first: usize, // never waiting, as `kept_first`
+    head_room_note: Option<String>, // what the load says of KEYHOLE_HEAD_ROOM where it was asked for and not taken
     warm: Vec<u32>,    // [expert]: how often the warm-up used it: of experts used as little lately, the one that leaves VRAM first
     mover: Buffer,     // an expert's room in VRAM: one moves to another slot of its buffer through it (wgpu copies between two buffers only)
     room_x: usize,     // a position counts this many times for the room (KEYHOLE_ROOM_X; 1): for the gates, whose 46 tokens reach no slot

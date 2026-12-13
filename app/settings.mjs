@@ -88,6 +88,7 @@ const between = (low, high, step, what) => v => { if (typeof v !== "number" || !
 export const SWITCHES = [
     { name: "KEYHOLE_KV16", only: ONLY.flash, says: "1: the attention's keys and values in 16 bits: half the bytes a position, a little further from exact" },
     { name: "KEYHOLE_KVRAM", only: ONLY.q35, says: "0: every position's keys and values in VRAM; 1: past a cache of 81,920 positions the old ones in RAM, exact (Qwen4-35B-A3B's exact modes have it past a context of 131,072)" },
+    { name: "KEYHOLE_HEAD_ROOM", only: ONLY.q35, says: "1: the drafting head's keys and values share their buffers with a few layers' experts, which leave as the context fills them: some 180 more experts in VRAM early in a context, none at a full one; exact" },
     { name: "KEYHOLE_WRITTEN", only: ONLY.served, says: "0: a prompt's batch trades experts between RAM and VRAM by its own counts alone, as the engine did before" },
     { name: "KEYHOLE_SHED_PIN", only: ONLY.served, says: "0: a shed keeps no checkpoint at its edge (for measuring what the checkpoint saves)" },
     { name: "KEYHOLE_SSD_LOG", says: "a file: every expert read from the SSD is written to it, for ssdprobe/ssdlog.py" },
