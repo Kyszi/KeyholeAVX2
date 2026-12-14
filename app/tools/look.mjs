@@ -47,6 +47,26 @@ async function answers(at, ms, signal) {
     return false;
 }
 
+/** Whether a background job of this conversation started a moment ago: its server may not answer yet, so its port is
+ *  waited for, WAIT_MS at the most. */
+const young = env => env.jobs?.young?.(env.chat ?? "", YOUNG_MS) === true;
+
+/** Whether a server takes a connection at this PC's port `at`, and whether its port was waited for: asked for a second,
+ *  or for WAIT_MS after a young job. For the tool Show, which puts a server's page before the person only where one
+ *  answers; Look asks the browser first, and waits where that was refused. */
+export async function up(at, env) {
+    const fresh = young(env);
+    return [await answers(at, fresh ? WAIT_MS : 1000, env.signal), fresh];
+}
+
+/** What a call is told where nothing answers at this PC's port `at`: that its port was waited for (`waited`), and which
+ *  servers are the folder's own (`l`: the host's browser and servers, start.mjs). `again`: the call's own word. */
+export async function silent(at, waited, l, again) {
+    const mine = ((await l?.servers?.()) ?? []).filter(s => s.mine).map(s => `localhost:${s.port}`);
+    return new Error(`nothing answers at localhost:${at}` + (waited ? `, ${WAIT_MS / 1000} s after it was first asked: the background job's output says whether its server runs, and at which port` : "")
+        + `. ${mine.length ? `This folder's own: ${list(mine)}` : waited ? "No server of this folder answers yet" : `No server of this folder runs: start its dev server with Bash (background: true), then ${again} again`}`);
+}
+
 export async function look(a, env) {
     const l = env.look, to = aim(a);
     if (!l?.there) throw new Error("this PC has no Edge or Chrome to look at a page with");
@@ -84,12 +104,9 @@ export async function look(a, env) {
         // A server that a background job of this conversation started a moment ago may not answer yet: its port is
         // waited for, and the page looked at then. In a recorded session Look came in the same reply as the job that
         // started the site's server, was told that nothing answers, and a reply went into a wait and a second look.
-        const young = env.jobs?.young?.(env.chat ?? "", YOUNG_MS) === true;
-        if (young && await answers(at, WAIT_MS, env.signal)) seen = await see();
-        else {
-            const mine = (await l.servers()).filter(s => s.mine).map(s => `localhost:${s.port}`);
-            throw new Error(`nothing answers at ${shown.split("/")[0]}` + (young ? `, ${WAIT_MS / 1000} s after it was first asked: the background job's output says whether its server runs, and at which port` : "") + `. ${mine.length ? `This folder's own: ${list(mine)}` : young ? "No server of this folder answers yet" : "No server of this folder runs: start its dev server with Bash (background: true), then look again"}`);
-        }
+        const fresh = young(env);
+        if (fresh && await answers(at, WAIT_MS, env.signal)) seen = await see();
+        else throw await silent(at, fresh, l, "look");
     }
     const wrong = told(seen, closed), after = [wrong, note && note[0].toUpperCase() + note.slice(1) + "."].filter(Boolean).join("\n");
     if (seen.moved) throw new Error(`${shown} went to another address by itself (${seen.moved.slice(0, 200)}): nothing of that is looked at` + (after && "\n" + after));

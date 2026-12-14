@@ -5,10 +5,11 @@ import { apply, call, empty, listen } from "../web/state.js";
 
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The page's side of a host, without a browser: the state the page would hold, the page's calls, and a wait. */
+/** The page's side of a host, without a browser: the state the page would hold, the page's calls, and a wait; `shows`:
+ *  what the model's tool Show gave the page to put beside the chat, in order. */
 export async function page(host) {
-    const state = empty(), stop = new AbortController();
-    listen(host.url, host.token, e => apply(state, e), stop.signal).catch(() => {});
+    const state = empty(), stop = new AbortController(), shows = [];
+    listen(host.url, host.token, e => { if (e.type === "show") shows.push(e.show); apply(state, e); }, stop.signal).catch(() => {});
     const until = async (test, what) => {
         for (let i = 0; i < 600; i++, await sleep(20)) if (test(state)) return;
         throw new Error("waited in vain for " + what + ": " + JSON.stringify(state.chat.items.slice(-2)).slice(0, 600));
@@ -29,5 +30,5 @@ export async function page(host) {
         return items().slice(from);
     };
     await until(s => s.status.ready, "the engine to answer");
-    return { state, post, until, items, last, turn, close: () => stop.abort() };
+    return { state, post, until, items, last, turn, shows, close: () => stop.abort() };
 }

@@ -43,6 +43,9 @@ const real = p => { try { return actual(p); } catch { return p; } };
  *    is the working folder's own (`s.mine`, their ports: host/servers.mjs); another one is asked about as a site is,
  *    by its port (localhost:8000), since its page is not the project's and its picture goes to the model. Never a
  *    port of the app's own. An address elsewhere is the tool's to refuse.
+ *  - Show of a file: never asked (it changes nothing, and the model gets nothing of the file back). Of a page of a
+ *    server on this PC, by its address: as a Look at it, since the person's pane loads that page and the model is told
+ *    what went wrong as it loaded.
  *  - In a wide folder (`wide`) every read and write is asked, once at a time.
  *  - "MCP", a tool of the MCP server (`a`: its server, its tool and the arguments), by its own name or through
  *    call_tool: every call is asked, as a command is; for the session, that exact call (the same tool with the same
@@ -65,12 +68,15 @@ export function decide(name, a, s) {
         if (s.ports.includes(port(to))) throw new Error("local addresses are not fetched");
         return s.sites.has(to.hostname) ? null : ask("site", to.hostname);
     }
+    // A page of a server on this PC, by its port `at`: the folder's own or one allowed for the session is free.
+    const server = (at, done) => {
+        if (s.ports.includes(at)) throw new Error(`port ${at} is the app's own: nothing of it is ${done}`);
+        return s.mine?.includes(at) || s.sites.has(`localhost:${at}`) ? null : ask("site", `localhost:${at}`);
+    };
+    if (name === "Show") return local(a) ? server(local(a), "shown") : null; // a file, or an address the tool refuses
     if (name === "Look") {
         const at = local(a), given = aim(a).path;
-        if (at) {
-            if (s.ports.includes(at)) throw new Error(`port ${at} is the app's own: nothing of it is looked at`);
-            return s.mine?.includes(at) || s.sites.has(`localhost:${at}`) ? null : ask("site", `localhost:${at}`);
-        }
+        if (at) return server(at, "looked at");
         if (given === undefined) return null; // an address that is not this PC's: the tool says what it takes
         const { target, inside, linked } = locate(given);
         return inside && !linked && s.wide ? ask("read", target, false) : null; // outside the folder the tool refuses

@@ -46,5 +46,5 @@ export function rooted(target) {
     const named = [...new Set([...text.matchAll(/<(?:link|script|img|source|video|audio|iframe)\b[^>]*?\s(?:href|src)\s*=\s*["']?(\/(?!\/)[^"'\s>]+)/gi)].map(m => m[1]))];
     if (!named.length) return "";
     return `it names ${named.length === 1 ? "a file" : `${named.length} files`} from its site's root (${named.slice(0, 2).join(", ")}${named.length > 2 ? ", ..." : ""}), which the preview has `
-        + "only from the site's own server: the user sees the page without them. Leave the site's dev server running (the preview then shows the page from it), or name the files by relative addresses";
+        + "only from the site's own server: the user sees the page without them. Give the page by its server's address while that runs (url: http://localhost:PORT/), or name the files by relative addresses";
 }

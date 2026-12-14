@@ -1,6 +1,6 @@
 # Changelog
 
-## Not yet released
+## 0.1.13 (2026-12-14)
 
 ### The engine (`engine/`)
 
@@ -40,7 +40,7 @@
   folder's own server is looked at without a question, another server of this PC is asked about, and the web is not
   looked at. In one recorded session without it, 32 of 73 replies went into looking at the page through a
   browser for the command line: running its commands, then reading the pictures they took. A call took 0.9 s with the browser's start and 0.65 s after it
-  (`node app/tests/look.mjs`). Offered where the model sees pictures. Not tried yet with the real model in a session.
+  (`node app/tests/look.mjs`). Offered where the model sees pictures.
 - **Read and WebFetch give more a call on a fast engine with a long context.** Their sizes (400 lines or 16,000
   characters of a file, 6,000 characters of a page) were set for an engine that reads 100 tokens a second into 32,768
   tokens of context; in one recorded session the model read the first 6,000 characters of each of five pages of 24,000
@@ -75,6 +75,17 @@
   started a moment ago, where a look in the same reply as the job was told that nothing answers; and Show and Look say
   where the folder has a file of the name asked for, where a model named `index.html`, which was in `dist/`, got "no
   such file" and ended without showing its page.
+- **Show takes a server's address, as Look does.** A site of a build tool runs only through its server, and Show took a
+  file alone: in three sessions that built such a site the model's own Show never left the finished site in the pane.
+  In the third it had looked at `http://localhost:4321/` 20 times with Look, ended without showing it, and, asked to,
+  showed the built file's text and wrote that the server's address was where to see it
+  ([results/client.md](results/client.md), "The same task on the build of 0.1.13"). Now `url` puts the server's page
+  in the pane, in the server's own tab, loaded again each time it is shown; the call's row in the chat opens it again.
+  The folder's own server is shown unasked, another server of this PC is asked about by its port, and nothing is shown
+  where nothing answers. In a session after it, told to start the site's server and show the site, the model called
+  Show with the server's address, and the site was in the pane.
+- A command that fails is told the folder it ran in: each one starts in the working folder, and in that session a
+  model that had changed folder in one command failed twice in the next ones and then asked `pwd`.
 - **Show tells the model what you will see wrong.** Of a page it shows, the model is now told what went wrong as the
   page loaded: a file it could not load, an error of its scripts, a site the preview's network kept it from. Told only
   "shown", it took a page for seen as it meant it.

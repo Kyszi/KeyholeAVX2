@@ -147,15 +147,16 @@ try {
     assert.ok(env.bash, "Git's bash was not found: the commands' checks need it");
     process.env.KEYHOLE_SECRET = "of the host's";
     assert.strictEqual(await run("Bash", { command: "echo hi; echo \"[$KEYHOLE_SECRET]\"; basename \"$PWD\"" }), "hi\n[]\nproject\n"); // in the folder, with nothing of the host's
-    await assert.rejects(run("Bash", { command: "echo no >&2; exit 3" }), /^Error: no\n\n\[exit status 3\]$/);
+    // A failed command's result names the folder it ran in, where every command starts.
+    await assert.rejects(run("Bash", { command: "echo no >&2; exit 3" }), e => e.message === `no\n\n[exit status 3, run in ${process.cwd().replaceAll("\\", "/")}: each command starts there]`);
     assert.match(await run("Bash", { command: "seq 1 5000" }), /^1\n2\n[^]*\n\[\.\.\. \d+ characters left out \.\.\.\]\n[^]*\n5000\n$/);
     // What runs is the command as it was asked, byte for byte (tools/run.mjs, `exactly`): one with no space keeps its quotes
     // and its newline, and a doubled backslash stays doubled. Read as bash reads it, echo'$(touch$IFS./pwned)' is one quoted
     // word, a program's path that leads nowhere, so nothing is created. The command's text is not passed on.
     const exact = async more => {
         assert.strictEqual(await run("Bash", { command: String.raw`printf '%s|' '\\server\share' "a\\\\b"` }, more), String.raw`\\server\share|a\\b|`);
-        await assert.rejects(run("Bash", { command: "echo'$(touch$IFS./pwned)'" }, more), /: No such file or directory\n\n\[exit status 127\]$/);
-        await assert.rejects(run("Bash", { command: "echo\nexit${IFS}7" }, more), /^Error: \n\n\[exit status 7\]$/);
+        await assert.rejects(run("Bash", { command: "echo'$(touch$IFS./pwned)'" }, more), /: No such file or directory\n\n\[exit status 127, run in [^\n]+: each command starts there\]$/);
+        await assert.rejects(run("Bash", { command: "echo\nexit${IFS}7" }, more), /^Error: \n\n\[exit status 7, run in [^\n]+: each command starts there\]$/);
         assert.strictEqual(await run("Bash", { command: "printenv KEYHOLE_SHELL_COMMAND || echo none" }, more), "none\n");
         assert.ok(!fs.existsSync("pwned"), "a command ran otherwise than it was asked");
     };

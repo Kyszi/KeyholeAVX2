@@ -279,12 +279,12 @@ system text the model gets names the folder, the day and how to work there (`app
 | Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call at the least, up to five times that ("How much a call gives" below), a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures |
 | Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again |
 | Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all" |
-| Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; with `background`, it runs on ("Background commands" below) |
+| Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; a command that fails is told the folder it ran in, since each one starts in the working folder; with `background`, it runs on ("Background commands" below) |
 | Stop | ends a background command by its job's number, with all it started | this conversation's jobs |
 | Glob, Grep | lists files by a pattern; finds lines by a regular expression, with up to 10 lines around each where the model asks for them | 200 files; 100 matches, 400 lines with those around them; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
 | WebSearch | a search's first 8 results (DuckDuckGo's HTML page) | may be refused by the search engine |
 | WebFetch | a web page as text | 6,000 characters a call at the least, up to five times that; http and https only |
-| Show | puts a file of the folder in the preview pane: as it is, its text, or its changes | inside the working folder; once a reply; never asked; offered while **Let the model open the preview** is on; of a page the model is told what you will see wrong: files named from its site's root, which the preview shows it without, and what went wrong as the page loaded ("What the model sees of a page" below) |
+| Show | puts a file of the folder in the preview pane: as it is, its text, or its changes; or a page of a server on this PC, by its address (`http://localhost:PORT/...`), in the server's own tab | a file inside the working folder, never asked; a page of the folder's own server unasked, of another server on this PC asked about by its port, as for Look; nothing at a port where nothing answers, and no port of the app's own; once a reply; offered while **Let the model open the preview** is on; of a page the model is told what you will see wrong: files named from its site's root, which the preview shows it without, and what went wrong as the page loaded ("What the model sees of a page" below) |
 | Look | a page as pictures the model reads, with what went wrong as it loaded: a page of the folder (`.html`, `.svg`; a picture file is given as Read gives it), or of a server on this PC | 1,280 by 800 pixels (desktop), 768 by 1,024 (tablet) or 390 by 844 (phone); from the page's top or from an element (a CSS selector), 1 to 4 screens a call; it loads the page and looks, and clicks and types nothing; offered where the model sees pictures and this PC has Edge or Chrome |
 | Ask | asks you a question with 2 to 6 options (or several to pick, where it says so), shown under its row; your choice, or your own words, is its result | **Skip** answers nothing, and the model goes on without (Esc stops the turn); never a permission: "Asks nothing" does not skip it |
 | Skill | loads a skill by its name | offered while **Let the model pick skills** is on |
@@ -482,7 +482,8 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   Show's row in the chat opens its file, even while the model still writes it. **Preview** on a reply's code block of
   HTML, SVG or Markdown opens the block in a tab of its own ("Reply 1.html"); the app keeps the last 32 such blocks.
   The model opens a file itself with its tool Show, without taking the focus: a closed pane opens on the file, an open
-  one gets a marked tab while what you look at stays.
+  one gets a marked tab while what you look at stays. It shows a site that runs through a server the same way, by the
+  server's address: the page comes in the server's tab, loaded again each time it is shown.
 - **The pane** sits between the chat and the right bar. Drag its divider, or give it the focus and use the arrow keys (a
   double click puts it back); its width is kept. While it is open the left bar folds to its signs and the right bar to a
   strip (the engine's lamp and speed, and the Files with their count), each of which brings its bar back over the pane.
@@ -542,7 +543,9 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   task took 52 replies, none of them such a command, and the model called Look 18 times unasked ("The same task with
   those tools"). A look that comes in the same reply as the background command that starts the page's server waits
   for its port, 10 s at the most; and where a file is not where the model names it, Look and Show say where the folder
-  has a file of that name. A call of Look
+  has a file of that name. Show takes a server's address as Look does: in a third session of that task the model had
+  looked at its site's server 20 times, ended without showing it, and, asked to, showed the built file's text ("The same
+  task on the build of 0.1.13"). A call of Look
   took 0.87 to 0.94 s with the browser's start and 0.65 to 0.67 s after it in three runs (`node app/tests/look.mjs`,
   the scripted engine's answers included). The browser draws without the GPU, whose memory is the engine's; it is driven over a pipe, so nothing
   listens on this PC for it; it starts with the first call that needs it and ends 90 s after the last, and with the
@@ -748,7 +751,7 @@ node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a se
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
 node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine, Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
-node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about; prints a call's time and the browser's memory
+node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends
 node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a zip made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
 node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]   # pictures of every screen in both looks at 1240 by 860, 760 by 860 and 480 by 560, and at a zoom of 125%; flags text under 4.5:1, a cut with no sign, a control past the window's edge

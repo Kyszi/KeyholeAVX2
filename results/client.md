@@ -3112,6 +3112,70 @@ summed from its log's line of each request:
 
 **Not checked:** another model, another task, a second run of this one; the two changes above in a session.
 
+## The same task on the build of 0.1.13, and Show by a server's address (2026-12-14, afternoon)
+
+The task of the two sections above a third time, with the app's tools as the section above left them and the engine's
+build that loads other people's model files ([custom-models.md](custom-models.md)): the same message, UD-Q4_K_M with
+no adapter, exact, a context of 262,144 tokens, nothing asked first; then a second message, "Show index.html". The
+app's lines: 73 requests, 73,931 tokens written in 420.1 s, 101 calls, 697.0 s, 146,037 tokens held at its end; then
+2 requests, 560 tokens, one call of Show, 4.0 s. Counted as above (`python -I lab/chatcalls.py CHAT.json`), reading
+and writing summed from the log's line of each request:
+
+| | The session above | This one |
+|---|---|---|
+| Requests | 52 | 73 |
+| Calls | 85 | 101: Bash 26, Look 25, Write 23, Edit 22, WebFetch 4, Grep 1 |
+| Calls that failed | 2: Look, Show | 2: Bash, the same command twice |
+| Calls of Write refused for a confirmation | 0 of 22 | 0 of 23 |
+| Pages WebFetch gave whole | 6 of 7 | 3 of 4 (one gave 27,000 of 69,346) |
+| The conversation's file | 1.2 MB, 39 pictures of 4.2 MB beside it | 1.2 MB, 30 pictures of 4.1 MB beside it |
+| Read by the engine | 80,936 tokens in 68.3 s, 1,184 tok/s | 72,178 in 61.7 s, 1,170 tok/s |
+| Written | 70,197 tokens in 417.3 s, 168 tok/s | 73,931 in 420.1 s, 176 tok/s |
+| The turn | 569.8 s, 84 s outside the engine | 697.0 s, 215 s outside the engine |
+
+- **The engine's build is no slower in a session.** It loaded in 14.8 s with 4,778 experts in VRAM (16.1 s and 4,795
+  above, of a budget of 15.42 GB for 15.43) and repacked no tensor. The two texts differ, so the two lines are not a
+  comparison of speeds: they say that nothing fell.
+- **One command waited about 130 s of the 215.** `npm install` ran in the foreground, with a timeout of 300 s: from the
+  text of the reply that ran it to the text of the next reply but one the clock went 154 s, about 20 s of them the
+  engine's. In the session above the model gave the install `background: true` and wrote files meanwhile. By the log's
+  parts of each request the engine had 504.9 s of the turn; of the 192 s left, 142.5 s fall in the replies before the
+  first Look (1 to 22) and 49.6 s in the 51 after it, where a reply with one Look has 0.8 to 1.9 s outside the engine
+  and one with a build 1.3 to 2.2 s (from the times of the pictures' files and of the builds' own lines).
+- **Two commands failed, both for the folder they ran in.** A command began with `cd keyhole-site`; the next reply's
+  `cp ../repo/...` ran in the working folder, where every command starts, and found no such file; the reply after it
+  sent the same command, and the third asked `pwd`. A failed command's result now names the folder it ran in
+  (`app/tools/bash.mjs`; `node app/tests/host.mjs`).
+- **The finished site was not put before the person.** The turn ended with no Show. Asked "Show index.html", the model
+  called Show for `keyhole-site/dist/index.html` with the view `code`, and wrote that a file's preview cannot render a
+  built page, whose files are named from `/_astro/`, and that the server's address was where to see it. It had looked
+  at `http://localhost:4321/` 20 times with Look, which takes an address; Show took a file alone. (With the folder's
+  server running, the pane shows that server's page by itself for such a file in the view `preview`: the model did not
+  ask for it.) In the first session Show named the built file of a server that had been stopped, in the second a path
+  that was not there: in none of the three did the model's own Show leave the finished site in the pane. **Show now
+  takes a server's address as Look does** (`url: http://localhost:PORT/...`): the page comes in the server's tab of the
+  pane, made again each time it is shown, a closed pane opens on it without taking the focus, and the call's row in the
+  chat opens it again. The folder's own server is shown unasked and another server of this PC is asked about by its
+  port, as for Look; where nothing answers at the port nothing is shown, after the same wait for a server that a
+  background job just started (`app/tools/show.mjs`, `app/web/pane/pane.js`; `node app/tests/look.mjs`,
+  `node app/tests/pane.mjs`).
+- Look: 25 calls, none failed. 5 were of picture files of the folder and 20 of the page at its server (16 at the
+  desktop's width, 3 at the phone's, 1 at the tablet's; 15 from an element by a selector). Three of the 33 pictures
+  were ones the conversation held already, and are files once.
+- One command ran Chrome without a window over a test page of the model's own (`--dump-dom`), to check what the page's
+  scripts do after a click and a scroll: Look loads a page and looks, and clicks nothing.
+- The two changes of the section above were not met: the server was started inside a command (`... > ../preview.log
+  2>&1 & sleep 3; curl ...`) and Look came a reply later, and Show named its file where it was.
+
+**Show by an address, in a session.** A new conversation in the same folder, the same file and context, one message:
+"start the preview server of keyhole-site and show me the site." Its line: 7 requests, 466 tokens written in 3.1 s,
+calls Glob 1, Bash 4, Read 2, Show 1, 11.4 s. The model started the server with `background: true`, read the job's
+output until it named its address, and called Show with `http://localhost:4321/`: "shown", and the site was in the
+pane.
+
+**Not checked:** the folder named after a failed command in a session (no command failed in that turn; it has the
+check named above). Another model, another task.
+
 ## What follows
 
 1. **A longer context** (built the same day for gpt-oss-120b: 16,384 tokens,

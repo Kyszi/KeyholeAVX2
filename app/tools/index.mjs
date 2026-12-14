@@ -51,8 +51,10 @@ export const TOOLS = {
     // A build tool's page is shown from its server (web/pane/preview.js: the pane's bar of servers, which shows the folder's
     // one running server by itself): a model that had built a site with Astro stopped its dev server and showed
     // dist/index.html, whose files are named from the site's root, and the person saw a page without its styles.
-    Show: { description: "Show the user a file of the working folder beside the chat: view preview (a page with its CSS and scripts, Markdown, SVG, a picture), code, or changes. A site of a build tool (Vite, Astro: files named from /) shows right only while its dev server runs: leave that running. Not asked; once a reply.",
-        properties: { path: { type: "string" }, view: { type: "string", enum: VIEWS } }, required: ["path"], run: show },
+    // By its address too (`url`), as Look takes one: a model that had looked at its site's server twenty times was asked to
+    // show the page, showed the built file's text, and wrote that the server's address was where to see it (show.mjs).
+    Show: { description: "Show the user a file of the working folder beside the chat (path): view preview (a page with its CSS and scripts, Markdown, SVG, a picture), code, or changes. Or a page of a server on this PC as it runs (url: http://localhost:PORT/...): a site of a build tool (Vite, Astro) shows right only from its server, so show a finished site by url and leave the server running. Not asked; once a reply.",
+        properties: { path: { type: "string" }, url: { type: "string" }, view: { type: "string", enum: VIEWS } }, required: [], run: show },
     // A page as the pictures the model reads, with what went wrong as it loaded (look.mjs), from the host's own browser
     // without a window: so that the model need not find a browser for the command line, run it and then Read its picture.
     // Offered where the model sees pictures and this PC has Edge or Chrome (host/start.mjs, `looking`).

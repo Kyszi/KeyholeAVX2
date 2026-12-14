@@ -48,7 +48,9 @@ export function question(item, how = {}) {
         // The site by the name the host decides by (allow.mjs: the address's host, as the URL parser reads it, in its ASCII
         // form), not as the model wrote it: "https://github.com@x.example/" is x.example, and a look-alike name stays xn--.
         // A Look at a page of a server on this PC that is not known as the working folder's own: asked by its port.
+        // A Show of such a page: asked the same way, since the pane loads it and the model is told how its load went.
         site: item.name === "Look" ? [`Show the model a page of ${key}?`, a.url ?? a.path ?? a.file_path, "Look once", `Allow ${key} for the session`]
+            : item.name === "Show" ? [`Show a page of ${key} here?`, a.url ?? a.path ?? a.file_path, "Show once", `Allow ${key} for the session`]
             : [`Read from ${key}?`, a.url, "Read once", `Allow ${key} for the session`],
         read: [session ? "Read this, outside the working folder?" : "Read this?", (item.name === "Read" ? a.file_path ?? a.path : a.path) ?? key, "Read once", `Allow reading in ${base(key)} for the session`],
         write: session ? ["Let the model create and change files in this folder?", key, "Only this file", "Allow for the session"] : ["Write this file?", a.file_path ?? a.path, "Write once", ""],
@@ -109,5 +111,6 @@ export function question(item, how = {}) {
         kind === "tool" && el("p", { class: "ask-why" }, "“For the session” allows this tool again with these exact arguments. The server's tool does whatever the server does with them, on this PC and beyond it. “Allow everything” stops all questions, also those before commands."),
         kind === "server" && el("p", { class: "ask-why" }, "It runs as the model's commands run, in the package's folder, and ends with the app or with Stop. The package manager runs the scripts listed under its command, in that order, with the package's own programs and settings (node_modules, .npmrc), whatever those files hold by then."),
         kind === "site" && item.name === "Look" && el("p", { class: "ask-why" }, "Nothing says that this server on this PC is this folder's own (its command line does not name the folder): the model gets its page as a picture."),
+        kind === "site" && item.name === "Show" && el("p", { class: "ask-why" }, "Nothing says that this server on this PC is this folder's own (its command line does not name the folder): its page is loaded beside the chat, and the model is told what went wrong as it loaded."),
         kind !== "command" && kind !== "write" && kind !== "tool" && kind !== "server" && el("p", { class: "ask-why" }, "“Allow everything” stops all questions, also those before commands."));
 }

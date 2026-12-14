@@ -212,7 +212,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         tally.calls[kind] = (tally.calls[kind] ?? 0) + 1;
         if (signal.aborted) return failed("stopped by the user before it ran", "denied");
         if ((!TOOLS[call.name] && !own) || (call.name === "Show" && !h.showing()) || (call.name === "Look" && !h.looking?.()) || (call.name === "Skill" && !h.picking?.())) return failed(`no such tool: ${call.name}`);
-        if (call.name === "Show" && reply.shown) return failed("Show puts one file before the user a reply: the first one of this reply is shown, this one is not");
+        if (call.name === "Show" && reply.shown) return failed("Show puts one file or page before the user a reply: the first one of this reply is shown, this one is not");
         // Not JSON and not cut by the limit: the model wrote it so, or the engine ended it so because a value held the
         // call format's own closing tag with a tag after it, where a value cannot be told from its end (results/client.md,
         // "Calls the model writes in other shapes"). A value that begins with that line is read whole.
@@ -236,10 +236,10 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         try {
             // What the server would run: a call_tool that names no tool of its fails here, before anyone is asked. Read in
             // the conversation's own folder of background output is not asked (`output`, allow.mjs), nor a Look at a page
-            // of the working folder's own server (`mine`, their ports: start.mjs).
+            // of the working folder's own server or a Show of one (`mine`, their ports: start.mjs).
             const goal = own && h.mcp.offered.target(own, call.input);
             const need = own ? goal && decide("MCP", { server: h.mcp.name, tool: goal.tool, arguments: goal.args }, h.allowed)
-                : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...(call.name === "Look" && { mine: await h.mine(call.input) }) });
+                : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...((call.name === "Look" || call.name === "Show") && { mine: await h.mine(call.input) }) });
             if (need) {
                 tally.asked++;
                 tell.patch(n, { state: "asking", ask: need });
