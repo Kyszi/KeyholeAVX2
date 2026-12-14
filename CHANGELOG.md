@@ -18,7 +18,9 @@
   `--mtp default|off|FILE` and `--no-mtp` choose the drafting head, one that does not fit said and left out.
   `engine inspect` says all of it from the headers before a start. `serve --name`; `/v1/models` names a split model
   without its `-00001-of-0000N` and says its files. Without the flags a load is the same to the bit: UD-IQ4_XS's run
-  followed the base's at KL 0.00e0, with `--ple` naming its second file too ([results/custom-models.md](results/custom-models.md)).
+  followed the base's at KL 0.00e0, and with `--ple` naming its second file as closely as the base's own second run
+  (KL 4.41e-13 both). The Fable-5 distill's Q4_K_M, with that file as its table, writes the same 512 tokens with the
+  stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/custom-models.md](results/custom-models.md)).
 
 ### The app (`app/`)
 
