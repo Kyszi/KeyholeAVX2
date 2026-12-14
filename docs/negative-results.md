@@ -258,6 +258,7 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | The CPU's pool on fewer threads | measured | no gain | 0.8 tok/s faster: the runs' spread | — |
 | UD-IQ4_XS's experts by expert on the matrix units | measured | no gain | 778.13 and 750.42 tok/s for the row kernel's 774.17 and 766.93 | — |
 | The scratch from RAM at the default load | measured | lost | 759.71 and 772.05 tok/s for 781.97 and 768.56 | — |
+| The scratch's own room in VRAM (a switch, built and taken out) | measured | lost | 1,054.6 tok/s for 1,409.4; the code reply 58.0 for 118.3 | 2026-12-13 |
 
 ## Index by area
 
@@ -277,7 +278,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 - [A pass's first draft step](#a-passs-first-draft-step): the moves' copies and the head's catch-up as what delays it; the first draft step on a guess behind the output.
 - [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced); its slots' choice stopped where a run misses no block; a cache of half the size for more experts in VRAM; the buffers sized for the whole context grown with it.
 - [A pass's commands and the CPU's pool](#a-passs-commands-and-the-cpus-pool): a checking run's commands made only while its picks are not there; a made run in one command buffer with its output; two layers of commands a CPU part; every worker of the pool looking; smaller tasks; a run's read-ahead and n-gram rows after its first submission; every worker looking through a written run's layers; a checking run of two in halves; a pass of eight in halves; the commands' thread waiting out the pool's calls; a run of four's commands made ahead; a long run's commands behind its last layer made during its layers; the CPU taking some of VRAM's experts in a written pass; late experts a layer later (lossy); the cache warm-up in every run on the files in 4 or 5 bits; the pool's wake-ups shared, alone, outside the engine; the GPU's share of a written pass's RAM experts; the pinned pool by default; the moves kept out of the CPU's expert window.
-- [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load.
+- [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load; the scratch's own room in VRAM.
 
 ## Reading from the drive
 
@@ -1848,3 +1849,10 @@ settings; the commands and every number are in [results/rx9070xt.md](../results/
   out). A read there waits for the CPU (a piece-layer of 2,048: the CPU's experts 54 to 60 ms, the
   GPU's part 26), but at this load the scratch has no slots in VRAM: no expert went through it, and the
   read was 759.71 and 772.05 tok/s for 781.97 and 768.56.
+- **The scratch's own room in VRAM** (a `KEYHOLE_SCRATCH_ROOM` switch, built and taken out, 2026-12-13). 95.4 MB of VRAM
+  taken from its experts for the scratch the GPU lays out from RAM, that path taken at any load, with the
+  balance priced for this PC (`KEYHOLE_BALANCE_PRICES`): the read of 17,814 tokens 925.38, 1,167.73 and
+  1,070.54 tok/s for 1,410.83, 1,417.66 and 1,399.74 with the same prices and no room; the code prompt read
+  392.59, 400.16, 333.53 for 610.77, 629.31, 585.93 and wrote 43.27, 67.14, 63.65 for 94.15, 133.93, 126.88.
+  The packed scratch already has room in the batch's rows, and the path's taking of the store's RAM (6.3 to
+  15.0 GB host-visible) is the cost. [results/vram-scratch-balance.md](../results/vram-scratch-balance.md).
