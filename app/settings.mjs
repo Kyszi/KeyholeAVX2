@@ -4,6 +4,7 @@
 // argument or one variable of a process the app starts, never as text in a command line.
 import fs from "node:fs";
 import path from "node:path";
+import { FAMILIES } from "./engine/modes.mjs";
 import { STARTS } from "./models/catalog.mjs";
 
 /** The contexts a start may ask for (`--ctx`); past 131,072 Qwen4-35B-A3B's alone (`contexts`). */
@@ -14,13 +15,14 @@ export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144, 524288];
  *  keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact; 9.06 GB of the RAM for
  *  experts at 524,288; results/kv-ram.md, "Past 262,144 in the engine"). Not the 8-bit files, whose experts the drive
  *  serves in part already, and not the never-waiting mode, not tried with the old keys in RAM. */
-const longest = mode => {
+const longest = (mode, family) => {
+    if (mode === OWN) return family === "Qwen3.8-Flash-Next" ? 131072 : 262144; // a file of one's own: as its family's 8-bit and never-waiting words
     const start = STARTS.find(s => s.word === mode);
     if (start?.file.kind === "q35-4bit" && start.mode.name === "Exact") return 524288;
     return /^qwen4-35b/.test(mode) ? 262144 : 131072;
 };
-/** The contexts of a mode, up to its longest. */
-export const contexts = mode => CONTEXTS.filter(n => n <= longest(mode));
+/** The contexts of a mode, up to its longest; for a file of one's own, by its family. */
+export const contexts = (mode, family = "") => CONTEXTS.filter(n => n <= longest(mode, family));
 /** A context of 0 is "auto": the longest this PC and the chosen file allow (app/fit.mjs), reckoned at the start. */
 export const AUTO = 0;
 const refuse = words => Object.assign(new Error(words), { status: 400 });
@@ -43,6 +45,47 @@ export function file(v) {
     return real;
 }
 
+/** The mode's word of a start of a file of one's own: `ownId` says which (`own`). */
+export const OWN = "own";
+/** At most this many files of one's own are kept. */
+export const OWN_MOST = 16;
+/** A file a profile of one's own names, by `what` it is: there, by its whole path (`there`), or by its form alone
+ *  (`there` false: as the settings' file is read, so that a profile whose drive is not plugged in stays kept). */
+function named(v, what, there) {
+    if (!there) {
+        if (typeof v !== "string" || !v || v.length > 1000 || !path.isAbsolute(v) || /[\0\r\n]/.test(v)) throw refuse(`${what}: a file is given by its whole path`);
+        return v;
+    }
+    try { return file(v); } catch (e) { throw refuse(`${what}: ${e.message}`); }
+}
+/** The files of a model of one's own (the model's GGUF file, its first part where it is split; the n-gram table's
+ *  file, or ""; the drafting head: "default", "off" or "custom" with its file; the vision file, or ""), each checked
+ *  as `named` checks it. What `keyhole-engine inspect` is asked about, and what a start gives the engine. */
+export function ownFiles(v, there = true) {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) throw refuse("a model of one's own is given as its names and files");
+    const maybe = (x, what) => (x == null || x === "" ? "" : named(x, what, there));
+    const mtp = one(["default", "off", "custom"], "the drafting head")(v.mtp ?? "default");
+    return { model: named(v.model, "the model's file", there), ple: maybe(v.ple, "the n-gram table's file"), mtp, mtpFile: mtp === "custom" ? named(v.mtpFile, "the drafting head's file", there) : "", vision: maybe(v.vision, "the vision file") };
+}
+/** A model of one's own as the settings keep it: an id (small letters, digits and -), a name (the model's id the server
+ *  gives, `--name`: letters, digits and . _ -), its files (`ownFiles`) and the family its last check found, or "". */
+function profile(v, there = true) {
+    const files = ownFiles(v, there), id = v.id, name = v.name;
+    if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) throw refuse("a model of one's own has an id of small letters, digits and - only, up to 32");
+    if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw refuse("a model of one's own is named with letters, digits and . _ - only, up to 64");
+    const family = v.family == null || v.family === "" ? "" : one(Object.keys(FAMILIES), "a model's family")(v.family);
+    return { id, name, ...files, family };
+}
+/** The models of one's own: a list of OWN_MOST at most, each id and each name once. A profile the same as one `kept`
+ *  (the settings held now) is checked by its form alone, so that a change to another is not refused for a drive that is
+ *  not plugged in. */
+function profiles(v, kept = []) {
+    if (!Array.isArray(v) || v.length > OWN_MOST) throw refuse(`models of one's own are a list of ${OWN_MOST} at most`);
+    const list = v.map(p => { const form = profile(p, false); return kept.some(k => JSON.stringify(k) === JSON.stringify(form)) ? form : profile(p); });
+    for (const key of ["id", "name"]) if (new Set(list.map(p => p[key].toLowerCase())).size !== list.length) throw refuse(`two models of one's own have the same ${key}`);
+    return list;
+}
+
 /** The plain settings: what the start screen asks for, and the look. `mode` is also checked against the words
  *  chat.sh knows, where it is used. */
 export const PLAIN = {
@@ -57,6 +100,9 @@ export const PLAIN = {
     // The MCP server whose tools the model may call (app/mcp.mjs), by its name in Claude Code's configuration; "" for
     // none. Only the name's form is checked here: whether the entry is there and on stdio is said where it is chosen.
     mcp: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{1,64}$/.test(v))) throw refuse("an MCP server is named as in Claude Code's configuration: letters, digits, _ and - only"); return v; } },
+    // The models of one's own (`profile`), and the one a start of the mode `own` runs, by its id ("": none chosen).
+    own: { default: [], check: profiles },
+    ownId: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(v))) throw refuse("a model of one's own is chosen by its id"); return v; } },
 };
 /** The launch scripts' words that a setting reaches, where not every word's engine takes it (chat.sh's words, `bash chat.sh
  *  models`): the note the screens show beside the setting, and the rule `launch` follows. A setting or a further switch
@@ -67,12 +113,14 @@ export const PLAIN = {
 // The words by the catalog (app/models/catalog.mjs): Flash-Next's, Qwen4-35B-A3B's (its uncensored copy's too), the exact
 // modes with a head (the 8-bit Flash-Next file has none), the never-waiting ones and those of them with the head's switch.
 const wordsOf = test => STARTS.filter(test).map(s => s.word);
+// A file of one's own (`own`) is served and exact, with a drafting head unless it is off: it takes those settings, not a
+// LoRA adapter or a switch of one family alone.
 const FLASH = wordsOf(s => s.file.model === "flash-next"), Q35 = wordsOf(s => s.file.model !== "flash-next");
 export const ONLY = {
     flash: { says: "Qwen3.8-Flash-Next only.", words: FLASH },
     q35: { says: "Qwen4-35B-A3B only.", words: Q35 },
-    served: { says: "Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: [...FLASH, ...Q35] },
-    head: { says: "Exact modes only.", words: wordsOf(s => s.mode.name === "Exact" && s.file.kind !== "flash-q8") },
+    served: { says: "Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: [...FLASH, ...Q35, OWN] },
+    head: { says: "Exact modes only.", words: [...wordsOf(s => s.mode.name === "Exact" && s.file.kind !== "flash-q8"), OWN] },
     qwen: { says: "qwen and qwen4-35b only.", words: wordsOf(s => s.mode.name === "Never waiting") },
     never: { says: "The never-waiting modes of Qwen3.8-Flash-Next and Qwen4-35B-A3B only.", words: wordsOf(s => s.mode.name === "Never waiting") },
 };
@@ -188,6 +236,8 @@ export function store(file) {
             // now, the same 24 for every word of then.
             if (was.v === 1 && was.ramGb === 24) delete was.ramGb;
             for (const [key, s] of Object.entries(ALL)) try { if (key in was) held[key] = s.check(was[key]); } catch {}
+            // Each model of one's own by itself, its files by their form: one whose drive is not there now stays kept.
+            if (Array.isArray(was.own)) held.own = was.own.flatMap(p => { try { return [profile(p, false)]; } catch { return []; } }).slice(0, OWN_MOST);
             held.recent = (Array.isArray(was.recent) ? was.recent : []).flatMap(dir => { try { return [folder(dir)]; } catch { return []; } }).slice(0, 6);
         }
     } catch {}
@@ -205,7 +255,7 @@ export function store(file) {
             const next = { ...held };
             for (const [key, value] of Object.entries(patch)) {
                 if (!ALL[key]) throw refuse(`there is no setting ${String(key).slice(0, 40)}`);
-                next[key] = value === null ? ALL[key].default : ALL[key].check(value);
+                next[key] = value === null ? ALL[key].default : ALL[key].check(value, held[key]);
             }
             if (next.folder) next.recent = [next.folder, ...held.recent.filter(dir => dir.toLowerCase() !== next.folder.toLowerCase())].slice(0, 6);
             held = next;

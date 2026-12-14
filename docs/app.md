@@ -95,6 +95,20 @@ top ("Updates").
   why, and **Start** waits.
 - **No models detected**, in place of the choices, when no model file the engine can start is here: the folder it
   looked in, and **Go to Models**.
+- **Use own model**, under the choices: a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next that is not in the
+  catalog, a fine-tune most often. **Model** (its first part, where it is split), **N-gram table** (the n-gram, engram
+  or PLE table, which a fine-tune's file often leaves out: a file of the table alone, unsloth's
+  `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`, or the `-00002-of-00002.gguf` part of unsloth's split files),
+  **Drafting head** (Default: the first `mtp-*.gguf` beside the model or in the folders beside its folder that fits it,
+  else the head inside the model's file; Custom file; Off) and **Vision**, each typed or chosen in Windows' file dialog.
+  **Check** asks the engine about the files' headers (`keyhole-engine inspect`, no GPU, a second or two) and shows what
+  it said: whether a start would stop and why, the family, where the n-gram table comes from (a missing one with what
+  to choose), the tensors repacked in Q8_0 as they load, the head chosen or why each was refused, whether the vision
+  file fits. **Save** keeps it by its name (16 at most; the name is the model's id the server gives), **Saved** switches
+  between them, **Delete** forgets one. **Start this model** starts the one saved with the effort, context and folder
+  chosen above, exact, as `bash chat.sh own` does (`setup.md`, "The launch scripts' switches"); its files are checked
+  again first, and a start that would stop says why and does not begin. A check that said a start would stop holds
+  the button.
 - **Beside the list**: the effort (low, medium, high, xhigh, max), the context, a line of what they give (how long a
   reply may think and be), the **RAM for experts**, **Vision** and the mode's **LoRA adapter** (the Settings screen's
   rows, here as well), a line naming any setting the chosen mode's engine does not take,
@@ -220,7 +234,8 @@ range (all of it while it has the focus). The settings the chosen start's engine
 for other modes" at the end. **Find a setting**, the filter on top (`/` or Ctrl+F), shows the settings whose name or
 words hold every word typed; Enter goes to the first, Esc empties it.
 
-The start's file, mode, effort, context and folder are chosen on the Start page and kept here too. The rest, with the
+The start's file, mode, effort, context and folder are chosen on the Start page and kept here too, and so are the models
+of one's own ("Use own model" above) and the one chosen. The rest, with the
 default and the range that `app/settings.mjs` checks:
 
 | Setting | Default | Range | What it does |
@@ -670,6 +685,7 @@ window", has these rules whole. Besides:
 ```
 node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, an MCP server
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
+node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, writing anew and its Stop, a file made by a stand-in of the engine
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer

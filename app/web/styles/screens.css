@@ -55,6 +55,12 @@
 .form .setting > :is(.setting-note, .setting-says, .setting-wrong) { grid-column: 2; }
 .all-settings { color: var(--muted); }
 .pick { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* A model of one's own (screens/own.js): its files' rows, the engine's check of them, and its buttons. */
+.own .field-row { grid-template-columns: 96px minmax(0, 1fr); }
+.own .segments { justify-self: start; }
+.own-check { display: flex; flex-direction: column; gap: 8px; }
+.own-list { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.own-go { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .modes-row { align-items: start; }
 .modes-row > span:first-child { padding-top: 8px; }
 .file-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: -4px 0 0 70px; }
