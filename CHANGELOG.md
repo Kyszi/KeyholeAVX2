@@ -10,6 +10,16 @@
   as Q8_0, and computed as the files that hold it in Q8_0 compute it; 283 and 183 MB more of VRAM. An adapter of ranks
   32 to 64 for 250 tensors loads and writes on both files.
 
+- **Other people's files of the same models** ([docs/custom-models.md](docs/custom-models.md)): `--ple FILE` gives the
+  n-gram table (`per_layer_token_embd`) from a file of its own, for the fine-tunes whose files leave it out (a table
+  alone, unsloth's `engram/*.gguf_file`, or the second file of unsloth's split files); a file without the table stops
+  before the load and says which files hold one. Fixed weights of packings with no product where they are (a merged
+  LoRA's F16 tensors, a Q4_K_M file's K-quant mixers) are repacked in Q8_0 as they load, and the load says which.
+  `--mtp default|off|FILE` and `--no-mtp` choose the drafting head, one that does not fit said and left out.
+  `engine inspect` says all of it from the headers before a start. `serve --name`; `/v1/models` names a split model
+  without its `-00001-of-0000N` and says its files. Without the flags a load is the same to the bit: UD-IQ4_XS's run
+  followed the base's at KL 0.00e0, with `--ple` naming its second file too ([results/custom-models.md](results/custom-models.md)).
+
 ### The app (`app/`)
 
 - On the Start page, a LoRA adapter's file no longer runs over the boxes beside the settings: its path takes what the
