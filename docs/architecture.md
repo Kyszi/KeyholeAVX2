@@ -384,7 +384,7 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
   taken in Q8_0 from a file of their own; `results/qwen-mixed.md`).
 - **A LoRA adapter** (`KEYHOLE_LORA=FILE`): as the loader reads a tensor the adapter names, W + (alpha / rank) · B·A is
   put back into the tensor's own packing, so the kernels and VRAM's room are as without it (`engine/src/lora.rs`, called
-  by `gguf.rs`; `results/qwen-lora.md`). `chat.sh` leaves a Flash-Next adapter out of Qwen4-35B-A3B's words.
+  by `gguf.rs`; `results/qwen-lora.md`); a tensor the file holds in a K-quant is taken in Q8_0 instead (`promote`). `chat.sh` leaves a Flash-Next adapter out of Qwen4-35B-A3B's words.
 - **The files made on this PC** (the 4-bit-experts file, its uncensored copy): `engine make` writes them byte for byte as
   llama.cpp's llama-quantize did (`engine/src/make.rs` and `make/`; `results/made-files.md`).
 

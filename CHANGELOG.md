@@ -1,5 +1,20 @@
 # Changelog
 
+## Not yet released
+
+### The engine (`engine/`)
+
+- **A LoRA adapter on unsloth's UD-IQ4_XS and UD-Q5_K_M.** These files hold the attention's 30 `attn_qkv_gate` tensors
+  in Q5_K and Q6_K, which the merge had no packing to round back into, so an adapter that names them stopped the
+  engine at the load. Such a tensor is now taken in Q8_0: each row as ggml decodes it, the adapter added, then packed
+  as Q8_0, and computed as the files that hold it in Q8_0 compute it; 283 and 183 MB more of VRAM. An adapter of ranks
+  32 to 64 for 250 tensors loads and writes on both files.
+
+### The app (`app/`)
+
+- On the Start page, a LoRA adapter's file no longer runs over the boxes beside the settings: its path takes what the
+  column leaves, cut short at its start.
+
 ## 0.1.12 (2026-12-14)
 
 ### The engine (`engine/`)

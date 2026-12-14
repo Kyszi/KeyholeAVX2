@@ -214,7 +214,9 @@ s, and a short code reply written at 42.38 tok/s where the same run without it w
 
 **What it changes.** The output, as the adapter means to: that adapter moved the two kept replies' most likely token at
 9 and 11 of 249 positions, KL 2.70e-2 and 1.09e-2 from the model without it. One adapter a start, merged into the
-tensors the GPU holds in Q8_0, F32, F16 or BF16; what it refuses is in [limits.md](limits.md). An adapter it cannot
+tensors the GPU holds in Q8_0, F32, F16 or BF16, and into those a file holds in a K-quant taken in Q8_0 (unsloth's UD-IQ4_XS
+and UD-Q5_K_M hold the attention's 30 `attn_qkv_gate` in Q5_K and Q6_K: 283 and 183 MB more of VRAM with an adapter
+that names them); what it refuses is in [limits.md](limits.md). An adapter it cannot
 merge stops the engine at the load, with one line that says why. An adapter is made for one model's tensors
 (Qwen4-35B-A3B's are narrower than Flash-Next's), so the app has a setting for each model and gives only that model's
 to a start; `chat.sh` leaves out an adapter whose file name says Flash-Next on a Qwen4-35B-A3B word. On Qwen4-35B-A3B's

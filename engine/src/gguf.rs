@@ -101,6 +101,10 @@ pub struct Gguf {
     pub taken: HashSet<String>,
     /// With KEYHOLE_LORA, the adapter that `bytes` merges into the tensors it names (lora.rs).
     pub lora: Option<crate::lora::Adapter>,
+    /// With KEYHOLE_LORA, the tensors its adapter names that the file holds in a K-quant, by the file's packing:
+    /// their entries say Q8_0, and `bytes` reads them as the file packs them and gives them in Q8_0, the adapter
+    /// added (lora.rs, `Adapter::promote`).
+    pub promoted: HashMap<String, u32>,
 }
 
 impl Gguf {
@@ -153,7 +157,9 @@ impl Gguf {
     /// A whole tensor, packed as stored (with an adapter's pair merged into it, if `lora` has one).
     pub fn bytes(&self, file: &mut File, name: &str, typ: u32) -> io::Result<Vec<u8>> {
         let t = self.tensor(name, typ);
-        let mut bytes = vec![0; t.bytes()];
+        let stored = self.promoted.get(name).and_then(|&typ| crate::kquants::Kq::of(typ));
+        let cols = t.dims[0] as usize;
+        let mut bytes = vec![0; stored.map_or(t.bytes(), |kq| kq.row_bytes(cols) * (t.dims.iter().skip(1).product::<u64>() as usize))];
         let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: tensor {name}: {e}", t.file.display()));
         let mut own = match self.taken.contains(name) {
             true => Some(File::open(&t.file).map_err(named)?),
@@ -162,6 +168,9 @@ impl Gguf {
         let file = own.as_mut().unwrap_or(file);
         file.seek(SeekFrom::Start(t.offset)).and_then(|_| file.read_exact(&mut bytes)).map_err(named)?;
         if let Some(lora) = &self.lora {
+            if let Some(kq) = stored {
+                return Ok(lora.promote(name, kq, cols, &bytes));
+            }
             lora.merge(name, t, &mut bytes);
         }
         Ok(bytes)
@@ -432,7 +441,7 @@ fn read_file(path: &Path) -> io::Result<Gguf> {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("tensor {name} takes {} bytes from byte {}, and the file ends at byte {length}: it is cut short (is it still downloading?)", t.bytes(), t.offset)));
         }
     }
-    Ok(Gguf { ints, floats, strings, arrays, tokens, merges, token_types, tensors: tensors.into_iter().collect(), taken: HashSet::new(), lora: None })
+    Ok(Gguf { ints, floats, strings, arrays, tokens, merges, token_types, tensors: tensors.into_iter().collect(), taken: HashSet::new(), lora: None, promoted: HashMap::new() })
 }
 
 #[cfg(test)]

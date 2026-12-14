@@ -89,11 +89,12 @@ of this page.
   (`engine/src/qwen4.rs`, `rewind`; `results/qwen.md`, "The context goes back").
 - **One LoRA adapter, merged at the load** (`KEYHOLE_LORA`, for either model, each with an adapter made for its own
   tensors): no second adapter, no switch between requests, no scale but the file's alpha / rank. It is merged into the
-  tensors the GPU holds in Q8_0, F32, F16 or BF16. Refused at the load: the routed experts; the two tables the CPU reads
+  tensors the GPU holds in Q8_0, F32, F16 or BF16; one the file holds in a K-quant (UD-IQ4_XS's and UD-Q5_K_M's 30
+  `attn_qkv_gate`) is taken in Q8_0 to merge it into, 183 to 283 MB more of VRAM there. Refused at the load: the routed experts; the two tables the CPU reads
   from the model file (`token_embd`, `per_layer_token_embd`); Flash-Next's 4-bit file's IQ4_NL mixers (merged in Q8_0
   on the 8-bit file, or with `KEYHOLE_FIXED8`); tensors of one dimension; an adapter's norm vectors, which llama.cpp
-  skips; `KEYHOLE_IQ4`'s copies. On the models only a rank-1 adapter (Flash-Next, Q8_0) and a rank-3 one
-  (Qwen4-35B-A3B's 4-bit-experts file) ran; the other packings, higher ranks and an alpha other than the rank are
+  skips; `KEYHOLE_IQ4`'s copies. On the models a rank-1 adapter (Flash-Next, Q8_0), a rank-3 one (Qwen4-35B-A3B's
+  4-bit-experts file) and one of ranks 32 to 64 for 250 tensors (UD-IQ4_XS and UD-Q5_K_M, 64 tokens written) ran; the other packings, higher ranks and an alpha other than the rank are
   tested on small adapters only, and the drafting head with an adapter not at all (`results/qwen-lora.md`;
   `results/qwen4-35b.md`, "A LoRA adapter on the 4-bit-experts file").
 

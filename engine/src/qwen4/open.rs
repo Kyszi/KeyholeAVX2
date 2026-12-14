@@ -166,6 +166,18 @@ impl Qwen4 {
                     return Err(io::Error::other(format!("KEYHOLE_LORA: {}: names {name}, which KEYHOLE_IQ4 reads from its copy in {}: the adapter is not merged into those", Path::new(&file).display(), Path::new(&dir).display())));
                 }
             }
+            // A tensor it names that the file holds in a K-quant is taken in Q8_0, the adapter added (lora.rs, `promote`):
+            // the engine computes it by the product of that packing, as the files that hold it in Q8_0 have it.
+            let more: usize = lora.promoted().map(|(name, &stored)| {
+                let t = g.tensors.get_mut(name).expect("a tensor the adapter was held against");
+                let before = t.bytes();
+                t.typ = gguf::Q8_0;
+                g.promoted.insert(name.clone(), stored);
+                t.bytes() - before
+            }).sum();
+            if more > 0 {
+                println!("KEYHOLE_LORA: {} tensors the file holds in K-quants taken in Q8_0 to merge the adapter into: {:.0} MB more", g.promoted.len(), more as f64 / 1e6);
+            }
             g.lora = Some(lora);
         }
         g.readable()?; // a tensor of a type the engine does not read, named here and not part way through the load

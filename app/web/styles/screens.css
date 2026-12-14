@@ -48,6 +48,10 @@
 .form .setting { grid-template-columns: 60px minmax(0, 1fr); gap: 4px 10px; min-height: 0; padding: 0; border-top: 0; }
 .form .setting-name { color: var(--muted); font-size: var(--small); }
 .form .setting-control { justify-self: start; }
+/* A file's or a folder's row (the LoRA adapter): the column's width, the path taking what its button and "default"
+   leave, cut short at its start so the file's name shows; at its own width it ran over the boxes beside the column. */
+.form .setting:is(.kind-file, .kind-folder) .setting-control { justify-self: stretch; }
+.form .setting .path { flex: 0 1 auto; min-width: 0; }
 .form .setting > :is(.setting-note, .setting-says, .setting-wrong) { grid-column: 2; }
 .all-settings { color: var(--muted); }
 .pick { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
