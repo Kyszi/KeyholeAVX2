@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { file, fold, slash } from "../common.mjs";
 import { locate } from "./files.mjs";
-import { rooted, told } from "./loaded.mjs";
+import { elsewhere, rooted, told } from "./loaded.mjs";
 
 /** How a file may be shown: as the page it is (a page with its CSS and scripts, Markdown, SVG, a picture), as its text,
  *  or as the changes this conversation made to it. */
@@ -33,7 +33,7 @@ async function loaded(shown, env) {
 export function show(a, env = {}) {
     const given = file(a), { root, target, inside, linked } = locate(given);
     if (!given || !inside || linked || fold(target) === fold(root)) throw new Error(`${given || "no path"}: give a file inside the working folder ${root}`);
-    if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file`);
+    if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file` + elsewhere(given));
     const view = VIEWS.includes(a.view) ? a.view : "preview", shown = slash(path.relative(root, target));
     const page = view === "preview" && /\.x?html?$/i.test(target), names = page ? rooted(target) : "";
     return { text: "shown" + (names && ", but " + names), show: { path: shown, view }, ...(page && { after: loaded(shown, env).then(wrong => wrong && (names ? ".\n" : "\n") + wrong) }) };

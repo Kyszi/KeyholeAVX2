@@ -68,6 +68,13 @@
   `Stop-Process -Name`, `pkill`, `killall`) is now never run, also where nothing is asked, and the model is told to end
   its server by its process id or to start it with `background` and end it with Stop.
 - Look gives a picture file of the folder as Read gives it: a model asked it to see a `.png`.
+- **The same task with these tools: 52 replies for 73, and none spent looking through a command.** The model called Look
+  18 times unasked, no Write was refused, six of seven pages came whole, and the turn's time outside the engine fell
+  from 163 s to 84 s ([results/client.md](results/client.md), "The same task with those tools"). Two calls of it failed,
+  and both are changed: Look waits up to 10 s for the port of a server that a background job of the conversation
+  started a moment ago, where a look in the same reply as the job was told that nothing answers; and Show and Look say
+  where the folder has a file of the name asked for, where a model named `index.html`, which was in `dist/`, got "no
+  such file" and ended without showing its page.
 - **Show tells the model what you will see wrong.** Of a page it shows, the model is now told what went wrong as the
   page loaded: a file it could not load, an error of its scripts, a site the preview's network kept it from. Told only
   "shown", it took a page for seen as it meant it.

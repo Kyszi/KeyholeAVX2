@@ -538,7 +538,11 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   pane has it): told only "shown", a model took a page for seen as it meant it. In one recorded session without this
   tool, 32 of 73 replies went into looking at the page being built through a browser for the command line: 14 that only
   ran its commands, with 34 s of waits written into them, and 18 that only read a picture one of them had taken
-  ([results/client.md](../results/client.md), "The app's tools in a session that built a site"). A call of Look
+  ([results/client.md](../results/client.md), "The app's tools in a session that built a site"). With it, the same
+  task took 52 replies, none of them such a command, and the model called Look 18 times unasked ("The same task with
+  those tools"). A look that comes in the same reply as the background command that starts the page's server waits
+  for its port, 10 s at the most; and where a file is not where the model names it, Look and Show say where the folder
+  has a file of that name. A call of Look
   took 0.87 to 0.94 s with the browser's start and 0.65 to 0.67 s after it in three runs (`node app/tests/look.mjs`,
   the scripted engine's answers included). The browser draws without the GPU, whose memory is the engine's; it is driven over a pipe, so nothing
   listens on this PC for it; it starts with the first call that needs it and ends 90 s after the last, and with the

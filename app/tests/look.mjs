@@ -16,7 +16,7 @@ import { decide } from "../host/allow.mjs";
 import { browser } from "../host/browser.mjs";
 import { instructions } from "../host/folder.mjs";
 import { start } from "../host/start.mjs";
-import { aim, local } from "../tools/look.mjs";
+import { aim, local, look as lookOf } from "../tools/look.mjs";
 import { gitBash } from "../tools/run.mjs";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-look-")), folder = path.join(home, "project");
@@ -163,6 +163,27 @@ try {
         const nobody = await look({ url: `http://localhost:${dead}/` }, ["once"]);
         assert.deepStrictEqual([nobody.row.state, nobody.row.result], ["error", `nothing answers at localhost:${dead}. This folder's own: localhost:${mine}`]);
     }
+
+    // A server that a background job of the conversation started a moment ago is waited for: a look that comes in the
+    // same reply as the job gets its page, where it was told that nothing answers and a reply went into the wait. With
+    // no such job the refusal comes at once, as above.
+    {
+        const late = await unused(), tools = { look: { there: true, page: looks.look, base: () => "", closed: () => false, servers: async () => [] }, sees: true, ports: [], chat: "c", jobs: { young: () => true } };
+        const up = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<title>Late</title><h1>Up now</h1>"); });
+        setTimeout(() => up.listen(late, "127.0.0.1"), 1500);
+        const t0 = Date.now(), got = await lookOf({ url: `http://localhost:${late}/` }, tools), took = Date.now() - t0;
+        assert.ok(got.text === `localhost:${late}/, 1280 x 800 pixels: the whole page` && got.pictures.length === 1 && took >= 1400 && took < 9000, `${got.text} after ${took} ms`);
+        await new Promise(done => up.close(done));
+        const t1 = Date.now();
+        await assert.rejects(lookOf({ url: `http://localhost:${late}/` }, { ...tools, jobs: { young: () => false } }), { message: `nothing answers at localhost:${late}. No server of this folder runs: start its dev server with Bash (background: true), then look again` });
+        assert.ok(Date.now() - t1 < 5000, "a refusal with no young job does not wait");
+    }
+
+    // A file that is not where the model names it, and is elsewhere in the folder: the refusal says where (a model that
+    // built a site named its page where the sources are, got "no such file" and ended without showing it).
+    assert.strictEqual((await call("Show", { path: "clean.html" })).row.result, "clean.html: no such file. The folder has site/clean.html");
+    assert.strictEqual((await call("Show", { path: "nowhere.html" })).row.result, "nowhere.html: no such file");
+    assert.strictEqual((await look({ path: "drawn.svg" })).row.result, "drawn.svg: no such file. The folder has site/drawn.svg");
 
     // 7. Show tells the model what the person will see wrong: of the page with faults what Look told, of a clean one
     // "shown" alone; of a file that is no page, nothing is loaded.

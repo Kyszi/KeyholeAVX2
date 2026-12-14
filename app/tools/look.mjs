@@ -10,10 +10,11 @@
 // that the task's message named, 14 that only ran its commands (with 34 s of waits written into them) and 18 that only
 // read a picture one of them had taken.
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { port, slash } from "../common.mjs";
 import { locate } from "./files.mjs";
-import { rooted, told } from "./loaded.mjs";
+import { elsewhere, rooted, told } from "./loaded.mjs";
 import { PICTURES, read } from "./read.mjs";
 
 /** The widths a page is looked at, as the preview pane names them, each with its screen's height: a desktop's screen is
@@ -21,6 +22,7 @@ import { PICTURES, read } from "./read.mjs";
 export const WIDTHS = { desktop: [1280, 800], tablet: [768, 1024], phone: [390, 844] };
 export const SCREENS = 4; // pictures a call at the most
 const PAGES = /\.(x?html?|svg)$/i, HERE = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i;
+const YOUNG_MS = 30000, WAIT_MS = 10000; // a background job this young may not have its server up yet; how long its port is waited for
 const num = n => n.toLocaleString("en-US"), list = all => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
 
 /** What a call names: a page of a server (`url`, an address with its scheme), or a file of the folder (`path`). The
@@ -32,15 +34,28 @@ export function aim(a) {
 /** The port of this PC that a call's address names, or 0: none, or an address that is not this PC's. */
 export const local = a => { const { url } = aim(a); return url && /^https?:$/.test(url.protocol) && HERE.test(url.hostname) ? port(url) : 0; };
 
+/** Whether something takes a connection at this PC's port `at` within `ms`, asked three times a second. */
+async function answers(at, ms, signal) {
+    for (const until = Date.now() + ms; Date.now() < until && !signal?.aborted;) {
+        const took = await new Promise(resolve => {
+            const s = net.connect({ host: "localhost", port: at });
+            s.setTimeout(1000, () => { s.destroy(); resolve(false); }).once("connect", () => { s.destroy(); resolve(true); }).once("error", () => resolve(false));
+        });
+        if (took) return true;
+        await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    return false;
+}
+
 export async function look(a, env) {
     const l = env.look, to = aim(a);
     if (!l?.there) throw new Error("this PC has no Edge or Chrome to look at a page with");
     if (!env.sees) throw new Error("this model does not see pictures");
     const [width, height] = WIDTHS[String(a.width ?? "desktop").toLowerCase()] ?? WIDTHS.desktop;
     const screens = Math.min(SCREENS, Math.max(1, Math.trunc(Number(a.screens) || 1))), selector = String(a.selector ?? "").trim();
-    let url, within, shown, note = "", closed = false;
+    let url, within, shown, note = "", closed = false, at = 0;
     if (to.path === undefined) {
-        const at = local(a);
+        at = local(a);
         if (!at) throw new Error("Look takes a page of the working folder (path) or of a server on this PC (url: http://localhost:PORT/...). WebFetch reads a page of the web");
         if (env.ports.includes(at)) throw new Error(`port ${at} is the app's own: nothing of it is looked at`);
         within = `${to.url.protocol}//localhost:${at}/`;
@@ -50,7 +65,7 @@ export async function look(a, env) {
         const given = to.path, { root, target: named, inside, linked } = locate(given);
         if (!given || !inside || linked) throw new Error(`${given || "no path"}: give a page inside the working folder ${root}, or the address of its server (url)`);
         const target = fs.statSync(named, { throwIfNoEntry: false })?.isDirectory() ? path.join(named, "index.html") : named; // a folder is its index.html, as its server gives it
-        if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file`);
+        if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file` + elsewhere(target));
         // A picture of the folder is given as Read gives it: to a model, looking at one is this tool's work too (the
         // first call of Look in a real session named a .png, was refused, and six calls of Read followed).
         if (PICTURES[path.extname(target).toLowerCase()]) return read({ file_path: given }, env);
@@ -61,12 +76,20 @@ export async function look(a, env) {
         url = within + shown.split("/").map(encodeURIComponent).join("/");
     }
     let seen;
+    const see = () => l.page({ url, within, width, height, selector, screens, closed, signal: env.signal });
     try {
-        seen = await l.page({ url, within, width, height, selector, screens, closed, signal: env.signal });
+        seen = await see();
     } catch (e) {
         if (to.path !== undefined || !/ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET/.test(e.message)) throw e;
-        const mine = (await l.servers()).filter(s => s.mine).map(s => `localhost:${s.port}`);
-        throw new Error(`nothing answers at ${shown.split("/")[0]}. ${mine.length ? `This folder's own: ${list(mine)}` : "No server of this folder runs: start its dev server with Bash (background: true), then look again"}`);
+        // A server that a background job of this conversation started a moment ago may not answer yet: its port is
+        // waited for, and the page looked at then. In a recorded session Look came in the same reply as the job that
+        // started the site's server, was told that nothing answers, and a reply went into a wait and a second look.
+        const young = env.jobs?.young?.(env.chat ?? "", YOUNG_MS) === true;
+        if (young && await answers(at, WAIT_MS, env.signal)) seen = await see();
+        else {
+            const mine = (await l.servers()).filter(s => s.mine).map(s => `localhost:${s.port}`);
+            throw new Error(`nothing answers at ${shown.split("/")[0]}` + (young ? `, ${WAIT_MS / 1000} s after it was first asked: the background job's output says whether its server runs, and at which port` : "") + `. ${mine.length ? `This folder's own: ${list(mine)}` : young ? "No server of this folder answers yet" : "No server of this folder runs: start its dev server with Bash (background: true), then look again"}`);
+        }
     }
     const wrong = told(seen, closed), after = [wrong, note && note[0].toUpperCase() + note.slice(1) + "."].filter(Boolean).join("\n");
     if (seen.moved) throw new Error(`${shown} went to another address by itself (${seen.moved.slice(0, 200)}): nothing of that is looked at` + (after && "\n" + after));

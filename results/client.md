@@ -3068,8 +3068,49 @@ pictures of 260 KB both ways: as one file 21.5 MB, written in 19 to 21 ms and re
 reads every conversation for its title); with its pictures beside it 13 KB, written in 0.8 ms (21 to 22 ms the first
 time, with the pictures' files) and read in 0.4 to 0.5 ms, in two runs.
 
-**Not checked:** the same task again with these changes on the real model, its message without the browser's name
-(whether the model looks at its page unasked, and with Look); another model or another task.
+**Not checked:** another model or another task. The same task again with these changes, its message without the
+browser's name, is the next section.
+
+## The same task with those tools (2026-12-14, later)
+
+The task of the section above again, in the app's chat with the tools it led to: the same message without the sentence
+that named a browser for the command line, UD-Q4_K_M with no adapter, exact, a context of 262,144 tokens, nothing asked
+first. One turn. Its line: 52 requests, 70,197 tokens written in 417.3 s, 85 calls, 569.8 s, 151,082 tokens held at
+its end. Counted as above (`python -I lab/chatcalls.py --looks WORDS CHAT.json`), and the engine's reading and writing
+summed from its log's line of each request:
+
+| | The session above | This one |
+|---|---|---|
+| Requests | 73 | 52 |
+| Calls | 107 | 85: Write 22, Edit 21, Look 18, Bash 15, WebFetch 7, Grep 1, Show 1 |
+| Replies whose every call was a command of that browser, or a Read of its picture | 14 and 18 | 0 and 0 |
+| `sleep` written into such commands | 34 s | none |
+| Calls of Write refused for a confirmation | 5 of 23 | 0 of 22 |
+| Pages WebFetch gave whole | 4 of 12 (7 cut at 6,000 characters) | 6 of 7 (one gave 27,000 of 40,142) |
+| The conversation's file | 22.6 MB, 31 pictures in it | 1.2 MB, 39 pictures of 4.2 MB beside it |
+| Read by the engine | 55,842 tokens in 52.2 s, 1,069 tok/s | 80,936 in 68.3 s, 1,184 tok/s |
+| Written | 63,120 tokens in 365.3 s | 70,197 in 417.3 s |
+| The turn | 580.7 s, 163 s of it outside the engine | 569.8 s, 84 s outside the engine |
+| The prompt at its end | 118,890 tokens | 151,082 |
+
+- **The model looked at its page with Look, unasked: 18 calls, 39 pictures.** 14 were of the page at its preview
+  server (10 at the desktop's width, 3 at the phone's, 1 at the tablet's; 8 from an element by a selector, 1 to 4
+  screens a call; one of the 14 is the failed call below) and 4 of picture files of the folder. No command of the turn
+  ran a browser.
+- **The time outside the engine halved**, 163 s to 84 s, in a turn that read 45% more tokens and wrote 11% more. The
+  two sites are not the same site, the text is drawn (temperature 1) and the first session had an adapter merged, so
+  the two lines compare what the calls did, not a speed.
+- **The larger sizes are context.** Six of seven pages came whole and the seventh gave 27,000 characters, where a page
+  gave 6,000 before; with those and 39 pictures the prompt ended 32,000 tokens longer.
+- **Two calls failed, and each cost the model something; both are changed.** A Look in the same reply as the
+  background command that started the preview server was told "nothing answers at localhost:4321", and the next
+  reply was a wait and a second look: Look now waits for the port, 10 s at the most, where a background job of the
+  conversation started in the last 30 s. The turn's last call was Show with `index.html`, which was in `dist/`: "no
+  such file", and the model ended without showing its page: Show and Look now say where the folder has a file of that
+  name (`node app/tests/look.mjs` has both cases).
+- No command ended a program by its name: the model started its server with the tool's `background` and left it.
+
+**Not checked:** another model, another task, a second run of this one; the two changes above in a session.
 
 ## What follows
 

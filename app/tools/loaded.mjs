@@ -1,8 +1,20 @@
 // What the model is told of a page beyond "shown" or its picture: what went wrong as it loaded in the host's browser
 // (host/browser.mjs), and whether it names files from its site's root. The tools Show and Look both tell it.
 import fs from "node:fs";
+import path from "node:path";
+import { glob } from "./find.mjs";
 
 const list = all => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0] ?? "");
+
+/** Where the folder holds a file of the name asked for, to say with "no such file": a model that built a site named its
+ *  page where the sources are (index.html), the page was in the build's folder (dist/index.html), and it ended without
+ *  showing it. The newest five, or "". */
+export function elsewhere(given) {
+    try {
+        const found = glob({ pattern: path.basename(given), path: "." }).split("\n").filter(line => line !== "no files" && !line.startsWith("["));
+        return found.length ? `. The folder has ${found.slice(0, 5).join(", ")}` : "";
+    } catch { return ""; }
+}
 
 /** What a page did as it loaded (browser.mjs, `look`), for the model: that it had not finished, what it threw, wrote to
  *  its console as an error and could not load, and the sites it was kept from; "" where nothing went wrong. `closed`: the
