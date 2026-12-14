@@ -64,7 +64,30 @@ pub(crate) fn binding(b: &Buffer, size: u64) -> wgpu::BindingResource<'_> {
 pub fn mem() {
     let gpu = Gpu::new().expect("a GPU");
     let limits = gpu.device.limits();
-    println!("{}: largest binding {} bytes, largest buffer {}", gpu.name, limits.max_storage_buffer_binding_size, limits.max_buffer_size);
+    let (vram, window) = (gpu.vram_size(), gpu.bar_window());
+    let bar = if window > 0 && window >= vram { "on" } else { "off" };
+    println!("{}: largest binding {} bytes, largest buffer {}; VRAM {:.2} GB, {:.2} GB of it the CPU writes (Resizable BAR {bar})", gpu.name, limits.max_storage_buffer_binding_size, limits.max_buffer_size, vram as f64 / 1e9, window as f64 / 1e9);
+    gpu.memory_lines().iter().for_each(|line| println!("  {line}"));
+    // How much VRAM the card gives in buffers of 1 GiB, mapped for the CPU (`vram_mapped`, as the
+    // load's shared buffers where Resizable BAR is on) and in VRAM alone (`vram_raw`), each made
+    // until one is refused or they reach the VRAM's size, then given back.
+    for (name, mapped) in [("mapped for the CPU", true), ("in VRAM alone", false)] {
+        let mut held = vec![];
+        while (held.len() as u64 + 1) << 30 <= vram {
+            let made = match mapped {
+                true => gpu.vram_mapped(1 << 30).map(|(buffer, _, memory, _)| (buffer, memory)),
+                false => gpu.vram_raw(1 << 30).map(|(buffer, _, memory)| (buffer, memory)),
+            };
+            let Some(one) = made else { break };
+            held.push(one);
+        }
+        let n = held.len();
+        let (buffers, memories): (Vec<_>, Vec<_>) = held.into_iter().unzip();
+        drop(buffers);
+        gpu.wait();
+        memories.into_iter().for_each(|memory| gpu.free(memory));
+        println!("  buffers of 1 GiB {name}: {n} made, then {}", if (n as u64 + 1) << 30 <= vram { "one refused" } else { "the VRAM's size reached" });
+    }
     let pool = gpu.stamps(2);
     let most = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size) / 256 * 256;
     let sizes: Vec<u64> = [100e6, 400e6, 1e9, 2e9, 4e9].iter().map(|&s| (s as u64).min(most) / 256 * 256).collect();

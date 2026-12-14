@@ -104,7 +104,7 @@ pub(super) struct KExperts {
     pub(super) tiles: [[u32; 2]; 2],
 }
 
-pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize]) -> KExperts {
+pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], few: bool) -> KExperts {
     let (d, ff, used) = (store.cols, store.ff, store.per_token);
     assert!(ones.iter().all(|&one| one % 16 == 0), "an expert's slot is not a whole number of vec4");
     let mut made: Vec<(([Kq; 3], usize), [(usize, [u32; 3]); 2], [usize; 3])> = vec![];
@@ -116,9 +116,11 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             let constants = vec![("COLS", d as f64), ("FF", ff as f64), ("GATE", layout.gate as f64), ("EXPERT", (one / 16) as f64)];
             // A short run's positions next to each other in the grid (qwen4_kernels::positions_together).
             let together = crate::qwen4_kernels::positions_together();
-            let experts_in = make("VRAM experts", (if together { kk::experts_in_together(kinds[0]) } else { kk::experts_in(kinds[0]) }, constants.clone()));
-            let in_grid = if together { [used as u32, 1, (ff / kk::ROWS_IN) as u32] } else { [(ff / kk::ROWS_IN) as u32, used as u32, 1] };
-            let (out, rows_out) = kk::experts_out_sized(kinds[2], ff);
+            // In this card's shape (kquant_kernels::fewer_threads, `few`): the same bits.
+            let (gate_up, rows_in) = kk::experts_in_sized(kinds[0], d, ff, few);
+            let experts_in = make("VRAM experts", (if together { kk::together(&gate_up) } else { gate_up }, constants.clone()));
+            let in_grid = if together { [used as u32, 1, (ff / rows_in) as u32] } else { [(ff / rows_in) as u32, used as u32, 1] };
+            let (out, rows_out) = kk::experts_out_sized(kinds[2], ff, few);
             let experts_out = make("VRAM experts", (out, constants));
             let mut by = |kind: Kq, rows: usize, cols: usize, at: usize| {
                 let source = if thread_a_row { crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS) } else { kk::experts_many(kind) };

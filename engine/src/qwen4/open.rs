@@ -515,7 +515,11 @@ impl Qwen4 {
         // A slot of VRAM for each layer's experts: of a file whose layers' experts differ in size, each layer's own (`slot_sizes`).
         let expert_sizes: Vec<usize> = (0..layers).map(|l| store.kinds.get(l).map_or(store.expert_bytes(), |&kinds| crate::kquant_kernels::Layout::new(d, ff, kinds).bytes())).collect();
         let ones = slot_sizes(&expert_sizes, store.expert_bytes(), 2 * z.attention, asked > LEND_FROM);
-        let kq_experts = (!store.kinds.is_empty()).then(|| super::quants::kexperts(&mut make, &store, &ones));
+        let few_threads = crate::kquant_kernels::fewer_threads(gpu.vendor);
+        if few_threads && !store.kinds.is_empty() {
+            println!("  the VRAM experts' kernels with fewer threads a row, this card's shape (KEYHOLE_KQ_SHAPE=0: as built)");
+        }
+        let kq_experts = (!store.kinds.is_empty()).then(|| super::quants::kexperts(&mut make, &store, &ones, few_threads));
         let q8_experts = format == Format::Q8;
         let words = |cols: usize| cols / 32 * format.body() / 4; // of a row of `cols` weights
         // The VRAM experts' kernels over IQ4_NL (and the head's over Q4_0) take their levels from a
@@ -1261,11 +1265,19 @@ impl Qwen4 {
         // experts fit its holes (`lenders`): room that costs nothing beside the rows.
         let holes: &[u32] = block.as_ref().map_or(&[][..], |block| &block.3[..]);
         let (t_before, mut tries) = (t_open.elapsed().as_secs_f64(), 0);
-        // With a copy engine, and where the CPU may write VRAM (Resizable BAR), the shared buffers are
-        // made mapped (`Gpu::vram_mapped`), so that a pass's moves are packed straight into their slots
-        // and the engine copies only the ones that leave (`Qwen4::moves_dma`): not with KEYHOLE_BAR=0,
-        // nor with the rows' block lent, whose experts are on memory of its own.
-        let bar = gpu.dma.is_some() && gpu.has_mapped_vram() && block.is_none() && std::env::var_os("KEYHOLE_BAR").is_none_or(|v| v != "0");
+        // With a copy engine, and where the CPU may write all of VRAM (Resizable BAR on,
+        // `Gpu::bar_window`), the shared buffers are made mapped (`Gpu::vram_mapped`), so that a
+        // pass's moves are packed straight into their slots and the engine copies only the ones that
+        // leave (`Qwen4::moves_dma`): not with KEYHOLE_BAR=0, nor with the rows' block lent, whose
+        // experts are on memory of its own. Without Resizable BAR the CPU writes only a window of
+        // VRAM, which these buffers outgrow (each is as long as its keys at least): made there, they
+        // found no room at any size, and the load ended.
+        let window = gpu.bar_window();
+        let whole = window > 0 && window >= gpu.vram_size();
+        if gpu.dma.is_some() && window > 0 && !whole {
+            println!("  Resizable BAR is off: the CPU writes {:.2} GB of the card's {:.2} GB of VRAM, so the experts' moves are copied there rather than packed straight into VRAM", window as f64 / 1e9, gpu.vram_size() as f64 / 1e9);
+        }
+        let mut bar = gpu.dma.is_some() && whole && block.is_none() && std::env::var_os("KEYHOLE_BAR").is_none_or(|v| v != "0");
         // KEYHOLE_HEAD_ROOM=1 (`Qwen4::head_room`): the head's keys and its values, each made for the whole
         // context at `key_bytes` a position as a layer's are (and so as many slots long as a full context's
         // keys), are two more homes, after the shared buffers: each of whole layers whose experts fit its
@@ -1394,6 +1406,16 @@ impl Qwen4 {
                 buffers.extend(pair.iter().cloned());
                 handles.extend(head_raw.into_iter().flatten()); // with a copy engine: they are on memory of their own
             }
+            // The VRAM the CPU writes refused, where the driver gives it as large as VRAM: the same
+            // buffers in VRAM alone, as with KEYHOLE_BAR=0, before any fewer experts.
+            if short && bar {
+                println!("  the card refused {:.2} GB of the shared buffers in the VRAM the CPU writes: they are made in VRAM alone, and the experts' moves copied (as KEYHOLE_BAR=0)", unmade as f64 / 1e9);
+                bar = false;
+                drop(buffers);
+                gpu.wait(); // frees them
+                memories.into_iter().for_each(|memory| gpu.free(memory));
+                continue;
+            }
             let over = match (before, gpu.vram()) {
                 (Some((_, start)), Some((budget, used))) if used as f64 + margin > budget as f64 => Some(budget as f64 - start as f64 - margin),
                 _ => None,
@@ -1406,7 +1428,15 @@ impl Qwen4 {
                     gpu.wait(); // frees them
                     memories.into_iter().for_each(|memory| gpu.free(memory));
                 }
-                _ if short => panic!("VRAM has no room for the experts and the keys: {unmade} bytes of them after {tries} tries"),
+                _ if short => {
+                    // The context's keys alone outgrow what VRAM has beside the model's other parts: say so,
+                    // and how long a context's keys fit there.
+                    let gb = |bytes: f64| bytes / 1e9;
+                    let need = (shared as u64 * keys) as f64;
+                    let (budget, left) = before.map_or((0.0, 0.0), |(budget, used)| (budget as f64, (budget as f64 - used as f64 - margin).max(0.0)));
+                    let fits = (left / (need / key_room(ctx) as f64)) as usize / 16384 * 16384;
+                    panic!("VRAM has no room for the context's keys and values: a context of {ctx} positions takes {:.2} GB of them, and VRAM has {:.2} GB for them: its budget of {:.2} GB less the model's other parts and {:.2} GB kept spare (the card refused {unmade} bytes of them after {tries} tries). Start with a shorter context: the keys of about {fits} positions fit", gb(need), gb(left), gb(budget), gb(margin));
+                }
                 _ => break (hot, recent, slot, home, held, buffers, handles, at),
             }
         };

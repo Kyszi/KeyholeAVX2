@@ -421,6 +421,37 @@ such shape in the first run). Every sum goes through workgroup memory and is hal
 thread's sums in a column of their own (`parts[(row * S + sum) * 64 + lane]`): with a row's 32 sums
 side by side, four to eight groups' threads hit one bank, and the shaped kernels ran 1 to 2 µs slower.
 
+### On an NVIDIA card: fewer threads a row
+
+`kbench kqstep $MUX 21 experts` on an RTX 3070 Laptop GPU (8 GB, Ampere; its reads 391 GB/s in every
+shape of `kbench mem`), round 2 of a run of two (round 1 was up to 7% slower; a second run gave the same
+within 3%), against the RX 7900 GRE's; µs a layer, each floor the bytes at the card's own reads:
+
+| µs a layer, UD-IQ4_XS | RTX 3070 Laptop GPU | its floor | RX 7900 GRE | its floor |
+|---|---:|---:|---:|---:|
+| gate and up, as built | 88.0 | 22.8 | 27.3 | 15.7 |
+| gate and up, 4x1 | 47.9 | | 46.2 | |
+| down (Q4_K), as built | 41.4 | 12.0 | 12.4 | 8.3 |
+| down (Q4_K), 16x1 | 30.3 | | 13.4 | |
+| the 8 picks in the step's order, as built | 131.9 | 34.8 | 40.1 | 24.0 |
+| the 8 picks, 4x1 and 16x1 | 79.7 | | | |
+
+Every shape gave the bits of the kernel as built on both cards. The NVIDIA card is fastest with fewer
+threads a row where this card is fastest with 32. IQ4_XS's levels in a constant array
+(`KEYHOLE_XS_LEVELS=0`) took 199 µs for gate and up in every shape there, so the table in workgroup
+memory stays on both. The load now takes 4 threads a row for gate and up and 16 for down on NVIDIA's
+cards (`kquant_kernels::fewer_threads`; a Q6_K down of 16 units keeps its 8), and AMD's keep the
+kernels as built; `kqstep` times the load's choice beside the rest. `KEYHOLE_KQ_SHAPE=0` keeps the
+kernels as built on every card, and `=1` takes the shapes on every card. On the RTX 3070 Laptop GPU the
+load's choice took 47.6 µs for gate and up, 30.1 for down and 77.9 for the 8 picks (as built 87.6, 40.5
+and 128.4), the same bits. With `=1` on the RX 7900 GRE,
+the gates of unsloth's files (CONTRIBUTING.md, "The gates") printed their hashes, all 1,840 picks the
+same: UD-IQ4_XS `ccedd55e2892fec9` a token at a time, in runs of 4 and as a batch of 46; UD-Q4_K_M
+`60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL
+`5cf04e8ebdc5db2d` and UD-Q6_K_XL `0327825f23a1ce3d` a token at a time. Not run: a writing run on an
+NVIDIA card with the shapes, the other packings' gate and up timed on one, and Ada (the RTX 4070 of
+[rtx4070.md](rtx4070.md)).
+
 ## A step's dense products
 
 `$K kqstep $MORN35 11` (`step5.txt`): each matrix of the file's in copies filling 256 MB, a run over
