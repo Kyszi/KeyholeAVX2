@@ -3148,6 +3148,34 @@ pass for 22.81. The next session, with `KEYHOLE_HEAD_ROOM=1` as the session befo
 the session before 7.0% less at its speeds by size, and 1.8% more than the session above without the switch
 ([qwen4-35b.md](qwen4-35b.md), "The drafting head's keys and values as homes of experts").
 
+### The README's reads on the mended build
+
+The README's read rows (docs/benchmarks.md, "Qwen4-35B-A3B": its commands and `ENV`, each file as the app starts it),
+release 0.1.11's own engine and the mended build back to back in one sitting, each file a rig job, the order turned
+from one file to the next; one run each, but the pieces of 150 on UD-Q5_K_M three times each, alternating:
+
+| | this build | 0.1.11, the same sitting | the README (0.1.11, 2026-12-13) |
+|---|---|---|---|
+| 100,000 tokens at a context of 131,072, UD-IQ4_XS | 1,448.18 tok/s | 1,440.06 | 1,443.74 |
+| the same, UD-Q4_K_XL | 1,373.43 | 1,376.23 | 1,366.25 |
+| the same, UD-Q5_K_M | 1,316.42 | 1,302.19 | 1,306.91 |
+| the same, UD-Q6_K_XL | 1,281.63 | 1,282.15 | 1,274.74 |
+| the same, the 4-bit-experts file | 1,494.23 | 1,483.55 | 1,469.04 |
+| a tool's result, 1,200 tokens in pieces of 150: UD-IQ4_XS | 665.75 | 663.45 | 652.93 to 663.40 |
+| UD-Q4_K_XL | 816.82 | 814.38 | 819.30 |
+| UD-Q5_K_M (three runs each) | 788.86, 791.27, 790.61 | 787.44, 789.78, 792.15 | 783.51 |
+| UD-Q6_K_XL | 803.87 | 799.68 | 808.28 to 810.98 |
+| in pieces of 300: UD-IQ4_XS | 826.45 | 805.57 | 802.09 to 802.74 |
+| UD-Q4_K_XL | 927.94 | 860.70 | 851.78 |
+| UD-Q5_K_M | 897.81 | 798.80 | 778.41 |
+| UD-Q6_K_XL | 920.87 | 735.23 | 775.1 |
+
+A fresh long read is as it was, within 1.1%: nothing has been written before it, and its pieces of 1,024 trade as
+before. The pieces of 150 trade nothing on either build and read as fast. The pieces of 300 trade nothing now where
+RAM holds every expert VRAM lacks, as it does for each file at a context of 32,768: 2.6% faster on UD-IQ4_XS, 7.8% on
+UD-Q4_K_XL, 12.4% on UD-Q5_K_M, 25.2% on UD-Q6_K_XL (one run each). The first run of the pieces of 150 on UD-Q5_K_M
+in its file's job, this build's, read at 762.27 tok/s, where the six runs after read at 787 to 792.
+
 ### Not done, not checked
 
 - The gates were not run again after the mending: pieces of 46 positions take no scratch, so they do not reach it. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
