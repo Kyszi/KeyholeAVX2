@@ -10,6 +10,18 @@
   as Q8_0, and computed as the files that hold it in Q8_0 compute it; 283 and 183 MB more of VRAM. An adapter of ranks
   32 to 64 for 250 tensors loads and writes on both files.
 
+- **Other people's files of the same models** ([docs/custom-models.md](docs/custom-models.md)): `--ple FILE` gives the
+  n-gram table (`per_layer_token_embd`) from a file of its own, for the fine-tunes whose files leave it out (a table
+  alone, unsloth's `engram/*.gguf_file`, or the second file of unsloth's split files); a file without the table stops
+  before the load and says which files hold one. Fixed weights of packings with no product where they are (a merged
+  LoRA's F16 tensors, a Q4_K_M file's K-quant mixers) are repacked in Q8_0 as they load, and the load says which.
+  `--mtp default|off|FILE` and `--no-mtp` choose the drafting head, one that does not fit said and left out.
+  `engine inspect` says all of it from the headers before a start. `serve --name`; `/v1/models` names a split model
+  without its `-00001-of-0000N` and says its files. Without the flags a load is the same to the bit: UD-IQ4_XS's run
+  followed the base's at KL 0.00e0, and with `--ple` naming its second file as closely as the base's own second run
+  (KL 4.41e-13 both). The Fable-5 distill's Q4_K_M, with that file as its table, writes the same 512 tokens with the
+  stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/custom-models.md](results/custom-models.md)).
+
 ### The app (`app/`)
 
 - **The model can look at the page it builds: the tool Look.** It gives the model a page as pictures, with what went

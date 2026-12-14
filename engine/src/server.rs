@@ -238,6 +238,7 @@ pub struct Server {
     edge: Edge,         // how far the conversation the server holds is shed
     served: usize,
     moments: Moments, // with KEYHOLE_TIMES, a request's moments for its line of parts (`Moments::line`)
+    files: Vec<(&'static str, Json)>, // what /v1/models says of the files the model came from (`files`)
     parked: Vec<park::Slot>, // conversations parked in RAM (KEYHOLE_PARK, server/park.rs)
 }
 
@@ -279,7 +280,13 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![] }
+        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
+    }
+
+    /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
+    /// table's where --ple gave it, the drafting head's.
+    pub fn files(&mut self, files: Vec<(&'static str, Json)>) {
+        self.files = files;
     }
 
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
@@ -331,7 +338,10 @@ impl Server {
         match (method.as_str(), route.strip_prefix("/v1").unwrap_or(route)) {
             ("GET", "/models") => {
                 // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-                let own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some()))]);
+                let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+                if let Json::Object(fields) = &mut own {
+                    fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
+                }
                 let model = object([("id", self.name.as_str().into()), ("object", "model".into()), ("created", 0usize.into()), ("owned_by", "keyhole".into()), ("keyhole", own)]);
                 reply(s, 200, &object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string())
             }

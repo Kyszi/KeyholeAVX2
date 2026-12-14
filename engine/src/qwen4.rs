@@ -493,6 +493,8 @@ mod warm; // the card's cache warmed in a wait
 mod busy; // the card kept busy in a piece's wait
 mod cpu_part; // a layer's experts on the CPU, the read rule
 mod draft; // the head's drafts and their checking run
+pub mod mtp; // which head a start writes with: --head, --mtp default|off|FILE, --no-mtp
+pub mod fit; // packings repacked in Q8_0 where the load has no product for a file's
 mod lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places
@@ -515,7 +517,7 @@ use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, 
 use encode::{enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
-pub use draft::head_flags;
+pub use draft::{head_choice, head_flags};
 use draft::{behind, Head, Split, SplitRun, ALL};
 use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;

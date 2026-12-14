@@ -3,6 +3,7 @@
 //! (serve.rs).
 
 pub mod chat;
+pub mod inspect;
 pub mod checks;
 pub mod job;
 pub mod serve;

@@ -2,20 +2,28 @@
 
 use super::chat::open_qwen;
 use keyhole_engine::server::{self, Server};
-use keyhole_engine::gguf;
 use std::io;
 use std::path::Path;
 
 /// OpenAI's chat-completions API over HTTP on 127.0.0.1 (server.rs).
 pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ctx: usize) -> io::Result<()> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))?; // before the model loads: a port in use fails at once
-    let g = gguf::read(model)?;
+    let g = keyhole_engine::sources::read_model(model)?;
+    keyhole_engine::sources::require_table(&g, model)?; // before the port's wait for a load that would stop
     let format = server::Format::of(&g).map_err(io::Error::other)?; // before the model loads too
     let m = open_qwen(model, warm, vram_gb, ram_gb, ctx)?;
-    let name = model.file_stem().map_or("qwen".into(), |s| s.to_string_lossy().into_owned());
-    let mut server = Server::new(m, &g, format, name);
-    // --vision MMPROJ.gguf [--picture-tokens N]: the model sees the pictures of a request (server.rs `sees`).
     let args: Vec<String> = std::env::args().collect();
+    // --name NAME: the model's id in /v1/models and in every answer; else its file's name, a split's numbers left out.
+    let name = match args.iter().position(|a| a == "--name") {
+        Some(i) => args.get(i + 1).filter(|n| !n.is_empty() && n.len() <= 200).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--name needs a name after it"))?,
+        None => keyhole_engine::sources::display_name(model),
+    };
+    let mut server = Server::new(m, &g, format, name);
+    let file_name = |p: &Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let ple = keyhole_engine::sources::ple().map_or(keyhole_engine::json::Json::Null, |p| file_name(p).as_str().into());
+    let mtp = keyhole_engine::qwen4::mtp::mode(&args)?.map_or("none", |m| m.word());
+    server.files(vec![("file", file_name(model).as_str().into()), ("ple", ple), ("mtp", mtp.into())]);
+    // --vision MMPROJ.gguf [--picture-tokens N]: the model sees the pictures of a request (server.rs `sees`).
     if let Some(i) = args.iter().position(|a| a == "--vision") {
         let cap = args.iter().position(|a| a == "--picture-tokens").map_or(server::PICTURE_TOKENS, |i| args[i + 1].parse().expect("--picture-tokens needs a number"));
         server.sees(Path::new(&args[i + 1]), cap)?;

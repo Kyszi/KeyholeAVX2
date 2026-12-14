@@ -36,6 +36,7 @@ Sections:
 - [Shader compilers that get indexed arrays wrong, and rewriting around them (2026-12-10)](#shader-compilers-that-get-indexed-arrays-wrong-and-rewriting-around-them-2026-12-10)
 - [Sparse attention's old keys and values off the GPU: MFlashKV (2026-12-11)](#sparse-attentions-old-keys-and-values-off-the-gpu-mflashkv-2026-12-11)
 - [Faster decoding for one user, a search of 2026-12-11](#faster-decoding-for-one-user-a-search-of-2026-12-11)
+- [Fine-tunes without their n-gram table, and a head for them (2026-12-13)](#fine-tunes-without-their-n-gram-table-and-a-head-for-them-2026-12-13)
 - [What is taken, what looks open](#what-is-taken-what-looks-open)
 
 Checked 2026-11-24. Rule 3: nothing here may be called new by us.
@@ -2018,6 +2019,22 @@ unless said; some from search summaries only. Each idea that fit is priced in [n
   KTransformers' expert deferral and Basalt's expert skipping (they change the computation); draft models and
   predictors trained anew (DFlash 2, DSpark, EcoSpec's predictor) and files packed anew (MoE-Direct): files users do
   not have.
+
+## Fine-tunes without their n-gram table, and a head for them (2026-12-13)
+
+For [custom-models.md](custom-models.md). Read: the model card of
+https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF (whole) and its file list from the
+Hub's API; the headers of its Q8_0, Q4_K_M, IQ4_XS and Q6_K files, of https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-PLE-Q8_0-GGUF
+and of unsloth's `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file` (their first 16 MiB, fetched by range).
+
+- **The table given apart:** the model card says llama.cpp takes the table with `--ple FILE` and will not start without
+  it, and names the files that hold it; not read in llama.cpp's source. The flag's name and its files are theirs. That a
+  split's missing file may be passed over where the table accounts for it (`split.tensors.count`) is this project's.
+- **A LoRA merged with its tensors in F16:** the same card (220 tensors, routers frozen). llama.cpp computes them in
+  F16; the engine has no F16 product there and repacks them in Q8_0 (`fit.rs`), which is not llama.cpp's computation.
+- **A head checked against a model and left out when it does not fit:** how other engines check a draft model against
+  the model was not searched for here. A fine-tune's drift from the base model's head is measured by its drafts kept,
+  as for the stock head ([qwen4-mtp.md](qwen4-mtp.md)).
 
 ## What is taken, what looks open
 

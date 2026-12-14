@@ -234,7 +234,7 @@ impl Store {
     /// RAM for experts: as stored, or with `small` (a table of levels from `python lab/qwen4_lossy.py
     /// table`) in the 3-bit form.
     pub fn open(path: &Path, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
-        let g = gguf::read(path)?;
+        let g = crate::sources::read_model(path)?; // a split's file that holds only the n-gram table may be missing, with --ple
         let (layers, used, width) = (g.int(".block_count") as usize, g.int(".expert_used_count") as usize, g.int(".embedding_length") as usize);
         // A qwen4exp file that holds its head (Qwen4-35B-A3B's, docs/qwen4-35b.md) counts its drafting block among
         // its blocks: not a layer of the model.

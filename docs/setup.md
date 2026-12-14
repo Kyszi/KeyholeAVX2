@@ -57,7 +57,7 @@ cd Keyhole
 Check the tools of step 1:
 
 ```
-bash chat.sh models          # sixteen lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
+bash chat.sh models          # seventeen lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
 node app/tests/claude-tools.mjs     # ok
 claude --version             # the version of Claude Code
 ```
@@ -303,6 +303,7 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/quants.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
 | `KEYHOLE_HEAD=0` | `chat.sh`, the app | no drafting head: its VRAM goes to experts; exact modes write the same text slower | with it, where its file is |
 | `KEYHOLE_VISION=0` | `chat.sh`, the app | served without the vision file: no pictures | with it, where its file is |
+| `KEYHOLE_OWN_MODEL`, `KEYHOLE_OWN_PLE`, `KEYHOLE_OWN_MTP`, `KEYHOLE_OWN_VISION`, `KEYHOLE_OWN_NAME`, `KEYHOLE_OWN_FAMILY` | `chat.sh` (the word `own`) | a model file of one's own of either family (a fine-tune): its GGUF file (its first part, where it is split); its n-gram (engram, PLE) table's file, which a fine-tune's file often leaves out (`--ple`); its drafting head, `default`, `off` or a head's file (`--mtp`, `--no-mtp`); a vision file; the model's id the server gives (`--name`); its family, `Qwen4-35B-A3B` or `Qwen3.8-Flash-Next` (its warm-up, RAM and switches). The app's "Use own model" ([app.md](app.md)) starts the same | `own` stops without the model's file; no table given apart; the head `default`; no pictures; the file's name; the family `keyhole-engine inspect` reads from the file |
 | `KEYHOLE_SPARE_GB` | the engine | the GPU memory the engine leaves free for other programs, in GB (below) | 0.5 in the engine; the scripts and the app set 0.6 |
 | `KEYHOLE_LORA` | the engine | one LoRA adapter in llama.cpp's GGUF format, merged at the load; an adapter is made for one model's tensors, and `chat.sh` leaves out a Flash-Next one on a Qwen4-35B-A3B word ([modes.md](modes.md), "A LoRA adapter") | none |
 | `KEYHOLE_THINK` | the engine | a cap on a reply's thinking, in tokens; `0`: none | half of the reply's room ([modes.md](modes.md), "Effort") |

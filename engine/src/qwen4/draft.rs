@@ -61,9 +61,29 @@ fn profiling() -> u8 {
 /// confidence, for `Qwen4::sure`.
 pub fn head_flags(args: &[String]) -> (Option<(std::path::PathBuf, usize, usize)>, f64) {
     let value = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].as_str());
-    let draft = value("--draft").map_or(DRAFT, |k| k.parse().expect("--draft needs a number"));
-    let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
+    let (draft, copied) = draft_counts(args);
     (value("--head").map(|file| (Path::new(file).to_path_buf(), draft, copied)), value("--sure").map_or(BY_RULE, |p| p.parse().expect("--sure needs a number")))
+}
+
+/// The most drafts a pass makes (--draft, DRAFT) and the most it copies from the context (lookup.rs), with a head.
+pub(super) fn draft_counts(args: &[String]) -> (usize, usize) {
+    let draft = args.iter().position(|a| a == "--draft").map_or(DRAFT, |i| args[i + 1].parse().expect("--draft needs a number"));
+    let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
+    (draft, copied)
+}
+
+/// `head_flags`, with the head chosen by --mtp default|off|FILE or --no-mtp too (mtp.rs) for the model at `model`.
+/// Without those flags, `head_flags` as it is.
+pub fn head_choice(args: &[String], model: &Path) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
+    let (strict, sure) = head_flags(args);
+    match super::mtp::mode(args)? {
+        None | Some(super::mtp::Mode::Strict(_)) => Ok((strict, sure)),
+        Some(_) => {
+            let g = crate::sources::read_model(model)?;
+            let (draft, copied) = draft_counts(args);
+            Ok((super::mtp::choose(args, model, &g)?.map(|file| (file, draft, copied)), sure))
+        }
+    }
 }
 
 /// A copy out of the context for a pass (`Qwen4::copy_found`): where its match ends and how long

@@ -105,6 +105,10 @@ pub struct Gguf {
     /// their entries say Q8_0, and `bytes` reads them as the file packs them and gives them in Q8_0, the adapter
     /// added (lora.rs, `Adapter::promote`).
     pub promoted: HashMap<String, u32>,
+    /// The tensors `as_q8_0` gave Q8_0 in place of their file's packing, each with its entry as stored: `bytes` reads
+    /// that and repacks it. Empty but for a file whose packings the engine has no product for where they are
+    /// (qwen4/fit.rs: a fine-tune's F16 tensors, K-quants in a mixer).
+    pub converted: HashMap<String, Tensor>,
 }
 
 impl Gguf {
@@ -154,9 +158,21 @@ impl Gguf {
         Err(invalid(format!("{}: tensor {name} is {}{more}; the engine reads {}", t.file.display(), type_name(t.typ), read.join(", "))))
     }
 
-    /// A whole tensor, packed as stored (with an adapter's pair merged into it, if `lora` has one).
+    /// A whole tensor, packed as stored (with an adapter's pair merged into it, if `lora` has one); one that
+    /// `as_q8_0` converted, read as stored and repacked in Q8_0 first.
     pub fn bytes(&self, file: &mut File, name: &str, typ: u32) -> io::Result<Vec<u8>> {
         let t = self.tensor(name, typ);
+        if let Some(stored) = self.converted.get(name) {
+            let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: tensor {name}: {e}", stored.file.display()));
+            let mut raw = vec![0; stored.bytes()];
+            let mut own = File::open(&stored.file).map_err(named)?;
+            own.seek(SeekFrom::Start(stored.offset)).and_then(|_| own.read_exact(&mut raw)).map_err(named)?;
+            let mut bytes = to_q8_0(stored, &raw);
+            if let Some(lora) = &self.lora {
+                lora.merge(name, t, &mut bytes);
+            }
+            return Ok(bytes);
+        }
         let stored = self.promoted.get(name).and_then(|&typ| crate::kquants::Kq::of(typ));
         let cols = t.dims[0] as usize;
         let mut bytes = vec![0; stored.map_or(t.bytes(), |kq| kq.row_bytes(cols) * (t.dims.iter().skip(1).product::<u64>() as usize))];
@@ -179,6 +195,43 @@ impl Gguf {
     pub fn f32s(&self, file: &mut File, name: &str) -> io::Result<Vec<f32>> {
         Ok(f32s(&self.bytes(file, name, F32)?))
     }
+
+    /// Gives tensor `name` the packing Q8_0, for the products the engine runs in Q8_0: `bytes` then reads it as its
+    /// file has it, as f32 (F32, F16, BF16, Q8_0, the K-quants and IQ4_XS, each as ggml dequantizes it) and repacks
+    /// each row as ggml-quants.c's quantize_row_q8_0_ref does. Not the file's bits: a Q8_0 tensor of the file is
+    /// never converted (nothing to do), and an F16 one loses what Q8_0 does not hold (some 0.4% of a block's largest
+    /// weight at most). Refused: a packing with no such reading here, rows that are not whole blocks of 32.
+    pub fn as_q8_0(&mut self, name: &str) -> io::Result<()> {
+        let t = self.tensors.get(name).ok_or_else(|| invalid(format!("the model file has no tensor {name}")))?;
+        if t.typ == Q8_0 {
+            return Ok(());
+        }
+        let readable = matches!(t.typ, F32 | F16 | BF16) || crate::kquants::Kq::of(t.typ).is_some();
+        if !readable || t.dims.first().is_none_or(|&cols| cols % 32 != 0) {
+            return Err(invalid(format!("{}: tensor {name} is {} {:?}, which the engine cannot repack in Q8_0 for its products", t.file.display(), type_name(t.typ), t.dims)));
+        }
+        let q8 = Tensor { dims: t.dims.clone(), typ: Q8_0, offset: t.offset, file: t.file.clone() };
+        let stored = self.tensors.insert(name.to_string(), q8).expect("the tensor is there");
+        self.converted.insert(name.to_string(), stored);
+        Ok(())
+    }
+}
+
+/// A tensor's bytes as `stored` packs them, repacked in Q8_0 row by row (`Gguf::as_q8_0`).
+fn to_q8_0(stored: &Tensor, raw: &[u8]) -> Vec<u8> {
+    let cols = stored.dims[0] as usize;
+    let rows = (stored.dims.iter().product::<u64>() / stored.dims[0]) as usize;
+    let row_in = raw.len() / rows.max(1);
+    let mut out = vec![0u8; rows * cols / 32 * 34];
+    let mut row = vec![0f32; cols];
+    for (from, to) in raw.chunks_exact(row_in).zip(out.chunks_exact_mut(cols / 32 * 34)) {
+        match crate::kquants::Kq::of(stored.typ) {
+            Some(kq) => kq.dequantize(from, &mut row),
+            None => crate::lora::decode(stored.typ, from, &mut row),
+        }
+        crate::lora::encode(Q8_0, &row, to);
+    }
+    out
 }
 
 /// Tokens -> text. The vocabulary is stored GPT-2 style: one character per byte, with the
@@ -333,16 +386,29 @@ enum Value {
 
 /// The header of a model: of this file, or if it is one of several (`split.count`), of all of them.
 pub fn read(path: &Path) -> io::Result<Gguf> {
+    read_split(path, false).map(|(g, _)| g)
+}
+
+/// `read`, and with `missing_ok` a file of the split that is not there is passed over and named in the list returned
+/// (no other refusal is passed over); the count of tensors (`split.tensors.count`) is then the caller's to hold the
+/// files read against (sources.rs: the n-gram table's file, given apart with --ple).
+pub fn read_split(path: &Path, missing_ok: bool) -> io::Result<(Gguf, Vec<PathBuf>)> {
     let mut g = read_one(path)?;
+    let mut missing = vec![];
     let count = g.ints.get("split.count").copied().unwrap_or(1);
     if count > 1 {
-        // llama.cpp's names: NAME-00001-of-00002.gguf, ...
+        // llama.cpp's names: NAME-00001-of-00002.gguf, ... (or .gguf_file, as unsloth names some of its files)
         let name = path.to_string_lossy();
-        let end = format!("-of-{count:05}.gguf");
+        let ext = if name.ends_with(".gguf_file") { ".gguf_file" } else { ".gguf" };
+        let end = format!("-of-{count:05}{ext}");
         let stem = name.strip_suffix(&end).and_then(|s| s.get(..s.len().saturating_sub(6))).ok_or_else(|| invalid(format!("{name} is one of {count} files but not named as such")))?;
         for i in 1..=count {
             let other = PathBuf::from(format!("{stem}-{i:05}{end}"));
             if other.as_path() == path {
+                continue;
+            }
+            if missing_ok && !other.exists() {
+                missing.push(other);
                 continue;
             }
             let o = read_one(&other).map_err(|e| io::Error::new(e.kind(), format!("{e} (the model is in {count} files; this is its file {i})")))?;
@@ -362,11 +428,17 @@ pub fn read(path: &Path) -> io::Result<Gguf> {
             }
         }
         let total = g.ints.get("split.tensors.count").copied();
-        if total.is_some_and(|t| t != g.tensors.len() as u64) {
+        if missing.is_empty() && total.is_some_and(|t| t != g.tensors.len() as u64) {
             return Err(invalid(format!("{name}: its {count} files hold {} tensors, not {total:?}", g.tensors.len())));
         }
     }
-    Ok(g)
+    Ok((g, missing))
+}
+
+/// The header of one file alone, whatever its `split.count` says (sources.rs: a split's file that holds the n-gram
+/// table, given with --ple, read without the model's other files).
+pub fn read_alone(path: &Path) -> io::Result<Gguf> {
+    read_one(path)
 }
 
 /// The header of one file. Every refusal names the file and says what is wrong with it.
@@ -441,7 +513,7 @@ fn read_file(path: &Path) -> io::Result<Gguf> {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("tensor {name} takes {} bytes from byte {}, and the file ends at byte {length}: it is cut short (is it still downloading?)", t.bytes(), t.offset)));
         }
     }
-    Ok(Gguf { ints, floats, strings, arrays, tokens, merges, token_types, tensors: tensors.into_iter().collect(), taken: HashSet::new(), lora: None, promoted: HashMap::new() })
+    Ok(Gguf { ints, floats, strings, arrays, tokens, merges, token_types, tensors: tensors.into_iter().collect(), taken: HashSet::new(), lora: None, promoted: HashMap::new(), converted: HashMap::new() })
 }
 
 #[cfg(test)]

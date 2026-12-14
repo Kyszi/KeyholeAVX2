@@ -289,7 +289,7 @@ fn merge(typ: u32, cols: usize, raw: &mut [u8], a: &[f32], b: &[f32], rank: usiz
 }
 
 /// Weights as f32, from Q8_0 (ggml-quants.c, dequantize_row_q8_0), F32, F16 or BF16.
-fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
+pub(crate) fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
     match typ {
         gguf::Q8_0 => {
             for (block, w) in bytes.chunks_exact(34).zip(out.chunks_exact_mut(32)) {
@@ -305,7 +305,7 @@ fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
 
 /// f32 weights into Q8_0 as ggml-quants.c's quantize_row_q8_0_ref does (a block's scale d = amax / 127, stored
 /// in f16; its codes roundf(x * (1 / d)), by the f32 d), or into F32, F16 or BF16.
-fn encode(typ: u32, row: &[f32], bytes: &mut [u8]) {
+pub(crate) fn encode(typ: u32, row: &[f32], bytes: &mut [u8]) {
     match typ {
         gguf::Q8_0 => {
             for (block, x) in bytes.chunks_exact_mut(34).zip(row.chunks_exact(32)) {

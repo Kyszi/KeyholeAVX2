@@ -11,7 +11,7 @@ import { loadOf } from "../engine/load.mjs";
  *  whole line `poll` reads, in order, as one text a poll (chat-log.mjs keeps them with the conversations). */
 export function reader(log, effort, take = null) {
     const s = { model: "", mode: "", head: "", state: "", now: "", speed: "", used: 0, last: "", note: "" };
-    const n = { requests: 0, run: 0, kept: 0, read: 0, written: 0, wrote: 0, caps: 0, told: 0, tiers: [0, 0, 0, 0], stands: false, lean: false, lora: "", prompt: 0,
+    const n = { requests: 0, run: 0, kept: 0, read: 0, written: 0, wrote: 0, caps: 0, told: 0, tiers: [0, 0, 0, 0], stands: false, lean: false, lora: "", prompt: 0, mtp: null, ple: null, repacked: 0,
         passes: 0, drafted: 0, made: 0, held: 0, bands: {}, speeds: [], last: null, peakWrite: 0, peakRead: 0, lastWrite: null,
         kinds: [[0, 0], [0, 0], [0, 0]], kindLast: [null, null, null], kindBest: [0, 0, 0] };
     let live = { id: "", reading: 0, written: 0 }, pace = { id: "", points: [] };
@@ -34,6 +34,15 @@ export function reader(log, effort, take = null) {
         [/writing with the head: at most (\d+) drafts a pass/, m => { s.head = `on, up to ${m[1]} drafts a pass`; }],
         [/^\s*KEYHOLE_IQ4:/, () => { n.lean = true; }],
         [/^KEYHOLE_LORA: \d+ tensors merged from (.+?): ranks? /, m => { n.lora = m[1].split(/[\\/]/).pop().replace(/\.gguf$/i, ""); }],
+        // The drafting head a start chose with --mtp or --no-mtp (engine/src/qwen4/mtp.rs): its mode, its file and packing;
+        // off; or why it writes without one, which is a note too.
+        [/^MTP: (default|custom), (.+) \((\w+)\)/, m => { n.mtp = { mode: m[1], file: m[2], type: m[3] }; }],
+        [/^MTP: off\b/, () => { n.mtp = { mode: "off" }; }],
+        [/^MTP: warning: (.+)/, m => { n.mtp = { mode: "warning", why: m[1] }; note(`No drafting head: ${m[1]}`); }],
+        // The n-gram table given apart (--ple), and the tensors repacked in Q8_0 as a file of other packings loads
+        // (engine/src/qwen4/open.rs, fit.rs).
+        [/^\s*the n-gram \(engram, PLE\) table from (.+) \((\w+), ([\d.]+) GB\), given with --ple/, m => { n.ple = { file: m[1], type: m[2], gb: +m[3] }; }],
+        [/^\s*repacked in Q8_0 as they load, (\d+) tensors/, m => { n.repacked = +m[1]; }],
         [/^serving (\S+) on .*a context of \d+ tokens/, m => { Object.assign(s, { state: "Ready", model: m[1].replace(/-\d+-of-\d+$/, "").replace(/-(IQ4_NL|Q8_0|MXFP4)$/, " ($1)") }); }],
         [/^msg_\d+: the thinking reached its cap/, () => { n.caps++; }],
         [/^now msg_\d+: reading (\d+) of (\d+) prompt tokens/, m => { Object.assign(s, { state: "Reading", used: (n.prompt = +m[2]), now: `${num(m[1])} new tokens of a prompt of ${num(m[2])}`, speed: "" }); }],
@@ -117,13 +126,18 @@ export function reader(log, effort, take = null) {
             const how = [s.mode && s.mode + (n.lean ? ", lighter weights (experimental)" : "") + (n.lora ? `, LoRA adapter ${n.lora}` : ""), s.head && `MTP ${s.head}`, `effort ${effort}`, n.caps && `thinking cut at its cap in ${n.caps} ${n.caps === 1 ? "reply" : "replies"}`];
             // counts: the rows' figures as numbers, for the side bar's panel to say them short
             const counts = { vram: s.load?.vram, ram: s.load?.ram, wrote: s.wrote, rate: s.rate, requests: n.requests, written: n.written, exact: s.mode === "Exact", lean: n.lean,
-                head: s.head, lora: n.lora, stood: n.stands && n.told ? n.tiers[3] / n.told : null, pass: s.pass ?? null, speeds: n.speeds,
+                head: s.head, lora: n.lora, mtp: n.mtp, ple: n.ple, repacked: n.repacked, stood: n.stands && n.told ? n.tiers[3] / n.told : null, pass: s.pass ?? null, speeds: n.speeds,
                 session: n.wrote ? n.written / n.wrote : null, read: n.read ? n.run / n.read : null, lastRead: s.readRate ?? null, peakRead: n.peakRead || null, peakWrite: n.peakWrite || null, perPass: n.passes ? n.drafted / n.passes : null, keptShare: n.made ? n.held / n.made : null,
                 lastWrite: n.lastWrite, kinds: { session: n.kinds.map(([tokens, seconds]) => (seconds > 0 ? tokens / seconds : null)), last: [...n.kindLast], best: n.kindBest.map(v => v || null) },
                 bands: Object.entries(n.bands).map(([band, b]) => ({ from: band * 16384, ...b })) };
+            // The files a start named beside the model's (a file of one's own, app/engine/modes.mjs): its drafting head, its
+            // n-gram table, and the tensors repacked as it loaded; nothing for a start that names none.
+            const file = p => p.split(/[\\/]/).pop(), mtp = n.mtp, files = [
+                mtp && (mtp.mode === "off" ? "no drafting head (off)" : mtp.mode === "warning" ? "no drafting head (none fits)" : `drafting head ${file(mtp.file)} (${mtp.type}, ${mtp.mode})`),
+                n.ple && `n-gram table ${file(n.ple.file)} (${n.ple.type}, ${n.ple.gb.toFixed(2)} GB, given apart)`, n.repacked && `${num(n.repacked)} tensors repacked in Q8_0`].filter(Boolean).join("; ");
             const load = s.load, memory = load && `${num(load.vram)} experts in VRAM, room for ${num(load.ram)} in RAM${load.used ? `, VRAM ${load.used.toFixed(1)} of ${load.budget.toFixed(1)} GB` : ""}`;
             return { model: s.model, state: s.state, now: s.now, speed: s.speed, used: s.used, note: s.note, ended: !!s.ended, started: at > 0, load: load ?? null, tiers: n.told ? [share(0), share(1), share(2)] : null, counts, rows: [
-                ["Model", s.model], ["Mode", how.filter(Boolean).join(", ")], ["Memory", memory], ["Last reply", s.last],
+                ["Model", s.model], ["Mode", how.filter(Boolean).join(", ")], ["Files", files], ["Memory", memory], ["Last reply", s.last],
                 ["Session", n.requests && `${n.requests} ${n.requests === 1 ? "request" : "requests"}: wrote ${num(n.written)} at ${rate(n.written, n.wrote, 1)} tok/s, read ${num(n.run)} at ${rate(n.run, n.read)} tok/s`],
                 ["Kept", n.requests && `${Math.round(100 * n.kept / Math.max(n.kept + n.run, 1))}% of prompts from the context`],
                 ["Experts", n.told && `${share(0)}% VRAM, ${share(1)}% RAM, ${share(2)}% SSD${n.stands ? `, ${share(3)}% stand-ins` : ""}`],

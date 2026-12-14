@@ -132,7 +132,8 @@ impl Qwen4 {
         if ctx == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a context of 0 positions: it takes 1 or more"));
         }
-        let mut g = gguf::read(path)?;
+        let mut g = crate::sources::read_model(path)?; // with --ple, the n-gram table from its own file (sources.rs)
+        crate::sources::require_table(&g, path)?; // a fine-tune's file without the table, and no --ple: said before anything loads
         let t_open = Instant::now(); // with KEYHOLE_TIMES, the load says where its time went
         // KEYHOLE_FIXED8=FILE: the tensors FILE holds, in their packing, in place of the model file's. FILE is
         // what lab/qfixed8.py copies out of the model's 8-bit file: the 100 tensors every token uses that the
@@ -153,6 +154,20 @@ impl Qwen4 {
         if let Some((other, true, _)) = crate::store::mix() {
             let taken = g.take(gguf::read(&other)?, |name, own, theirs| own.typ != theirs.typ && !name.contains("_exps."));
             println!("KEYHOLE_MIX: {taken} tensors but the experts from {}, as it packs them", other.display());
+        }
+        // A tensor the load reads whole (`load`) from a file of the model other than the embedding's is read from its own
+        // file (`Gguf::bytes`): a split made otherwise than the catalog's, whose files keep every such tensor with the
+        // embedding. The catalog's files have none, so nothing changes for them.
+        if let Some(home) = g.tensors.get("token_embd.weight").map(|t| t.file.clone()) {
+            let elsewhere: Vec<String> = g.tensors.iter().filter(|(name, t)| t.file != home && !name.contains("_exps.") && name.as_str() != crate::sources::PLE).map(|(name, _)| name.clone()).collect();
+            g.taken.extend(elsewhere);
+        }
+        // Packings the load has no product for where a tensor is (a fine-tune's F16, a Q4_K_M file's K-quant mixers):
+        // repacked in Q8_0 as they load (fit.rs). Nothing for the catalog's files.
+        let blocks_less_head = g.ints.get("qwen4exp.block_count").map_or(0, |&n| n as usize) - g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let fitted = super::fit::fit(&mut g, blocks_less_head)?;
+        if let Some(line) = super::fit::said(&fitted) {
+            println!("{line}");
         }
         // KEYHOLE_LORA=FILE: a LoRA adapter, merged into the tensors it names as they load (lora.rs), each kept in
         // its own packing: the same bytes a tensor, so that nothing after the load changes but those weights. A
@@ -217,6 +232,9 @@ impl Qwen4 {
         assert!(warm.layers == layers && warm.experts == experts && warm.used == used, "the warm-up trace is from another model");
         let ple_layer = array("ple.layers")[0] as usize;
         let rows_table = tensor("per_layer_token_embd.weight");
+        if crate::sources::ple().is_some() {
+            println!("  the n-gram (engram, PLE) table from {} ({}, {:.2} GB), given with --ple", rows_table.file.display(), gguf::type_name(rows_table.typ), rows_table.bytes() as f64 / 1e9);
+        }
         let ngram = Ngram {
             multipliers: array("ple.layer_multipliers"),
             sizes: array("ple.head_vocab_sizes"),
@@ -449,7 +467,8 @@ impl Qwen4 {
         let experts_or_cpu = |name: &str| name.ends_with("_exps.weight") || name == "token_embd.weight" || name == "per_layer_token_embd.weight" || beyond(name); // the store's, and the CPU's two tables
         let cpu = |name: &str| name == "token_embd.weight"; // the head's experts are all in VRAM, its table in RAM
         let asked = std::env::var("KEYHOLE_LEND").ok().and_then(|n| n.parse::<usize>().ok()).filter(|_| batch_max >= LEND_FROM).map_or(0, |n| n.min(ctx));
-        let head_file = head.map(|(path, _, _)| gguf::read(path).and_then(|g| g.readable().map(|_| g))).transpose()?; // read once: here, and to load the head
+        let model_path = path;
+        let head_file = head.map(|(path, _, _)| if path == model_path { crate::sources::read_model(path) } else { gguf::read(path) }.and_then(|g| g.readable().map(|_| g))).transpose()?; // read once: here, and to load the head; the model's own file where it holds its head (mtp.rs)
         let (weights, head_weights) = if asked > LEND_FROM { (stored(&g, &experts_or_cpu), head_file.as_ref().map(|hg| stored(hg, &cpu))) } else { (0, None) };
         let head_stored = head_file.as_ref().map(|hg| stored(hg, &cpu)); // for KEYHOLE_VRAM_WATCH's ledger
         let (vram, keys_least) = (gpu.vram(), (2 * z.attention * kv_floats * 4) as u64);
