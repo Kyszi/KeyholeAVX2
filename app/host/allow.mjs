@@ -2,6 +2,7 @@
 import path from "node:path";
 import { file, port, under } from "../common.mjs";
 import { actual, locate, writable } from "../tools/files.mjs";
+import { aim, local } from "../tools/look.mjs";
 
 /** A path as it really is, links followed: its nearest part that is there by its real name, then the rest (`actual`). */
 const real = p => { try { return actual(p); } catch { return p; } };
@@ -21,6 +22,10 @@ const real = p => { try { return actual(p); } catch { return p; } };
  *    between web.mjs's check of its address and the request. That check refuses every local and private
  *    address. WebSearch: free. (The other way out, a page the model writes and
  *    shows in the preview, is closed by the preview's network, off until the person turns it on: preview.mjs.)
+ *  - Look at a page of the folder: free, as a read of it is. At a page of a server on this PC: free where the server
+ *    is the working folder's own (`s.mine`, their ports: host/servers.mjs); another one is asked about as a site is,
+ *    by its port (localhost:8000), since its page is not the project's and its picture goes to the model. Never a
+ *    port of the app's own. An address elsewhere is the tool's to refuse.
  *  - In a wide folder (`wide`) every read and write is asked, once at a time.
  *  - "MCP", a tool of the MCP server (`a`: its server, its tool and the arguments), by its own name or through
  *    call_tool: every call is asked, as a command is; for the session, that exact call (the same tool with the same
@@ -38,6 +43,16 @@ export function decide(name, a, s) {
         const to = new URL(a.url);
         if (s.ports.includes(port(to))) throw new Error("local addresses are not fetched");
         return s.sites.has(to.hostname) ? null : ask("site", to.hostname);
+    }
+    if (name === "Look") {
+        const at = local(a), given = aim(a).path;
+        if (at) {
+            if (s.ports.includes(at)) throw new Error(`port ${at} is the app's own: nothing of it is looked at`);
+            return s.mine?.includes(at) || s.sites.has(`localhost:${at}`) ? null : ask("site", `localhost:${at}`);
+        }
+        if (given === undefined) return null; // an address that is not this PC's: the tool says what it takes
+        const { target, inside, linked } = locate(given);
+        return inside && !linked && s.wide ? ask("read", target, false) : null; // outside the folder the tool refuses
     }
     if (name === "Write" || name === "Edit") {
         const { root } = writable(file(a));

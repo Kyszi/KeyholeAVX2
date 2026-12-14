@@ -63,7 +63,7 @@ try {
     assert.match(write("a/b.txt", "two\n", "append"), /^appended 4 characters: .* 8 characters in 2 lines$/); // a call with content of its own: the kept one is forgotten
     assert.match(write("a/b.txt", "", "append"), /^appended 0 characters/);
     assert.throws(() => write("a/b.txt", "all new, and longer than the file was\n"), /exists \(8 bytes\)/); // appended to by a write, it is still a file from before
-    assert.throws(() => write("a/b.txt", "new", "replace"), /holds 8 characters and this content 3: mode "replace" would drop the rest, so nothing was written\. Do not send .* \(mode "replace" would replace the file with it instead\)$/);
+    assert.throws(() => write("a/b.txt", "new", "replace"), /holds 8 characters and this content 3: mode "replace" would drop the rest, so nothing was written\. Do not send .* Reply with exactly this call to replace the file with it: path "a\/b\.txt", mode "replace", and no content parameter \(mode "append" would add it to the file's end instead\)$/); // a replace by name is answered with the replace
     assert.throws(() => write("a/b.txt", "no", "replace"), /would drop/); // another call is asked again
     holds("a/b.txt", "one\ntwo\n");
     write("a/b.txt", "no", "replace"); // the same call a second time: done
@@ -84,6 +84,17 @@ try {
     assert.throws(() => write("a/kept.txt", "kept for it"), /exists/);
     assert.match(write("a/other.txt", ""), /^wrote 0 characters/); // only for the same file: another file's call writes its own (no) content and forgets it
     assert.match(write("a/kept.txt", "", "append"), /^appended 0 characters/);
+    // A replace that was asked about, then another file's call, then the same replace again: done. (A reply's calls run
+    // one after another: a scaffold's file was to be replaced by a shorter one, and the call between made the same
+    // replace be refused a second time.) Without its content it is no confirmation: what was kept is forgotten.
+    before("a/scaffold.svg", "a file that a scaffold made, longer than what replaces it\n");
+    assert.throws(() => write("a/scaffold.svg", "<svg/>\n", "replace"), /holds 58 characters and this content 7: mode "replace" would drop the rest/);
+    assert.match(write("a/between.txt", "another file's call\n"), /^wrote 20 characters/);
+    assert.throws(() => write("a/scaffold.svg", "", "replace"), /this content 0: mode "replace" would drop the rest/);
+    assert.throws(() => write("a/scaffold.svg", "<svg/>\n", "replace"), /would drop the rest/); // asked about anew after that call
+    assert.match(write("a/between.txt", "", "append"), /^appended 0 characters/);
+    assert.match(write("a/scaffold.svg", "<svg/>\n", "replace"), /^wrote 7 characters/);
+    holds("a/scaffold.svg", "<svg/>\n");
     // A file that a write of this process made is the model's to write anew, by "create" as by "replace", at once:
     // refused, the model wrote its text under another name. Only a text that looks like a next part (under half as
     // long, and beginning otherwise than the file) is asked about, once, and the call named is the replace.
@@ -97,9 +108,22 @@ try {
     holds("own/tool.py", "import os\nprint(5)\nprint(6)\nprint(7)\n");
     assert.match(write("own/tool.py", "", "replace"), /^wrote 9 characters/); // the call that was named
     holds("own/tool.py", "print(8)\n");
-    assert.throws(() => write("own/tool.py", "x\n", "replace"), /mode "replace" would drop the rest.*Reply with exactly this call to replace the file with it/);
-    assert.match(write("own/tool.py", "", "append"), /^appended 2 characters/); // or it was a next part after all
-    holds("own/tool.py", "print(8)\nx\n");
+    assert.match(write("own/tool.py", "x\n", "replace"), /^wrote 2 characters/); // a replace by name of the model's own file is done at once, however short: no next part of the records came as one
+    holds("own/tool.py", "x\n");
+    // A file the host knows as the conversation's own (made since it began, or read in it: `known`) is the model's to
+    // write anew as its own writes are: a scaffold's files were refused, and their content sent again. Without the
+    // host's word, and for a file it does not know, a file from before is asked about as ever.
+    before("scaffold/README.md", "# A scaffold's own words\n\nMany lines of them.\n");
+    before("scaffold/config.mjs", "export default {};\n");
+    const known = target => !target.endsWith("config.mjs");
+    assert.match(write("scaffold/README.md", "# Mine\n", "create", "", known), /^wrote 7 characters: scaffold.README\.md now holds 7 characters in 1 lines \(the file was made or read in this conversation: it is written anew\)$/);
+    holds("scaffold/README.md", "# Mine\n");
+    assert.throws(() => write("scaffold/config.mjs", "export default { a: 1 };\n", "create", "", known), /exists \(19 bytes\) and mode "create" never overwrites/);
+    before("scaffold/page.astro", "---\n---\n<h1>The scaffold's page, long enough to be more than twice the new one</h1>\n");
+    assert.match(write("scaffold/page.astro", "<h1>Mine</h1>\n", "replace", "", () => true), /^wrote 14 characters/); // by name, at once
+    before("scaffold/next.txt", "the first part of a long file, which a next part must not replace\n");
+    assert.throws(() => write("scaffold/next.txt", "a next part\n", "", "", () => true), /exists \(66 bytes\) and this call named no mode, so nothing was written\..*Reply with exactly this call to add it to the file's end/); // a call that names no mode may be a next part: asked about, as for the model's own
+    assert.match(write("scaffold/next.txt", "", "append"), /^appended 12 characters/);
     assert.match(write("a/old.txt", "written anew, a file from before once it was replaced whole\n"), /^wrote \d+ characters: .*written anew\)$/); // replaced whole by a write above: the model's own since
     // A call the reply's limit cut inside its content: written up to its last whole line, the unfinished one held back.
     assert.strictEqual(write("a/long.txt", "one\ntwo\nthr", "create", "content"), "the reply's length limit cut this call off: "
@@ -184,8 +208,8 @@ try {
     // No mode, this session's file, not the one in progress, another start: it may be a next part, so it is asked about
     // as before, and either answer writes the kept text. With the file's own start it is the file again: written anew.
     const unsure = await answer(SERVERS.files, { method: "tools/call", params: { name: "write", arguments: { path: "own/tool.py", content: "print(9)\nprint(10)\n" } } });
-    assert(unsure.isError && /^failed: own\/tool\.py exists \(11 bytes\) and this call named no mode, so nothing was written\. .* Reply with exactly this call to add it to the file's end: path "own\/tool\.py", mode "append", and no content parameter \(mode "replace" would replace the file with it instead\)$/.test(unsure.content[0].text), unsure.content[0].text);
-    holds("own/tool.py", "print(8)\nx\n");
+    assert(unsure.isError && /^failed: own\/tool\.py exists \(2 bytes\) and this call named no mode, so nothing was written\. .* Reply with exactly this call to add it to the file's end: path "own\/tool\.py", mode "append", and no content parameter \(mode "replace" would replace the file with it instead\)$/.test(unsure.content[0].text), unsure.content[0].text);
+    holds("own/tool.py", "x\n");
     const sure = await answer(SERVERS.files, { method: "tools/call", params: { name: "write", arguments: { path: "own/tool.py", mode: "replace" } } });
     assert(!sure.isError && sure.content[0].text.startsWith("wrote 19 characters"), sure.content[0].text);
     const anew = await answer(SERVERS.files, { method: "tools/call", params: { name: "write", arguments: { path: "own/tool.py", content: "print(9)\nprint(11)\nprint(12)\n" } } });

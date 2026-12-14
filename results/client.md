@@ -3025,6 +3025,49 @@ written. A unit test (`a_server_that_sheds_nothing_holds_nothing_back`) holds it
 a served session on Qwen4-35B-A3B's 4-bit-experts file (23 requests), a review that ended in several edits in one reply
 showed each call's text as it was written. With `--shed` the guard is as it was.
 
+## The app's tools in a session that built a site (2026-12-14)
+
+One turn in the app's chat built a site with Astro from one message: Qwen4-35B-A3B's UD-Q4_K_M with a LoRA adapter
+merged (250 tensors, ranks 32 to 64), exact, a context of 262,144 tokens. Its line: 73 requests, 63,120 tokens written in 365.3 s, 107 calls, 580.7 s, 118,890 tokens held at its
+end. What its calls did was counted from the conversation's file (`python -I lab/chatcalls.py --looks WORDS CHAT.json`,
+WORDS the name of the browser for the command line that the model found on the PC; the script prints counts only):
+
+| Tool | Calls | Failed |
+|---|---|---|
+| Read | 32 | 1 |
+| Bash | 25 | 4 |
+| Write | 23 | 5 |
+| Edit | 13 | 0 |
+| WebFetch | 12 | 0 |
+| Stop, Show | 1 each | 0 |
+
+- **Looking at the page took 32 of the 73 replies.** The app had no tool that shows the model a page: it found a
+  browser for the command line and drove it through Bash, then read each picture with Read. In 14 replies every call
+  was such a command (in 12 of them one that takes a picture), with 34 s of `sleep` written into them; in 18 every call was a Read
+  of a picture. The conversation held 31 pictures.
+- **WebFetch gave 6,000 characters of a page, and the model went on without the rest.** 12 calls gave a page: 4 all of
+  it, and 7 pages were cut at 6,000 characters, of 12,002, 12,300, 23,989, 25,335, 40,142, 66,006 and 99,443. One of
+  them (12,300) was asked for once more. The engine read 1,069 tokens a second in that session (55,842 tokens in 52.2 s, its log's
+  lines of record), and the size was set for 100. At that speed and context a call now gives four times as much: 24,000
+  characters of a page, 1,600 lines of a file.
+- **Write refused 5 calls for a confirmation, and 4 times the content came again.** Three were creates over the files
+  the scaffold's command had made a moment before; two were the same replace of a scaffold's file by a shorter one,
+  with a call for another file between them, after which the file was never written. The refusal's line "Do not send
+  the content again, it is remembered" was followed in none of the creates.
+- **The conversation's file was 22.6 MB**, 21.6 MB of it the 31 pictures, each held twice as base64: in the messages
+  the engine is sent, and in the items the page shows. The file is written whole at every step of a turn.
+
+What was changed for it, each with its check: the tool Look and what Show tells the model (`app/tools/look.mjs`,
+`app/host/browser.mjs`; `node app/tests/look.mjs`); Read's and WebFetch's sizes by the context and the engine's reading
+speed (`app/tools/sizes.mjs`; `node app/tests/host.mjs`); Write over the conversation's own files, and the same replace
+taken a second time (`app/tools/files.mjs`; `node app/tests/claude-tools.mjs`, `host.mjs`); a conversation's pictures
+as files beside it (`app/host/chats.mjs`). For the last, `node app/tests/host.mjs` writes a conversation of 31
+pictures of 260 KB both ways: as one file 21.5 MB, written in 19 to 21 ms and read in 18 to 19 ms (the app's start
+reads every conversation for its title); with its pictures beside it 13 KB, written in 0.8 ms (21 to 22 ms the first
+time, with the pictures' files) and read in 0.4 to 0.5 ms, in two runs.
+
+**Not checked:** the same task again with these changes on the real model; another model or another task.
+
 ## What follows
 
 1. **A longer context** (built the same day for gpt-oss-120b: 16,384 tokens,

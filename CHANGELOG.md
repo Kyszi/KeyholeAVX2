@@ -12,8 +12,50 @@
 
 ### The app (`app/`)
 
+- **The model can look at the page it builds: the tool Look.** It gives the model a page as pictures, with what went
+  wrong as the page loaded (what its scripts threw, the files it could not load, the sites the network kept it from):
+  a page of the working folder, or of a server on this PC, at a desktop's, a tablet's or a phone's width, from its top
+  or from an element, up to 4 screens a call. The page is loaded in a browser of the app's own without a window (this
+  PC's Edge or Chrome), under the preview's sandbox and its **Network** switch; a page of the folder and of the
+  folder's own server is looked at without a question, another server of this PC is asked about, and the web is not
+  looked at. In one recorded session without it, 32 of 73 replies went into looking at the page through a
+  browser for the command line: running its commands, then reading the pictures they took. A call took 0.9 s with the browser's start and 0.65 s after it
+  (`node app/tests/look.mjs`). Offered where the model sees pictures. Not tried yet with the real model in a session.
+- **Read and WebFetch give more a call on a fast engine with a long context.** Their sizes (400 lines or 16,000
+  characters of a file, 6,000 characters of a page) were set for an engine that reads 100 tokens a second into 32,768
+  tokens of context; in one recorded session the model read the first 6,000 characters of each of five pages of 24,000
+  to 99,000 and went on without the rest. Now a call gives up to five times as much, as the context is longer and as
+  the engine has read faster in the session: 1,800 lines and 27,000 characters at 262,144 tokens of context and 1,200
+  tokens a second; the same as before with Flash-Next. The other tools' sizes are as they were.
+- **Write takes a file over a scaffold's.** A create over a file that exists is refused and asked about, so that a
+  file from before is not overwritten blindly; in one recorded session that refused the three files a scaffold's
+  command had just made, and the model sent each one's content again. Now a file made since the conversation's first
+  message, and one the model has read in the conversation, are written anew at once, as its own files are. A replace
+  by name of the model's own file is done at once however short, and where a replace by name is asked about (a file
+  from before, by less than half of it), the answer names the replace to confirm, not an append.
+- **A conversation's pictures are files beside it.** A conversation's file held every picture twice as base64 (in
+  what the engine is sent and in what the page shows) and was written whole at every step of a turn: a session's 31
+  pictures of a page made it 22.6 MB. Now each picture is a file in `ID.pictures` beside the conversation, written
+  once, and the conversation's file holds its name: 13 KB for such a conversation, written in 0.8 ms for 20
+  (`node app/tests/host.mjs` prints it). A conversation kept before opens as it is and is kept so from its next save.
+- Calls of one reply that only read and are not asked about run together: several pages fetched in one reply take as
+  long as the slowest one, not as their sum. Grep gives up to 10 lines around each match where the model asks for them
+  (`context`), as grep does, so that it need not Read around every match.
+- **Show tells the model what you will see wrong.** Of a page it shows, the model is now told what went wrong as the
+  page loaded: a file it could not load, an error of its scripts, a site the preview's network kept it from. Told only
+  "shown", it took a page for seen as it meant it.
+- A page's errors in the preview's console name the lines of the page's own file: the script the preview puts before
+  the page's own took 19 lines, by which every line of the page's inline scripts was told too high.
 - On the Start page, a LoRA adapter's file no longer runs over the boxes beside the settings: its path takes what the
   column leaves, cut short at its start.
+- **A built site in the preview.** A page a build tool made (Astro's or Vite's `dist/index.html`) names its files from
+  its site's root (`/_astro/site.css`), which the preview's server has not: it showed without its styles and pictures
+  and nothing said why. Now the pane's bar of servers opens by itself with the reason and the offer to start the
+  project's dev server, as for a build tool's source; the tool Show tells the model that the page is shown without those
+  files, and its description says to leave a build tool's dev server running.
+- **Fixed: a file the model meant to replace was never written.** A replace by less than half of a file's size is asked
+  about once, and the same call again confirms it; where a call for another file ran between the two (a reply's calls run
+  one after another), the same replace was refused again each time. It is taken now.
 
 ## 0.1.12 (2026-12-14)
 

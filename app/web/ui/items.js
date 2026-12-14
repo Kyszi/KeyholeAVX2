@@ -23,7 +23,7 @@ function fold(n, part, open, summary, ...body) {
 }
 
 // What a call is about, in one line, and how it went.
-const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
+const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Look: a.url ?? a.path ?? a.file_path, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
     ?? (name.startsWith("mcp__") ? served(name, a) : a.file_path ?? a.path) ?? "");
 // An MCP server's tool: the server, then the tool it runs with its arguments, the tool it reads about, or the words it looks for.
 function served(name, a) {
@@ -58,7 +58,7 @@ function outcome(item) {
     return "done";
 }
 // The word before what a call is about: what it does, as the mockup's rows say it.
-const VERBS = { Read: "Read", Write: "Write", Edit: "Edit", Bash: "Run", Glob: "Find", Grep: "Search", WebSearch: "Web search", WebFetch: "Fetch", Show: "Show", Ask: "Asks", Skill: "Skill", Stop: "Stop" };
+const VERBS = { Read: "Read", Write: "Write", Edit: "Edit", Bash: "Run", Glob: "Find", Grep: "Search", WebSearch: "Web search", WebFetch: "Fetch", Show: "Show", Look: "Look", Ask: "Asks", Skill: "Skill", Stop: "Stop" };
 
 /** What a call that is still being written will do, as far as its arguments have come: the file's content, an
  *  edit's new text, a command. The block has a scroll of its own and follows its end only while it is at its end. */
@@ -131,7 +131,7 @@ function call(item, n) {
             } }, `Stop job ${item.job.n}`));
         body.push(written());
         if (item.diff) body.push(lines(item.diff, true));
-        if (item.pictures) body.push(item.pictures.map(p => viewable(`data:${p.media_type};base64,${p.data}`, "A picture the model read", String(about(item.name, a)) || "A picture the model read")));
+        if (item.pictures) body.push(item.pictures.map(p => viewable(`data:${p.media_type};base64,${p.data}`, item.name === "Look" ? "The page as the model saw it" : "A picture the model read", String(about(item.name, a)) || "A picture the model read")));
         if (item.result && !item.job) body.push(el("pre", { class: "out" + (item.state === "error" || item.state === "denied" ? " bad" : "") }, item.result));
         if (item.state === "running") body.push(el("p", { class: "ask-why" }, "Stop ends it."));
         // A write or an edit can be put back while the file is still as this call left it.

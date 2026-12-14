@@ -21,8 +21,14 @@ let tail = null;
 let last = null;
 // The files that a write of this process made, or wrote whole: the model's own, which it may write anew.
 const made = new Set();
+// The replaces that were asked about (one that would drop most of a file), by file: the content each came with. The same
+// call a second time is its confirmation, as `kept` has it, also where calls for other files came between, which forget
+// what was kept: a reply's calls run one after another, and in one session a scaffold's favicon.svg of 749 characters
+// was to be replaced by one of 354, refused, a call for another file ran, and the same replace in the next reply was
+// refused again; the file was never written.
+const refused = new Map();
 /** What the model is told of `write`'s modes, where the tool is declared (here, and by the chat window's host). */
-export const MODES = "create: a new file (a file you wrote earlier is written anew); append: add to a file's end; replace: overwrite a file. With no mode: create, or the next part of the file your last call wrote";
+export const MODES = "create: a new file (one you wrote or read earlier is written anew); append: add to a file's end; replace: overwrite a file. With no mode: create, or the next part of the file your last call wrote";
 
 /** Where `given` leads from the working folder (the process's; Git Bash's /c/... is C:/...): the folder as it
  *  really is, the file's whole path, whether that path is inside the folder by its name, and, if it is, whether
@@ -64,7 +70,11 @@ export function writable(given) {
 }
 
 /** Writes `content` to the file `given` inside the working folder: mode "create" (the file must not exist yet,
- *  unless a write of this process made it: then it is written anew), "append" or "replace". Nothing outside the
+ *  unless a write of this process made it, or `known` says it is the conversation's own: then it is written anew),
+ *  "append" or "replace". `known(target)`, the host's word (start.mjs): the file was made since the conversation began
+ *  (a scaffold's file, a build's) or the model has read it there, so a write over it is meant and not blind. In one
+ *  session three creates over the files a scaffold's command had just made were refused, and the model sent each
+ *  file's content again. Nothing outside the
  *  folder, through a link out of it, or in .git or .claude (`writable`). A replace by less than half of what
  *  the file holds is done only when confirmed: a next part sent with the wrong mode would lose the file's first
  *  part. A refused call's content is kept for its confirmation (`kept`); any other call forgets it. `cut`: the
@@ -74,7 +84,7 @@ export function writable(given) {
  *  (`tail`) because the model goes on in one of two ways (both seen, results/client.md): from where its text
  *  stopped, and then what was held back is put before the next part; or with that line written again, whole.
  *  Says what the file then holds. */
-export function write(given, content, mode = "create", cut = "") {
+export function write(given, content, mode = "create", cut = "", known = null) {
     if (cut && cut !== "content") throw new Error(`the reply's length limit cut this call off inside its ${cut}: nothing is written. Send the call again`);
     const unsaid = mode === ""; // a tool's call that named no mode
     if (unsaid) mode = "create";
@@ -124,14 +134,20 @@ export function write(given, content, mode = "create", cut = "") {
     // "create" over a file that exists held the whole file (3 of 3). So a mode has to be named, or the content has to
     // start as the file does: a call with no mode and another start, for a file that the last call did not write, is
     // asked about as before, since it may be a next part.
-    const own = there && made.has(fold(target)), named = mode;
+    const wrote = there && made.has(fold(target)), own = wrote || (there && !!known?.(target)), named = mode;
     if (own && mode === "create" && (!unsaid || same)) mode = "replace";
     // A replace that would drop more than half of what the file holds is done only when confirmed: a next part sent with
     // the wrong mode would lose the file's first part. For the model's own file that is asked only where the content
-    // looks like a next part: under half as long, and beginning otherwise than the file does.
-    if (mode === "replace" && !again?.replace && content.length < held.length / 2 && !(own && same)) {
+    // looks like a next part: under half as long, beginning otherwise than the file does, and not sent as a "replace"
+    // by name, which no next part was (those of the records came with no mode at all, 8 of 8). Nor is it asked for a
+    // file that is the conversation's own by the host's word alone (`known`): no write of this process made it, so the
+    // model is not in the middle of writing it in parts. A call that names "replace" is answered with the replace to
+    // confirm, also over a file from before: told to append, the model sent a scaffold's shorter file again and again.
+    const twice = content !== "" && refused.get(fold(target)) === content; // this replace, with this content, was asked about before
+    if (mode === "replace" && !again?.replace && !twice && content.length < held.length / 2 && !(own && (same || named === "replace" || !wrote))) {
         keep(true);
-        throw new Error(`${given} holds ${held.length} characters and this content ${content.length}: mode "${named}" would ${named === "create" ? "write the file anew and " : ""}drop the rest, so nothing was written. ${confirm(given, own)}`);
+        refused.set(fold(target), content);
+        throw new Error(`${given} holds ${held.length} characters and this content ${content.length}: mode "${named}" would ${named === "create" ? "write the file anew and " : ""}drop the rest, so nothing was written. ${confirm(given, own || named === "replace")}`);
     }
     // The next part after a cut call. It starts the unfinished line again (with that line; after blank space only, with
     // blank space of its own), or it goes on from where the model's text stopped: then what was held back comes first.
@@ -147,12 +163,13 @@ export function write(given, content, mode = "create", cut = "") {
     }
     if (tail?.target === fold(target)) tail = null;
     last = fold(target);
+    refused.delete(last);
     if (!there || mode === "replace") made.add(last); // made by this call, or written whole by it: the model's own from now on
     const now = fs.readFileSync(target, "utf8");
     const holds = `${path.relative(root, target)} now holds ${now.length} characters in ${now.split("\n").length - now.endsWith("\n")} lines`;
     if (frag === null) return `${mode === "append" ? "appended" : "wrote"} ${content.length} characters: ${holds}`
         + (next ? ` (the call named no mode and the file exists, so the content went to its end; mode "replace" writes a file anew)` : "")
-        + (own && named === "create" ? " (the file was written earlier in this session: it is written anew)" : "");
+        + (own && named === "create" ? ` (the file was ${wrote ? "written earlier in this session" : "made or read in this conversation"}: it is written anew)` : "");
     if (frag) tail = { target: fold(target), text: frag };
     // The answer asks for what the model does by itself more often than not: to go on from where its text stopped.
     return `the reply's length limit cut this call off: ${holds}`

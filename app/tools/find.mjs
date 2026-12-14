@@ -6,6 +6,7 @@ import { WINDOWS, slash, under } from "../common.mjs";
 import { locate } from "./files.mjs";
 
 const GREP_S = 30; // seconds a search may take
+const MATCHES = 100, AROUND = 10, LINES = 400; // of a search: its matches, the lines around each that may be asked for, and the lines it gives with those
 const SKIP = new Set([".git", "node_modules", "target", "__pycache__", ".venv"]); // folders that hold no source of the project's own
 /** The files under a folder. No link is followed, so none leads out of it.
  *  shortcut: stops after 20,000 entries; a larger tree is searched in part, by naming a folder inside it. */
@@ -47,7 +48,8 @@ export function grep(a, env = {}) {
     const stat = fs.statSync(target, { throwIfNoEntry: false });
     if (!stat) throw new Error(`${a.path}: no such file or folder`);
     if (a.glob) pattern(String(a.glob));
-    const asked = { grep: true, pattern: String(a.pattern), flags: a.ignore_case ? "i" : "", glob: a.glob ? String(a.glob) : "", root, target, file: stat.isFile() };
+    const asked = { grep: true, pattern: String(a.pattern), flags: a.ignore_case ? "i" : "", glob: a.glob ? String(a.glob) : "", root, target, file: stat.isFile(),
+        context: Math.min(AROUND, Math.max(0, Math.trunc(Number(a.context) || 0))) };
     return new Promise((resolve, reject) => {
         const worker = new Worker(new URL(import.meta.url), { workerData: asked });
         const end = (e, text) => { clearTimeout(timer); env.signal?.removeEventListener("abort", halt); worker.terminate(); e ? reject(e) : resolve(text); };
@@ -59,18 +61,39 @@ export function grep(a, env = {}) {
     });
 }
 
-/** The lines of the files under `target` (or of the file) that match, 100 at most. */
-function search({ pattern: source, flags, glob, root, target, file }) {
-    const wanted = new RegExp(source, flags), only = glob ? pattern(glob) : null, lines = [];
+/** The lines of the files under `target` (or of the file) that match, MATCHES at most, as `file:line: text`. With
+ *  `context`, that many lines before and after each as well, as grep gives them: a line around a match as
+ *  `file-line- text`, lines that follow one another together, and `--` between such groups; LINES at most in all. The
+ *  model then need not Read around every match it finds. */
+function search({ pattern: source, flags, glob, root, target, file, context = 0 }) {
+    const wanted = new RegExp(source, flags), only = glob ? pattern(glob) : null, lines = [], more = "\n[more matches: narrow the pattern, the path or the glob]";
+    let found = 0;
     for (const f of file ? [target] : walk(target)) {
         if (only && !only.test(slash(path.relative(target, f)))) continue;
         let bytes;
         try { bytes = fs.statSync(f).size > 2e6 ? null : fs.readFileSync(f); } catch {}
         if (!bytes || bytes.subarray(0, 8192).includes(0)) continue; // too large, unreadable, or not text
-        for (const [i, line] of bytes.toString("utf8").split(/\r?\n/).entries()) {
-            if (!wanted.test(line)) continue;
-            if (lines.length === 100) return lines.join("\n") + "\n[more matches: narrow the pattern, the path or the glob]";
-            lines.push(`${slash(under(f, root) ? path.relative(root, f) : f)}:${i + 1}: ${line.trim().slice(0, 300)}`);
+        const all = bytes.toString("utf8").split(/\r?\n/), name = slash(under(f, root) ? path.relative(root, f) : f);
+        if (!context) {
+            for (const [i, line] of all.entries()) {
+                if (!wanted.test(line)) continue;
+                if (lines.length === MATCHES) return lines.join("\n") + more;
+                lines.push(`${name}:${i + 1}: ${line.trim().slice(0, 300)}`);
+            }
+            continue;
+        }
+        if (all.at(-1) === "") all.pop(); // the file's last line end begins no line
+        const hits = new Set(all.flatMap((line, i) => (wanted.test(line) ? [i] : [])));
+        let shown = -2; // the last line of this file given
+        for (const i of hits) {
+            if (found === MATCHES || lines.length >= LINES) return lines.join("\n") + more;
+            found++;
+            // From the line after the last one given, so that no line comes twice: a match among the lines after another
+            // match is there already, and brings only the lines after itself.
+            const from = Math.max(shown + 1, i - context, 0), to = Math.min(all.length - 1, i + context);
+            if (lines.length && from > shown + 1) lines.push("--"); // not the next line: a new group, in this file or the next
+            for (let k = from; k <= to; k++) lines.push(hits.has(k) ? `${name}:${k + 1}: ${all[k].trimEnd().slice(0, 300)}` : `${name}-${k + 1}- ${all[k].trimEnd().slice(0, 300)}`);
+            shown = Math.max(shown, to);
         }
     }
     return lines.join("\n") || "no matches";
