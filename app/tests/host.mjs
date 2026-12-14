@@ -310,6 +310,16 @@ try {
     assert.deepStrictEqual(decide("Bash", { command: "npm test" }, allows()), asks("command", "npm test"));
     assert.strictEqual(decide("Bash", { command: "npm test" }, allows({ commands: new Set(["npm test"]) })), null);
     assert.deepStrictEqual(decide("Bash", { command: "npm test; rm -rf ." }, allows({ commands: new Set(["npm test"]) })), asks("command", "npm test; rm -rf .")); // the exact text, nothing that begins with it
+    // A command that ends programs by a name that is the app's own is never run, whatever is allowed: the host is a
+    // node.exe, and "taskkill /IM node.exe", meant for a dev server, ends Keyhole with it. By its process id a program is
+    // ended as any command is.
+    for (const ends of ["taskkill //F //IM node.exe", "taskkill /F /IM node.exe /T", 'cmd //c "taskkill /f /im node.exe"', "taskkill -f -im node", 'taskkill //F //FI "IMAGENAME eq node.exe"', 'powershell -Command "Stop-Process -Name node -Force"',
+        'powershell "Get-Process node | Stop-Process -Force"', "pkill -f node", "killall node", "taskkill //IM Keyhole.exe //F", "taskkill /F /IM keyhole-engine.exe", "taskkill /F /IM *", "sleep 1; taskkill //F //IM node.exe; npm run preview"]) {
+        assert.throws(() => decide("Bash", { command: ends }, allows({ all: true })), /ends programs by their name, and Keyhole's own host is one of them \(a node\.exe\): it was not run\. End the server you started by its process id/, ends);
+    }
+    for (const runs of ["taskkill //PID 8188 //F", "taskkill /F /PID 123 /T", "npx kill-port 4321", "kill 1234", "node scripts/make.mjs", "taskkill //F //IM python.exe", "pkill -f astro", "taskkill //F //IM nodemon.exe", "echo taskkill is a program"]) {
+        assert.strictEqual(decide("Bash", { command: runs }, allows({ all: true })), null, runs);
+    }
     assert.deepStrictEqual(decide("WebFetch", { url: "https://example.com/a?b" }, allows()), asks("site", "example.com"));
     assert.strictEqual(decide("WebFetch", { url: "https://example.com/c" }, allows({ sites: new Set(["example.com"]) })), null);
     assert.deepStrictEqual(decide("WebFetch", { url: "https://www.example.com/c" }, allows({ sites: new Set(["example.com"]) })), asks("site", "www.example.com"));

@@ -285,7 +285,7 @@ system text the model gets names the folder, the day and how to work there (`app
 | WebSearch | a search's first 8 results (DuckDuckGo's HTML page) | may be refused by the search engine |
 | WebFetch | a web page as text | 6,000 characters a call at the least, up to five times that; http and https only |
 | Show | puts a file of the folder in the preview pane: as it is, its text, or its changes | inside the working folder; once a reply; never asked; offered while **Let the model open the preview** is on; of a page the model is told what you will see wrong: files named from its site's root, which the preview shows it without, and what went wrong as the page loaded ("What the model sees of a page" below) |
-| Look | a page as pictures the model reads, with what went wrong as it loaded: a page of the folder (`.html`, `.svg`), or of a server on this PC | 1,280 by 800 pixels (desktop), 768 by 1,024 (tablet) or 390 by 844 (phone); from the page's top or from an element (a CSS selector), 1 to 4 screens a call; it loads the page and looks, and clicks and types nothing; offered where the model sees pictures and this PC has Edge or Chrome |
+| Look | a page as pictures the model reads, with what went wrong as it loaded: a page of the folder (`.html`, `.svg`; a picture file is given as Read gives it), or of a server on this PC | 1,280 by 800 pixels (desktop), 768 by 1,024 (tablet) or 390 by 844 (phone); from the page's top or from an element (a CSS selector), 1 to 4 screens a call; it loads the page and looks, and clicks and types nothing; offered where the model sees pictures and this PC has Edge or Chrome |
 | Ask | asks you a question with 2 to 6 options (or several to pick, where it says so), shown under its row; your choice, or your own words, is its result | **Skip** answers nothing, and the model goes on without (Esc stops the turn); never a permission: "Asks nothing" does not skip it |
 | Skill | loads a skill by its name | offered while **Let the model pick skills** is on |
 | an MCP server's | the tools of the one server the settings name, or three that find, describe and call them | its text, 16,000 characters a call ("An MCP server" below) |
@@ -328,6 +328,7 @@ next tool result while it works, else with your next message. No turn starts by 
 | create or change a file inside the working folder | you are asked once in a session, with the folder named |
 | write outside the working folder, through a link out of it, or into `.git` or `.claude` (by any of their names, such as Windows' short name `GIT~1`) | never, whatever you allowed |
 | run a command | you are asked, every time, with the command shown |
+| end programs by a name that is the app's own (`taskkill /IM node.exe`, `Stop-Process -Name node`, `pkill node`: Keyhole's host is a node.exe) | never, whatever you allowed: the model is told to end its server by its process id, or to start it with `background` and end it with Stop. Read from the command's usual forms: a net, not a wall |
 | call a tool of the MCP server | you are asked, every time, with the server, the tool and its arguments shown |
 | find tools of the MCP server, or read one's description | it does: nothing is called |
 | load a skill, ask you a question, show a file in the preview pane | it does (a skill's scripts run as commands, which are asked) |

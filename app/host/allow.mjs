@@ -4,6 +4,22 @@ import { file, port, under } from "../common.mjs";
 import { actual, locate, writable } from "../tools/files.mjs";
 import { aim, local } from "../tools/look.mjs";
 
+/** Whether a command ends processes by their program's name where that name is the app's own: the host is a node.exe
+ *  (as the engine's watcher is, and a project's dev server), so `taskkill /F /IM node.exe` ends Keyhole with the server
+ *  it was meant for. In one session the model had started a site's preview server with `&`; as its next call began,
+ *  the host, the engine's watcher and another program's node.exe all ended in the same second, with no error of their
+ *  own and nothing in Windows' logs, and the window said its host was gone, the rig still held: what a command that
+ *  ends every node.exe does (the call itself was lost with the host). Read from the command's words (taskkill by image name or by a filter of
+ *  it, PowerShell's Stop-Process by name, pkill and killall, wmic), so a net for the usual forms and no more: a
+ *  command can spell the same otherwise. */
+export const endsTheApp = command => {
+    const own = String.raw`(?:node|keyhole[\w-]*|msedgewebview2)(?:\.exe)?\b|\*`, c = String(command ?? "");
+    return new RegExp(String.raw`\btaskkill(?:\.exe)?\b[^\n;|&]*?(?:[/-]{1,2}im\s+["']?(?:${own})|imagename\s+eq\s+["']?(?:${own}))`, "i").test(c)
+        || new RegExp(String.raw`\bstop-process\b[^\n;|&]*?-name\s+["']?(?:${own})|\bget-process\s+(?:-name\s+)?["']?(?:${own})[^\n;&]*\|\s*(?:stop-process|kill)\b`, "i").test(c)
+        || new RegExp(String.raw`\b(?:pkill|killall)\b[^\n;|&]*?\s["']?(?:${own})`, "i").test(c)
+        || /\bwmic\b[^\n;|&]*\b(?:node|keyhole[\w-]*)\.exe\b[^\n;|&]*\b(?:delete|terminate)\b/i.test(c);
+};
+
 /** A path as it really is, links followed: its nearest part that is there by its real name, then the rest (`actual`). */
 const real = p => { try { return actual(p); } catch { return p; } };
 
@@ -16,7 +32,8 @@ const real = p => { try { return actual(p); } catch { return p; } };
  *    host/jobs.mjs): free.
  *  - Write, Edit inside the folder: asked once a session. Outside it, through a link out, in .git or .claude:
  *    never, whatever is allowed (`writable`).
- *  - Bash: every command is asked; for the session, that exact text.
+ *  - Bash: every command is asked; for the session, that exact text. Never, whatever is allowed: a command that ends
+ *    processes by a name that is the app's own (`endsTheApp`: every node.exe, and the host is one).
  *  - WebFetch: asked by site. Its address is where anything the model has read could be sent to. No site
  *    on the port of the engine, the host or the preview (`s.ports`) is fetched: a name can lead to this PC
  *    between web.mjs's check of its address and the request. That check refuses every local and private
@@ -37,7 +54,11 @@ export function decide(name, a, s) {
         const key = `${a.server} ${a.tool} ${JSON.stringify(a.arguments ?? {})}`;
         return s.calls?.has(key) ? null : ask("tool", key, true, { server: a.server, tool: a.tool, text: JSON.stringify(a.arguments ?? {}, null, 2) });
     }
-    if (name === "Bash") return s.commands.has(String(a.command ?? "")) ? null : ask("command", String(a.command ?? ""));
+    if (name === "Bash") {
+        if (endsTheApp(a.command)) throw new Error("this command ends programs by their name, and Keyhole's own host is one of them (a node.exe): it was not run. End the server you started by its process id, "
+            + "which the result that started it names (taskkill //PID N //F), or start a server with background: true and end it with Stop");
+        return s.commands.has(String(a.command ?? "")) ? null : ask("command", String(a.command ?? ""));
+    }
     if (name === "WebFetch") {
         if (!URL.canParse(a.url)) return null; // the tool says what is wrong with it
         const to = new URL(a.url);

@@ -7,13 +7,14 @@
 // ports. Offered where the model sees pictures and this PC has Edge or Chrome.
 // One recorded session, before this tool, shows what it is for (results/client.md, "The app's tools in a session that
 // built a site"): 32 of its 73 replies went into looking at the page being built through a browser for the command line
-// found on the PC, 14 that only ran its commands (with 34 s of waits written into them) and 18 that only read a picture
-// one of them had taken.
+// that the task's message named, 14 that only ran its commands (with 34 s of waits written into them) and 18 that only
+// read a picture one of them had taken.
 import fs from "node:fs";
 import path from "node:path";
 import { port, slash } from "../common.mjs";
 import { locate } from "./files.mjs";
 import { rooted, told } from "./loaded.mjs";
+import { PICTURES, read } from "./read.mjs";
 
 /** The widths a page is looked at, as the preview pane names them, each with its screen's height: a desktop's screen is
  *  1,000 of the engine's picture tokens (32 x 32 pixels each, 1,024 a picture at the most), so it is read as it is drawn. */
@@ -50,7 +51,10 @@ export async function look(a, env) {
         if (!given || !inside || linked) throw new Error(`${given || "no path"}: give a page inside the working folder ${root}, or the address of its server (url)`);
         const target = fs.statSync(named, { throwIfNoEntry: false })?.isDirectory() ? path.join(named, "index.html") : named; // a folder is its index.html, as its server gives it
         if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file`);
-        if (!PAGES.test(target)) throw new Error(`${given} is not a page: Look takes .html and .svg files. Read gives a file's text, and a picture as a picture`);
+        // A picture of the folder is given as Read gives it: to a model, looking at one is this tool's work too (the
+        // first call of Look in a real session named a .png, was refused, and six calls of Read followed).
+        if (PICTURES[path.extname(target).toLowerCase()]) return read({ file_path: given }, env);
+        if (!PAGES.test(target)) throw new Error(`${given} is not a page: Look takes .html and .svg files, and pictures. Read gives a file's text`);
         shown = slash(path.relative(root, target));
         if (shown.split("/").some(part => part.startsWith("."))) throw new Error(`${given}: the preview's server gives no file under a name that begins with a dot`);
         [within, closed, note] = [l.base(), l.closed(), rooted(target)];

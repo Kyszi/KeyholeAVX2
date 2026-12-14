@@ -98,9 +98,14 @@ try {
     assert.match((await look({ path: "site" })).row.result, /^site\/index\.html, 1280 x 800 pixels: /);
     assert.strictEqual((await look({ path: "site/drawn.svg" })).row.result, "site/drawn.svg, 1280 x 800 pixels: the whole page");
 
+    // A picture of the folder is given as Read gives it: the model asks this tool to see one too.
+    fs.writeFileSync("site/dot.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64"));
+    const dot = await look({ path: "site/dot.png" });
+    assert.deepStrictEqual([dot.row.state, dot.row.result, dot.row.pictures.length, size(dot.row.pictures[0])], ["done", "site/dot.png: a picture of 70 bytes", 1, [1, 1]]);
+
     // 3. What is no page of the folder: said, each in its own words.
     for (const [input, said] of [[{}, /^no path: give a page inside the working folder /], [{ path: path.join(home, "elsewhere.html") }, /give a page inside the working folder/], [{ path: "site/nothing.html" }, /^site\/nothing\.html: no such file$/],
-        [{ path: "notes.md" }, /^notes\.md is not a page: Look takes \.html and \.svg files\. Read gives a file's text/], [{ path: ".hidden/page.html" }, /the preview's server gives no file under a name that begins with a dot/],
+        [{ path: "notes.md" }, /^notes\.md is not a page: Look takes \.html and \.svg files, and pictures\. Read gives a file's text$/], [{ path: ".hidden/page.html" }, /the preview's server gives no file under a name that begins with a dot/],
         [{ url: "https://example.com/" }, /^Look takes a page of the working folder \(path\) or of a server on this PC \(url: http:\/\/localhost:PORT\/\.\.\.\)\. WebFetch reads a page of the web$/],
         [{ url: fake.url + "/v1/models" }, /^port \d+ is the app's own: nothing of it is looked at$/], [{ url: host.url }, /is the app's own/]]) {
         const refused = await look(input);

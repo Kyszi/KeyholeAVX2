@@ -53,6 +53,13 @@
 - Calls of one reply that only read and are not asked about run together: several pages fetched in one reply take as
   long as the slowest one, not as their sum. Grep gives up to 10 lines around each match where the model asks for them
   (`context`), as grep does, so that it need not Read around every match.
+- **A command of the model's can no longer end Keyhole itself.** The app's host is a node.exe, so `taskkill /F /IM node.exe`,
+  meant for a site's server the model left running, ends Keyhole with it. In a session, the host, the engine's watcher
+  and another program's node.exe ended in the same second as a call of the model's began: the window said its host
+  was gone, and the rig stayed held. A command that ends programs by such a name (taskkill by image name, PowerShell's
+  `Stop-Process -Name`, `pkill`, `killall`) is now never run, also where nothing is asked, and the model is told to end
+  its server by its process id or to start it with `background` and end it with Stop.
+- Look gives a picture file of the folder as Read gives it: a model asked it to see a `.png`.
 - **Show tells the model what you will see wrong.** Of a page it shows, the model is now told what went wrong as the
   page loaded: a file it could not load, an error of its scripts, a site the preview's network kept it from. Told only
   "shown", it took a page for seen as it meant it.

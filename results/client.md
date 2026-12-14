@@ -3030,7 +3030,8 @@ showed each call's text as it was written. With `--shed` the guard is as it was.
 One turn in the app's chat built a site with Astro from one message: Qwen4-35B-A3B's UD-Q4_K_M with a LoRA adapter
 merged (250 tensors, ranks 32 to 64), exact, a context of 262,144 tokens. Its line: 73 requests, 63,120 tokens written in 365.3 s, 107 calls, 580.7 s, 118,890 tokens held at its
 end. What its calls did was counted from the conversation's file (`python -I lab/chatcalls.py --looks WORDS CHAT.json`,
-WORDS the name of the browser for the command line that the model found on the PC; the script prints counts only):
+WORDS the name of the browser for the command line that the task's message told the model to use; the script prints
+counts only):
 
 | Tool | Calls | Failed |
 |---|---|---|
@@ -3041,8 +3042,9 @@ WORDS the name of the browser for the command line that the model found on the P
 | WebFetch | 12 | 0 |
 | Stop, Show | 1 each | 0 |
 
-- **Looking at the page took 32 of the 73 replies.** The app had no tool that shows the model a page: it found a
-  browser for the command line and drove it through Bash, then read each picture with Read. In 14 replies every call
+- **Looking at the page took 32 of the 73 replies.** The app had no tool that shows the model a page: the task's
+  message named a browser for the command line on the PC, and the model drove it through Bash, then read each picture
+  with Read. In 14 replies every call
   was such a command (in 12 of them one that takes a picture), with 34 s of `sleep` written into them; in 18 every call was a Read
   of a picture. The conversation held 31 pictures.
 - **WebFetch gave 6,000 characters of a page, and the model went on without the rest.** 12 calls gave a page: 4 all of
@@ -3066,7 +3068,8 @@ pictures of 260 KB both ways: as one file 21.5 MB, written in 19 to 21 ms and re
 reads every conversation for its title); with its pictures beside it 13 KB, written in 0.8 ms (21 to 22 ms the first
 time, with the pictures' files) and read in 0.4 to 0.5 ms, in two runs.
 
-**Not checked:** the same task again with these changes on the real model; another model or another task.
+**Not checked:** the same task again with these changes on the real model, its message without the browser's name
+(whether the model looks at its page unasked, and with Look); another model or another task.
 
 ## What follows
 
