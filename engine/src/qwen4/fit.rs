@@ -33,6 +33,7 @@ impl Fitted {
 /// that are not (module documentation). Returns what it repacked; nothing for the files the engine was made for.
 pub fn fit(g: &mut Gguf, layers: usize) -> io::Result<Fitted> {
     let mut fitted = Fitted::default();
+    let layers = layers.min(g.tensors.len()); // a header may state any count of blocks: no more layers than it has tensors
     let typ = |g: &Gguf, name: &str| g.tensors.get(name).map(|t| t.typ);
     let kq = |t: u32| Kq::of(t).is_some();
     let names = |part: &str| (0..layers).map(|l| format!("blk.{l}.{part}")).collect::<Vec<_>>();

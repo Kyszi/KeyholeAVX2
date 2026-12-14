@@ -2,8 +2,9 @@
 
 Every file here is a measurement with the command that made it, a negative result with its
 numbers, or the raw output of a tool. They were written as the work went, in the order it went,
-on one PC (`rig.json`; a second PC's are `rx9070xt.md` and `rx9070xt-host.md`); later sections may
-correct earlier ones, and say so. A number of record names the commit it was measured on.
+on one PC (`rig.json`; a second PC's are `rx9070xt.md` and `rx9070xt-host.md`, a third's
+`rtx4070.md`); later sections may correct earlier ones, and say so. A number of record names the
+commit it was measured on.
 
 **Where to start.** [now.md](now.md) holds the numbers of the day, each with the record it comes
 from. The long records (`qwen4-35b.md`, `qwen.md`, `qwen-read.md`, `qwen-kernels.md`) open with
@@ -255,10 +256,12 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `qwen4-35b.md` | Qwen4-35B-A3B on the engine: its gate against the lab, its head, its 4-bit-experts and uncensored files, and every round on its speed; opens with "What holds today" |
 | `quants.md` | unsloth's GGUF files of Qwen4-35B-A3B (UD-IQ4_XS, UD-Q4_K_M and _XL, UD-Q5_K_M and _XL, UD-Q6_K_XL): their decoders against the lab's and the 8-bit file's weights, their gate, how far each is from the 8-bit file, their speeds against the IQ4_NL-experts file like for like, the CPU's and the by-expert kernels on them |
 | `kv-ram.md` | a long context's old keys and values in RAM (`KEYHOLE_KVRAM`): how the indexer's choices repeat, the design, its gates and its speed, and the sessions with it |
+| `custom-models.md` | other people's files of the same models (fine-tunes): the bits without `--ple` and with it, what `inspect` says of a fine-tune's files and of the published n-gram tables, the Fable-5 distill's Q4_K_M with the stock head and without, on the RX 9070 XT |
 | `park.md` | a served conversation's context parked in RAM while another is served, and taken back (`KEYHOLE_PARK`): what it copies, its bits, where it refuses, the RAM it takes, a Claude Code-style session on the RX 9070 XT |
 | `avx2.md` | the CPU's kernels with AVX2 where a processor has no AVX-512: why they give the AVX-512 kernels' bits, the gates both ways, their speed on the reference PC, and a decode tried and dropped |
 | `rx9070xt.md` | a second PC (RX 9070 XT, Ryzen 9 5900X without AVX-512): its matrix units, five GPU tests that failed on its driver and the change that makes them pass, its RAM and PCIe |
 | `rx9070xt-host.md` | the same PC: where a written token's CPU time went, the changes that moved commands off the critical path, and the same changes on the reference PC |
+| `rtx4070.md` | a third PC, the first NVIDIA card (RTX 4070 of 12 GB, Ryzen 7 9800X3D): UD-IQ4_XS's writing and reads on release 0.1.12 beside the reference PC's, where a written token's time goes on it, the unit tests, and `kbench rewrites`, whose delta rule's rewrites give other bits there |
 | `qwen.md` | Qwen3.8-Flash-Next: the numbers, stage by stage; opens with "What holds today" |
 | `qwen-quality.md` | the yardstick for Qwen3.8-Flash-Next against its control |
 | `qwen-code-by-mode.md` | code and exact copying by mode and temperature (`lab/qquality.py`, whose prompts are tracked files as they were in one commit) |

@@ -22,6 +22,14 @@
   (KL 4.41e-13 both). The Fable-5 distill's Q4_K_M, with that file as its table, writes the same 512 tokens with the
   stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/custom-models.md](results/custom-models.md)).
 
+- **OpenUncensored's 8-bit file starts** (`qwen4-35b-unc-q8`, and the app's start of that file). It holds its mixers,
+  `ssm_beta_alpha` and the n-gram layer's convolution in BF16, and the load stopped at the first of them: the start
+  never ran. The 151 mixer and `ssm_beta_alpha` tensors now load repacked in Q8_0, as a fine-tune's do (above), and the
+  convolution is widened to f32, each weight exactly its BF16 value. 200 tokens after the code prompt: 134.41 tok/s,
+  the stock head keeping 136 of 153 drafts ([results/custom-models.md](results/custom-models.md), "On the reference
+  PC"). The layers a load repacks for can no longer wrap or outrun the file's tensors on a header that states a wrong
+  count of blocks.
+
 ### The app (`app/`)
 
 - **The model can look at the page it builds: the tool Look.** It gives the model a page as pictures, with what went

@@ -14,6 +14,9 @@ it was rebased on 0eed395. `E0` is the base's engine, `E1` the branch's, `M` `mo
 - The Fable-5 Q4_K_M file, loaded whole with UD-IQ4_XS's second file as its table, writes the same 512 tokens with the
   stock head drafting and without it: 73.17 against 56.04 tok/s on the rebased branch, 50.54 against 28.16 on its base
   before (below; one pair each, with other programs' VRAM and RAM not the same).
+- On `rig.json`'s PC the catalog's files keep their gates' hashes and load with nothing repacked, UD-Q5_K_M follows a run
+  kept before the branch at KL 0.00e0, and OpenUncensored's 8-bit file, which had never started, runs with 151 tensors
+  repacked ("On the reference PC").
 - Not measured: the Q8_0 file loaded and run, any Fable output against llama.cpp's, and the Q4_K_M pair repeated in one
   job. The commands are in "Not yet run".
 
@@ -115,6 +118,77 @@ What it wrote: after the prompt's Rust it ends the file with `<|endoftext|>` and
 `DemoApplication.java` again and again under "Step 3", "Step 4"; the same in both runs, so it is the model's and not
 the head's. Not checked: the same prompt in llama.cpp, whether a chat-templated prompt writes better, and the pair run
 again or alternated in one job.
+
+## On the reference PC (2026-12-14)
+
+`rig.json`'s PC (RX 7900 GRE, Ryzen 7 7800X3D). `E0` is the engine of main before the branch (`9f29051`), `E1` that of
+main with the branch merged (`c4542cc`) and the two changes named at the end; variables as in [README.md](README.md),
+`MU5` unsloth's UD-Q5_K_M; one rig job at a time.
+
+**The catalog's files load as before.**
+
+```
+cargo test --release --offline --manifest-path engine/Cargo.toml     # 247 passed, 0 failed, 1 ignored; the binary's 2 passed
+$E1 verify FILE WARM CHECK --vram-gb 9 --still                       # the gates of CONTRIBUTING.md, a file each
+$E1 inspect FILE                                                     # each of the twelve model files here
+```
+
+Every gate printed its hash of record: the 8-bit file `c01cb1a95f03ab1d`, the 4-bit-experts file `7b1ae35bde8da98a`,
+UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3` (also with `--batch 46`), UD-IQ4_XS `ccedd55e2892fec9`, the
+XL files `381635b3faf68f69`, `5cf04e8ebdc5db2d` and `0327825f23a1ce3d`, Flash-Next `f6619eb5c28cdb77`, and `back` with
+Flash-Next's head `44fb1d4e934ae8fc`; `tokcheck` 329 of 329, `servecheck` 27 of 27. No load said that it repacked a
+tensor. `inspect` says of eleven of the twelve files that the engine runs them with nothing repacked (both models'
+8-bit and 4-bit files, unsloth's six, the uncensored copy with 4-bit experts); the twelfth is below.
+
+**A run kept before the branch, followed after it.**
+
+```
+ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share"
+COMMON="$F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --ctx 32768 --still --batch 256 --vram-gb 9 --tokens 128"
+env $ENV $E0 run $MU5 $COMMON --head $HEAD4Q --save KEPT.bin
+env $ENV $E1 run $MU5 $COMMON --head $HEAD4Q --follow KEPT.bin
+env $ENV $E1 run $MU5 $COMMON --mtp default --follow KEPT.bin
+env $ENV $E1 run $MU5 $COMMON --head $HEAD4Q --ple SECOND --follow KEPT.bin     # SECOND: the file's own -00002-of-00002.gguf
+env $ENV $E0 run $MU5 $COMMON --head $HEAD4Q --follow KEPT.bin
+```
+
+Each of the four that follow said "same most likely token at 127 (100.0%), KL 0.00e0 on average". `--mtp default` took
+the 4-bit head of the folder beside the model's (`MTP: default, models\Qwen4-35B-A3B-GGUF\mtp-Qwen4-35B-A3B-Q4_0.gguf
+(Q4_0)`), and `--ple` said the table came from the second file (Q5_1, 15.36 GB). They wrote at 93.33 (the job's first
+run), 94.53, 100.80, 100.74 and 100.57 tok/s. These five ran before the second change below; the gates of the 8-bit,
+4-bit-experts, UD-Q4_K_M, UD-Q5_K_M, UD-IQ4_XS and Flash-Next files and `back` were run again after it, with the same
+hashes.
+
+**OpenUncensored's 8-bit file.** `Qwen4-35B-A3B-Uncensored-Q8_0.gguf` (the catalog's, 59,402,710,592 bytes) holds 213
+tensors in BF16. `E0` stops at its load ("blk.0.hc_attn_down_inject.weight is stored as BF16, where the engine reads
+Q8_0"): the launcher's word `qwen4-35b-unc-q8` had never started. With the branch the load repacks 151 of them and
+stopped at the next ("blk.1.ple_conv1d.weight is stored as BF16, where the engine reads F16"), where `inspect` had said
+that the engine runs the file. With the second change below it runs:
+
+```
+env KEYHOLE_SPARE_GB=0.6 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_WARM=64 \
+$E1 run $MAIN/models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-Q8_0.gguf $F/qwen4-35b-warm-wiki-1200.bin $F/qwen-code-prompt.bin --ctx 32768 --ram-gb 24 --tokens 200 --head $HEAD4
+```
+
+```
+  repacked in Q8_0 as they load, 151 tensors the engine has no product for in their file's packing there: 30 ssm_beta_alpha.weight (BF16); 40 hc_attn_down_inject.weight (BF16); 40 hc_attn_up.weight (BF16); 41 hc_ffn_up.weight and output_hc_up.weight (BF16)
+loaded in 18.7 s: 2812 experts in VRAM, room for 7154 in RAM (locked)
+prompt, in batches of up to 1354: 1354 tokens in 2.2 s = 616.77 tok/s
+written: 200 tokens in 1.5 s = 134.41 tok/s
+  with the head: 64 passes, 3.12 tokens a pass; 153 drafts made, 136 kept
+```
+
+One run. The stock model's head keeps 136 of its 153 drafts on it, which a model computed wrong would not allow.
+
+**Two changes after the merge.** The layers a load repacks for are the header's blocks less its head's by a subtraction
+that saturates, and `fit` walks no more layers than the file has tensors: a header whose `nextn_predict_layers` is above
+its `block_count` made the count wrap. And `load` (open.rs) widens a BF16 tensor to f32 where it is asked for F16
+widened to f32, which is the n-gram layer's convolution: each weight is exactly its BF16 value, so nothing is rounded.
+
+**Not checked.** The uncensored file's text against llama.cpp's, and a gate for it: the lab has no reference of this
+file. `inspect` does not look at the tensors the load reads in one fixed packing (the norms and gates in F32, the
+linear attention's convolution in F32, the indexer's projections in BF16), so a file that holds one of them otherwise
+is still said to run and stops at the load. The Fable files are not on this PC.
 
 ## Not yet run
 

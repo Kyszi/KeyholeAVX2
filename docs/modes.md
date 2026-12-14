@@ -38,7 +38,7 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b-exact` | Qwen4-35B-A3B, the 8-bit file | exact, with the head | yes |
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
-| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head | yes |
+| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 151 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products, `ssm_beta_alpha`) load repacked in Q8_0, and the load says so | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
 | `qwen-exact` | the same | exact, with the head where its file is | yes |
 | `qwen-q8` (experimental) | Qwen3.8-Flash-Next, the 8-bit file | exact, without the head | yes, among the experimental files |

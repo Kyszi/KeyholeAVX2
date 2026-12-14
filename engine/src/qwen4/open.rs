@@ -18,9 +18,12 @@ pub(super) fn head_list(k: &str, vocab: usize, token_types: &[u32]) -> io::Resul
 /// split (kernels::split: the scales behind the codes), F16 widened to f32, f32 and BF16 as stored,
 /// K-quants and IQ4_XS as kquant_kernels::pack lays them out (quants.rs).
 pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: u32) -> io::Result<Buffer> {
+    // F16 is asked for where a kernel reads f32 (the n-gram layer's convolution). A file that holds such a tensor in
+    // BF16 (OpenUncensored's 8-bit file) gives the kernel the same f32: each weight is exactly its BF16 value.
+    let wide = typ == gguf::F16 && names.iter().all(|name| g.tensors.get(name).is_some_and(|t| t.typ == gguf::BF16));
     let mut raw = vec![];
     for name in names {
-        raw.extend(g.bytes(file, name, typ)?);
+        raw.extend(g.bytes(file, name, if wide { gguf::BF16 } else { typ })?);
     }
     let raw = match typ {
         gguf::Q8_0 | gguf::IQ4_NL | gguf::Q4_0 => {
@@ -28,6 +31,7 @@ pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: 
             kernels::split(&raw, &mut packed, 2, if typ == gguf::Q8_0 { 32 } else { 16 });
             packed
         }
+        gguf::F16 if wide => raw.chunks_exact(2).flat_map(|h| [0, 0, h[0], h[1]]).collect(), // a bf16 is the high half of its f32
         gguf::F16 => raw.chunks_exact(2).flat_map(|h| half(u16::from_le_bytes([h[0], h[1]])).to_le_bytes()).collect(),
         t => match crate::kquants::Kq::of(t) {
             Some(kq) => {
@@ -164,7 +168,7 @@ impl Qwen4 {
         }
         // Packings the load has no product for where a tensor is (a fine-tune's F16, a Q4_K_M file's K-quant mixers):
         // repacked in Q8_0 as they load (fit.rs). Nothing for the catalog's files.
-        let blocks_less_head = g.ints.get("qwen4exp.block_count").map_or(0, |&n| n as usize) - g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let blocks_less_head = g.ints.get("qwen4exp.block_count").map_or(0, |&n| n as usize).saturating_sub(g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize));
         let fitted = super::fit::fit(&mut g, blocks_less_head)?;
         if let Some(line) = super::fit::said(&fitted) {
             println!("{line}");
@@ -461,7 +465,7 @@ impl Qwen4 {
         // of a type it reads but those `skip` names.
         let stored = |g: &gguf::Gguf, skip: &dyn Fn(&str) -> bool| -> u64 {
             let read = [gguf::F32, gguf::Q8_0, gguf::Q4_0, gguf::IQ4_NL, gguf::F16, gguf::BF16, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS];
-            g.tensors.iter().filter(|(name, t)| read.contains(&t.typ) && !skip(name.as_str())).map(|(_, t)| t.bytes() as u64 * if t.typ == gguf::F16 { 2 } else { 1 }).sum()
+            g.tensors.iter().filter(|(name, t)| read.contains(&t.typ) && !skip(name.as_str())).map(|(name, t)| t.bytes() as u64 * if t.typ == gguf::F16 || (t.typ == gguf::BF16 && name.ends_with(".ple_conv1d.weight")) { 2 } else { 1 }).sum()
         };
         let beyond = |name: &str| name.strip_prefix("blk.").and_then(|rest| rest.split('.').next()?.parse::<usize>().ok()).is_some_and(|l| l >= layers); // a drafting layer the file holds: not loaded
         let experts_or_cpu = |name: &str| name.ends_with("_exps.weight") || name == "token_embd.weight" || name == "per_layer_token_embd.weight" || beyond(name); // the store's, and the CPU's two tables

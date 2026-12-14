@@ -1,7 +1,7 @@
 //! `inspect`: what a start of a model would find, from its files' headers alone, before anything loads (no GPU, no
 //! RAM locked): whether the engine runs it, its packings, its n-gram table, the tensors the load would repack in Q8_0
 //! (qwen4/fit.rs), the drafting head the flags choose (qwen4/mtp.rs), the vision file. The app's "Use own model"
-//! asks it of a file before a start (app/engine/custom.mjs), so that a file the engine would stop at is said there.
+//! asks it of a file before a start (app/app.mjs, `inspect`), so that a file the engine would stop at is said there.
 
 use keyhole_engine::gguf;
 use keyhole_engine::json::{object, Json};
@@ -56,7 +56,7 @@ pub fn report(model: &Path, args: &[String]) -> Json {
     // takes the warm-up trace and the launch's defaults by.
     let int = |key: &str| g.ints.get(&format!("qwen4exp.{key}")).copied().unwrap_or(0) as usize;
     let d = g.tensors.get("token_embd.weight").map_or(0, |t| t.dims[0] as usize);
-    let (layers, experts, used) = (int("block_count") - int("nextn_predict_layers"), int("expert_count"), int("expert_used_count"));
+    let (layers, experts, used) = (int("block_count").saturating_sub(int("nextn_predict_layers")), int("expert_count"), int("expert_used_count"));
     parts.push(("shape", object([("width", d.into()), ("layers", layers.into()), ("experts", experts.into()), ("used", used.into())])));
     let family = match (d, layers, experts, used) {
         (2048, 40, 256, 8) => Json::from("Qwen4-35B-A3B"),
@@ -80,7 +80,6 @@ pub fn report(model: &Path, args: &[String]) -> Json {
     };
     parts.push(("ple", ple));
     // The packings the load would repack.
-    let layers = g.ints.get("qwen4exp.block_count").map_or(0, |&n| n as usize) - g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
     match fit::fit(&mut g, layers) {
         Ok(fitted) => {
             let groups = fitted.groups.iter().map(|(what, n, had)| object([("tensors", what.as_str().into()), ("count", (*n).into()), ("from", Json::Array(had.iter().map(|h| h.as_str().into()).collect()))])).collect();

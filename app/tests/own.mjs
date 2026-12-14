@@ -123,8 +123,8 @@ try {
     assert.deepStrictEqual([late.ok, late.errors], [false, ["the engine's check took more than 0.5 s"]]);
     assert.deepStrictEqual((await inspect([path.join(home, "no-engine.exe")], { model: fable, mtp: "off" })).errors, ["the engine's program was not found"]);
     // This checkout's engine on the real files' headers, where they are on this PC (no GPU, no model loaded).
-    const real = [path.join(KEYHOLE, "engine", "target", "release", "keyhole-engine.exe"), "G:/Software/AIware/Keyhole/models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
-        "G:/Software/AIware/Keyhole/models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf"];
+    const real = [path.join(KEYHOLE, "engine", "target", "release", "keyhole-engine.exe"), path.join(KEYHOLE, "models", "Qwen4-35B-A3B-UD-GGUF", "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
+        path.join(KEYHOLE, "models", "Qwen4-35B-A3B-GGUF", "mtp-Qwen4-35B-A3B-Q4_0.gguf")];
     let ran = "the real engine's check skipped: its program or the model's files are not on this PC";
     if (real.every(f => fs.existsSync(f))) {
         const stock = await inspect([real[0]], { model: real[1], ple: "", mtp: "custom", mtpFile: real[2], vision: "" });
