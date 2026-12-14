@@ -5,13 +5,13 @@ use super::*;
 
 /// Whether the file is (one of the files of) a qwen4exp model.
 pub fn is(path: &Path) -> bool {
-    gguf::read(path).is_ok_and(|g| g.strings.get("general.architecture").is_some_and(|a| a == "qwen4exp"))
+    crate::sources::read_model(path).is_ok_and(|g| g.strings.get("general.architecture").is_some_and(|a| a == "qwen4exp"))
 }
 
 /// Whether this file's commands (`command`) run the file: a qwen4exp. A file that cannot be read is an error
 /// that says why.
 pub fn runs(path: &Path) -> io::Result<bool> {
-    Ok(gguf::read(path)?.strings.get("general.architecture").is_some_and(|a| a == "qwen4exp"))
+    Ok(crate::sources::read_model(path)?.strings.get("general.architecture").is_some_and(|a| a == "qwen4exp"))
 }
 
 pub(super) fn most_likely(logits: &[f32]) -> u32 {
@@ -37,7 +37,7 @@ fn open_budget(args: &[String], warm: &Path, ctx: usize, batch: usize, budget: O
     let number = |name: &str, default: f64| args.iter().position(|a| a == name).map_or(default, |i| args[i + 1].parse().unwrap_or_else(|_| panic!("{name} needs a number")));
     let t0 = Instant::now();
     let lru = args.windows(2).any(|pair| pair[0] == "--keep" && pair[1] == "lru");
-    let (head, sure) = head_flags(args);
+    let (head, sure) = draft::head_choice(args, Path::new(&args[1]))?;
     let mut m = Qwen4::open_with(Path::new(&args[1]), &Trace::read(warm)?, number("--vram-gb", f64::INFINITY) * 1e9, (number("--ram-gb", 20.0) * 1e9) as usize, ctx, number("--batch", batch as f64) as usize, budget, !lru, head.as_ref().map(|(file, draft, copied)| (file.as_path(), *draft, *copied)))?;
     m.sure = sure;
     m.still = args.iter().any(|a| a == "--still");

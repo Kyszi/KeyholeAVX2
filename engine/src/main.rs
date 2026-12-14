@@ -74,6 +74,17 @@
 //!       The Keyhole app's tools run their programs in Windows jobs, so that what they leave running ends
 //!       with the app (cli/job.rs).
 //!
+//!   engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
+//!       What a start of MODEL would find, from the files' headers alone (no GPU, nothing loaded): its architecture and
+//!       packings, its n-gram table (in the file, from --ple, or missing), the tensors the load would repack in Q8_0,
+//!       the drafting head the flags choose and whether it fits, the vision file. With --json, one JSON object, for
+//!       the app's "Use own model" (cli/inspect.rs). Ends with status 1 where the start would stop.
+//!
+//! Every command that reads a model takes --ple FILE: the model's n-gram (engram, PLE) table from a file of its own,
+//! for the fine-tunes whose files leave it out (sources.rs). run, chat and serve take --mtp default|off|FILE and
+//! --no-mtp beside --head: which drafting head writes, a head that does not fit said and left out (qwen4/mtp.rs).
+//! serve takes --name NAME, the model's id in /v1/models (default: its file's name, without a split's -00001-of-0000N).
+//!
 //! WARM.bin is recorded routing: the experts it used most start in VRAM, those it used last start in
 //! RAM. Experts take what VRAM's budget leaves free beside the rest of the model; --vram-gb G caps
 //! that. run, chat and serve take --no-wait K [--wanted W]: a reply never waits for the SSD
@@ -81,6 +92,7 @@
 //! further tokens.
 
 use cli::chat::chat;
+use cli::inspect::inspect;
 use cli::checks::{check, kernel_checks, servecheck, tokcheck};
 use cli::job::job;
 use cli::serve::serve;
@@ -100,6 +112,11 @@ fn main() {
 
 fn run() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // --ple FILE: the n-gram table for every model this run reads (sources.rs), set before the first is read.
+    if let Some(i) = args.iter().position(|a| a == "--ple") {
+        let file = args.get(i + 1).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--ple needs a file after it"))?;
+        keyhole_engine::sources::use_ple(Path::new(file))?;
+    }
     // The commands that run the model are its own (qwen4/commands.rs); its text side goes on below.
     if args.len() >= 2 && ["verify", "run", "against", "back", "timing", "mtp", "dump"].contains(&args[0].as_str()) && keyhole_engine::qwen4::runs(Path::new(&args[1]))? {
         return keyhole_engine::qwen4::command(&args);
@@ -125,6 +142,7 @@ fn run() -> io::Result<()> {
             args.iter().any(|a| a == "--back"),
         ),
         Some("kernels") if args.len() == 2 => kernel_checks(Path::new(&args[1])),
+        Some("inspect") if args.len() >= 2 => inspect(Path::new(&args[1]), &args),
         Some("vision") => keyhole_engine::qwen4_vision::command(&args),
         Some("make") => keyhole_engine::make::command(&args),
         Some("job") => job(&args),
@@ -154,6 +172,7 @@ fn run() -> io::Result<()> {
             eprintln!("       engine check MODEL.gguf CHECK.bin [--small-ram LEVELS.bin]");
             eprintln!("       engine keep TRACE.bin WARM.bin [--ram N] [--vram N] [--prompt N] [--rule lru|worth] [--back]");
             eprintln!("       engine kernels MODEL.gguf");
+            eprintln!("       engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]");
             eprintln!("       engine vision ...   (qwen4_vision.rs)");
             eprintln!("       engine tokens MODEL.gguf TEXT|@FILE [OUT.bin]");
             eprintln!("       engine tokcheck MODEL.gguf FILE.bin...");
@@ -164,6 +183,7 @@ fn run() -> io::Result<()> {
             eprintln!("       engine job keep NAME | engine job run NAME PROGRAM [ARGS...]   (the app's tools: cli/job.rs)");
             eprintln!("       run, chat and serve also take --no-wait K [--wanted W]: never wait for the SSD; --still: experts stay where they start;");
             eprintln!("       --head HEAD.gguf [--draft K] [--sure P]: write with the head that drafts further tokens (qwen4.rs); --batch N: a prompt N tokens at a time");
+            eprintln!("       --mtp default|off|FILE, --no-mtp: the head chosen, one that does not fit left out (qwen4/mtp.rs); --ple FILE: the n-gram table from its own file (sources.rs)");
             std::process::exit(2);
         }
     }
