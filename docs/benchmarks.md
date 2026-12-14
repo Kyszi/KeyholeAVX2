@@ -39,9 +39,9 @@ The PC every number below was measured on. One other PC has run the engine ([lim
 
 ## Qwen4-35B-A3B
 
-Release 0.1.11's engine (2026-12-13), each file as the app starts it, a context of 32,768 unless a row says otherwise,
+Release 0.1.12's engine (2026-12-14), each file as the app starts it, a context of 32,768 unless a row says otherwise,
 the most likely token written, one run each unless a row says more ([results/vs-llamacpp.md](../results/vs-llamacpp.md),
-"Keyhole 0.1.11"). The rows that were not measured on 0.1.11 say which release their numbers are from. The app's settings for these files, `ENV` below:
+"Keyhole 0.1.12"). The rows that were not measured on 0.1.12 say which release their numbers are from; the 100,000-token reads are of the same night's build before its last two engine commits, which change nothing on this PC (the same bits). The app's settings for these files, `ENV` below:
 
 ```
 ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1"
@@ -57,10 +57,10 @@ are not tracked.
 
 | What | Result | Command or record | Not checked |
 |---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens | UD-IQ4_XS **247.57 tok/s** (6,380 experts in VRAM), UD-Q4_K_XL **246.43** (5,048), UD-Q5_K_M **227.46** (4,588), UD-Q6_K_XL **192.92** (4,024); on 0.1.8 UD-IQ4_XS 249.40 and 249.32, UD-Q4_K_XL 244.56, UD-Q6_K_XL 188.15 | writing, above | drawn text; the other files on 0.1.11 |
+| Writing: the code prompt's reply of 3,000 tokens | UD-IQ4_XS **249.84 tok/s** (6,469 experts in VRAM), UD-Q4_K_XL **247.23** (5,124), UD-Q5_K_M **218.03** (4,661), UD-Q6_K_XL **194.31** (4,084); on 0.1.11 247.57, 246.43, 227.46, 192.92. UD-Q5_K_M's reply parts from 0.1.11's at its 303rd token (the prompt's last bits, a near tie) and takes 543 passes for 527, each as fast (25.0 ms for 25.2); 0.1.11's engine in the same sitting 225.08 and 222.07, this one 219.80 and 216.61 | writing, above | drawn text; the other files on 0.1.12 |
 | The same without the drafting head, UD-IQ4_XS (release 0.1.8) | **111.82 tok/s**; with it in the same sitting 251.20, 711 passes of 16.8 ms, 4.22 tokens a pass | `results/qwen4-35b.md`, "Where a written pass's time goes on release 0.1.8" | a second run |
-| A tool's result: 1,200 tokens read in pieces of 150, and of 300 | UD-IQ4_XS **652.93 to 663.40** and **802.09 to 802.74 tok/s**, UD-Q4_K_XL 819.30 and 851.78, UD-Q5_K_M 783.51 and 778.41, UD-Q6_K_XL 808.28 to 810.98 and 775.13 to 779.82 | a tool's result, above | the 4-bit-experts and 8-bit files on 0.1.11 |
-| A long read: 100,000 tokens at a context of 131,072 | UD-IQ4_XS **1,443.74 tok/s**, UD-Q4_K_XL 1,366.25, UD-Q5_K_M 1,306.91, UD-Q6_K_XL 1,274.74; the 4-bit-experts file 1,469.04. A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,167.7 (0.1.10: 1,035.4) | a long read, above; `results/qwen-read.md`, the sections of 2026-12-13 | a context of 262,144 on the other files on 0.1.11 |
+| A tool's result: 1,200 tokens read in pieces of 150, and of 300 | UD-IQ4_XS **669.48** and **829.78 tok/s**, UD-Q4_K_XL 822.31 and 930.03, UD-Q5_K_M 790.92 and 900.10, UD-Q6_K_XL 811.73 and 926.28; on 0.1.11 652.93 to 663.40 and 802.09 to 802.74, 819.30 and 851.78, 783.51 and 778.41, 808.28 to 810.98 and 775.13 to 779.82 (a piece of 300 trades nothing now where RAM holds every expert VRAM lacks) | a tool's result, above | the 4-bit-experts and 8-bit files on 0.1.12 |
+| A long read: 100,000 tokens at a context of 131,072 | UD-IQ4_XS **1,448.18 tok/s**, UD-Q4_K_XL 1,373.43, UD-Q5_K_M 1,316.42, UD-Q6_K_XL 1,281.63; the 4-bit-experts file 1,494.23 (0.1.11's engine in the same sitting 1,440.06, 1,376.23, 1,302.19, 1,282.15, 1,483.55). A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,280.63 and 1,258.20 for the rules before's 1,202.53 and 1,144.24 (0.1.11: 1,167.7) | a long read, above; `results/qwen-read.md`, the sections of 2026-12-13 | a context of 262,144 on the other files on 0.1.11 |
 | A scripted agent session: eight requests, each adding a tool's result (release 0.1.8) | UD-IQ4_XS **9.2 s** (4.5 reading, 4.5 writing), UD-Q6_K_XL 15.1 s; the same replies as 0.1.7's, 0 faults | `lab/session.py session` at temperature 0 (`results/vs-llamacpp.md`, "Keyhole 0.1.8") | a served session of Claude Code on 0.1.8 |
 | Drawn replies (a chat, a session's thinking), the 4-bit-experts file (before 0.1.8) | 142 to 174 tok/s, 1.8 to 2.2 tokens a pass | [results/now.md](../results/now.md); `results/qwen4-35b.md`, "The drafting head trained on the model's own replies" | on 0.1.11's engine |
 | Sessions in the app at a context of 262,144, the exact words (old positions' keys in RAM past 131,072) | the 4-bit-experts file 168 to 175 tok/s and UD-Q6_K_XL 127 to 130 from 132,000 to 255,000 tokens held | `results/kv-ram.md`, "Two sessions in the app" | the replies differ, so these are not one prompt's speeds |
