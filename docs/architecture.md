@@ -209,7 +209,7 @@ positions; `results/qwen-read.md`, "What holds today"):
 buffer: those 32 positions or more picked (`--scratch-from`), as many as leave the CPU no longer than the GPU
 (`batch.rs`, `scratch_choice`, `Balance`, the CPU's prices of the K-quants by an expert's bytes; `KEYHOLE_BALANCE=0`,
 `KEYHOLE_BALANCE_BYTES=0`); the CPU computes the rest, and where RAM holds every
-expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too (`KEYHOLE_VRAM_CPU=0`). Where RAM holds
+expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too, where the CPU's kernels run on AVX-512 (`KEYHOLE_VRAM_CPU=0` never, `=1` on AVX2 as well); the balance's prices are the reference PC's unless `KEYHOLE_BALANCE_PRICES` gives a PC's own. Where RAM holds
 three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's RAM as its own memory and lays the
 scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
 `KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a

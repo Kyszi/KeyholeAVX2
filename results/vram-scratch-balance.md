@@ -1,6 +1,6 @@
 # A long read on the RX 9070 XT: the balance's prices and the scratch's room (2026-12-13)
 
-What was asked (iTroy0, after [rx9070xt.md](rx9070xt.md), "Tried here and not kept"): a long read on this PC
+The question (after [rx9070xt.md](rx9070xt.md), "Tried here and not kept"): a long read on this PC
 waits for the CPU (a piece-layer of 2,048: the CPU's experts 54 to 60 ms, the GPU's part 26), the
 scratch gets no room in VRAM so no expert of RAM goes through the GPU, and the balance of a long piece's
 experts (`engine/src/qwen4/batch.rs`, `Balance`, `scratch_choice`) is priced for the reference PC's CPU.
@@ -180,7 +180,7 @@ no longer the bound, at most `most`, nothing where the GPU is the bound). No new
   run, are unchanged. Worth a longer check before anything is turned on by default.
 - **What this change ships:** `KEYHOLE_BALANCE_PRICES`, off by default (unset, the choice and the bits are
   as before), and the balance's line under `KEYHOLE_TIMES`; not the room. Two ways a default could follow, both
-  for Troy to judge on the reference PC: prices fitted at the load (the CPU's expert kernel timed on a few
+  to be judged on the reference PC: prices fitted at the load (the CPU's expert kernel timed on a few
   experts, the GPU's on its stamps) instead of a variable, or the loan turned off where the host has no
   AVX-512. The balance's choice then follows timing, so a read's bits would vary more between PCs; within
   one PC, fixed prices keep the choice a function of the counts alone, as now.
@@ -191,3 +191,32 @@ no longer the bound, at most `most`, nothing where the GPU is the bound). No new
 from OFF and the same as before from its own prices); other model files (UD-Q5_K_M's larger experts move
 the prices); contexts past 32,768 (BALANCE_DEPTH not refitted); a served session; with the browser and
 Steam closed (about 4.2 GB of other programs' VRAM, the same for every run of a job).
+
+## On the reference PC, and the default since (2026-12-14)
+
+The reference PC (RX 7900 GRE, Ryzen 7 7800X3D with AVX-512), UD-Q5_K_M as the app starts it at a context of
+262,144 (`KEYHOLE_KV16=1 KEYHOLE_KVRAM=1`, `--ram-gb 20`, the head), the first 20,000 tokens of the 50,000-token
+text of [qwen-read.md](qwen-read.md) read from a fresh context, `KEYHOLE_TIMES=1`; each comparison one rig job, its
+runs alternated:
+
+- **Unset, nothing moves:** the chat prompt of 10,000 tokens and 250 tokens written (`--vram-gb 9.5`), the build
+  before this change keeping its reply (`--save`) and runs following it (`--follow`): the build before again, 249 of
+  249, KL 0.00e0; this change, 249 of 249, KL 0.00e0. `cargo test`: 233 passed, 0 failed.
+- **The balance's line** for a pair's first piece of 1,024 past the first pairs: the CPU priced at 4.3 to 5.5 ms for
+  70 to 72 experts of RAM, then 3.4 to 4.0 of VRAM's lent (385 to 505 pairs), the GPU at 12.8 ms; the CPU measured
+  10.0 to 11.2 ms, the pair 34.5 ms a layer, the GPU's: the built-in prices fit this PC's CPU.
+- **Prices:** the built-in ones 1,374.94 (the job's first run) and 1,339.09 tok/s; this document's
+  (`0.04,0.0135,0.0008,0.0085`) 1,291.35 and 1,295.45, 4.7% slower: the scratch takes 10 to 16 of RAM's experts to a
+  GPU that already sets the pace, and none are lent; the built-in ones with `UP` 0.0109, so that the GPU's prediction
+  meets its 15 ms, 1,339.48 and 1,339.97: as the built-in ones.
+- **The loan:** on this PC's AVX-512 kernels, lending 1,369.70 (the job's first) and 1,329.47, not lending
+  (`KEYHOLE_VRAM_CPU=0`) 1,346.18 and 1,351.62: as fast either way. On the AVX2 kernels (`KEYHOLE_SIMD=avx2`), lending
+  1,348.21 and 1,323.05, not lending 1,354.55 and 1,357.21: 1.5% faster without, the CPU's experts 9.0 to 11.1 ms a
+  layer for 14.3 to 15.3.
+
+So the default now follows the CPU: the CPU takes VRAM's experts in a long read only where its kernels run on AVX-512,
+whose prices the balance has (`batch.rs`, `vram_to_cpu`; `KEYHOLE_VRAM_CPU=1` lends on AVX2 as well, `=0` never). On
+this PC nothing changes; on the AVX2 kernels the balance's line says 0.0 of VRAM's experts lent in each of the 20
+pieces, and 2.4 to 3.9 with `KEYHOLE_VRAM_CPU=1`. On this document's PC that is the 1,396 tok/s of lending off.
+`KEYHOLE_BALANCE_PRICES` stays a choice for a PC's own prices. Not checked here: a PC that has AVX2 alone (this
+PC's CPU on the AVX2 kernels stands in for one), and the reply after a long read.

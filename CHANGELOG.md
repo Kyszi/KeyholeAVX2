@@ -19,6 +19,13 @@
 - `engine run` replays a session's reads with `KEYHOLE_READS` (its replies written with `KEYHOLE_READS_WRITE=1`), and
   `lab/readcycle.py` makes a cycle of reads after replies from a session's tokens and sums a run's log.
 
+- **On a CPU without AVX-512, a long read no longer lends the CPU VRAM's experts.** The balance's prices are an
+  AVX-512 CPU's; on a Ryzen 9 5900X beside an RX 9070 XT the loan doubled the CPU's part, and a read of 17,814 tokens
+  went at 1,396 tok/s without it for 1,072. On the reference PC nothing changes (AVX-512); on its AVX2 kernels the
+  read was 1.5% faster. `KEYHOLE_VRAM_CPU=1` lends on AVX2 too, `=0` never. And `KEYHOLE_BALANCE_PRICES` sets the
+  balance's prices for the PC it runs on, its line under `KEYHOLE_TIMES` priced beside the CPU's measured time to
+  fit them by (`results/vram-scratch-balance.md`). Contributed by Sharkjpg (pull request #8), the default after it
+  from its numbers.
 - **Fixed: a long read could wait for good** on UD-Q5_K_M in the first prompts after the load, in the change above
   before any release: where a long piece's scratch had more experts the GPU does not reach yet than the copy engine's
   room and one round, its second packed round waited for memory that only the end of the same call frees. The copy

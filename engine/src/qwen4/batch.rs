@@ -1498,12 +1498,21 @@ impl Qwen4 {
 
     /// Whether the CPU may take VRAM's experts that RAM holds where the GPU is a pair's bound
     /// (`scratch_choice`): where RAM holds every expert VRAM does not, as on the Qwen4-35B-A3B files
-    /// it was measured on, and unless KEYHOLE_VRAM_CPU is 0. Where some experts come from the drive
-    /// (Flash-Next), the CPU's part of a piece has those to read as well, and the experts lent to it
-    /// made the code prompt's read slower: 173.39 tok/s for 196.48 without them.
+    /// it was measured on, and where the CPU's kernels run on AVX-512 (`simd::simd`), whose prices the
+    /// balance has. KEYHOLE_VRAM_CPU=0: never; any other value: also on AVX2. Where some experts come
+    /// from the drive (Flash-Next), the CPU's part of a piece has those to read as well, and the experts
+    /// lent to it made the code prompt's read slower: 173.39 tok/s for 196.48 without them. On a Ryzen 9
+    /// 5900X (AVX2) beside an RX 9070 XT the loan doubled the CPU's part of a long read, which then set
+    /// the pace: a read of 17,814 tokens went at 1,396 tok/s without it for 1,072 with it
+    /// (results/vram-scratch-balance.md); the reference PC on the AVX2 kernels (KEYHOLE_SIMD=avx2) read
+    /// 1.5% faster without it, and on its own AVX-512 kernels as fast either way.
     fn vram_to_cpu(&self) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        self.held_whole() && *ON.get_or_init(|| std::env::var("KEYHOLE_VRAM_CPU").map_or(true, |v| v != "0"))
+        self.held_whole()
+            && *ON.get_or_init(|| match std::env::var("KEYHOLE_VRAM_CPU") {
+                Ok(v) => v != "0",
+                Err(_) => crate::simd::simd() == crate::simd::Simd::Avx512,
+            })
     }
 
     /// Whether RAM has room for every expert VRAM does not hold (Qwen4-35B-A3B's files in 4 to 6 bits at the
