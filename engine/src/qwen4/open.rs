@@ -617,7 +617,13 @@ impl Qwen4 {
             Some(k) => head_list(&k, vocab, &g.token_types)?,
             None => None,
         };
-        let head_rows = head_list.as_ref().map_or(vocab, |list| list.len());
+        // With KEYHOLE_HEAD_SEEN=N beside a list, room in it for N tokens more: those the context comes to hold
+        // (`draft::Seen`). The head's output matrix and the ten are made for the list at its longest.
+        let head_seen = match (&head_list, std::env::var("KEYHOLE_HEAD_SEEN")) {
+            (Some(_), Ok(n)) => n.parse::<usize>().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("KEYHOLE_HEAD_SEEN is {n:?}: it takes a number of tokens, such as 8192, or 0 for none")))?,
+            _ => 0,
+        };
+        let head_rows = head_list.as_ref().map_or(vocab, |list| list.len() + head_seen);
         let head_kernels = head.map(|_| {
             let shapes = [(d, d), (low + inject, dd), (dd, low), (low, dd), (qkv_row, d), (d, heads * dim), (2 * ff, d), (d, ff), (head_rows, d)];
             let products = shapes.map(|(rows, cols)| match head_q8 {
@@ -626,7 +632,7 @@ impl Qwen4 {
             });
             let input = make(small, (k::head_in(), vec![("D", f(d)), ("EPS", eps)]));
             // A draft step's ten most likely, found on the GPU as the CPU finds them (k::TOP10).
-            let top10 = [1.0, 0.0].map(|first| make("the ten largest logits", (k::top10().0, vec![("N", f(head_rows)), ("FIRST", first)])));
+            let top10 = [1.0, 0.0].map(|first| make("the ten largest logits", (if head_seen > 0 { k::top10_live().0 } else { k::top10().0 }, vec![("N", f(head_rows)), ("FIRST", first)])));
             // The model's most likely tokens after a pass's run, for the next pass's first draft step on a
             // guess (k::BEST), and the residual it starts from (k::COPY_ROW).
             let best = ([1.0, 0.0].map(|first| make("the most likely token", (k::best().0, vec![("N", f(vocab)), ("FIRST", first)]))), make(small, (k::copy_row(), vec![("N", f(dd))])));
@@ -1053,16 +1059,23 @@ impl Qwen4 {
                 let (idx_qnorm, idx_knorm) = (weights(&["indexer.q_norm.weight"], gguf::F32)?, weights(&["indexer.k_norm.weight"], gguf::F32)?);
                 let (shared_gu, shared_down) = (weights(&["ffn_gate_shexp.weight", "ffn_up_shexp.weight"], head_typ)?, weights(&["ffn_down_shexp.weight"], head_typ)?);
                 let (router, halved) = load_halved(&hg, &mut file, &gpu, &[name("ffn_gate_inp.weight"), name("ffn_gate_inp_shexp.weight")])?;
+                let mut head_out = None; // the whole output matrix as stored, kept where the list grows (`draft::Seen`)
                 let w_logits = match &head_list {
                     None => load(&hg, &mut file, &gpu, &["output.weight".to_string()], head_typ)?,
-                    // The list's rows, in its order, laid out as `load` lays out a whole matrix.
+                    // The list's rows, in its order, laid out as `load` lays out a whole matrix; then rows of
+                    // zeros for the tokens it may come to hold (`head_seen`).
                     Some(list) => {
                         let code = if head_q8 { 32 } else { 16 }; // bytes of a block's codes
                         let (all, row) = (hg.bytes(&mut file, "output.weight", head_typ)?, d / 32 * (2 + code));
-                        let rows: Vec<u8> = list.iter().flat_map(|&t| &all[t as usize * row..][..row]).copied().collect();
+                        let mut rows: Vec<u8> = list.iter().flat_map(|&t| &all[t as usize * row..][..row]).copied().collect();
+                        rows.resize(head_rows * row, 0);
                         let mut packed = vec![0; rows.len()];
                         kernels::split(&rows, &mut packed, 2, code);
                         println!("  the head's drafts over a list of {} of the {vocab} tokens (KEYHOLE_HEAD_LIST): its output matrix {:.1} MB for {:.1}", list.len(), rows.len() as f64 / 1e6, all.len() as f64 / 1e6);
+                        if head_seen > 0 {
+                            println!("  and over up to {head_seen} tokens more, those the context holds (KEYHOLE_HEAD_SEEN)");
+                            head_out = Some(all);
+                        }
                         gpu.weights(&packed)
                     }
                 };
@@ -1169,8 +1182,13 @@ impl Qwen4 {
                         (rest, Some(top), Some((at as *const u8, gpu.event())))
                     }
                 };
+                let mut seen_count = None; // where the ten's kernel reads the list's length (k::top10_live)
                 if let Some(top) = &top {
-                    let tens = floats(parts * 20);
+                    let tens = floats(parts * 20 + (head_seen > 0) as usize);
+                    if let (true, Some(list)) = (head_seen > 0, &head_list) {
+                        gpu.queue.write_buffer(&tens, parts as u64 * 80, &(list.len() as u32).to_le_bytes());
+                        seen_count = Some((tens.clone(), parts as u64 * 80));
+                    }
                     rest.push(job(top10[0], &[&logits_buffer, &tens, top], [parts as u32, 1, 1], Per::None));
                     rest.push(job(top10[1], &[&logits_buffer, &tens, top], [1, 1, 1], Per::None));
                 }
@@ -1191,10 +1209,12 @@ impl Qwen4 {
                 // where the head drafts over a list: the list's rows of the head's embedding by place,
                 // in RAM that k::HEAD_NEXT reads (75.5 MB for Qwen4-35B-A3B's list of 65,569 tokens,
                 // none of VRAM), the chain's words in RAM, and a draft step's workgroups.
+                let mut seen_rows = None; // the chain's rows in RAM, where the list grows
                 let chain = match (&guessing, &head_list, &top) {
                     (Some(_), Some(list), Some(top)) if draft::chaining() => {
                         let row = d / 32 * if head_q8 { 34 } else { 18 };
-                        let (rows, at) = gpu.host_storage((list.len() * row) as u64, false);
+                        let (rows, at) = gpu.host_storage((head_rows * row) as u64, false);
+                        seen_rows = Some(at);
                         for (i, &t) in list.iter().enumerate() {
                             // Safety: the buffer's mapped bytes, row i of the list's; no GPU work reads it yet.
                             unsafe { std::ptr::copy_nonoverlapping(table[t as usize * row..][..row].as_ptr(), at.add(i * row), row) };
@@ -1210,7 +1230,14 @@ impl Qwen4 {
                     }
                     _ => None,
                 };
-                Some(Head { table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain })
+                let seen = head_out.map(|out| {
+                    let list = head_list.as_ref().expect("a list that grows");
+                    let mut place = vec![NONE; vocab];
+                    list.iter().enumerate().for_each(|(i, &t)| place[t as usize] = i as u32);
+                    let body = if head_q8 { 32 } else { 16 };
+                    draft::Seen { room: head_seen, place, out, logits: w_logits.clone(), rows: seen_rows, count: seen_count, blocks: d / 32, body, rows_most: head_rows, fixed: list.len(), added: 0, anew: 0 }
+                });
+                Some(Head { seen, table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain })
             }
             _ => None,
         };

@@ -1,5 +1,38 @@
 # Changelog
 
+## Not yet released
+
+### The engine (`engine/`)
+
+- **The drafting head's list with the tokens the context holds** (`KEYHOLE_HEAD_SEEN=N`, off unless set). Beside its
+  list of the vocabulary's first tokens (`KEYHOLE_HEAD_LIST`), the head drafts from each token the context comes to
+  hold, up to N of them. A reply's rarer tokens are mostly ones its context already holds: of the code reply's 2,309
+  kept drafts the list of 65,536 cannot make 32, and 12 with the context's tokens. With `KEYHOLE_HEAD_LIST=32768
+  KEYHOLE_HEAD_SEEN=4096`, one text written again: the code reply at 248.7 and 249.8 tok/s for 242.8 to 246.2, a
+  conversation of 12,693 written tokens at 215.4 and 214.3 for 210.3 to 212.9, a long session from its 60,000th token
+  on at 179.9 to 181.3 for 175.8 to 176.8. The same text: the model checks every draft
+  ([results/qwen4-35b.md](results/qwen4-35b.md), "The drafting head's list with the tokens the context holds").
+  `chat.sh` and the app set those two for the exact words of the files in 4 to 6 bits; `KEYHOLE_HEAD_SEEN=0` keeps
+  the list of 65,536 alone, as before. The engine alone has the switch off.
+- **Where a picture's encode goes** (`KEYHOLE_VISION_PROFILE=1`, a measurement): `engine vision` prints each kind of
+  kernel's time on the GPU's clock. A screenshot of 1,008 tokens on Qwen4-35B-A3B's vision file takes 0.77 s, of it
+  the attention 0.32 and the four products 0.39 ([docs/qwen4-vision.md](docs/qwen4-vision.md), section 15). The rows
+  are the same bytes.
+- **The server's account of a reply** says how many of the context's tokens the head's list holds, where it takes them.
+
+### The app (`app/`)
+
+- **The launch table sets the head's list with the context's tokens** for the exact words of Qwen4-35B-A3B's files
+  in 4 to 6 bits (above), and "Further switches" take `KEYHOLE_HEAD_SEEN` (`0`: the list as before).
+
+### The records
+
+- Runs of every length made ahead, a chain of fewer draft steps after a short run, and the head's list cut to its
+  first 16,384 tokens, each measured on release 0.1.14's engine and not kept
+  ([docs/negative-results.md](docs/negative-results.md)). `lab/headlist.py` counts the drafts a list of the head's
+  cannot make; `lab/adltuning.py` reads what the driver's tuning page allows on the reference PC's card and what is
+  set (nothing is set: every number in the records is at the card's defaults).
+
 ## 0.1.14 (2026-12-15)
 
 ### The engine (`engine/`)

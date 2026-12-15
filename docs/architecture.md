@@ -128,12 +128,18 @@ pass's first draft step runs behind a pass's output on a guess (`KEYHOLE_GUESS`)
 with no word from the CPU (`KEYHOLE_CHAIN`); the head's catch-up runs behind the output (`KEYHOLE_BEHIND`).
 
 The launchers and the app set for Qwen4-35B-A3B, some by file (`chat.sh`, `app/engine/modes.mjs`): the head's drafts
-over the vocabulary's first 65,536 tokens and the special ones (`KEYHOLE_HEAD_LIST`), a checking run in one piece
+over the vocabulary's first 65,536 tokens and the special ones (`KEYHOLE_HEAD_LIST`; in the exact words of the files
+in 4 to 6 bits its first 32,768 and up to 4,096 tokens the context comes to hold, below), a checking run in one piece
 (`KEYHOLE_HALVES=0`), only the logits a pick needs sent into RAM (`KEYHOLE_FEW=1`, `qwen4/few.rs`), and in the exact
 words, where the reply is drawn, drafts drawn from the head's distribution and kept by rejection sampling
 (`KEYHOLE_REJECT=1`: the reply's distribution is the same, a seed gives another text). Where the reply is drawn a pass
 keeps about 2 tokens: 142 to 174 tok/s with 1.8 to 2.2 tokens a pass on the 4-bit-experts file, where the code reply
-has 4.2 (`results/now.md`). The head's own page is [qwen4-mtp.md](qwen4-mtp.md).
+has 4.2 (`results/now.md`). With `KEYHOLE_HEAD_SEEN=N` (the launchers set 4,096 for the exact words of the files in 4
+to 6 bits; the engine alone has it off) the head's list also takes the tokens the context comes to hold, up to N of
+them (`qwen4/draft.rs`, `Seen`): a reply's rarer tokens are mostly ones its context already holds, so a list of half
+the rows drafts as much, 1.5% more written on the code reply and 2.4% deep in a long session
+(`results/qwen4-35b.md`, "The drafting head's list with the tokens the context holds"). The head's own page is
+[qwen4-mtp.md](qwen4-mtp.md).
 
 **Drafts copied from the context** (wherever a pass writes exactly; `KEYHOLE_LOOKUP=0` none, `1` never waiting too):
 the engine holds the context's tokens and where each run of 2 to 32 of them last ended; a pass looks up the longest run

@@ -192,7 +192,16 @@ case "$word" in
         # The head's drafts over the vocabulary's first 65,536 tokens and the special ones (KEYHOLE_HEAD_LIST): a
         # draft step reads a quarter of its 508 MB output matrix, 0.9 to 1.0 ms for 1.7; the model checks every
         # draft, so the text is the same. KEYHOLE_HEAD_LIST=0: over all of the vocabulary.
-        export KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-65536}
+        # The 4-bit words, which are exact: the vocabulary's first 32,768 tokens and up to 4,096 tokens the context
+        # comes to hold (KEYHOLE_HEAD_SEEN), since a reply's rarer tokens are mostly ones its context already holds:
+        # the shorter list drafts as much and a draft step reads half the rows, 1.5% more written on the code reply
+        # and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's list with the
+        # tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before.
+        list=65536
+        case $word in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
+            [ "${KEYHOLE_HEAD_SEEN:-4096}" != 0 ] && { list=32768; [ "${KEYHOLE_HEAD_LIST:-$list}" != 0 ] && export KEYHOLE_HEAD_SEEN=${KEYHOLE_HEAD_SEEN:-4096}; } ;;
+        esac
+        export KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-$list}
         [ "$KEYHOLE_HEAD_LIST" = 0 ] && unset KEYHOLE_HEAD_LIST
         # The embedding table (515 MB) in RAM, as never waiting has it, so that a pass's rows are not read
         # from the drive before its first layer (some 0.15 ms a pass; KEYHOLE_TABLE=0: read from the drive).

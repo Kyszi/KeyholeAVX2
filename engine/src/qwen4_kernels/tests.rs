@@ -779,6 +779,46 @@ fn top10_is_the_cpus() {
     }
 }
 
+/// TOP10 over a list that grows (`top10_live`): the ten are the CPU's over the list's own logits, whatever stands in
+/// the rows past its length (here the largest values of all), at two lengths of one kernel.
+#[test]
+fn top10_live_is_the_cpus_over_the_list() {
+    let gpu = Gpu::new().unwrap();
+    let (source, parts) = top10_live();
+    let n = 24_609usize;
+    let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
+    let (part, top) = (gpu.storage((parts * 20 + 1) as u64 * 4), gpu.storage(80));
+    for (round, live) in [16_417usize, 20_003, n].into_iter().enumerate() {
+        let mut logits: Vec<f32> = numbers(n, 23 + round as u64).iter().map(|x| (x * 40.0).round() * 0.25).collect();
+        logits[live..].iter_mut().for_each(|l| *l = 1e30);
+        logits[live - 1] = 11.5; // the list's last token, among its ten
+        gpu.queue.write_buffer(&part, (parts * 80) as u64, &(live as u32).to_le_bytes());
+        let buffer = gpu.weights(bytes(&logits));
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            for (kernel, groups) in kernels.iter().zip([parts as u32, 1]) {
+                pass.set_pipeline(kernel);
+                pass.set_bind_group(0, &gpu.bind(kernel, &[&buffer, &part, &top]), &[]);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+        }
+        let mut got = vec![0f32; 20];
+        gpu.finish(enc, &top, &gpu.staging(80), &mut got);
+        let mut cpu = [(f32::MIN, 0usize); 10];
+        for (i, &l) in logits[..live].iter().enumerate() {
+            if l > cpu[9].0 {
+                let at = cpu.iter().position(|&(best, _)| l > best).unwrap();
+                cpu[at..].rotate_right(1);
+                cpu[at] = (l, i);
+            }
+        }
+        for k in 0..10 {
+            assert_eq!((got[k].to_bits(), got[10 + k].to_bits()), (cpu[k].1 as u32, cpu[k].0.to_bits()), "a list of {live}, the {k}-th");
+        }
+    }
+}
+
 /// A short piece's gate, up and activation by expert (`experts_in_by_expert`) against the step's by
 /// position (`experts_in`, `experts_in_q8`), at Qwen4-35B-A3B's shapes (2,048 by 512), 8 picks of
 /// 12 experts at 6 positions, IQ4_NL and Q8_0: every activation the same bits.

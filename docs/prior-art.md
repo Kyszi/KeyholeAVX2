@@ -37,6 +37,7 @@ Sections:
 - [Sparse attention's old keys and values off the GPU: MFlashKV (2026-12-11)](#sparse-attentions-old-keys-and-values-off-the-gpu-mflashkv-2026-12-11)
 - [Faster decoding for one user, a search of 2026-12-11](#faster-decoding-for-one-user-a-search-of-2026-12-11)
 - [Fine-tunes without their n-gram table, and a head for them (2026-12-13)](#fine-tunes-without-their-n-gram-table-and-a-head-for-them-2026-12-13)
+- [FlashAttention: attention whose scores stay in fast memory (2026-12-15)](#flashattention-attention-whose-scores-stay-in-fast-memory-2026-12-15)
 - [What is taken, what looks open](#what-is-taken-what-looks-open)
 
 Checked 2026-11-24. Rule 3: nothing here may be called new by us.
@@ -2035,6 +2036,56 @@ and of unsloth's `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file` (their first 16 
 - **A head checked against a model and left out when it does not fit:** how other engines check a draft model against
   the model was not searched for here. A fine-tune's drift from the base model's head is measured by its drafts kept,
   as for the stock head ([qwen4-mtp.md](qwen4-mtp.md)).
+
+## FlashAttention: attention whose scores stay in fast memory (2026-12-15)
+
+How it was checked:
+- **source**: the repository https://github.com/Dao-AILab/flash-attention on 2026-12-15: its README,
+  `flash_attn/flash_attn_interface.py`, `hopper/flash_attn_interface.py`, `csrc/flash_attn/flash_api.cpp` and
+  `hopper/heuristics.h`, fetched as files; the two longest were also read through a summarizing fetch tool.
+- **read**: the first paper as text (Dao, Fu, Ermon, Rudra and Ré, "FlashAttention: Fast and Memory-Efficient Exact
+  Attention with IO-Awareness", https://arxiv.org/abs/2205.14135).
+- **abstract**: FlashAttention-2 (https://arxiv.org/abs/2307.08691) and FlashAttention-3
+  (https://arxiv.org/abs/2407.08608).
+
+- **What it is.** Attention for training and for batches on NVIDIA's cards, in 16-bit floats: the queries, keys and
+  values go through the kernel in tiles that fit the chip's fast memory, with a running maximum and sum, so that the
+  matrix of scores is never written to the card's memory ("an IO-aware exact attention algorithm that uses tiling to
+  reduce the number of memory reads/writes"; exact there means the same mathematics, not the same bits). The second
+  paper divides the work among threads otherwise and cuts what is not a matrix product; the third is written for
+  NVIDIA's Hopper cards and adds 8-bit floats. For one query against a cache of keys the code splits the keys among
+  thread blocks and joins the parts in a second kernel, the number of parts chosen from the batch, the heads and the
+  card's units (`num_splits_heuristic` in `flash_api.cpp`); where one key head serves several query heads and there
+  is one query, those heads become the rows of one tile ("Faster to transpose q from (b, 1, (nheads_kv ngroups), d)
+  to (b, ngroups, nheads_kv, d)"); the cache may be in pages found through a table (`block_table`, `page_table`), and
+  the kernel turns the new keys by their rotary angles and writes them into the cache itself. Its README says "The
+  forward pass is always deterministic".
+- **What this engine has of it, each from a kernel pass of its own** (`engine/src/qwen4_kernels/attention.rs`,
+  `results/qwen-kernels.md`). A query reads at most 2,051 positions, the blocks its indexer chose, so its scores
+  fit workgroup memory, computed once and kept there (`ATTEND`; a piece's in registers, `attend_group`). A step's
+  and a short run's sums are split among four workgroups a head and joined by a second kernel
+  (`attend_class`, `attend_join`), in the first kernel's order, so the same bits whatever the run; a piece's
+  workgroup serves the query heads of one key head from one load of each key and value (`attend_group`), and so
+  does a step's scores kernel. The old keys and values are found through a table of blocks of four positions
+  (`KEYHOLE_KVRAM`), and one kernel norms, turns and files a position's keys and values (`PREP`). Not new, and not
+  taken from there: each came from this card's own timings.
+- **What does not carry over.** The running maximum and sum: a query's scores fit fast memory here, and rescaled
+  sums would be other bits. The number of parts chosen by the run's shape: a step and a batch must give a position
+  the same bits. 16-bit and 8-bit floats: the engine's products are 32-bit, and the card's matrix units serve its
+  long pieces only through integers (above, "Exact products of floating-point numbers on integer matrix units").
+  The rest is of training (the backward pass) or of NVIDIA's hardware.
+- **What looks open, priced by its ceiling and not built:** several query positions sharing the keys and values they
+  load, since neighbouring positions choose many of the same blocks (a written run and the one before it 51 to 61%,
+  `results/kv-ram.md`, "How the choices repeat"). `kbench kvpass 10300` (Flash-Next's shapes, 12 attention layers,
+  us for all of them, the median of 7): one position's scores and sums 310.7 and 414.5; a run of four whose positions
+  choose blocks of their own (75 to 116 of 512 the first's) 1,347.8 and 496.6; the same blocks for all four 820.5 and
+  422.0. So blocks shared by a whole run are worth 0.60 ms of twelve layers there by the card's cache alone, with
+  the kernels as they are, and a kernel that walked the blocks a run's positions share once could gain part of that
+  on real choices: some 1% of a written pass at most by this reckoning, and at most some 5% of a long read's piece
+  (its attention some 58 ms of 777 by the seventeenth pass's estimate). Against it: a workgroup of several positions
+  holds each one's scores (8 KB a head), where one position's already takes 190 registers, and fewer, larger
+  workgroups have lost on this card before. Not measured on Qwen4-35B-A3B's shapes; whether such a walk can keep
+  each position's sums in their order was reasoned, not checked.
 
 ## What is taken, what looks open
 

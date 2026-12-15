@@ -184,7 +184,10 @@ variable.
 
 `chat.sh qwen4-35b-q4` (Qwen4-35B-A3B's 4-bit-experts file, exact): the head, with its 4-bit copy where
 that is there, a checking run in one piece (`KEYHOLE_HALVES=0`), the cache warm-up by the CPU's share
-(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`),
+(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since 2026-12-16, not in a release yet, the
+exact words of the files in 4 to 6 bits take `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096`: the vocabulary's first
+32,768 tokens and those the context comes to hold, [qwen4-35b.md](qwen4-35b.md), "The drafting head's list with the
+tokens the context holds"),
 16 GB of RAM for experts, which hold every expert VRAM does not ([qwen4-35b.md](qwen4-35b.md), "The experts in
 4 bits"); the 8-bit words set `KEYHOLE_WARM=64` and the list, with 24 GB. The words of the files in 4 to 6 bits
 (the 4-bit-experts file, its uncensored copy and unsloth's) also draft up to 7 tokens a pass (`--draft 8`, the first

@@ -46,7 +46,8 @@ after this section gives each section's standing.
   ([section 13](#13-ornith-15s-vision-parts-the-same-encoder-in-bf16-2026-11-28)) and 9.0e-6 to 2.1e-5 on
   Qwen4-35B-A3B's (section 14), the gate 1e-4; the join on Flash-Next, all 5,088 picks the lab's, `b3f40095388f8a21`
   (section 10); in the server, 1.1 to 2.1 s to read the vision part the first time, then 0.11 s to encode 64 tokens and
-  0.90 s for 1,008 (section 10). What was not run is in [section 12](#12-not-covered).
+  0.90 s for 1,008 (section 10); on Qwen4-35B-A3B's file 0.77 s for 1,008, of it the attention 0.32 and the four
+  products 0.39 ([section 15](#15-where-an-encodes-time-goes-2026-12-16)). What was not run is in [section 12](#12-not-covered).
 
 ## The sections, by standing
 
@@ -68,6 +69,7 @@ after this section gives each section's standing.
 | [12. Not covered](#12-not-covered) | of 2026-11-25 and 26, with notes where something was run since |
 | [13. Ornith-1.5's vision parts: the same encoder in BF16 (2026-11-28)](#13-ornith-15s-vision-parts-the-same-encoder-in-bf16-2026-11-28) | history: a model the engine no longer runs; its BF16 products hold |
 | [14. F16 matrices as stored, and Qwen4-35B-A3B's vision part (2026-12-04)](#14-f16-matrices-as-stored-and-qwen4-35b-a3bs-vision-part-2026-12-04) | holds |
+| [15. Where an encode's time goes (2026-12-16)](#15-where-an-encodes-time-goes-2026-12-16) | holds: a measurement, nothing built on it yet |
 
 Sections:
 
@@ -886,3 +888,41 @@ F16 (Qwen4-35B-A3B's patch embedding is F16, Flash-Next's F32).
 - **Qwen4-35B-A3B's file** (`mmproj-F16.gguf`): every matrix F16, rows of 2048. The engine's rows
   against the lab's at 9.0e-6 to 2.1e-5, every token's cosine 1.000000, on the four pictures; 836 MB
   of weights in RAM; [qwen4-35b.md](qwen4-35b.md) section 8 has the table and a served picture.
+
+## 15. Where an encode's time goes (2026-12-16)
+
+`KEYHOLE_VISION_PROFILE=1` makes an encode put each kernel in a compute pass of its own with the GPU's clock behind
+it, and before each block's first kernel; `engine vision` then prints each kind's milliseconds
+(`Vision::encode_sized`, `Report::profile`). The rows are the same bytes with it and without (`cmp`). A 1920 x 1080
+screenshot at the server's cap (1344 x 768, 4,032 patches, 1,008 tokens) on Qwen4-35B-A3B's file, whose matrices
+are F16, four encodes in one process (the RX 7900 GRE):
+
+```
+KEYHOLE_VISION_PROFILE=1 $E vision $MAIN/models/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf $C/qwen-vision/images/gdi-screen.png OUT.bin --max-tokens 1024 --runs 4
+```
+
+| what | ms of an encode (four runs) | share |
+|---|---|---|
+| the attention (`ATTEND`), 27 blocks | 314.8 to 316.2 | 41% |
+| the MLP's two products (`up` 123.3 to 124.1, `down` 130.0 to 130.9) | 253.3 to 254.9 | 33% |
+| q, k and v's product | 98.2 to 98.8 | 13% |
+| the attention's output product | 34.7 to 35.0 | 5% |
+| from a block's last kernel to the next block's first (the next block's 31 MB of weights going in) | 35.0 to 35.7 | 5% |
+| the biases, GELU, sums, norms and rotations | 16.4 to 16.6 | 2% |
+| the patch embedding and the merger | 8.6 to 8.7 | 1% |
+| all, on the GPU's clock | 761.9 to 765.1 | |
+
+The encode took 0.768 to 0.772 s without the profile and 0.774 to 0.775 with it (the CPU's part, the patches and the
+tables, some 0.034 s more). The four products are 3.32 TFLOP an encode (section 9's count at 4,032 patches) in 0.389 s,
+8.5 TFLOP/s, each of them within 8.3 to 8.8; the attention's 16 heads over 4,032 x 4,032 pairs take 0.316 s. llama.cpp's
+Vulkan encoder was measured at 14.7 TFLOP/s on this card on a larger picture (section 9).
+
+**What it costs a session.** In a session of the app's own chat on UD-IQ4_XS at a context of 262,144 (103 requests),
+25 pictures new to the server were encoded, 17 of them of 990 tokens in 0.76 to 0.79 s each and 8 smaller ones in
+0.21 to 0.54 s: 15.2 s of the 513 s the engine spent on the session's requests, 3%, beside 67.7 s reading and 428.7 s
+writing. A picture's tokens are then read as any prompt's (990 tokens in some 0.8 s); at the session's end its prompt
+held 28 pictures, 21,954 of its 163,985 tokens.
+
+**Not done:** nothing was built on this. A product kernel with more outputs a thread, an attention that reads fewer
+times from workgroup memory a key, and the next block's weights copied while a block runs were not tried; a rewrite
+keeps the rows' bytes only where each output's sum keeps its order.

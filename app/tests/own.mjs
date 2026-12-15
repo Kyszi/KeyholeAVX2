@@ -102,13 +102,17 @@ try {
     assert.deepStrictEqual([tail(served(p.args, shed, 9000, "Qwen4-35B-A3B")), tail(served(flash.args, shed, 9000, "Qwen3.8-Flash-Next")), tail(served(p.args, shed, 9000))],
         [["--port", "9000", "--ctx", "65536", "--shed", "49152", "--shed-whole", "2"], ["--port", "9000", "--ctx", "32768", "--shed", "49152", "--shed-whole", "2"], ["--port", "9000", "--ctx", "65536"]]);
     // The catalog's words are as they were: their whole flags and switches (the command `node app/engine/modes.mjs WORD`
-    // prints, as before this change).
+    // prints, as before this change); an exact word of a file in 4 to 6 bits with the head's list of 32,768 tokens and
+    // those the context holds, the list of 65,536 alone where KEYHOLE_HEAD_SEEN is 0, and a never-waiting word without.
     const iq4 = plan("qwen4-35b-iq4xs", { KEYHOLE_CTX: "262144" }, root), q = plan("qwen", {}, root);
     assert.deepStrictEqual([iq4.args.map(slash), iq4.env, q.args.map(slash), q.env, tail(served(iq4.args, shed, 9000))], [
         ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "results/cache/qwen4-35b/warm-wiki-1200.bin", "--ctx", "262144", "--ram-gb", "16"],
-        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "65536", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share" },
+        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "32768", KEYHOLE_HEAD_SEEN: "4096", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share" },
         ["models/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf", "engine/fixtures/qwen-warm-wiki-1200.bin", "--ctx", "32768", "--ram-gb", "24", "--no-wait", "0"],
         { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_MMA: "0" }, ["--port", "9000", "--ctx", "262144", "--shed", "49152", "--shed-whole", "4"]]);
+    const lists = env => { const e = plan("qwen4-35b-iq4xs", env, root).env; return [e.KEYHOLE_HEAD_LIST, e.KEYHOLE_HEAD_SEEN]; };
+    assert.deepStrictEqual([lists({ KEYHOLE_HEAD_SEEN: "0" }), lists({ KEYHOLE_HEAD_LIST: "0" }), lists({ KEYHOLE_HEAD_LIST: "65536" }), plan("qwen4-35b", {}, root).env.KEYHOLE_HEAD_SEEN],
+        [["65536", undefined], [undefined, undefined], ["65536", "4096"], undefined]);
 
     // 3. The engine's check, with the scripted engine: what it said, the repacked tensors summed by name; a start that would
     // stop still gives the engine's answer (status 1); a file that is no GGUF; an engine that says nothing, or too late.

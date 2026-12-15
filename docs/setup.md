@@ -313,6 +313,7 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words turn it on past a context of 131,072), the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)) | none: a second conversation overwrites the first's positions |
 | `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
 | `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
+| `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/qwen4-35b.md](../results/qwen4-35b.md), "The drafting head's list with the tokens the context holds") | the list alone |
 | `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/vram-scratch-balance.md](../results/vram-scratch-balance.md)) | the reference PC's |
 | `KEYHOLE_VRAM_CPU` | the engine | `1`: in a long read the CPU may take VRAM's experts that RAM holds where the GPU sets the pace, on any CPU; `0`: never | only on a CPU with AVX-512 |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
@@ -331,7 +332,8 @@ these for the words named, each only where it is not set already; the records of
 | Variable | Set to | For | The engine, unset |
 |---|---|---|---|
 | `KEYHOLE_BAR` | `0`: the experts' VRAM not mapped for the CPU | every Qwen4-35B-A3B word | mapped, where the card allows |
-| `KEYHOLE_HEAD_LIST` | `65536`: the head drafts over the vocabulary's first 65,536 tokens and the special ones (`0`: all) | every Qwen4-35B-A3B word | all of the vocabulary |
+| `KEYHOLE_HEAD_LIST` | `65536`: the head drafts over the vocabulary's first 65,536 tokens and the special ones (`0`: all); `32768` with `KEYHOLE_HEAD_SEEN` | every Qwen4-35B-A3B word; `32768` for the exact words of the files in 4 to 6 bits | all of the vocabulary |
+| `KEYHOLE_HEAD_SEEN` | `4096`: beside the list, the head drafts from up to 4,096 tokens the context comes to hold (`0`: the list of 65,536 alone, as before) | the exact words of Qwen4-35B-A3B's files in 4 to 6 bits | the list alone |
 | `KEYHOLE_TABLE` | `1`: the embedding table in RAM | every Qwen4-35B-A3B word | read from the drive in exact mode |
 | `KEYHOLE_WARM` | `64` (MiB of the GPU's cache warm-up); `share`: only while the CPU computes a fifth of the picks or more | `64`: the 8-bit words; `share`: the 4- to 6-bit words | 64 without the head, none with it |
 | `KEYHOLE_HALVES` | `0`: a checking run in one piece | the 4- to 6-bit words | in two halves |
@@ -342,7 +344,7 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units | every Flash-Next word | on |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
-The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`,
+The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
 `KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
 [results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with

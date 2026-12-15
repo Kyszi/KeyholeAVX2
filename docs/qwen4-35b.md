@@ -272,7 +272,9 @@ With it the word sets `KEYHOLE_HALVES=0` (a pass's checking run in one piece: wi
 CPU, a run in two halves reads the layers' weights twice for nothing) and, as the 8-bit words do,
 `KEYHOLE_HEAD_LIST=65536` (the head's drafts over the vocabulary's first 65,536 tokens and the special
 ones: a draft step reads a quarter of its output matrix; the model checks every draft, so the text is
-the same). The 8-bit words set `KEYHOLE_WARM=64`: there the GPU waits for the CPU in every layer and
+the same; since 2026-12-16 the exact words of the files in 4 to 6 bits take the first 32,768 and, with
+`KEYHOLE_HEAD_SEEN=4096`, the tokens the context comes to hold: `results/qwen4-35b.md`, "The drafting
+head's list with the tokens the context holds"). The 8-bit words set `KEYHOLE_WARM=64`: there the GPU waits for the CPU in every layer and
 reads the next layer's weights into its cache meanwhile. The files in 4 to 6 bits set
 `KEYHOLE_WARM=share`: the same warm-up, but only in the runs where the CPU computes a fifth of the
 picks or more, which is where a long context's keys have taken most of the experts' VRAM

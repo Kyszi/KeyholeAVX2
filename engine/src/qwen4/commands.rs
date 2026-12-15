@@ -923,6 +923,9 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
                     println!("    held against the whole rows (KEYHOLE_FEW=check): {} positions, the picks differed at {}", few.checked[0], few.checked[1]);
                 }
             }
+            if let Some(seen) = m.head.as_ref().and_then(|head| head.seen.as_ref()) {
+                println!("    the head's list took {} tokens the context held (KEYHOLE_HEAD_SEEN), with room for {} more; they left it for room {} times", seen.added, seen.room, seen.anew);
+            }
             if let Some(lookup) = &m.lookup {
                 let [passes, alone, made, kept] = lookup.counts;
                 println!("    copied from the context (KEYHOLE_LOOKUP): {passes} passes ({alone} with no step of the head's), {made} drafts made, {kept} kept; the copies' floor {:.2}", lookup.floor());

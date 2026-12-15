@@ -232,7 +232,7 @@ def start(engine, model, warm, flags):
             break
         except OSError:
             time.sleep(0.3)
-    if name != Path(model).stem:
+    if name != re.sub(r"-\d{5}-of-\d{5}$", "", Path(model).stem):  # the engine's name of a split file is without its part's number
         proc.kill()
         sys.exit(f"another server answers on port {PORT}: {name}")
     return proc, log, time.time() - t0

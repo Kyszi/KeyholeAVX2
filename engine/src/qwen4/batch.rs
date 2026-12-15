@@ -484,7 +484,10 @@ impl Qwen4 {
                 (true, None) => format!("; {passes} passes, {made} drafts made, {kept} kept"),
                 _ => String::new(),
             };
-            eprintln!("  the {written} tokens written before this prompt: VRAM {:.1}%, RAM {:.1}%, SSD {:.1}% of their picks{stood}{drafted}", share(vram), share(ram), share(ssd));
+            // Where the head's list grows (draft.rs `Seen`): the context's tokens it holds, and how often they left it for room.
+            let seen = self.head.as_ref().and_then(|head| head.seen.as_ref().zip(head.list.as_ref())).filter(|_| passes > 0);
+            let listed = seen.map_or(String::new(), |(seen, list)| format!("; the head's list holds {} of the context's tokens (renewed {} times)", list.len() - seen.fixed, seen.anew));
+            eprintln!("  the {written} tokens written before this prompt: VRAM {:.1}%, RAM {:.1}%, SSD {:.1}% of their picks{stood}{drafted}{listed}", share(vram), share(ram), share(ssd));
         }
         // With KEYHOLE_TIMES, where all the tokens written so far spent their time: `run` says
         // it at its end, a server here, before each prompt after the first. The runs' own records
@@ -568,6 +571,8 @@ impl Qwen4 {
         if let Some(lookup) = &mut self.lookup {
             lookup.put(start, tokens); // the context's tokens, for copies out of them (lookup.rs)
         }
+        self.head_seen_anew(start); // and for the head's list, where it grows (draft.rs `Seen`)
+        self.head_seen(tokens);
         self.keep(0); // where a reply starts, and each piece of a server's prompt ends
         self.broken = false;
         if self.times.is_some() {

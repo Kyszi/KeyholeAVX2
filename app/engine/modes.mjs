@@ -114,7 +114,7 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = []) {
             if (q4 && head === big) faster.push("mtp-Qwen4-35B-A3B-Q4_0"); // its 4-bit copy, made from it, drafts faster
         }
         const fast = [...(exact ? [] : ["--no-wait", "0"]), ...drafts];
-        q35Vars(vars, env, ctx, { exact, q4, head: true }); // the head's list is set whether or not its file is there, as chat.sh does
+        q35Vars(vars, env, ctx, { exact, q4, head: true, seen: exact && q4 }); // the head's list is set whether or not its file is there, as chat.sh does
         args = [model, warm, "--ctx", ctx, "--ram-gb", ram(file.ram ?? (q4 ? 16 : 24)), ...fast, ...sees(path.join(dir, "mmproj-F16.gguf"), "mmproj-F16"), ...extra];
     }
     return { args, env: vars, used, without, faster };
@@ -128,10 +128,19 @@ export const nameOf = file => path.basename(file).replace(/\.gguf(_file)?$/i, ""
  *  alike (plan's comment above says why each): the experts' VRAM not mapped for the CPU, the head's drafts over the
  *  vocabulary's first 65,536 tokens (where `head`), the embedding table in RAM, past 131,072 positions the keys and
  *  values in 16 bits and, in the exact modes, the old ones in RAM; for the files in 4 to 6 bits (`q4`) a checking run in
- *  one piece and the cache warm-up only where the CPU computes a fifth of the picks or more, for the 8-bit ones always. */
-function q35Vars(vars, env, ctx, { exact, q4, head }) {
+ *  one piece and the cache warm-up only where the CPU computes a fifth of the picks or more, for the 8-bit ones always.
+ *  `seen` (the catalog's exact words of the files in 4 to 6 bits): the head's list is the vocabulary's first 32,768
+ *  tokens and up to 4,096 tokens the context comes to hold (KEYHOLE_HEAD_SEEN), since a reply's rarer tokens are mostly
+ *  ones its context already holds: the shorter list drafts as much and a draft step reads half the rows, 1.5% more
+ *  written on the code reply and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's
+ *  list with the tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before. */
+function q35Vars(vars, env, ctx, { exact, q4, head, seen = false }) {
     vars.KEYHOLE_BAR = env.KEYHOLE_BAR ?? "0";
-    if (head && (env.KEYHOLE_HEAD_LIST ?? "65536") !== "0") vars.KEYHOLE_HEAD_LIST = env.KEYHOLE_HEAD_LIST ?? "65536";
+    const held = seen && head && (env.KEYHOLE_HEAD_SEEN ?? "4096") !== "0", list = held ? "32768" : "65536";
+    if (head && (env.KEYHOLE_HEAD_LIST ?? list) !== "0") {
+        vars.KEYHOLE_HEAD_LIST = env.KEYHOLE_HEAD_LIST ?? list;
+        if (held) vars.KEYHOLE_HEAD_SEEN = env.KEYHOLE_HEAD_SEEN ?? "4096";
+    }
     vars.KEYHOLE_TABLE = env.KEYHOLE_TABLE ?? "1";
     if (+ctx > 131072) vars.KEYHOLE_KV16 = env.KEYHOLE_KV16 ?? "1";
     if (exact && +ctx > 131072) vars.KEYHOLE_KVRAM = env.KEYHOLE_KVRAM ?? "1";
