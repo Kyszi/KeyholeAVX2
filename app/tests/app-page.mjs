@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
 import { store } from "../settings.mjs";
 import { gitBash } from "../tools/run.mjs";
@@ -306,9 +307,10 @@ try {
     await pick("ramGb", 20);
     await page.until(`${field("ramGb")}?.value === "20" && ${field("reset-ramGb")}`, "RAM kept at 20");
     assert.strictEqual(JSON.parse(fs.readFileSync(box.settings, "utf8")).ramGb, 20);
-    await pick("ramGb", 30);
+    const most = ramMost(os.totalmem()); // all of this PC's RAM but 4 GB: 28 on a 32 GB PC
+    await pick("ramGb", most + 2);
     await page.until(`document.querySelector(".setting-wrong")`, "the refusal");
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), ["Not changed: the RAM is a whole number from 8 to 28.", "20", true]);
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), [`Not changed: the RAM is a whole number from 8 to ${most}.`, "20", true]);
     await page.run(clickText(".place", "Settings"));
     await page.until(`document.querySelector(".settings-screen") && document.activeElement === document.querySelector(".screen")`, "the Settings screen");
     await page.key("/", "/");

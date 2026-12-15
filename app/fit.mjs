@@ -9,6 +9,9 @@ const GB = 1e9, GIB = 2 ** 30;
 /** What Windows and the other programs keep of RAM: about 12 GB of a 32 GB PC was used by everything but the engine in a
  *  real session; three eighths of a smaller PC's. */
 export const reserve = total => Math.min(12 * GIB, (3 * total) / 8);
+/** The most RAM, in whole GB, a start may lock on a PC of `total` bytes: all but 4 GB, which Windows keeps; 8 at least.
+ *  28 on a 32 GB PC, 44 on a 48 GB one, 60 on a 64 GB one. The figure reckoned for a file leaves more (`reserve`). */
+export const ramMost = total => Math.max(8, Math.round(total / GIB) - 4);
 /** The records' card: the experts in VRAM that the catalog gives were held by a 16 GB GPU. */
 const CARD = 16 * GIB;
 /** Bytes a context's position takes of VRAM for the attention's keys and values in 32 bits: Flash-Next's 52 KB,
@@ -38,7 +41,7 @@ const CACHE = 81920, KV16 = 20480; // positions; bytes a position takes of the t
 const BESIDE = 5248;
 
 /** This PC's defaults for `file` (a catalog file) at a context of `ctx` positions (0 or none: `context`, the auto one),
- *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to 28), `need` the GB that
+ *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`), `need` the GB that
  *  hold every expert VRAM does not once the context is full, `room` what this PC leaves the engine, `fits` (every expert
  *  in VRAM or RAM), `drive` the GB of experts held nowhere, read from the drive when a token picks them (exact mode waits
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
@@ -50,7 +53,7 @@ const BESIDE = 5248;
 export function fit(file, pc, ctx = 0) {
     const f = file?.fit, total = pc?.ram, card = pc?.gpu?.bytes;
     if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null };
-    const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(28, free));
+    const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(ramMost(total), free));
     const flash = file.kind.startsWith("flash"), kv = flash ? KV.flash : KV.q35, can = (card ?? CARD) * KV_SHARE;
     const keyRoom = (card ?? CARD) * BUDGET - Q35_BESIDE; // Qwen4-35B-A3B's (Q35_BESIDE)
     const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can && (flash || n * kv <= keyRoom)).at(-1) ?? 32768;

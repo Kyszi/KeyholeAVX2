@@ -6,6 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { FAMILIES } from "./engine/modes.mjs";
 import { STARTS } from "./models/catalog.mjs";
+import { ramMost } from "./fit.mjs";
+import os from "node:os";
 
 /** The contexts a start may ask for (`--ctx`); past 131,072 Qwen4-35B-A3B's alone (`contexts`). */
 export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144, 524288];
@@ -156,13 +158,16 @@ function switches(v) {
 /** The advanced settings, each with what it does, its default, its range and whether the engine must start again for
  *  it. Each one reaches the engine today, through the launch scripts (`launch`), at a start of the words its `only`
  *  names (ONLY). A default of null is the scripts' own choice, which `by` says. */
+/** The most RAM a start may lock on this PC, in GB (fit.mjs, `ramMost`): 28 on a 32 GB PC. */
+const RAM_MOST = ramMost(os.totalmem());
+
 export const ADVANCED = {
     shed: { group: "Making room", label: "Stale steps leave from", unit: "tokens", min: 0, max: 262144, step: 1024, default: 0, only: ONLY.served, restart: true, check: whole(0, 262144, "the mark"),
         says: "From this many tokens in the prompt on, the engine holds a session's older steps in a short form and reads again what follows them (engine serve --shed). 0, the default: never; a step held short is a step the model no longer sees whole." },
     shedWhole: { group: "Making room", label: "Steps left whole", min: 1, max: 16, by: "2 (4 from 131,072 on)", only: ONLY.served, restart: true, check: whole(1, 16, "the steps left whole"),
         says: "How many of a session's last steps a shed leaves as they are, at most (--shed-whole): of those, only as many as leave 4,096 tokens or fewer out of their short form, the newest one always." },
-    ramGb: { group: "Memory", label: "RAM for experts", unit: "GB", min: 8, max: 28, by: "24", only: ONLY.served, restart: true, check: whole(8, 28, "the RAM"),
-        says: "The RAM the engine locks for experts: 24 GB hold 8,642 of them and leave about 7 GB for Windows and everything else. Windows may grant less at a start, down to 18 GB, and then RAM holds fewer. Qwen4-35B-A3B's 8-bit experts are larger: 24 GB hold 7,154 of them." },
+    ramGb: { group: "Memory", label: "RAM for experts", unit: "GB", min: 8, max: RAM_MOST, by: "24", only: ONLY.served, restart: true, check: whole(8, RAM_MOST, "the RAM"),
+        says: "The RAM the engine locks for experts: 24 GB hold 8,642 of them and leave a 32 GB PC about 7 GB for Windows and everything else; up to all of this PC's RAM but 4 GB. Windows may grant less at a start, down to 18 GB, and then RAM holds fewer. Qwen4-35B-A3B's 8-bit experts are larger: 24 GB hold 7,154 of them." },
     vramGb: { group: "Memory", label: "VRAM for experts, at most", unit: "GB", min: 1, max: 16, step: 0.5, by: "none (all the driver gives)", restart: true, check: between(1, 16, 0.5, "the VRAM"),
         says: "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program." },
     spareGb: { group: "Memory", label: "Room left on the GPU for other programs", unit: "GB", min: 0.5, max: 4, step: 0.1, default: 0.6, restart: true, check: between(0.5, 4, 0.1, "the room left on the GPU"),

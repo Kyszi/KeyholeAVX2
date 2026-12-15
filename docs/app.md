@@ -142,7 +142,8 @@ leaves, so a few GB of their experts are read from the drive.
 - **RAM to lock**: what holds every expert VRAM will not once the context is full (the experts not in VRAM at the load,
   scaled by this card's memory beside a 16 GB one, plus those the chosen context's keys and values take the room of,
   times a slot, and 1 GB more), within what Windows and the other programs leave: all but 12 GB of RAM, or all but three
-  eighths of a smaller PC's; 8 GB at least, 28 at most. On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
+  eighths of a smaller PC's; 8 GB at least, and at most all of the PC's RAM but 4 GB (28 on a 32 GB PC, 60 on a
+  64 GB one). On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
   GB for UD-Q5_K_M, 15 for the IQ4_NL-experts file, 14 for UD-IQ4_XS, and 21 for the 8-bit files and Flash-Next (whose
   launch scripts lock 24); at 32,768: 16, 11 and 10.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
@@ -248,7 +249,7 @@ default and the range that `app/settings.mjs` checks:
 |---|---|---|---|
 | Asks before commands | yes | yes or no | whether the model asks first when the app opens |
 | MCP server | none | a stdio server of `~/.claude.json` | "An MCP server" below |
-| RAM for experts | this PC's figure | 8 to 28 GB | the RAM the engine locks for experts (`KEYHOLE_RAM_GB`; the scripts' own is 24) |
+| RAM for experts | this PC's figure | 8 GB to all of the PC's RAM but 4 (28 on a 32 GB PC) | the RAM the engine locks for experts (`KEYHOLE_RAM_GB`; the scripts' own is 24) |
 | VRAM for experts, at most | all the driver gives | 1 to 16 GB, steps of 0.5 | a cap on the VRAM the experts take (`--vram-gb`) |
 | Room left on the GPU for other programs | 0.6 GB | 0.5 to 4 GB, steps of 0.1 | the GPU memory left free at a start (`KEYHOLE_SPARE_GB`; [modes.md](modes.md)) |
 | Stale steps leave from | 0 (off) | 0 to 262,144 tokens, steps of 1,024 | where the engine holds a session's older steps in a short form (`KEYHOLE_SHED`) |

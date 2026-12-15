@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { shellEnv } from "../app.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
-import { fit } from "../fit.mjs";
+import { fit, ramMost } from "../fit.mjs";
 import { FILES, STARTS } from "../models/catalog.mjs";
 import { start } from "../host/start.mjs";
 import { reader } from "../host/status.mjs";
@@ -300,7 +300,7 @@ try {
     const refused = [[{ name: "PATH", value: "C:/evil" }], [{ name: "NODE_OPTIONS", value: "--require=x" }], [{ name: "LD_PRELOAD", value: "x.so" }], [{ name: "KEYHOLE_CTX", value: "8" }], [{ name: "KEYHOLE_SPARE_GB", value: "0.5" }], [{ name: "KEYHOLE_TEXT", value: "1" }],
         [{ name: "KEYHOLE_WRITTEN", value: "0; touch x" }], [{ name: "KEYHOLE_WRITTEN", value: "$(touch x)" }], [{ name: "KEYHOLE_WRITTEN", value: "a b" }], "KEYHOLE_WRITTEN=0", [{ name: "keyhole_written", value: "0" }]];
     for (const value of refused) assert.strictEqual((await post("/api/app/settings", { set: { switches: value } })).status, 400, JSON.stringify(value));
-    for (const set of [{ ramGb: 30 }, { ramGb: 20.5 }, { vramGb: 9.3 }, { spareGb: 0.3 }, { spareGb: 1.25 }, { think: -1 }, { waitShare: 2 }, { port: 80 }, { head: "no" }, { models: "relative" }, { shed: "8192 $(touch x)" }, { lora: "relative.gguf" }, { lora: other }]) assert.strictEqual((await post("/api/app/settings", { set })).status, 400, JSON.stringify(set));
+    for (const set of [{ ramGb: ramMost(os.totalmem()) + 1 }, { ramGb: 20.5 }, { vramGb: 9.3 }, { spareGb: 0.3 }, { spareGb: 1.25 }, { think: -1 }, { waitShare: 2 }, { port: 80 }, { head: "no" }, { models: "relative" }, { shed: "8192 $(touch x)" }, { lora: "relative.gguf" }, { lora: other }]) assert.strictEqual((await post("/api/app/settings", { set })).status, 400, JSON.stringify(set));
     assert.deepStrictEqual([state.app.settings.switches, state.app.settings.ramGb, fs.existsSync(mark)], [[], JSON.parse(before).ramGb, false]); // the RAM as the first run settled it
     // Each reaches the engine through the scripts: as a variable of its process, or as a flag after the mode's own; and
     // only at a start of a mode whose engine takes it (app/settings.mjs, `only`). Every such setting set at once here.

@@ -34,6 +34,10 @@
   load at 131,072 ended for want of room and 49,152 loaded with 1,915 experts in VRAM. 10 to 16 GB cards, and a card
   not read, get what they got; Flash-Next's is as it was. A context saved before is kept
   ([docs/app.md](docs/app.md), "Defaults from this PC").
+- **RAM for experts up to all of the PC's RAM but 4 GB**, where the setting and the figure the app reckons stopped
+  at 28 GB, a 32 GB PC's most: 44 on a 48 GB PC, 60 on a 64 GB one. Qwen4-35B-A3B's 8-bit file on a 16 GB card needs
+  32 GB to hold every expert at 131,072; a 48 GB PC now gives it that, where the rest was read from the drive. The
+  figure the app reckons still leaves Windows and the other programs 12 GB, and is no more than the file needs.
 - **`KEYHOLE_KQ_SHAPE` among the Further switches**, to compare the VRAM experts' kernels as built with the fewer
   threads on one card. [CONTRIBUTING.md](CONTRIBUTING.md), "Runs on other hardware", says what a run on another card
   is worth sending and how.
