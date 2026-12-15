@@ -1406,9 +1406,12 @@ impl Qwen4 {
                 buffers.extend(pair.iter().cloned());
                 handles.extend(head_raw.into_iter().flatten()); // with a copy engine: they are on memory of their own
             }
-            // The VRAM the CPU writes refused, where the driver gives it as large as VRAM: the same
-            // buffers in VRAM alone, as with KEYHOLE_BAR=0, before any fewer experts.
-            if short && bar {
+            // The VRAM the CPU writes refused at the first buffer, where the driver gives it as large
+            // as VRAM: the same buffers in VRAM alone, as with KEYHOLE_BAR=0. A refusal after some
+            // were made is VRAM short of room, which fewer experts answer below, still mapped: the
+            // loads at a full VRAM take two or three tries, and the moves packed straight into VRAM
+            // stay (results/qwen.md, "The moves packed straight into VRAM").
+            if short && bar && memories.is_empty() {
                 println!("  the card refused {:.2} GB of the shared buffers in the VRAM the CPU writes: they are made in VRAM alone, and the experts' moves copied (as KEYHOLE_BAR=0)", unmade as f64 / 1e9);
                 bar = false;
                 drop(buffers);
