@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.14 (2026-12-15)
+
+### The engine (`engine/`)
+
+- **NVIDIA's cards: the VRAM experts' kernels with fewer threads a row.** For unsloth's files (their K-quant and
+  IQ4_XS experts), gate and up take 4 threads a row and down 16, in place of 32, every row's sums halved in
+  workgroup memory as before: the same bits. On an RTX 3070 Laptop GPU, UD-IQ4_XS, a layer's 8 picks: gate and up
+  87.6 to 47.6 us, down 40.5 to 30.1, both 128.4 to 77.9 (`kbench kqstep`, the load's choice;
+  [results/kernels-kq.md](results/kernels-kq.md), "On an NVIDIA card: fewer threads a row"). AMD's cards keep the
+  kernels as built, where the fewer threads are slower (the RX 7900 GRE: 46.2 us for 27.3, 13.4 for 12.4).
+  `KEYHOLE_KQ_SHAPE=0` keeps them as built on every card, `=1` takes the fewer threads on every card; with `=1` the
+  K-quant files' gates print their hashes on the RX 7900 GRE. What it gives the writing on a desktop NVIDIA card is
+  not measured: at most some 14% by the RTX 4070's record, whose VRAM experts' kernels took 2.88 of its 9.55 ms a
+  token ([results/rtx4070.md](results/rtx4070.md)), nothing where the processor holds the writing back.
+- **A context too long for VRAM says so.** Where the context's keys and values alone outgrow what VRAM has beside
+  the model's other parts, the load ends saying what they take, what VRAM has for them (its budget less the other
+  parts and the 0.5 GB kept spare) and the longest context whose keys fit, where it said "no room for the experts
+  and the keys".
+- **Resizable BAR off.** Where the processor writes only a window of VRAM (256 MB on most cards without Resizable
+  BAR), the shared buffers are made in VRAM alone and the experts' moves copied there, as with `KEYHOLE_BAR=0`, and
+  the load says so: made in that window, which they outgrow, they found no room. A driver that refuses the VRAM the
+  processor writes at the first buffer gets the same.
+- **VRAM's budget from VRAM's own heap**, where a driver lists the VRAM the processor writes as a heap of its own;
+  the mapped buffers come from the largest heap that fits. `kbench mem` lists each heap with its size, budget, use
+  and memory types, and how much of VRAM the processor writes.
+
+### The app (`app/`)
+
+- **The auto context of Qwen4-35B-A3B on an 8 GB card: 49,152** (it was 65,536). Its full keys and values now also
+  fit what the driver's budget leaves beside the model's other parts: 4.61 GB with the drafting head, the engine's
+  0.5 GB spare, and a budget of 88.5% of the card (an RTX 3070 Laptop GPU's 7.60 GB of 8.59). On that laptop the
+  load at 131,072 ended for want of room and 49,152 loaded with 1,915 experts in VRAM. 10 to 16 GB cards, and a card
+  not read, get what they got; Flash-Next's is as it was. A context saved before is kept
+  ([docs/app.md](docs/app.md), "Defaults from this PC").
+- **`KEYHOLE_KQ_SHAPE` among the Further switches**, to compare the VRAM experts' kernels as built with the fewer
+  threads on one card. [CONTRIBUTING.md](CONTRIBUTING.md), "Runs on other hardware", says what a run on another card
+  is worth sending and how.
+
 ## 0.1.13 (2026-12-14)
 
 ### The engine (`engine/`)

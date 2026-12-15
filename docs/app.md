@@ -147,8 +147,14 @@ leaves, so a few GB of their experts are read from the drive.
   launch scripts lock 24); at 32,768: 16, 11 and 10.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
 - **Context**: the longest whose keys and values, full and in 32 bits, fit in 45% of the card (Flash-Next's 52 KB a
-  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 16 GB card. 262,144, and 524,288 for the exact
-  modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand ([modes.md](modes.md), "Context").
+  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 12 or 16 GB card. Qwen4-35B-A3B's also fit what
+  the driver's budget leaves beside the model's other parts: those took 4.61 GB with the drafting head (UD-IQ4_XS at
+  65,536 on this PC, `KEYHOLE_VRAM_WATCH=1`), the engine keeps 0.5 GB spare, and the budget is reckoned at 88.5% of the
+  card (an RTX 3070 Laptop GPU's driver gave 7.60 GB of 8.59, `kbench mem`). So 49,152 on an 8 GB card: there that
+  laptop's load at 131,072 ended for want of room, and 49,152 loaded with 1,915 experts in VRAM. The 8-bit files and the
+  IQ4_NL-experts file take more beside their experts: on an 8 GB card the load says how long a context fits. 262,144,
+  and 524,288 for the exact modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand
+  ([modes.md](modes.md), "Context").
 - **fastest**: of Qwen4-35B-A3B's files that fit this PC, the one that wrote the same reply fastest
   ([results/quants.md](../results/quants.md), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
@@ -258,7 +264,7 @@ default and the range that `app/settings.mjs` checks:
 | The engine's port | 8080 | 1024 to 65535 | where the engine answers, on 127.0.0.1 only (`KEYHOLE_PORT`) |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
-| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
+| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
 | Look | dark | dark, light, or the system's | |
 | Check for updates | on | on or off | "Updates" below |
 

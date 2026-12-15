@@ -13,7 +13,7 @@ import { shellEnv } from "../app.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { fit } from "../fit.mjs";
-import { STARTS } from "../models/catalog.mjs";
+import { FILES, STARTS } from "../models/catalog.mjs";
 import { start } from "../host/start.mjs";
 import { reader } from "../host/status.mjs";
 import { lineOf, local, parse, resets } from "../resets.mjs";
@@ -134,6 +134,11 @@ try {
     const autoRam = (word, ctx = 0) => fit(STARTS.find(s => s.word === word).file, state.app.pc, ctx).ram;
     assert.ok(autoRam("qwen") >= 8 && autoRam("qwen") <= 28 && state.app.fits.byFile["Qwen4-35B-A3B-UD-Q5_K_M"].context <= 131072, JSON.stringify(state.app.fits.byFile["Qwen4-35B-A3B-UD-Q5_K_M"]));
     if (state.app.pc.ram > 30e9 && state.app.pc.gpu?.bytes > 16e9) assert.deepStrictEqual([state.app.fits.fastest, state.app.fits.nearest], ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen4-35B-A3B-UD-Q5_K_M"]); // a PC as the records' (32 GB, a 16 GB card)
+    // The auto context by card: Qwen4-35B-A3B's full keys within what the budget leaves beside its other parts, 49,152 on
+    // an 8 GB card; 131,072 on 12 and 16 GB ones and where the card is not read; Flash-Next's by its share alone.
+    const pcOf = gib => ({ ram: 32e9, gpu: gib ? { bytes: gib * 2 ** 30 } : null }), auto = (id, gib) => fit(FILES.find(f => f.id === id), pcOf(gib)).context;
+    assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 131072]);
+    assert.deepStrictEqual([8, 16].map(gib => auto("Qwen4-35B-A3B-UD-Q5_K_M", gib)).concat(auto("Qwen3.8-Flash-Next-IQ4_NL", 16)), [49152, 131072, 131072]);
     const at = new URL(host.url).port;
     const raw = (route, headers, body = "{}") => new Promise(resolve => { const req = http.request({ host: "127.0.0.1", port: at, method: "POST", path: route, headers: { host: `127.0.0.1:${at}`, "content-type": "application/json", ...headers } }, res => { res.resume(); res.on("end", () => resolve(res.statusCode)); }); req.end(body); });
     for (const route of ["/api/app/start", "/api/app/stop", "/api/app/restart", "/api/app/pick", "/api/app/folder", "/api/app/settings"]) {

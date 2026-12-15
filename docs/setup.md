@@ -343,7 +343,9 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`,
-`KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG` (`app/settings.mjs`). The app and `code.sh` start the engine with
+`KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
+[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG`
+(`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
 prints what a measurement needs; each is named in the code where its feature is and in the feature's record.
@@ -365,7 +367,8 @@ GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
 [modes.md](modes.md), "Context", says what each context costs. The scripts' default is 32,768 tokens; the choices are
 32,768, 49,152, 65,536, 98,304 and 131,072, 262,144 for Qwen4-35B-A3B's words, and 524,288 for its exact words of the
 files in 4 to 6 bits (`app/settings.mjs`). The app's
-"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, never past 131,072
+"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, and for Qwen4-35B-A3B
+within what the driver's budget leaves beside its other parts (49,152 on an 8 GB card), never past 131,072
 (`app/fit.mjs`). Claude Code's longest reply is a quarter of the context (`code.sh`).
 
 ### The first minute

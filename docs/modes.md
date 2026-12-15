@@ -248,7 +248,8 @@ words 262,144, and for its exact words of the files in 4 to 6 bits 524,288: past
 values go to RAM (9.06 GB of the RAM for experts at 524,288 in 16 bits; [results/kv-ram.md](../results/kv-ram.md),
 "Past 262,144 in the engine"), so that RAM holds fewer experts; the 8-bit files and the never-waiting mode do not offer
 it. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
-fit in 45% of the card, never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
+fit in 45% of the card, and Qwen4-35B-A3B's within what the driver's budget leaves beside its other parts (49,152 on
+an 8 GB card), never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
 may ask for is a quarter of the context.
 
 **A context costs VRAM only as it fills.** A position's keys take their room from the experts in VRAM only once the

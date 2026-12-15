@@ -353,7 +353,7 @@ try {
     await page.run(`${field("vramGb")}.focus()`);
     assert.strictEqual(await page.run(`getComputedStyle(${SAYS}).webkitLineClamp`), "none");
     await page.run(`${field("vramGb")}.blur()`);
-    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_SSD_LOG"]);
+    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");
     await page.run(`${field("reset-all")}.click()`);
