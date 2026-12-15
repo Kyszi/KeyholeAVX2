@@ -19,6 +19,9 @@
   the attention 0.32 and the four products 0.39 ([docs/qwen4-vision.md](docs/qwen4-vision.md), section 15). The rows
   are the same bytes.
 - **The server's account of a reply** says how many of the context's tokens the head's list holds, where it takes them.
+- **`GET /v1/models` gives the context's length under the names other servers give it**: `context_length`,
+  `context_window` and `max_model_len`, beside `keyhole.context`. A client that finds none of them assumes a window of
+  its own: VS Code's LLM Gateway did, and could not tell how long the context was.
 
 ### The app (`app/`)
 

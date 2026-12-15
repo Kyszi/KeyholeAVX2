@@ -311,7 +311,8 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
 
 - **The APIs**: OpenAI's chat completions (`POST /v1/chat/completions`, `GET /v1/models`) and Anthropic's Messages API
   (`POST /v1/messages`, `/v1/messages/count_tokens`; `server/messages.rs`), which Claude Code and the app speak. Both
-  stream and carry tool calls.
+  stream and carry tool calls. `GET /v1/models` gives the context's tokens as `context_length`, `context_window` and
+  `max_model_len`, the names other servers give them, for clients that size a conversation by its window.
 - **Only what is new is read.** A request is rendered whole in the model's chat format (`engine/src/qwen.rs` and
   `qwen/`; the file's template picks Flash-Next's or Qwen4-35B-A3B's, `server/format.rs`) and cut into tokens
   (`engine/src/tokenizer.rs`, which keeps the long texts of the render before with their tokens, `encode_text_kept`: 5 ms

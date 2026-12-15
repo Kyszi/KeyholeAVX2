@@ -4,8 +4,10 @@
 //!   POST /v1/chat/completions   messages (roles system, developer, user, assistant with tool_calls, tool
 //!                               with tool_call_id), tools, tool_choice, stream, max_tokens or
 //!                               max_completion_tokens, temperature, top_p, top_k, seed, reasoning_effort
-//!   GET  /v1/models              the model, with `keyhole`: {context: the context's tokens, pictures: whether
-//!                               pictures are seen}
+//!   GET  /v1/models              the model, with its context's tokens under the names other servers give them
+//!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
+//!                               conversation by its window read one of them), and with `keyhole`: {context: the
+//!                               same, pictures: whether pictures are seen, ...}
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
 //!
 //! The answer has the model's reasoning in `reasoning_content` (llama.cpp's server's name for it), its
@@ -342,7 +344,20 @@ impl Server {
                 if let Json::Object(fields) = &mut own {
                     fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
                 }
-                let model = object([("id", self.name.as_str().into()), ("object", "model".into()), ("created", 0usize.into()), ("owned_by", "keyhole".into()), ("keyhole", own)]);
+                // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
+                // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
+                // assumes a window of its own, and one that assumes a small one cuts the conversation short.
+                let ctx = self.m.ctx;
+                let model = object([
+                    ("id", self.name.as_str().into()),
+                    ("object", "model".into()),
+                    ("created", 0usize.into()),
+                    ("owned_by", "keyhole".into()),
+                    ("context_length", ctx.into()),
+                    ("context_window", ctx.into()),
+                    ("max_model_len", ctx.into()),
+                    ("keyhole", own),
+                ]);
                 reply(s, 200, &object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string())
             }
             ("POST", "/chat/completions") => self.chat(s, &body),

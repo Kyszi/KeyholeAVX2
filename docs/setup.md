@@ -287,7 +287,9 @@ app/engine/modes.mjs WORD` prints the command a start of WORD runs.
 
 From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (OpenAI's chat-completions API on
 `http://127.0.0.1:8080/v1` and Anthropic's Messages API on `/v1/messages`), `bash code.sh WORD` (Claude Code in the
-folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises.
+folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. A
+client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
+from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
 
 ### The launch scripts' switches
 
