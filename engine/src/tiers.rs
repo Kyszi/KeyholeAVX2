@@ -183,13 +183,13 @@ pub fn trades(recent: &Recent, up: &[u32], down: &[u32], experts: usize, most: u
 /// The trades a batch makes in one layer (qwen4/batch.rs), from how many of its positions picked
 /// each expert of the layer (`uses`) and which of them VRAM holds: the most used that VRAM
 /// lacks for the least used it holds, the second for the second, and so on while the first
-/// leads by more than LEAD. Returns (up, down) pairs of expert numbers within the layer; of
+/// leads by more than `lead`. Returns (up, down) pairs of expert numbers within the layer; of
 /// equals, the lower number goes first.
-pub fn bulk(uses: &[usize], vram: &[bool]) -> Vec<(usize, usize)> {
+pub fn bulk(uses: &[usize], vram: &[bool], lead: f32) -> Vec<(usize, usize)> {
     let (mut up, mut down): (Vec<usize>, Vec<usize>) = (0..uses.len()).partition(|&e| !vram[e]);
     up.sort_by_key(|&e| (std::cmp::Reverse(uses[e]), e));
     down.sort_by_key(|&e| (uses[e], e));
-    up.into_iter().zip(down).take_while(|&(u, d)| uses[u] as f32 - uses[d] as f32 > LEAD).collect()
+    up.into_iter().zip(down).take_while(|&(u, d)| uses[u] as f32 - uses[d] as f32 > lead).collect()
 }
 
 /// Recorded routing (`engine run --learn`, `python lab/qwen4.py warm`): for every token and layer, the experts used.
@@ -444,8 +444,8 @@ mod tests {
         // VRAM holds 0 (5 uses), 1 (none) and 4 (one). Out of it, 3 (9 uses), 2 (4) and 5 (3): 3
         // for 1, 2 for 4 (a lead of 3), and 5 for 0 would lead by -2.
         let (uses, vram) = ([5, 0, 4, 9, 1, 3], [true, true, false, false, true, false]);
-        assert_eq!(bulk(&uses, &vram), [(3, 1), (2, 4)]);
-        assert_eq!(bulk(&uses, &[false; 6]), []); // nothing in VRAM
-        assert_eq!(bulk(&uses, &[true; 6]), []); // nothing out of it
+        assert_eq!(bulk(&uses, &vram, LEAD), [(3, 1), (2, 4)]);
+        assert_eq!(bulk(&uses, &[false; 6], LEAD), []); // nothing in VRAM
+        assert_eq!(bulk(&uses, &[true; 6], LEAD), []); // nothing out of it
     }
 }

@@ -126,6 +126,13 @@ folder it is started in. What follows is that file's own rules (its header, and 
     switches; turned on, for the session, such a page may send what it read of the folder to any
     site; `docs/app.md` ("Files beside the chat") says what still leaves with it off: names looked
     up and connections opened without a request, WebRTC over TCP, and addresses at `localhost`;
+  - a look at a page (the tool Look, a picture of the page for the model) is free for a page of the
+    working folder and of the folder's own server; another server of this PC is asked about by its
+    port; the web and the app's own ports are never looked at. The page is loaded in a browser of the
+    host's own without a window, driven over a pipe (it opens no debugging port), each page in a
+    context of its own; a page of the folder comes from the preview's server, sandboxed as in the
+    pane, and while **Network** is off the browser's requests beyond this PC go to a proxy that is
+    not there; a page that has gone to another address is not shown to the model;
   - in a folder that is your home folder, holds it, is a whole drive, belongs to Windows or to
     installed programs, or holds Keyhole itself, every read and every write is asked, one at a time;
   - the page has a switch that stops all asking.

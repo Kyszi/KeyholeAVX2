@@ -125,11 +125,14 @@ fn put(room: &mut [f32], name: &str, v: &[f32]) -> io::Result<()> {
 }
 
 /// How an encode went: seconds on the CPU (resize, patches, tables) and from the first upload to
-/// the rows back, and the process's VRAM use at its end.
+/// the rows back, the process's VRAM use at its end, and with KEYHOLE_VISION_PROFILE each kind of
+/// kernel's seconds on the GPU's clock ("between blocks": from a block's last kernel to the next
+/// block's first, the next block's weights going in).
 pub struct Report {
     pub cpu_s: f64,
     pub gpu_s: f64,
     pub peak_vram: Option<u64>,
+    pub profile: Vec<(&'static str, f64)>,
 }
 
 /// How long the vision part waits for its VRAM when it is read (`Vision::open`), before the
@@ -923,16 +926,42 @@ impl Vision {
                 gpu.queue.write_buffer(buffer, 0, data);
             }
         };
+        // With KEYHOLE_VISION_PROFILE, the GPU's clock behind every kernel, each in a compute pass of its own,
+        // and before each block's first (`Report::profile`): where an encode's time goes, by kind of kernel.
+        const FIRST: [&str; 2] = ["patch", "patch_add"];
+        const LAYER: [&str; 12] = ["ln1", "qkv", "qkv_bias", "rope", "attend", "out", "out_add", "ln2", "up", "up_gelu", "down", "down_add"];
+        const LAST: [&str; 5] = ["post", "mm0", "mm0_gelu", "mm2", "mm2_bias"];
+        const STAMPS: u32 = (LAYERS * (LAYER.len() + 1) + FIRST.len() + LAST.len()) as u32;
+        let clock = std::env::var_os("KEYHOLE_VISION_PROFILE").map(|_| gpu.stamps(STAMPS));
+        let mut places: Vec<&'static str> = vec![]; // what each of the clock's places ends
         upload(0);
         for l in 0..LAYERS {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                let runs = [&first[..if l == 0 { first.len() } else { 0 }], &layer[..], &last[..if l == LAYERS - 1 { last.len() } else { 0 }]];
-                for (pipe, bind, [gx, gy, gz]) in runs.into_iter().flatten() {
-                    pass.set_pipeline(pipe);
-                    pass.set_bind_group(0, bind, &[]);
-                    pass.dispatch_workgroups(*gx, *gy, *gz);
+            let (ends, names) = (if l == 0 { first.len() } else { 0 }, if l == LAYERS - 1 { last.len() } else { 0 });
+            let runs = [&first[..ends], &layer[..], &last[..names]];
+            match clock {
+                None => {
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    for (pipe, bind, [gx, gy, gz]) in runs.into_iter().flatten() {
+                        pass.set_pipeline(pipe);
+                        pass.set_bind_group(0, bind, &[]);
+                        pass.dispatch_workgroups(*gx, *gy, *gz);
+                    }
+                }
+                Some(pool) => {
+                    gpu.stamp(&mut encoder, pool, places.len() as u32, places.is_empty().then_some(STAMPS));
+                    places.push("between blocks");
+                    let names = FIRST[..ends].iter().chain(&LAYER).chain(&LAST[..names]);
+                    for ((pipe, bind, [gx, gy, gz]), name) in runs.into_iter().flatten().zip(names) {
+                        {
+                            let mut pass = encoder.begin_compute_pass(&Default::default());
+                            pass.set_pipeline(pipe);
+                            pass.set_bind_group(0, bind, &[]);
+                            pass.dispatch_workgroups(*gx, *gy, *gz);
+                        }
+                        gpu.stamp(&mut encoder, pool, places.len() as u32, None);
+                        places.push(name);
+                    }
                 }
             }
             gpu.submit([encoder.finish()]);
@@ -945,7 +974,19 @@ impl Vision {
         let mut rows = vec![0f32; tokens * self.width];
         let staging = gpu.staging(rows.len() as u64 * 4);
         gpu.finish(gpu.device.create_command_encoder(&Default::default()), out, &staging, &mut rows);
-        let report = Report { cpu_s, gpu_s: start.elapsed().as_secs_f64(), peak_vram: gpu.vram().map(|v| v.1) };
+        // The profile: each kind's seconds on the GPU's clock, in the order the kinds first come.
+        let mut profile: Vec<(&'static str, f64)> = vec![];
+        if let Some(pool) = clock {
+            let at = gpu.stamped(pool, places.len() as u32);
+            for i in 1..places.len() {
+                let took = at[i].saturating_sub(at[i - 1]) as f64 / 1e9;
+                match profile.iter_mut().find(|(name, _)| *name == places[i]) {
+                    Some(kind) => kind.1 += took,
+                    None => profile.push((places[i], took)),
+                }
+            }
+        }
+        let report = Report { cpu_s, gpu_s: start.elapsed().as_secs_f64(), peak_vram: gpu.vram().map(|v| v.1), profile };
         (Rows { nx: w2 / 32, ny: h2 / 32, rows }, report)
     }
 }
@@ -1023,6 +1064,10 @@ pub fn command(args: &[String]) -> io::Result<()> {
         let (r, report) = vision.encode(&gpu, &rgb, w, h, max_tokens);
         let peak = report.peak_vram.map_or("unknown".into(), |v| format!("{:.0} MB", v as f64 / 1e6));
         println!("run {run}: {} x {} tokens ({} x {} pixels): CPU {:.3} s, GPU {:.3} s; VRAM in use at the end {peak}", r.nx, r.ny, r.nx * 32, r.ny * 32, report.cpu_s, report.gpu_s);
+        if !report.profile.is_empty() {
+            let all: f64 = report.profile.iter().map(|k| k.1).sum();
+            println!("  on the GPU's clock (KEYHOLE_VISION_PROFILE), ms: {}: {:.1}", report.profile.iter().map(|(name, s)| format!("{name} {:.1}", s * 1e3)).collect::<Vec<_>>().join(", "), all * 1e3);
+        }
         rows = Some(r);
     }
     let rows = rows.unwrap();

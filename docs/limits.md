@@ -94,11 +94,12 @@ of this page.
   (`engine/src/qwen4.rs`, `rewind`; `results/qwen.md`, "The context goes back").
 - **One LoRA adapter, merged at the load** (`KEYHOLE_LORA`, for either model, each with an adapter made for its own
   tensors): no second adapter, no switch between requests, no scale but the file's alpha / rank. It is merged into the
-  tensors the GPU holds in Q8_0, F32, F16 or BF16. Refused at the load: the routed experts; the two tables the CPU reads
+  tensors the GPU holds in Q8_0, F32, F16 or BF16; one the file holds in a K-quant (UD-IQ4_XS's and UD-Q5_K_M's 30
+  `attn_qkv_gate`) is taken in Q8_0 to merge it into, 183 to 283 MB more of VRAM there. Refused at the load: the routed experts; the two tables the CPU reads
   from the model file (`token_embd`, `per_layer_token_embd`); Flash-Next's 4-bit file's IQ4_NL mixers (merged in Q8_0
   on the 8-bit file, or with `KEYHOLE_FIXED8`); tensors of one dimension; an adapter's norm vectors, which llama.cpp
-  skips; `KEYHOLE_IQ4`'s copies. On the models only a rank-1 adapter (Flash-Next, Q8_0) and a rank-3 one
-  (Qwen4-35B-A3B's 4-bit-experts file) ran; the other packings, higher ranks and an alpha other than the rank are
+  skips; `KEYHOLE_IQ4`'s copies. On the models a rank-1 adapter (Flash-Next, Q8_0), a rank-3 one (Qwen4-35B-A3B's
+  4-bit-experts file) and one of ranks 32 to 64 for 250 tensors (UD-IQ4_XS and UD-Q5_K_M, 64 tokens written) ran; the other packings, higher ranks and an alpha other than the rank are
   tested on small adapters only, and the drafting head with an adapter not at all (`results/qwen-lora.md`;
   `results/qwen4-35b.md`, "A LoRA adapter on the 4-bit-experts file").
 
@@ -175,10 +176,10 @@ Claude Code's configuration (`docs/app.md`, "An MCP server"). Within limits:
 - **Going back to a checkpoint keeps the room** the context had taken in VRAM, and the context fills it again. When a
   context starts again at position 0 (a prompt read from zero after a compaction or a clear), the experts come back
   (`engine/src/qwen4.rs`, `make_room` and `come_back`). A second conversation between two requests of the first
-  overwrites the first's positions (`results/qwen.md`), unless `KEYHOLE_PARK=N` parks them in RAM (off by default;
+  overwrites the first's positions (`results/qwen.md`), unless `KEYHOLE_PARK=N` parks them in RAM (the launchers set 2 for the exact modes, since 2026-12-16;
   [results/park.md](../results/park.md): the same bits, a switch in 0.3 to 1.4 s, 50 KB of RAM a position, 30 with
   `KEYHOLE_KV16`; it parks only where 1.5 GB of RAM stays free, which on a 32 GB PC took `--ram-gb 12`; not with
-  `--shed`, `KEYHOLE_KVRAM` in use, or after a picture).
+  `--shed` or after a picture; with `KEYHOLE_KVRAM`, the cache's slots and the pools' blocks are parked too).
 
 ## What a compaction costs
 

@@ -11,7 +11,10 @@
 // - An HTML page gets a short script before its own (PROBE): it sends the page's errors and console.error lines to the
 //   app's page alone (postMessage to the app's origin), which counts them under the preview, and the addresses the
 //   network's policy kept it from, which the pane names beside its switch; and where the sandbox refuses the page its
-//   storage (localStorage, sessionStorage), it gives it one that lasts until the page is loaded again.
+//   storage (localStorage, sessionStorage), it gives it one that lasts until the page is loaded again. A file the page
+//   names from its site's root (/assets/site.css, as a build tool's output does) is at an address this server has not,
+//   since every address of it begins with the random path: the probe says so ("rooted"), and the pane answers with
+//   its bar of servers, where the page's own server shows it (web/pane/preview.js).
 // - A reply's code block (HTML, SVG) is served too, as the page sends it (`snippet`), at an address of its own.
 // - With the pane's switch "Network" off, as it is at each start, a page or an SVG gets a Content-Security-Policy that
 //   lets it load and send nothing beyond this server (CLOSED).
@@ -32,14 +35,21 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".htm": "text/html; charset
     ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".mp4": "video/mp4", ".webm": "video/webm" };
 const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
 
-/** The script put before an HTML page's own, for the app's page at `app` (its origin). */
+/** The script put before an HTML page's own, for the app's page at `app` (its origin). It is put in as one line (`probed`),
+ *  so that the page's own lines keep their numbers in what its errors say; it holds no comment that ends with a line.
+ *  A file named from the site's root is told after the error's own line ("rooted"): a build tool's source named so is told
+ *  as a source. */
 const PROBE = app => `<script>(() => {
   const to = ${JSON.stringify(app)};
   const text = x => { if (x instanceof Error) return x.message; if (typeof x !== "object" || x === null) return String(x); try { return JSON.stringify(x); } catch { return String(x); } };
   const say = (kind, words) => { try { parent.postMessage({ keyhole: "console", kind, text: String(words).slice(0, 1000) }, to); } catch {} };
+  const top = "/" + location.pathname.split("/")[1] + "/";
   addEventListener("error", e => {
     const t = e.target, src = t && t !== window && (t.src || t.href);
+    let at = null;
+    try { at = src ? new URL(String(src), location.href) : null; } catch {}
     say("error", src ? "could not load " + String(src).split("/").pop() : (e.message || "an error") + (e.filename ? " (" + e.filename.split("/").pop() + ":" + e.lineno + ")" : ""));
+    if (at && at.host === location.host && !at.pathname.startsWith(top)) say("rooted", at.pathname);
   }, true);
   addEventListener("unhandledrejection", e => say("error", "a promise failed: " + text(e.reason)));
   addEventListener("securitypolicyviolation", e => { if (/^(https?|wss?):/i.test(e.blockedURI)) say("kept", e.blockedURI); }, true);
@@ -61,7 +71,7 @@ function probed(page, app) {
     const own = page.replace(/<script\b(?![^>]*\bcrossorigin\b)(?=[^>]*\bsrc\s*=\s*["']?(?!["']|[a-z][\w+.-]*:|\/\/))/gi, "<script crossorigin");
     const at = /<head\b[^>]*>/i.exec(own) ?? /<html\b[^>]*>/i.exec(own) ?? /^\s*<!doctype[^>]*>/i.exec(own);
     const cut = at ? at.index + at[0].length : 0;
-    return own.slice(0, cut) + PROBE(app) + own.slice(cut);
+    return own.slice(0, cut) + PROBE(app).replace(/\n\s*/g, " ") + own.slice(cut);
 }
 
 /** With the network off (the pane's switch, `h.previewNetwork`), what a page may load and send: this server's origin, and

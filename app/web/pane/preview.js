@@ -9,6 +9,8 @@
 // phone (390), scaled down to fit where the pane is narrower.
 // A page made for a build tool (Vite's index.html loads /src/main.ts) runs only through that tool's server, which turns
 // its sources into JavaScript: the folder's server gives them as they are, and the page reports that one could not load.
+// A page a build tool made (Astro's or Vite's dist/index.html) names its files from its site's root (/_astro/site.css),
+// an address the folder's server has not: the page reports that too, and shows without its styles and pictures.
 // Then, or at the person's word, a bar lists the servers on this PC that began to listen since the app started (the
 // host's /api/servers), and one is shown in a tab of its own (pane.js, `openServer`): its page at localhost, in a frame
 // sandboxed with its own origin, which is never the app's (127.0.0.1), so that the dev server's own modules and live
@@ -224,13 +226,14 @@ function told(tab, parts) {
     fill(v.count, "Console ", el("span", { class: "num " + (log.errors ? "bad" : log.warnings ? "warm" : "good") }, counted));
     fill(v.list, log.lines.length ? log.lines.map(([kind, text]) => el("li", { class: "console-line " + kind }, el("span", { class: "console-kind" }, kind === "error" ? "error" : "warning"), el("span", { class: "console-text" }, text)))
         : el("li", { class: "console-none" }, "Nothing was written to the console."));
-    // A build tool's source that could not load: the bar of servers opens by itself, once for the tab (closed, it stays so).
+    // A build tool's source that could not load, or a file named from the site's root: the bar of servers opens by itself,
+    // once for the tab (closed, it stays so).
     const source = log.lines.map(([kind, text]) => (kind === "error" ? SOURCE.exec(text)?.[1] : null)).find(Boolean);
-    if (source && !tab.hinted) { tab.hinted = source; serversBar(tab, true, { auto: true }); }
+    if ((source || log.rooted) && !tab.hinted) { [tab.hinted, tab.rooted] = [source ?? log.rooted, !source]; serversBar(tab, true, { auto: true }); }
 }
 
 /** The bar of servers over a page (`open`), or none: why a page may need its own server (where a build tool's source of
- *  it could not load, `tab.hinted`); the servers on this PC that began to listen since the app started, the working
+ *  it could not load, or it names a file from its site's root: `tab.hinted`, `tab.rooted`); the servers on this PC that began to listen since the app started, the working
  *  folder's own first, each shown in a tab of its own with a click; where none of the folder's runs, the dev script of the
  *  page's package (the host's /api/servers), which a click puts in the question a command gets (the command and every
  *  script of the package it runs), whose Start starts what was shown (/api/servers/start) and shows it; and a port to
@@ -249,8 +252,9 @@ function serversBar(tab, open, { auto = false } = {}) {
         if (!(Number.isInteger(n) && n >= 1 && n <= 65535)) return port.focus(); // a port named wrong: the field again
         v.ctx?.openServer({ ...server, port: n }, how);
     };
-    const why = tab.hinted ? `The page could not load ${tab.hinted}: a build tool's source (Vite's, for one), which a browser runs only through that tool's own server. Here the folder's files are given as they are. Show the page from its server:`
-        : "A page made for a server of its own, such as a build tool's dev server, is shown from that server:";
+    const why = !tab.hinted ? "A page made for a server of its own, such as a build tool's dev server, is shown from that server:"
+        : tab.rooted ? `The page names ${tab.hinted} from its site's root, as a build tool's output does (Astro's, Vite's): an address that holds only on a server whose root is the page's own folder, so it shows here without its styles or pictures. Show the page from its server (or have its files named by relative addresses):`
+        : `The page could not load ${tab.hinted}: a build tool's source (Vite's, for one), which a browser runs only through that tool's own server. Here the folder's files are given as they are. Show the page from its server:`;
     const list = el("ul", { class: "server-list", "aria-label": "Servers that began to listen since the app started" }, el("li", { class: "server-none" }, "Looking…"));
     const start = el("div", { class: "server-start" }), said = el("p", { class: "server-said", role: "status", hidden: true });
     const port = el("input", { type: "number", min: "1", max: "65535", placeholder: "Port", "aria-label": "A port of this PC", title: "A port of this PC, if the server is not listed: one that ran before the app started",
@@ -377,6 +381,7 @@ addEventListener("message", e => {
     const { kind, text } = e.data;
     if (kind === "kept") return kept(String(text ?? ""));
     if (kind === "loaded") tab.log.loaded = Date.now();
+    else if (kind === "rooted") { if (tab.log.rooted) return; tab.log.rooted = String(text ?? "").slice(0, 200); } // the first file named from the site's root
     else if (kind === "error" || kind === "warn") {
         if (tab.log.lines.length < 200) tab.log.lines.push([kind, String(text ?? "").slice(0, 1000)]);
         tab.log[kind === "error" ? "errors" : "warnings"]++;

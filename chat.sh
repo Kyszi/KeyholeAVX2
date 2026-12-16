@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # For the user: talk to the engine from a terminal, or (serve.sh) serve it to other programs.
 #
-#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
-#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
+#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|own] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
+#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|own] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
 #
 # No word, or qwen: Qwen3.8-Flash-Next with a context of 32,768, never waiting for the SSD, with
 # its drafting head where the head's file is (its output differs from exact). qwen-lean: the same, with two
@@ -16,7 +16,8 @@
 # half of qwen-exact's; it needs the 163 GB 8-bit file). qwen4-35b: another model, Qwen4-35B-A3B (60 GB in
 # 8 bits), never waiting, with its drafting head; qwen4-35b-exact: the same, exact (66 to 77 tok/s on a 600-token
 # reply); qwen4-35b-q4: the same model with its experts in 4 bits, a file made once from the 8-bit one, exact (98
-# to 120 tok/s; see below). `bash chat.sh models` lists the words.
+# to 120 tok/s; see below). own: a model file of one's own of either family (a fine-tune), from KEYHOLE_OWN_MODEL and
+# the variables beside it (see below). `bash chat.sh models` lists the words.
 #
 # It takes the rig (`rig.sh`) for as long as the chat lasts and gives it back at the end: two
 # engines do not fit in this PC's memory, so other jobs wait meanwhile. It takes its turn in
@@ -59,9 +60,10 @@ case "$word" in
             qwen4-35b-q4kxl "Qwen4-35B-A3B from unsloth's UD-Q4_K_XL file (experts Q4_K, Q5_K and Q6_K by layer): exact, with its drafting head" \
             qwen4-35b-q5kxl "Qwen4-35B-A3B from unsloth's UD-Q5_K_XL file (experts Q5_K and Q6_K by layer): exact, with its drafting head" \
             qwen4-35b-q6kxl "Qwen4-35B-A3B from unsloth's UD-Q6_K_XL file (experts Q6_K): exact, with its drafting head" \
-            qwen4-35b-unc-q8 "Qwen4-35B-A3B uncensored from OpenUncensored's 8-bit file: exact, with the stock model's drafting head"
+            qwen4-35b-unc-q8 "Qwen4-35B-A3B uncensored from OpenUncensored's 8-bit file: exact, with the stock model's drafting head" \
+            own "A model file of one's own of Qwen4-35B-A3B or Qwen3.8-Flash-Next (a fine-tune), named by KEYHOLE_OWN_MODEL: exact, with the drafting head the engine finds that fits"
         exit ;;
-    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8) shift ;;
+    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8 | own) shift ;;
     *) word=qwen ;; # no word (what follows is the engine's flags): the model this project is built for
 esac
 case "$word" in
@@ -190,7 +192,16 @@ case "$word" in
         # The head's drafts over the vocabulary's first 65,536 tokens and the special ones (KEYHOLE_HEAD_LIST): a
         # draft step reads a quarter of its 508 MB output matrix, 0.9 to 1.0 ms for 1.7; the model checks every
         # draft, so the text is the same. KEYHOLE_HEAD_LIST=0: over all of the vocabulary.
-        export KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-65536}
+        # The 4-bit words, which are exact: the vocabulary's first 32,768 tokens and up to 4,096 tokens the context
+        # comes to hold (KEYHOLE_HEAD_SEEN), since a reply's rarer tokens are mostly ones its context already holds:
+        # the shorter list drafts as much and a draft step reads half the rows, 1.5% more written on the code reply
+        # and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's list with the
+        # tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before.
+        list=65536
+        case $word in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
+            [ "${KEYHOLE_HEAD_SEEN:-4096}" != 0 ] && { list=32768; [ "${KEYHOLE_HEAD_LIST:-$list}" != 0 ] && export KEYHOLE_HEAD_SEEN=${KEYHOLE_HEAD_SEEN:-4096}; } ;;
+        esac
+        export KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-$list}
         [ "$KEYHOLE_HEAD_LIST" = 0 ] && unset KEYHOLE_HEAD_LIST
         # The embedding table (515 MB) in RAM, as never waiting has it, so that a pass's rows are not read
         # from the drive before its first layer (some 0.15 ms a pass; KEYHOLE_TABLE=0: read from the drive).
@@ -245,6 +256,61 @@ case "$word" in
         # tensors, which are 2,048 wide where Flash-Next's are 2,560; the engine would refuse to load. It is left out.
         case "${KEYHOLE_LORA:-}" in *Flash-Next*) echo "KEYHOLE_LORA names an adapter for Flash-Next: not used with Qwen4-35B-A3B" >&2; unset KEYHOLE_LORA ;; esac
         set -- "$model" "$warm" --ctx "${KEYHOLE_CTX:-32768}" --ram-gb "${KEYHOLE_RAM_GB:-$ram}" "${fast[@]}" "${vision[@]}" "$@" ;;
+    # own: a model file of one's own, as the app's "Use own model" starts it (app/engine/modes.mjs, `ownPlan`), exact.
+    # KEYHOLE_OWN_MODEL: the model's GGUF file (its first part, where it is split). KEYHOLE_OWN_PLE: the n-gram (engram,
+    # PLE) table's file, for a fine-tune's file that leaves it out (`--ple`: a file of the table alone, unsloth's
+    # engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file, or the -00002-of-00002.gguf part of unsloth's split files).
+    # KEYHOLE_OWN_MTP: the drafting head, `default` (the engine takes the first mtp-*.gguf beside the model or in the
+    # folders beside its folder that fits it, else the head in the model's file, else none), `off`, or a head's file; a
+    # head that does not fit is said in the log and the model writes without it. KEYHOLE_OWN_VISION: a vision file,
+    # served. KEYHOLE_OWN_NAME: the model's id the server gives (`--name`; unset, the file's name). KEYHOLE_OWN_FAMILY:
+    # Qwen4-35B-A3B or Qwen3.8-Flash-Next, for its warm-up, RAM and switches; unset, the engine's `inspect` says it from
+    # the file's header (Qwen4-35B-A3B where it cannot). Qwen4-35B-A3B's switches are its 4-bit words' above; Flash-Next's
+    # its words'. KEYHOLE_HEAD=0 starts it without a head, as for every word.
+    own)
+        model=${KEYHOLE_OWN_MODEL:-}
+        [ -f "$model" ] || { echo "own needs KEYHOLE_OWN_MODEL, the model's GGUF file (its first part, where it is split)${model:+: there is no $model}" >&2; exit 1; }
+        family=${KEYHOLE_OWN_FAMILY:-}
+        if [ -z "$family" ]; then
+            for look in bin/keyhole-engine.exe engine/target/release/keyhole-engine.exe; do
+                [ -f "$look" ] && { case "$("$look" inspect "$model" --json 2>/dev/null)" in *'"family":"Qwen3.8-Flash-Next"'*) family=Qwen3.8-Flash-Next ;; esac; break; }
+            done
+        fi
+        family=${family:-Qwen4-35B-A3B}
+        mtp=${KEYHOLE_OWN_MTP:-default}
+        case $mtp in default) fast=(--mtp default) ;; off) fast=(--no-mtp) ;; *) fast=(--mtp "$mtp") ;; esac
+        [ "${KEYHOLE_HEAD:-1}" = 0 ] && fast=(--no-mtp)
+        ple=()
+        [ -n "${KEYHOLE_OWN_PLE:-}" ] && ple=(--ple "$KEYHOLE_OWN_PLE")
+        vision=() name=()
+        [ "${KEYHOLE_COMMAND:-chat}" != chat ] && [ -n "${KEYHOLE_OWN_VISION:-}" ] && [ -f "$KEYHOLE_OWN_VISION" ] && [ "${KEYHOLE_VISION:-1}" != 0 ] && vision=(--vision "$KEYHOLE_OWN_VISION")
+        [ "${KEYHOLE_COMMAND:-chat}" != chat ] && { n=${KEYHOLE_OWN_NAME:-$(basename "$model")}; n=${n%.gguf_file}; n=${n%.gguf}; [[ $n =~ -[0-9]{5}-of-[0-9]{5}$ ]] && n=${n%-*-of-*}; name=(--name "$n"); }
+        if [ "$family" = Qwen3.8-Flash-Next ]; then
+            ram=24
+            export KEYHOLE_MMA=${KEYHOLE_MMA:-0}
+            warm=results/cache/qwen-engine/warm-wiki-1200.bin
+            [ -f "$warm" ] || warm=engine/fixtures/qwen-warm-wiki-1200.bin
+        else
+            ram=16
+            [ "${fast[0]}" = --mtp ] && export KEYHOLE_REJECT=${KEYHOLE_REJECT:-1} KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-65536}
+            [ "${KEYHOLE_HEAD_LIST:-}" = 0 ] && unset KEYHOLE_HEAD_LIST
+            export KEYHOLE_BAR=${KEYHOLE_BAR:-0} KEYHOLE_TABLE=${KEYHOLE_TABLE:-1} KEYHOLE_HALVES=${KEYHOLE_HALVES:-0} KEYHOLE_WARM=${KEYHOLE_WARM:-share}
+            [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && export KEYHOLE_KV16=${KEYHOLE_KV16:-1} KEYHOLE_KVRAM=${KEYHOLE_KVRAM:-1}
+            warm=results/cache/qwen4-35b/warm-wiki-1200.bin
+            [ -f "$warm" ] || warm=engine/fixtures/qwen4-35b-warm-wiki-1200.bin
+        fi
+        set -- "$model" "$warm" --ctx "${KEYHOLE_CTX:-32768}" --ram-gb "${KEYHOLE_RAM_GB:-$ram}" "${ple[@]}" "${fast[@]}" "${vision[@]}" "${name[@]}" "$@" ;;
+esac
+# Conversations parked in RAM (KEYHOLE_PARK=2; 0: none) where the engine can park: the exact words, where nothing is
+# shed (KEYHOLE_SHED). A program that sends requests of another conversation between its own (Claude Code's side
+# requests, VS Code's) then finds its conversation again in about a second, where the engine read it again from where
+# the two part (results/park.md: two conversations interleaved, 29 to 31 s at the client for 114 to 118). The same
+# bits. With the old positions' keys in RAM (KEYHOLE_KVRAM, which the exact words of Qwen4-35B-A3B set past 131,072)
+# the VRAM cache's slots and the RAM pools' blocks are parked too. The app's table (app/engine/modes.mjs, `parkVars`)
+# has the same rule.
+case $word in
+    qwen | qwen-lean | qwen-fixed8 | qwen4-35b) ;;
+    *) [ "${KEYHOLE_SHED:-0}" = 0 ] && export KEYHOLE_PARK=${KEYHOLE_PARK:-2} ;;
 esac
 # With KEYHOLE_DRY set: what would run, and nothing is run (no rig is taken, no model is read).
 if [ -n "${KEYHOLE_DRY:-}" ]; then

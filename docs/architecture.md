@@ -128,12 +128,18 @@ pass's first draft step runs behind a pass's output on a guess (`KEYHOLE_GUESS`)
 with no word from the CPU (`KEYHOLE_CHAIN`); the head's catch-up runs behind the output (`KEYHOLE_BEHIND`).
 
 The launchers and the app set for Qwen4-35B-A3B, some by file (`chat.sh`, `app/engine/modes.mjs`): the head's drafts
-over the vocabulary's first 65,536 tokens and the special ones (`KEYHOLE_HEAD_LIST`), a checking run in one piece
+over the vocabulary's first 65,536 tokens and the special ones (`KEYHOLE_HEAD_LIST`; in the exact words of the files
+in 4 to 6 bits its first 32,768 and up to 4,096 tokens the context comes to hold, below), a checking run in one piece
 (`KEYHOLE_HALVES=0`), only the logits a pick needs sent into RAM (`KEYHOLE_FEW=1`, `qwen4/few.rs`), and in the exact
 words, where the reply is drawn, drafts drawn from the head's distribution and kept by rejection sampling
 (`KEYHOLE_REJECT=1`: the reply's distribution is the same, a seed gives another text). Where the reply is drawn a pass
 keeps about 2 tokens: 142 to 174 tok/s with 1.8 to 2.2 tokens a pass on the 4-bit-experts file, where the code reply
-has 4.2 (`results/now.md`). The head's own page is [qwen4-mtp.md](qwen4-mtp.md).
+has 4.2 (`results/now.md`). With `KEYHOLE_HEAD_SEEN=N` (the launchers set 4,096 for the exact words of the files in 4
+to 6 bits; the engine alone has it off) the head's list also takes the tokens the context comes to hold, up to N of
+them (`qwen4/draft.rs`, `Seen`): a reply's rarer tokens are mostly ones its context already holds, so a list of half
+the rows drafts as much, 1.5% more written on the code reply and 2.4% deep in a long session
+(`results/qwen4-35b.md`, "The drafting head's list with the tokens the context holds"). The head's own page is
+[qwen4-mtp.md](qwen4-mtp.md).
 
 **Drafts copied from the context** (wherever a pass writes exactly; `KEYHOLE_LOOKUP=0` none, `1` never waiting too):
 the engine holds the context's tokens and where each run of 2 to 32 of them last ended; a pass looks up the longest run
@@ -148,9 +154,13 @@ What the model reads (a tool's result, a file) and what it writes use different 
 hot set for the read tokens served 19.8% of the written picks (`results/qwen-hot.md`, "What the kinds share").
 
 1. **A prompt's piece trades by its own counts** once a layer's picks are known: the experts it picked most that VRAM
-   lacks take the places of those it picked least (`tiers.rs`, `bulk`), but an expert written tokens used outranks
-   every expert they did not (`batch.rs`, `standing`; `KEYHOLE_WRITTEN=0`). A piece of fewer than 256 positions
-   (`TRADES`) trades nothing. The CPU packs each move into RAM of the copy engine's own, and the engine copies it into
+   lacks take the places of those it picked least (`tiers.rs`, `bulk`). Where RAM holds every expert VRAM lacks, the
+   experts written tokens used keep their places and the others trade among themselves, for a lead of a 64th of the
+   piece's positions (`batch.rs`, `written_keep`, `picks_lead`; `KEYHOLE_WRITTEN=rank`, `KEYHOLE_PICKS_LEAD=2`), and
+   only a piece of 1,024 positions trades (`TRADES_HELD`): a read after a reply then leaves the reply's experts where
+   they are (`results/qwen-read.md`, "A session's reads after its replies"). Elsewhere an expert written tokens used
+   outranks every expert they did not (`standing`; `KEYHOLE_WRITTEN=0`: the picks alone), and a piece of fewer than
+   256 positions (`TRADES`) trades nothing. The CPU packs each move into RAM of the copy engine's own, and the engine copies it into
    its slot beside the queue's work once a count the queue writes after each layer's experts says the slot is no
    longer read; the layer's next experts wait for those copies on the GPU (`moves.rs`, `move_up`, `Pieces`;
    `KEYHOLE_READ_MOVES_DMA=0`: wgpu's queue, in the line before the experts). On UD-Q5_K_M's 50,000 tokens at a full
@@ -189,8 +199,9 @@ all positions of a piece, each expert once for all positions that picked it. Two
 layers as a pair, the GPU on one piece's layer up to its picks while the CPU computes the other's experts, the drive
 reading a layer's experts once for both (`qwen4/pairs.rs`; `KEYHOLE_PAIRS=0`): Flash-Next's 12,500-token read took 24
 to 25% less time. A shorter piece of 32 or more goes as its two halves, one half's CPU experts under the other's layer
-(`pairs.rs`, `halves`; `KEYHOLE_HALVES_FROM`), a piece that trades too, its layer's choices made once by the whole
-piece's picks (`batch.rs`, `Joint`; `KEYHOLE_TRADING_HALVES=0`). By length (a piece read as halves counts a half's
+(`pairs.rs`, `halves`; `KEYHOLE_HALVES_FROM`), a piece that trades too where it is not long, its layer's choices
+made once by the whole piece's picks (`batch.rs`, `Joint`); a long piece that trades goes alone
+(`KEYHOLE_TRADING_HALVES=1`: as its halves). By length (a piece read as halves counts a half's
 positions; `results/qwen-read.md`, "What holds today"):
 
 | positions | how the experts are computed | bits |
@@ -204,7 +215,7 @@ positions; `results/qwen-read.md`, "What holds today"):
 buffer: those 32 positions or more picked (`--scratch-from`), as many as leave the CPU no longer than the GPU
 (`batch.rs`, `scratch_choice`, `Balance`, the CPU's prices of the K-quants by an expert's bytes; `KEYHOLE_BALANCE=0`,
 `KEYHOLE_BALANCE_BYTES=0`); the CPU computes the rest, and where RAM holds every
-expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too (`KEYHOLE_VRAM_CPU=0`). Where RAM holds
+expert VRAM lacks and a pair waits for the GPU, VRAM's experts RAM holds too, where the CPU's kernels run on AVX-512 (`KEYHOLE_VRAM_CPU=0` never, `=1` on AVX2 as well); the balance's prices are the reference PC's unless `KEYHOLE_BALANCE_PRICES` gives a PC's own. Where RAM holds
 three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's RAM as its own memory and lays the
 scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
 `KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a
@@ -300,7 +311,8 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
 
 - **The APIs**: OpenAI's chat completions (`POST /v1/chat/completions`, `GET /v1/models`) and Anthropic's Messages API
   (`POST /v1/messages`, `/v1/messages/count_tokens`; `server/messages.rs`), which Claude Code and the app speak. Both
-  stream and carry tool calls.
+  stream and carry tool calls. `GET /v1/models` gives the context's tokens as `context_length`, `context_window` and
+  `max_model_len`, the names other servers give them, for clients that size a conversation by its window.
 - **Only what is new is read.** A request is rendered whole in the model's chat format (`engine/src/qwen.rs` and
   `qwen/`; the file's template picks Flash-Next's or Qwen4-35B-A3B's, `server/format.rs`) and cut into tokens
   (`engine/src/tokenizer.rs`, which keeps the long texts of the render before with their tokens, `encode_text_kept`: 5 ms
@@ -379,7 +391,7 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
   taken in Q8_0 from a file of their own; `results/qwen-mixed.md`).
 - **A LoRA adapter** (`KEYHOLE_LORA=FILE`): as the loader reads a tensor the adapter names, W + (alpha / rank) · B·A is
   put back into the tensor's own packing, so the kernels and VRAM's room are as without it (`engine/src/lora.rs`, called
-  by `gguf.rs`; `results/qwen-lora.md`). `chat.sh` leaves a Flash-Next adapter out of Qwen4-35B-A3B's words.
+  by `gguf.rs`; `results/qwen-lora.md`); a tensor the file holds in a K-quant is taken in Q8_0 instead (`promote`). `chat.sh` leaves a Flash-Next adapter out of Qwen4-35B-A3B's words.
 - **The files made on this PC** (the 4-bit-experts file, its uncensored copy): `engine make` writes them byte for byte as
   llama.cpp's llama-quantize did (`engine/src/make.rs` and `make/`; `results/made-files.md`).
 
@@ -391,10 +403,10 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | File | What it does |
 |---|---|
 | `engine/src/main.rs` | reads the command line and calls `engine/src/cli/`; the model's own commands (`verify`, `run`, `against`, `back`, `timing`, `mtp`) are in `qwen4/commands.rs` |
-| `engine/src/cli/` | `checks.rs` (`check`, `kernels`, `tokcheck`, `servecheck`), `tools.rs` (`keep`, `tokens`), `chat.rs`, `serve.rs`, `job.rs` (the app's tools in Windows jobs) |
+| `engine/src/cli/` | `checks.rs` (`check`, `kernels`, `tokcheck`, `servecheck`), `tools.rs` (`keep`, `tokens`), `chat.rs`, `serve.rs`, `inspect.rs` (`inspect`: what a start of a model file would find, from its files' headers alone), `job.rs` (the app's tools in Windows jobs) |
 | `engine/src/lib.rs` | the list of the engine's modules |
 | `engine/src/qwen4.rs` | the model's type, its constants, and the header that explains the whole path (read it first) |
-| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent, the head's keys and values as homes of experts: `KEYHOLE_HEAD_ROOM`), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `park.rs` (a context parked in RAM and taken back, `KEYHOLE_PARK`), `rows.rs` (embeddings and n-gram rows), `quants.rs` (unsloth's files at the load), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`; `run --passes`: every run's picks, VRAM's experts and the moves, for `lab/placement.py`), `commands.rs`; `tests.rs` |
+| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent, the head's keys and values as homes of experts: `KEYHOLE_HEAD_ROOM`), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `park.rs` (a context parked in RAM and taken back, `KEYHOLE_PARK`), `rows.rs` (embeddings and n-gram rows), `quants.rs` (unsloth's files at the load), `fit.rs` (a file's packings the load has no product for, repacked in Q8_0 as they load), `mtp.rs` (the head a start writes with: `--head`, `--mtp`, `--no-mtp`), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`; `run --passes`: every run's picks, VRAM's experts and the moves, for `lab/placement.py`), `commands.rs`; `tests.rs` |
 | `engine/src/qwen4_kernels.rs` and `qwen4_kernels/` | the GPU kernels, in WGSL: `products.rs`, `mixer.rs`, `delta.rs` (the linear attention), `delta_chunk.rs` (a long run's delta rule by chunks), `attention.rs`, `indexer.rs`, `long_scores.rs`, `kvram.rs`, `ple.rs` (the n-gram update), `router.rs` (the picks), `experts.rs` (VRAM's experts, a long piece's by expert), `few.rs`; `tests.rs` |
 | `engine/src/mma.rs` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it |
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
@@ -407,6 +419,7 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/tiers.rs` | which experts start where, and which trade places later |
 | `engine/src/gpu.rs` | the Vulkan device through wgpu, the raw Vulkan beside it (events, mapped and imported memory, the copy engine, SPIR-V), the stop `KEYHOLE_STOP` asks for |
 | `engine/src/gguf.rs` | the model file's header: tensors, settings, vocabulary; split files read as one |
+| `engine/src/sources.rs` | where a model's tensors come from: its files, and with `--ple` the n-gram table from a file of its own; the name a server gives the model |
 | `engine/src/lora.rs` | with `KEYHOLE_LORA=FILE`, an adapter checked against the model and merged as the tensors load |
 | `engine/src/scores.rs` | with `KEYHOLE_SCORES=FILE`, the router's best experts and their logits written for a study |
 | `engine/src/qwen4_vision.rs` | the vision encoder: a picture to the rows the text model reads |

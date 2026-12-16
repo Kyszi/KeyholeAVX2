@@ -302,6 +302,29 @@ impl KvRam {
         4 * self.slots
     }
 
+    /// Each sparse layer's table (park.rs reads them for `parts`' `used`).
+    pub(super) fn tables(&self) -> Vec<&Buffer> {
+        self.caches.iter().map(|c| &c.table).collect()
+    }
+
+    /// What a context past the cache's rows parks of the cache beside the shared buffers' rows, whose slots hold its
+    /// blocks (park.rs): of each sparse layer its table, owner, stamp, state, list, stack of free slots and queue,
+    /// whole, and of its two pools the first `used` slots, below which every block of the context there lies.
+    pub(super) fn parts(&self, used: usize) -> Vec<(&Buffer, u64, u64)> {
+        let block = (4 * self.key_bytes) as u64;
+        self.caches
+            .iter()
+            .flat_map(|c| [&c.table, &c.owner, &c.stamp, &c.state, &c.list, &c.free, &c.queue].into_iter().map(|b| (b, 0, b.size())).chain(c.pool.iter().map(move |p| (p, 0, used as u64 * block))))
+            .filter(|&(_, _, bytes)| bytes > 0)
+            .collect()
+    }
+
+    /// The cache in use again for a context taken back past its rows (park.rs), whose parts give its every buffer
+    /// as they were: `spill` would give them as a context that has just passed the rows has them.
+    pub(super) fn taken_back_past(&mut self) {
+        self.past = true;
+    }
+
     /// The cache's jobs for layer `l`'s `rest` at `at` (where open.rs puts them, after the
     /// attention's own): `resolve`, `gather`, the cache's `prep` (from the attention's own `prep`),
     /// and each of the attention's own jobs (`attention`) through the table, or as it is where it

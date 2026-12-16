@@ -38,7 +38,7 @@ OpenUncensored's edit of the model: a refusal direction taken out of the weights
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| `Qwen4-35B-A3B-Uncensored-Q8_0.gguf` (every matrix Q8_0, the n-gram table in the same file) | 59,402,710,592 | `5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f` |
+| `Qwen4-35B-A3B-Uncensored-Q8_0.gguf` (experts and projections Q8_0, the mixers and `ssm_beta_alpha` BF16, the n-gram table in the same file) | 59,402,710,592 | `5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f` |
 
 **Made on this PC:** `Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL.gguf`, 42,971,934,272 bytes, SHA-256 `2272e6c6eff61aaab005379e8b380002aa876e73b1a5b20cb8548f32aebbb602`: `lab/gguf_retype.py` writes the small tensors the download has in BF16 as the stock file has them (193 of 882 tensors), then `llama-quantize` puts the experts in IQ4_NL; about 9 minutes in all (the 90 s and 434 s of [results/qwen4-35b.md](qwen4-35b.md), "An uncensored copy"). The two commands are in [docs/qwen4-35b.md](../docs/qwen4-35b.md), section 10.
 

@@ -24,7 +24,7 @@ import { checks, fileLine } from "./checks.mjs";
 import { fit, fits, fitsAt } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { loadOf } from "./engine/load.mjs";
-import { WORDS, plan, served } from "./engine/modes.mjs";
+import { FAMILIES, WORDS, plan, served } from "./engine/modes.mjs";
 import { take } from "./engine/rig.mjs";
 import { answers, launch as launchEngine } from "./engine/serve.mjs";
 import { downloads, httpGet, present } from "./models/download.mjs";
@@ -33,7 +33,7 @@ import { rewriter } from "./models/rewrite.mjs";
 import { servers } from "./mcp.mjs";
 import { loads as pcLoads, parts, usage as engineUsage } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
-import { AUTO, CONTEXTS, ONLY, SWITCHES, contexts, described, file as realFile, folder as real, launch, takes } from "./settings.mjs";
+import { AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
  *  (`sums`: whether every shard has one, so that it can be checked and written anew). */
@@ -58,46 +58,79 @@ export function shellEnv(bash, more = {}) {
     return { ...env, ...more };
 }
 
-/** Runs a short script to its end and gives its standard output and error, and its exit status. */
-function brief(program, args, options) {
+/** Runs a short script to its end and gives its standard output and error, and its exit status; with `ms`, ends it
+ *  if it is still there after that many milliseconds (its status is then -2). */
+function brief(program, args, options, ms = 0) {
     return new Promise(resolve => {
         const child = spawn(program, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], ...options });
-        let out = "", err = "";
+        let out = "", err = "", late = false;
+        const timer = ms ? setTimeout(() => { late = true; child.kill(); }, ms) : null;
         child.stdout.setEncoding("utf8").on("data", chunk => (out += chunk));
         child.stderr.setEncoding("utf8").on("data", chunk => (err += chunk));
-        child.on("error", () => resolve({ out, err, code: -1 }));
-        child.on("close", code => resolve({ out, err, code }));
+        child.on("error", () => { clearTimeout(timer); resolve({ out, err, code: -1 }); });
+        child.on("close", code => { clearTimeout(timer); resolve({ out, err, code: late ? -2 : code }); });
     });
 }
 
-/** The folder dialog of Windows, through PowerShell 7, in front of the Edge window; or, with
- *  `file`, its dialog for a GGUF file (the LoRA adapter). Its text is fixed; the folder it opens at is given as a
- *  variable of its environment. "" if it was cancelled. (Keyhole.exe's window opens Windows' dialogs itself:
- *  app/host/shell.mjs.) */
-export async function pick(from, file = false) {
-    if (!WINDOWS) return pickLinux(from, file);
+/** The file dialog's title, by what the file is for: the page names one of these, never its own words. */
+export const PICKS = { lora: "A LoRA adapter", model: "The model's GGUF file (its first part, where it is split)", ple: "The n-gram (engram, PLE) table's GGUF file",
+    mtp: "A drafting head's GGUF file (mtp-*.gguf)", vision: "A vision file (mmproj-*.gguf)" };
+
+/** The folder dialog of Windows, through PowerShell 7, in front of the Edge window; or, with `file`, its dialog for a
+ *  GGUF file (unsloth's .gguf_file too) titled `title` (one of PICKS). Its text is fixed; the folder it opens at and
+ *  the title are given as variables of its environment. "" if it was cancelled. (Keyhole.exe's window opens Windows'
+ *  dialogs itself: app/host/shell.mjs.) */
+export async function pick(from, file = false, title = PICKS.lora) {
+    if (!WINDOWS) return pickLinux(from, file, title);
     const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.Application]::SetHighDpiMode('SystemAware');"
         + "$owner = [System.Windows.Forms.Form]@{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0; FormBorderStyle = 'None'; StartPosition = 'CenterScreen'; Size = [System.Drawing.Size]::new(1, 1) }; $owner.Show(); $owner.Activate();"
-        + (file ? "$dialog = [System.Windows.Forms.OpenFileDialog]@{ Title = 'A LoRA adapter'; Filter = 'GGUF files (*.gguf)|*.gguf|All files|*.*'; InitialDirectory = $env:KEYHOLE_PICK };"
+        + (file ? "$dialog = [System.Windows.Forms.OpenFileDialog]@{ Title = $env:KEYHOLE_PICK_TITLE; Filter = 'GGUF files (*.gguf, *.gguf_file)|*.gguf;*.gguf_file|All files|*.*'; InitialDirectory = $env:KEYHOLE_PICK };"
             + "if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.FileName) }"
             : "$dialog = [System.Windows.Forms.FolderBrowserDialog]@{ Description = 'The folder the model works in'; UseDescriptionForTitle = $true; SelectedPath = $env:KEYHOLE_PICK };"
             + "if ($dialog.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($dialog.SelectedPath) }");
-    const done = await brief("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, KEYHOLE_PICK: from || os.homedir() } });
+    const done = await brief("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, KEYHOLE_PICK: from || os.homedir(), KEYHOLE_PICK_TITLE: title } });
     if (done.code === -1) throw refuse(500, "the folder dialog needs PowerShell 7 (pwsh), which was not found");
     return done.out.trim();
 }
 
 /** Linux: the same dialogs through zenity (GTK) or kdialog (KDE), whichever is found first, opened at `from`. "" if it
  *  was cancelled. (The app's own window opens GTK's dialogs itself: app/host/shell.mjs.) */
-async function pickLinux(from, file) {
-    const at = from || os.homedir(), title = file ? "A LoRA adapter" : "The folder the model works in";
-    const zenity = ["zenity", ["--file-selection", `--title=${title}`, `--filename=${path.join(at, path.sep)}`, ...(file ? ["--file-filter=GGUF files | *.gguf", "--file-filter=All files | *"] : ["--directory"])]];
-    const kdialog = ["kdialog", ["--title", title, ...(file ? ["--getopenfilename", at, "GGUF files (*.gguf)"] : ["--getexistingdirectory", at])]];
+async function pickLinux(from, file, title = PICKS.lora) {
+    const at = from || os.homedir();
+    if (!file) title = "The folder the model works in";
+    const zenity = ["zenity", ["--file-selection", `--title=${title}`, `--filename=${path.join(at, path.sep)}`, ...(file ? ["--file-filter=GGUF files | *.gguf *.gguf_file", "--file-filter=All files | *"] : ["--directory"])]];
+    const kdialog = ["kdialog", ["--title", title, ...(file ? ["--getopenfilename", at, "GGUF files (*.gguf *.gguf_file)"] : ["--getexistingdirectory", at])]];
     for (const [program, args] of [zenity, kdialog]) {
         const done = await brief(program, args, {});
         if (done.code !== -1) return done.code === 0 ? done.out.trim() : "";
     }
     throw refuse(500, "the folder dialog needs zenity or kdialog, and neither was found");
+}
+
+/** What `keyhole-engine inspect` says of a model of one's own (`files`, as settings.mjs's `ownFiles` gives them): the
+ *  engine's one JSON object (engine/src/cli/inspect.rs: ok, the family, the n-gram table, the drafting head chosen or
+ *  refused, the vision file, errors and warnings), read from the files' headers alone, so in a second or two and with no
+ *  GPU. `program` is the engine's command ([the exe], or a stand-in's [node, script]); it is run with no shell, each
+ *  file one argument. An exit status of 1 (a start would stop) still gives the object; an engine that says nothing a
+ *  reading takes, or takes more than `ms`, gives an object of the same form with the reason in `errors`. `repacked`
+ *  sums the engine's `repacked_q8_0` by tensor: its tensors in all and each name's count and packings. */
+export async function inspect(program, files, ms = 30000) {
+    const head = files.mtp === "off" ? ["--no-mtp"] : ["--mtp", files.mtp === "custom" ? files.mtpFile : "default"];
+    const args = ["inspect", files.model, ...(files.ple ? ["--ple", files.ple] : []), ...head, ...(files.vision ? ["--vision", files.vision] : []), "--json"];
+    const done = await brief(program[0], [...program.slice(1), ...args], {}, ms);
+    let said = null;
+    try { said = JSON.parse(done.out.trim().split(/\r?\n/).filter(line => line.startsWith("{")).at(-1)); } catch {}
+    if (!said || typeof said !== "object") {
+        const why = done.code === -2 ? `the engine's check took more than ${ms / 1000} s` : done.code === -1 ? "the engine's program was not found"
+            : `the engine's check said no result: ${(done.err.trim().split(/\r?\n/).at(-1) || `status ${done.code}`).slice(0, 300)}`;
+        return { ok: false, file: files.model, errors: [why], warnings: [], repacked: { tensors: 0, by: [] } };
+    }
+    const by = [];
+    for (const r of Array.isArray(said.repacked_q8_0) ? said.repacked_q8_0 : []) {
+        const same = by.find(b => b.tensors === r.tensors);
+        if (same) { same.count += +r.count || 0; same.from = [...new Set([...same.from, ...(r.from ?? [])])]; } else by.push({ tensors: String(r.tensors), count: +r.count || 0, from: [...(r.from ?? [])] });
+    }
+    return { ...said, ok: said.ok === true, errors: said.errors ?? [], warnings: said.warnings ?? [], repacked: { tensors: by.reduce((n, b) => n + b.count, 0), by } };
 }
 
 /** Why an engine ended, in its log's words: after a panic, the lines under it (the panic's own line names a source
@@ -164,6 +197,11 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     let child = null, winpid = 0, holder = "", why = "", since = 0, ran = null, said = [], next = null, attempt = null;
     const modes = WORDS; // the words a start takes, and what each is
     const contextsOf = Object.fromEntries(modes.map(m => [m.word, contexts(m.word)])); // and the contexts each takes
+    // A file of one's own: its contexts by its family (a profile not yet checked as Qwen4-35B-A3B's), and the check that
+    // runs now, by the profile's id or "" for files not saved (the page waits for its answer).
+    const ownContexts = Object.fromEntries(Object.keys(FAMILIES).map(family => [family, contexts(OWN, family)]));
+    contextsOf[OWN] = ownContexts["Qwen4-35B-A3B"];
+    let checking = null;
     let claudeAt = "", terminal = null; // Claude Code's command, if this PC has one, and its terminal while it is open
     // The engine's log, once a second while it runs: this engine's load (its own line of what went where), and its
     // last lines (counts and seconds, as the engine writes them). The last load under each mode and context is kept
@@ -260,7 +298,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), starts: startsNow(), reset, update: updates?.view() ?? null });
+        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
     // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings, and writing them
@@ -332,14 +371,33 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     /** What the engine's word is (the panel's state) while the app holds the engine's state, or "" where the log's state stands. */
     const word = () => ({ idle: "Not started", waiting: "Waiting for the rig", starting: "Starting", stopping: "Stopping", ended: "The engine has stopped" })[phase] ?? (phase === "loading" && !load ? "Loading the model" : "");
 
-    /** Checks a start's choices, each by its rule; a mode must be one of the modes' words. */
+    /** A saved model of one's own by its id, or a refusal. */
+    const ownOf = id => settings.get().own.find(p => p.id === id) ?? (() => { throw refuse(400, "there is no model of one's own by that id"); })();
+    /** Checks a start's choices, each by its rule; a mode must be one of the modes' words, or `own` with the id of a
+     *  model of one's own (`own`, else the one the settings have chosen). */
     function choose(b) {
         const mode = String(b.mode ?? "");
-        if (!modes.some(m => m.word === mode)) throw refuse(400, "a mode is one of the launch script's words");
+        if (mode !== OWN && !modes.some(m => m.word === mode)) throw refuse(400, "a mode is one of the launch script's words");
+        const own = mode === OWN ? ownOf(typeof b.own === "string" ? b.own : settings.get().ownId) : null, takes = contexts(mode, own?.family);
         const effort = b.effort ?? settings.get().effort, context = b.context ?? settings.get().context;
         if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw refuse(400, "the effort is low, medium, high, xhigh or max");
-        if (context !== AUTO && !contexts(mode).includes(context)) throw refuse(400, `the context of ${mode} is one of ${contexts(mode).join(", ")}, or 0 for this PC's longest`);
-        return { mode, effort, context, folder: real(b.folder ?? settings.get().folder) };
+        if (context !== AUTO && !takes.includes(context)) throw refuse(400, `the context of ${own ? own.name : mode} is one of ${takes.join(", ")}, or 0 for this PC's longest`);
+        return { mode, effort, context, folder: real(b.folder ?? settings.get().folder), ...(own && { own: { id: own.id, name: own.name } }) };
+    }
+
+    /** Checks a model of one's own with the engine (`inspect`), one check at a time. With `id`, a saved one: the family
+     *  found is kept with it, for its starts' flags (app/engine/modes.mjs). */
+    async function check(files, id = "") {
+        if (checking) throw refuse(409, "a check of a model's files is running: wait for it");
+        checking = { id, since: Date.now() };
+        tell();
+        try {
+            const said = await inspect(engine, files);
+            const family = Object.hasOwn(FAMILIES, said.family) ? said.family : "", now = settings.get().own, at = now.findIndex(p => p.id === id && JSON.stringify(ownFiles(p, false)) === JSON.stringify(files));
+            if (at >= 0 && now[at].family !== family) try { settings.set({ own: now.map((p, i) => (i === at ? { ...p, family } : p)) }); } catch {}
+            hooks.say(`app: the engine checked a model's files: ${said.ok ? "it would start" : "it would not start"}${family ? `, ${family}` : ""}, ${said.errors.length} errors, ${said.warnings.length} warnings`);
+            return said;
+        } finally { checking = null; tell(); }
     }
 
     /** A start: the rig waited for and taken, the port found free, the engine started. The choices and the settings
@@ -348,7 +406,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
      *  (`only`), and kept for the modes that do. A stop while the start waits ends the wait; a start that cannot begin
      *  says why, in words the page shows, and leaves the rig free. */
     async function begin(choice) {
-        settings.set({ mode: choice.mode, effort: choice.effort, context: choice.context, folder: choice.folder });
+        settings.set({ mode: choice.mode, effort: choice.effort, context: choice.context, folder: choice.folder, ...(choice.own && { ownId: choice.own.id }) });
         hooks.move(choice.folder);
         hooks.effort(choice.effort);
         [phase, ran, why, holder, said, winpid, since, load, tail, size, usage] = ["starting", choice, "", "", [], 0, Date.now(), null, [], -1, null];
@@ -370,7 +428,18 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         const vars = { ...given.env, KEYHOLE_CTX: String(choice.context), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) };
         hooks.say(`app: a start for a context of ${choice.context}`);
         tell();
-        const made = plan(choice.mode, vars, repo, given.flags);
+        // A model of one's own is checked again first (its files may have changed since it was saved): a start that would
+        // stop at its load is said here, in the engine's own words, and the family found gives the flags.
+        let own = null;
+        if (choice.own) {
+            own = settings.get().own.find(p => p.id === choice.own.id);
+            if (!own) return failed(mine, "that model of one's own is no longer saved");
+            const said = await check(ownFiles(own, false), own.id).catch(e => ({ ok: false, errors: [e.message] }));
+            if (gone()) return ended(mine);
+            if (!said.ok) return failed(mine, `${own.name} would not start: ${said.errors.join("; ") || "the engine's check says so"}`);
+            own = settings.get().own.find(p => p.id === own.id) ?? own;
+        }
+        const made = plan(own ? { own } : choice.mode, vars, repo, given.flags);
         if (made.error) return failed(mine, made.error);
         const rig = await take(repo, { signal: mine.abort.signal, told: who => { if (!gone()) { [phase, holder] = who ? ["waiting", who] : ["starting", ""]; tell(); } } });
         if (!rig) return ended(mine);
@@ -382,7 +451,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         reset = { when: "start", since: found[0]?.since ?? null, list: found };
         if (found.length) hooks.say(`app: Windows logged ${found.length} reset${found.length === 1 ? "" : "s"} of the GPU since the app's last look`);
         if (gone()) { pending.unshift(...found); rig.release(); return ended(mine); }
-        const run = launchEngine({ root: repo, program: engine, args: served(made.args, vars, port), env: env({ ...vars, ...made.env }), log, rig, first: found.map(r => r.line + "\n").join("") });
+        const run = launchEngine({ root: repo, program: engine, args: served(made.args, vars, port, made.family), env: env({ ...vars, ...made.env }), log, rig, first: found.map(r => r.line + "\n").join("") });
         [child, winpid, phase, since] = [run, run.child.pid ?? 0, "loading", Date.now()];
         hooks.started();
         tell();
@@ -492,7 +561,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             },
             "POST /api/app/pick": async b => {
                 if (b.file === true) {
-                    const chosen = await dialog(typeof b.from === "string" && path.isAbsolute(b.from) ? path.dirname(b.from) : "", true);
+                    const chosen = await dialog(typeof b.from === "string" && path.isAbsolute(b.from) ? path.dirname(b.from) : "", true, PICKS[b.what] ?? PICKS.lora);
                     return { file: chosen ? realFile(chosen) : "" };
                 }
                 const chosen = await dialog(typeof b.from === "string" && path.isAbsolute(b.from) ? b.from : "");
@@ -502,6 +571,42 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             },
             "POST /api/app/folder": b => { const dir = real(b.folder); return { folder: dir, wide: hooks.wide(dir) }; },
             "POST /api/app/settings": b => { const now = settings.set(b.set ?? {}); hooks.settings?.(now); tell(); return { settings: now }; },
+            // Models of one's own: a check of their files by the engine (a saved one by `id`, or the files of `own`, each
+            // checked by settings.mjs's rules first), a save (a new one is given an id from its name), a delete, a choice.
+            "POST /api/app/own-check": async b => {
+                const saved = typeof b.id === "string" && b.id ? ownOf(b.id) : null;
+                let files;
+                try { files = ownFiles(saved ?? b.own, !saved); } catch (e) { throw refuse(400, e.message); }
+                return { check: await check(files, saved?.id ?? "") };
+            },
+            "POST /api/app/own-save": b => {
+                const p = b.own, now = settings.get().own;
+                if (typeof p !== "object" || p === null) throw refuse(400, "a model of one's own is given as its names and files");
+                let id = typeof p.id === "string" && p.id ? p.id : "";
+                if (!id) {
+                    const stem = String(p.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "model";
+                    for (let n = 1; !id || now.some(q => q.id === id); n++) id = n === 1 ? stem : `${stem}-${n}`;
+                }
+                const old = now.find(q => q.id === id), same = old && JSON.stringify(ownFiles(old, false)) === JSON.stringify(ownFiles(p, false));
+                const next = { ...p, id, family: same ? old.family : "" }; // other files: the family is the next check's to say
+                const set = settings.set({ own: old ? now.map(q => (q.id === id ? next : q)) : [...now, next], ownId: id });
+                hooks.settings?.(set);
+                tell();
+                return { id, settings: set };
+            },
+            "POST /api/app/own-delete": b => {
+                const id = ownOf(String(b.id ?? "")).id, s = settings.get();
+                const set = settings.set({ own: s.own.filter(p => p.id !== id), ...(s.ownId === id && { ownId: "" }) });
+                hooks.settings?.(set);
+                tell();
+                return { settings: set };
+            },
+            "POST /api/app/own-choose": b => {
+                const id = b.id === "" ? "" : ownOf(String(b.id ?? "")).id, set = settings.set({ ownId: id });
+                hooks.settings?.(set);
+                tell();
+                return { settings: set };
+            },
             // The notice of a newer release, dismissed for that version (host/updates.mjs).
             "POST /api/app/update-dismiss": b => { if (!updates) throw refuse(404, "there is no check for updates here"); updates.dismiss(String(b.version ?? "")); return {}; },
             // The update in one click (host/update-install.mjs): downloaded, checked and unpacked beside this folder; then,

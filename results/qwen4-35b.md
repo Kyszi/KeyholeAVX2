@@ -144,6 +144,7 @@ later section of the same measure.
 | 2026-12-13 | [The GPU's share of a written pass's RAM experts, priced: some 4.6% of the writing at a long context (2026-12-13, not built)](#the-gpus-share-of-a-written-passs-ram-experts-priced-some-46-of-the-writing-at-a-long-context-2026-12-13-not-built) | 4.6% of a real session's writing, priced; a fetch of 1 to 4 experts 147 to 454 us | priced; built after it and taken out: no gain on the same text |
 | 2026-12-13 | [A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated (2026-12-13)](#a-call-of-the-cpus-experts-its-wake-ups-shared-a-task-a-thread-nothing-allocated-2026-12-13) | UD-Q5_K_M 199.76 and 201.85 tok/s for 188.45 and 193.00 | holds |
 | 2026-12-13 | [The GPU's share of a written pass's RAM experts, built: no gain on the same text (2026-12-13)](#the-gpus-share-of-a-written-passs-ram-experts-built-no-gain-on-the-same-text-2026-12-13) | the same 1,100 tokens 182.27 and 185.81 tok/s with it, 182.24 and 187.20 without | negative |
+| 2026-12-15 | [The drafting head's list with the tokens the context holds (`KEYHOLE_HEAD_SEEN`, 2026-12-15, off unless set)](#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set) | 1.0 to 1.5% more written on one text written again, 1.6 to 2.9% deep in a long session | holds, off unless set |
 
 ## The files the gate reads
 
@@ -3462,7 +3463,7 @@ this one, so differences of a point or two between rules on one text are not set
 is the default; what stays is the benchmark, read with that section beside it, and the fix of point 4
 ([below](#a-real-session-on-the-half-cache-and-the-pinned-pool-no-gain-both-off-again-2026-12-13-later)).
 
-**A real session, by its passes.** A real session of Claude Code on the engine on UD-Q5_K_M (the app's settings for a
+**A real session, by its passes.** A real session in the app's chat on UD-Q5_K_M (the app's settings for a
 context of 262,144, `KEYHOLE_TIMES=1`; 146 requests, 99,873 tokens written, contexts up to 174,045) took the engine 772
 s: 657 writing (calls 64,542 tokens in 400 s, thinking 33,674 in 244 s, answers 1,657 in 12 s), 89 reading 75,330
 prompt tokens, 26 encoding pictures. Of the 648 s its 26,624 passes took, by the log's own tables:
@@ -3559,8 +3560,8 @@ host's; Flash-Next, which has neither.
 
 ## A real session on the half cache and the pinned pool: no gain, both off again (2026-12-13, later)
 
-The section above was "not checked: a real session on the new defaults". It is checked here: a real session of Claude
-Code on the engine on UD-Q5_K_M with the half cache and the pool pinned (the app's settings for a context of 262,144,
+The section above was "not checked: a real session on the new defaults". It is checked here: a real session in the
+app's chat on UD-Q5_K_M with the half cache and the pool pinned (the app's settings for a context of 262,144,
 `KEYHOLE_TIMES=1`; 93 requests, 78,052 tokens written, contexts up to 135,989), beside the session of the section
 above, of the same day on the same PC, with the whole cache and the pool as it was (146 requests, 99,873 tokens, up to
 174,045). The two sessions did different work, so they are set side by side a kind of pass at a time and a part of the
@@ -3711,3 +3712,161 @@ calls under 40,960 positions 175.6 tok/s for 179.8, thinking 156.1 for 156.4, ca
 by kind are those without it, within some 2%. The run took 502 s of the model's time where the afternoon's took 574,
 but it wrote 12% fewer tokens (the draw took another path), and the afternoon's had the half cache, which was slower
 from 40,960 to 81,920 ("A real session on the half cache and the pinned pool"). Left off.
+
+Two more sessions in the app's chat on 2026-12-14, on the build with the read rules of
+[qwen-read.md](qwen-read.md#a-sessions-reads-after-its-replies-2026-12-14), one without the switch (134 requests) and
+the next with it (105 requests; the load kept 4,424 experts in VRAM for 4,262): VRAM served 0.1 to 0.8 points more of
+a reply's picks by depth (under 48,000 positions, 48,000 to 100,000, past 100,000), a written token's time by depth
+was within the drafts' spread (6.18 ms for 6.19 from 48,000 to 100,000), and the reads by size took 1.8% more on the
+same mix (`lab/readcycle.py session`). Again nothing a session shows.
+
+## The drafting head's list with the tokens the context holds (`KEYHOLE_HEAD_SEEN`, 2026-12-15, off unless set)
+
+A draft step's largest product is the head's output over its list of tokens: with `KEYHOLE_HEAD_LIST=65536`, 65,569
+rows of 2,048 weights in 4 bits, 75.5 MB. Alone it takes a third of a step's some 0.43 ms, and over fewer rows what
+their bytes take (`kbench outputs ROWS q4`, ms on the GPU's clock, one position, the best of 7 and their median):
+
+| rows | 65,569 | 16,384 | 4,096 |
+|---|---|---|---|
+| ms | 0.144, 0.147 | 0.024, 0.024 | 0.009, 0.009 |
+
+Drafting is a tenth of the code reply: 2,796 drafts made in 711 passes, 1.8 ms a pass by the passes' lengths, of the
+reply's 12.0 s (release 0.1.14's engine, the command of "Where a written pass's time goes on release 0.1.8"). A shorter
+list reads less and drafts less, since a token outside the list is never drafted. The list of 65,536 already costs
+drafts: with every token in it (`KEYHOLE_HEAD_LIST=0`) the same reply, the same text, takes 691 passes for 711 and
+keeps 2,309 drafts for 2,289, at 222.61 tok/s for some 249, each step reading the whole matrix's 286 MB.
+
+**Which drafts a list cannot make** (`python -I lab/headlist.py drafts MODEL TRACE TEXT`, on the `KEYHOLE_TRACE` of a
+run with `KEYHOLE_HEAD_LIST=0`): of the drafts the run kept, those whose token is not among the vocabulary's first K
+tokens and the control tokens, and of those the ones whose token the context had not held before the draft's place.
+The code reply, and a conversation kept as tokens and written again as kept (not shipped: 14,639 tokens, 12,693 of
+them a model's; 1,766 of thinking, 4,444 of answers, 6,483 of calls):
+
+| the list's first tokens | the code reply, of 2,309 kept: outside the list, and not held before | the conversation, of 8,982 kept |
+|---|---|---|
+| 4,096 | 471, 138 | 2,185, 282 |
+| 8,192 | 261, 95 | 1,449, 201 |
+| 16,384 | 177, 64 | 908, 134 |
+| 32,768 | 80, 33 | 471, 62 |
+| 65,536 | 32, 12 | 136, 22 |
+
+Most of what a list lacks the context already holds: a name, a path, a word of the request. With the context's tokens
+the first 32,768 lack what the first 65,536 lack today on the code reply (33 for 32) and less than half of it on the
+conversation (62 for 136). By the tokens written, not the drafts (`lab/headlist.py cover`): of a session of Claude
+Code on the engine kept the same way (`$C/qwen-hot/cc-engine.bin`, 103,003 tokens, 79,068 written), 2.82% are outside
+the list of 65,536, and 1.22% outside the first 32,768 and not held before, which would add 1,103 rows.
+
+**What was built** (`KEYHOLE_HEAD_SEEN=N` beside `KEYHOLE_HEAD_LIST=K`; `engine/src/qwen4/draft.rs`, `Seen`). The list
+has room for N tokens more, and each token the context comes to hold that the list lacks takes its next place: a
+prompt's piece's tokens as it is read, a pass's as it ends. Its row of the head's output matrix goes into VRAM and
+the list's new length to the kernel that finds the ten, both with the queue's next submission, and its row of the
+head's embedding into the chain's rows in RAM; so a token is drafted from the pass after the one that first holds
+it. The rows past the list's length are zeros, and the ten are found among the list's own (`k::top10_live`: TOP10
+with its end read from a word; the test `top10_live_is_the_cpus_over_the_list`). Where a prompt's piece begins a
+context anew, or less than an eighth of the room is left, the tokens the context gave leave the list and the latest
+of the context come back, the newest first, into half the room, so that conversations one after another do not fill
+it. The head's output matrix as its file has it stays in RAM for the rows: 286 MB.
+
+**The text is the same**, since the model checks every draft whatever list it came from. `back` on the 8-bit file
+with its head (`$E back $MQ4 $C4/warm-wiki-300.bin engine/fixtures/qwen-ref-code-tokens.bin --vram-gb 9 --still
+--batch 4 --tokens 8 --at 40 --head $HEAD4`) prints the same bits at 9 of 9 rows and `ef9e70d34fde17a3` with
+`KEYHOLE_HEAD_LIST=65536`, with `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096`, and on release 0.1.14's engine. With
+the switch unset nothing is made or read differently: UD-IQ4_XS's gate `ccedd55e2892fec9`, `cargo test` 248 passed.
+
+**Measured on one text, written again whatever the drafts.** Two free runs with different drafts can write two
+texts: the code reply with a list of 16,384 or 32,768 and the context's tokens, and with `--draft 4`, parted from the
+reply as the app writes it, since which experts VRAM holds at a near tie follows the passes. So each text is read and
+written again as kept (`KEYHOLE_READS=@KINDS KEYHOLE_READS_WRITE=1`: a draft stays where it is the text's token), with
+the app's settings for UD-IQ4_XS; `lab/headlist.py kept LOG OUT` makes the code reply's two files from a run's log:
+
+```
+export KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+  KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1 KEYHOLE_READS_WRITE=1
+KEYHOLE_HEAD_LIST=K [KEYHOLE_HEAD_SEEN=N] KEYHOLE_READS=@OUT-kinds.bin $E run $MUX $C/qwen4-35b/warm-wiki-1200.bin OUT.bin \
+  --tokens 2 --ctx 32768 --batch 1354 --ram-gb 16 --head $HEAD4Q --draft 8                       # the code reply; --batch 1024 for the two below
+KEYHOLE_READS_FROM=60000 ... $C/qwen-hot/cc-engine.bin --tokens 2 --ctx 131072 --batch 1024 ...  # the session, its first 60,000 tokens read as one prompt
+```
+
+The code reply's 3,000 tokens (a run a rig job; two sittings, the second after the semicolon, its six runs in the
+order 65,536, 32,768 and 4,096, 65,536 and 4,096 twice, 32,768 and 4,096, 65,536):
+
+| the list | tok/s | passes | drafting, ms a pass of four |
+|---|---|---|---|
+| 65,536, as the app starts it | 244.34, 245.69, 245.45; 246.16, 242.80 | 712 | 1.32 to 1.36 |
+| 65,536 and 4,096 the context holds | 248.54; 248.35, 248.25 | 700; 702 | 1.36 to 1.40 |
+| 32,768 and 8,192 | 247.34, 248.61 | 714 | 1.14 |
+| 32,768 and 4,096 | ; 249.80, 248.70 | 714 | 1.16 |
+| 24,576 and 8,192 | 246.81 | 725 | 1.10 |
+| 16,384 and 8,192 | 244.13 | 730 | 1.02 |
+
+The passes of the list as it is are the same in every run, and those of 32,768 with the context's tokens; with 65,536
+two of 2,302 kept drafts differ between the sittings: a token's row reaches VRAM with the queue's next submission,
+whichever thread makes it.
+
+The conversation's 12,693 written tokens, at up to 14,639 positions (four runs in turn in one sitting, twice):
+
+| the list | tok/s |
+|---|---|
+| 65,536 | 212.94, 212.67; 212.49, 210.30 |
+| 32,768 and 4,096 the context holds | 215.39, 214.33 (before and after the first two) |
+| 65,536 and 4,096 | 213.64, 213.39 (between the last two) |
+
+The session of Claude Code from its 60,000th token on: 32,709 tokens written at 60,000 to 103,003 positions (seven
+runs in one sitting, in the order 1 to 7; then five in a second, a to e), its 25 reads of 12,506 tokens at 904 to
+932 tok/s in every run:
+
+| the list | tok/s (the run's place) | experts in VRAM | drafting, ms a pass of four | tokens the list took |
+|---|---|---|---|---|
+| 65,536 | 175.82 (1), 176.80 (4), 176.78 (7) | 5,993 | 1.85, 1.87, 1.87 | |
+| 65,536 and 4,096 the context holds | 179.33 (6) | 5,991 | 1.91 | 391 |
+| 32,768 and 4,096 | 179.87 (2), 180.98 (3); 180.87 (b), 181.28 (c) | 6,013 | 1.67 to 1.69 | 1,103 |
+| 16,384 and 4,096 | 181.52 (5); 182.09 (a), 180.37 (d) | 6,024 | 1.54 to 1.57 | 1,890 |
+| 8,192 and 4,096 | ; 180.94 (e) | | 1.47 | 2,707 |
+
+So with the context's tokens, by the list's first tokens:
+
+| | 65,536 | 32,768 | 16,384 |
+|---|---|---|---|
+| the code reply | +1.4% | +1.5% | -0.3% |
+| the short conversation | +1.0% | +1.0% | |
+| the long session, deep in its context | +1.6% | +2.4% | +2.8% |
+
+Deep in a long context the lists of 8,192, 16,384 and 32,768 are one within the runs' spread (180.94; 181.33 over
+three runs; 180.75 over four); on the code reply, whose context is 1,354 tokens of prompt, a list under 32,768 loses
+more in drafts than its rows give (`docs/negative-results.md`, "The head's list cut to its first 16,384 tokens"). So
+32,768: it reads 33 MB less a step than the list of 65,536 and leaves VRAM as much.
+
+**In a session in the app** (2026-12-16; UD-IQ4_XS at a context of 262,144, `KEYHOLE_HEAD_SEEN=4096` beside the list
+of 65,536, the effort high; `lab/logdepth.py`): 103 requests wrote 83,398 tokens at 194.5 tok/s with the context from
+40,000 to 164,000 positions and read 81,260 at 1,200 tok/s, and nothing failed. Against the session of 2026-12-14 on
+the same file without the switch (another task; its load kept 5,994 experts in VRAM, this one 5,790), by kind and
+depth: calls 223.4 tok/s for 230.1 from 40,960 to 81,920 positions and 220.5 for 219.2 from 81,920 to 136,000;
+thinking 167.6 for 156.4 and 162.5 for 157.7. Two tasks and two loads differ by more than the texts written again
+say the list gives, so a session neither shows the gain nor speaks against it.
+
+**Less than the bytes promise.** Over 36,897 rows the output product alone takes some 0.07 ms less than over 65,569,
+0.28 ms for a pass of four's four steps; its drafting took 0.18 ms less. Where the rest goes was not found.
+
+**The launchers' default since 2026-12-16**, for the exact words of the files in 4 to 6 bits: `chat.sh` and the app's
+launch table set `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096` (`KEYHOLE_HEAD_SEEN=0`, which the app's "Further
+switches" take, keeps the list of 65,536 alone, as before). The engine alone has the switch off, so the gates'
+commands run as they did. The 8-bit words and the never-waiting word keep the list of 65,536: the head's 8-bit file
+and that mode were not run with it.
+
+**Not checked:** a free-running drawn reply; Flash-Next's head and the head's 8-bit file with the switch; never
+waiting; a context past 103,003 positions; a list that shortens as the context grows; why the drafting falls by less
+than the bytes; the two lists side by side at the app's context of 262,144 (the long session's runs above are at a
+context of 131,072 with keys in 32 bits; at 262,144 with 16-bit keys and the old ones in RAM, where VRAM holds more
+experts at those positions, the same text was written at 195.01 and 193.91 tok/s with the launchers' default, and the
+list of 65,536 was not run there). The renewal was run with a room of 64 on the conversation
+(`KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=64`): the context's tokens left the list 7 times, it took 480 in all, and
+the same 12,693 tokens were written (210.50 tok/s).
+
+**Found on the way and not mended: the head's gate.** `engine mtp` on the 8-bit file ("The gate") no longer prints
+its recorded line, on release 0.1.14's engine as on this build. Its reference (`mtp-check-prose.bin`, made on
+2026-12-04) is of the head before unsloth's of 2026-12-07: 86 of 94 first drafts are the reference's. And the command
+ends on a copy of every position's raw keys of the head, which have been a ring since 2026-12-09 (`KEYHOLE_HEAD_RING`),
+past the end of their buffer. With `KEYHOLE_HEAD_RING=0` it ends: the ten as the GPU finds them are the CPU's at 282
+of 282 steps, and the head's cache hashes to `00caf0a913fff221` filled by the chains and filled in runs of 8, the same
+bits (`eed15236e4922751` was the head's before). The gate wants its reference made again from the head's file of
+today (`lab/qwen4_mtp.py check`) and its command the ring off, or its last part the ring's own keys.

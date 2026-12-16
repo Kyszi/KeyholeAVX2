@@ -14,7 +14,11 @@
 //! conversion/qwen4exp.py, `_SHARED_INPUT_MERGES`). An adapter is trained on the two and names them apart (attn_qkv and
 //! attn_gate for the file's attn_qkv_gate): each pair is merged into its half's rows of the one tensor (`HALVES`).
 //!
-//! Merged: what the loader reads whole (the GPU's tensors) in Q8_0, F32, F16 or BF16. Refused, each with a line
+//! Merged: what the loader reads whole (the GPU's tensors) in Q8_0, F32, F16 or BF16; and in a K-quant (Q4_K, Q5_K, Q6_K,
+//! IQ4_XS, as unsloth's files hold some of these tensors), which has no packing of ggml's to round W' back into: such a
+//! tensor is loaded in Q8_0 instead (`promote`), each row as ggml's dequantize_row gives it, the pairs added, then packed
+//! as Q8_0 is, and computed by the product of that packing as the files that hold it in Q8_0 have it, in more VRAM (its
+//! weights 8.5 bits for 4.25 to 6.56). Refused, each with a line
 //! that says why: a file that is not a LoRA adapter, or is one for another architecture; a tensor of the file
 //! that is not half of a pair; a pair for a tensor the model does not have, for a routed expert's, for one of the
 //! two tables the CPU reads row by row from the model file, for a tensor of another packing (the 4-bit file's
@@ -34,6 +38,7 @@ pub struct Adapter {
     path: PathBuf,
     alpha: f32,
     pairs: HashMap<String, Vec<Pair>>,     // by the name of the model's tensor they change: one pair, or one a half
+    promote: BTreeMap<String, u32>,        // of those, the ones the file holds in a K-quant, by its packing (`promote`)
     merged: Mutex<(HashSet<String>, f64)>, // the tensors merged so far, and the seconds that took
 }
 
@@ -111,7 +116,7 @@ impl Adapter {
             decode(t.typ, &raw, &mut values);
             halves.entry(base).or_default()[which] = Some((t, values));
         }
-        let mut pairs: HashMap<String, Vec<Pair>> = HashMap::new();
+        let (mut pairs, mut promote): (HashMap<String, Vec<Pair>>, BTreeMap<String, u32>) = (HashMap::new(), BTreeMap::new());
         for (base, [a, b]) in halves {
             let (Some(a), Some(b)) = (a, b) else {
                 return Err(no(format!("{base} has only one of its pair, .lora_a and .lora_b")));
@@ -124,8 +129,12 @@ impl Adapter {
             if base == "token_embd.weight" || base == "per_layer_token_embd.weight" {
                 return Err(no(format!("names {base}, a table the CPU reads row by row from the model file: it is not merged")));
             }
-            if !matches!(w.typ, gguf::Q8_0 | gguf::F32 | gguf::F16 | gguf::BF16) {
-                return Err(no(format!("names {base}, which this model holds in {}: the adapter is merged into Q8_0, F32, F16 and BF16", gguf::type_name(w.typ))));
+            let kquant = crate::kquants::Kq::of(w.typ).is_some();
+            if !matches!(w.typ, gguf::Q8_0 | gguf::F32 | gguf::F16 | gguf::BF16) && !kquant {
+                return Err(no(format!("names {base}, which this model holds in {}: the adapter is merged into Q8_0, F32, F16 and BF16, and into the K-quants as Q8_0", gguf::type_name(w.typ))));
+            }
+            if kquant {
+                promote.insert(name.clone(), w.typ);
             }
             let (da, db) = (&a.0.dims, &b.0.dims);
             // A half has its own rows of the tensor that holds it, where the model's settings say how many
@@ -158,12 +167,54 @@ impl Adapter {
             }
         }
         let alpha = g.floats.get("adapter.lora.alpha").copied().unwrap_or(0.0) as f32;
-        Ok(Adapter { path: path.to_path_buf(), alpha, pairs, merged: Mutex::new((HashSet::new(), 0.0)) })
+        Ok(Adapter { path: path.to_path_buf(), alpha, pairs, promote, merged: Mutex::new((HashSet::new(), 0.0)) })
     }
 
     /// The names of the tensors it changes.
     pub fn names(&self) -> impl Iterator<Item = &String> {
         self.pairs.keys()
+    }
+
+    /// The tensors it changes that the file holds in a K-quant, with that packing: the loader takes them in Q8_0
+    /// (`promote`).
+    pub fn promoted(&self) -> impl Iterator<Item = (&String, &u32)> {
+        self.promote.iter()
+    }
+
+    /// A tensor the file holds in K-quant `kq`, `raw` as read, `cols` weights a row, in Q8_0 with the pairs for
+    /// `name` added: each row as ggml's dequantize_row gives it (kquants.rs), the pairs that cover it added as `merge`
+    /// adds them, then packed as `encode` packs Q8_0. The rows shared among the cores.
+    pub fn promote(&self, name: &str, kq: crate::kquants::Kq, cols: usize, raw: &[u8]) -> Vec<u8> {
+        let t0 = Instant::now();
+        let (from, to) = (kq.row_bytes(cols), row_bytes(gguf::Q8_0, cols));
+        let rows = raw.len() / from;
+        let mut out = vec![0u8; rows * to];
+        let pairs = self.pairs.get(name).map_or(&[][..], Vec::as_slice);
+        let share = rows.div_ceil(std::thread::available_parallelism().map_or(1, |n| n.get())).max(1); // rows a thread
+        std::thread::scope(|scope| {
+            for (n, (part, into)) in raw.chunks(share * from).zip(out.chunks_mut(share * to)).enumerate() {
+                scope.spawn(move || {
+                    let (mut row, mut sum) = (vec![0f32; cols], vec![0f32; cols]);
+                    for (i, (src, dst)) in part.chunks_exact(from).zip(into.chunks_exact_mut(to)).enumerate() {
+                        let r = n * share + i;
+                        kq.dequantize(src, &mut row);
+                        for p in pairs.iter().filter(|p| (p.row..p.row + p.b.len() / p.rank).contains(&r)) {
+                            sum.fill(0.0);
+                            for (j, b) in p.b[(r - p.row) * p.rank..][..p.rank].iter().enumerate() {
+                                sum.iter_mut().zip(&p.a[j * cols..][..cols]).for_each(|(sum, a)| *sum += b * a);
+                            }
+                            let scale = self.scale(p.rank);
+                            row.iter_mut().zip(&sum).for_each(|(w, sum)| *w += scale * sum);
+                        }
+                        encode(gguf::Q8_0, &row, dst);
+                    }
+                });
+            }
+        });
+        let mut merged = self.merged.lock().unwrap();
+        merged.0.insert(name.to_string());
+        merged.1 += t0.elapsed().as_secs_f64();
+        out
     }
 
     /// llama.cpp's scale for a pair of rank `rank`: alpha / rank, or 1 where the file gives no alpha.
@@ -238,7 +289,7 @@ fn merge(typ: u32, cols: usize, raw: &mut [u8], a: &[f32], b: &[f32], rank: usiz
 }
 
 /// Weights as f32, from Q8_0 (ggml-quants.c, dequantize_row_q8_0), F32, F16 or BF16.
-fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
+pub(crate) fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
     match typ {
         gguf::Q8_0 => {
             for (block, w) in bytes.chunks_exact(34).zip(out.chunks_exact_mut(32)) {
@@ -254,7 +305,7 @@ fn decode(typ: u32, bytes: &[u8], out: &mut [f32]) {
 
 /// f32 weights into Q8_0 as ggml-quants.c's quantize_row_q8_0_ref does (a block's scale d = amax / 127, stored
 /// in f16; its codes roundf(x * (1 / d)), by the f32 d), or into F32, F16 or BF16.
-fn encode(typ: u32, row: &[f32], bytes: &mut [u8]) {
+pub(crate) fn encode(typ: u32, row: &[f32], bytes: &mut [u8]) {
     match typ {
         gguf::Q8_0 => {
             for (block, x) in bytes.chunks_exact_mut(34).zip(row.chunks_exact(32)) {
@@ -425,6 +476,43 @@ mod tests {
         }
         assert_eq!(got, by_hand);
         assert!(g.lora.as_ref().unwrap().said().unwrap().contains(": rank 1, scale 1 (alpha 0), in "));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A tensor the file holds in a K-quant (Q5_K and Q6_K here, as unsloth's UD-IQ4_XS and UD-Q5_K_M hold the
+    /// attention's attn_qkv_gate) is taken in Q8_0 as the loader takes it (qwen4/open.rs): each row as ggml's
+    /// dequantize_row gives it, W + (alpha / rank) B·A by the tests' own reference, then Q8_0 as ggml packs it.
+    #[test]
+    fn lora_takes_a_k_quant_tensor_in_q8_0() {
+        use crate::kquants::{tests::random_blocks, Kq};
+        let d = dir("kquant");
+        for (kq, seed) in [(Kq::Q5k, 21), (Kq::Q6k, 22)] {
+            let (path, name) = (d.join(format!("model-{}.gguf", kq.name())), "blk.0.attn_qkv_gate.weight");
+            let raw = random_blocks(kq, 3, seed);
+            write(&path, &[("general.architecture", MODEL)], None, &[(name, vec![256, 3], kq.typ(), raw.clone())]);
+            let (a, b) = (noise(2 * 256, seed + 1).iter().map(|v| v * 0.05).collect::<Vec<_>>(), noise(3 * 2, seed + 2));
+            write(&d.join("lora.gguf"), &ADAPTER, Some(4.0), &[
+                (&format!("{name}.lora_a"), vec![256, 2], gguf::F32, floats(&a)),
+                (&format!("{name}.lora_b"), vec![2, 3], gguf::F32, floats(&b)),
+            ]);
+            let mut g = gguf::read(&path).unwrap();
+            let lora = Adapter::open(&d.join("lora.gguf"), &g).unwrap();
+            assert_eq!(lora.promoted().collect::<Vec<_>>(), vec![(&name.to_string(), &kq.typ())]);
+            for (name, &stored) in lora.promoted() {
+                g.tensors.get_mut(name).unwrap().typ = gguf::Q8_0;
+                g.promoted.insert(name.clone(), stored);
+            }
+            g.lora = Some(lora);
+            let got = g.bytes(&mut File::open(&path).unwrap(), name, gguf::Q8_0).unwrap();
+            let mut held = vec![0f32; 3 * 256];
+            for (row, out) in raw.chunks_exact(kq.row_bytes(256)).zip(held.chunks_exact_mut(256)) {
+                kq.dequantize(row, out);
+            }
+            let wanted: Vec<f32> = (0..3 * 256).map(|n| { let (i, k) = (n / 256, n % 256); held[n] + 2.0 * (b[2 * i] * a[k] + b[2 * i + 1] * a[256 + k]) }).collect();
+            assert_eq!(got, q8_0(&wanted), "{}", kq.name());
+            assert!(got != q8_0(&held), "the pair changed nothing");
+            assert!(g.lora.as_ref().unwrap().said().unwrap().starts_with("KEYHOLE_LORA: 1 tensors merged from "));
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
 

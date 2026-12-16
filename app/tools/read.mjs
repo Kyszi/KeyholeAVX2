@@ -6,14 +6,14 @@ import { file } from "../common.mjs";
 import { locate } from "./files.mjs";
 import { run } from "./run.mjs";
 
-// A tool's result is read by the engine at about 100 tokens a second, into a context of 32,768 at the least.
-
-export const LINES = 400, TEXT = 16000; // of a file a call: about 4,500 tokens
+// Of a file a call, at the base: about 4,500 tokens, for an engine that reads a result at about 100 tokens a second
+// into a context of 32,768. A faster engine with a longer context gets more a call (`env.scale`, sizes.mjs).
+export const LINES = 400, TEXT = 16000;
 export const PICTURES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".bmp": "image/bmp" }; // what the engine decodes
 const picture = (media_type, bytes) => ({ type: "image", source: { type: "base64", media_type, data: bytes.toString("base64") } });
 
-/** A file's lines from `offset` on, numbered as `cat -n` numbers them; a picture as a picture; pages of a PDF
- *  as pictures. */
+/** A file's lines from `offset` on, numbered as `cat -n` numbers them, LINES of them or TEXT characters a call at the
+ *  base and `env.scale()` times that where the host says so; a picture as a picture; pages of a PDF as pictures. */
 export async function read(a, env) {
     const given = file(a), { target } = locate(given);
     const stat = fs.statSync(target, { throwIfNoEntry: false });
@@ -31,10 +31,11 @@ export async function read(a, env) {
     if (bytes.subarray(0, 8192).includes(0)) throw new Error(`${given} is not a text file`);
     const lines = bytes.toString("utf8").split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
-    const from = Math.max(1, Math.trunc(Number(a.offset) || 1)), most = Math.min(LINES, Math.max(1, Math.trunc(Number(a.limit) || LINES)));
+    const times = env.scale?.() ?? 1, room = Math.round(LINES * times), text = Math.round(TEXT * times);
+    const from = Math.max(1, Math.trunc(Number(a.offset) || 1)), most = Math.min(room, Math.max(1, Math.trunc(Number(a.limit) || room)));
     if (from > lines.length) return lines.length ? `[${given} has ${lines.length} lines]` : `[${given} is empty]`;
     let out = "", n = from;
-    for (; n <= lines.length && n < from + most && out.length < TEXT; n++) out += `${n}\t${lines[n - 1].length > 2000 ? lines[n - 1].slice(0, 2000) + " [line cut]" : lines[n - 1]}\n`;
+    for (; n <= lines.length && n < from + most && out.length < text; n++) out += `${n}\t${lines[n - 1].length > 2000 ? lines[n - 1].slice(0, 2000) + " [line cut]" : lines[n - 1]}\n`;
     return out + (n <= lines.length ? `[lines ${from} to ${n - 1} of ${lines.length}: offset ${n} gives the next]` : "");
 }
 

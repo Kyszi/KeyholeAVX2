@@ -133,6 +133,11 @@ impl Lookup {
         }
     }
 
+    /// The context's tokens before position `len`, as far as the history holds them.
+    pub(super) fn before(&self, len: usize) -> &[u32] {
+        &self.text[..len.min(self.text.len())]
+    }
+
     /// The context goes back to `len` positions: the places of its runs are found again.
     pub(super) fn cut(&mut self, len: usize) {
         if len < self.text.len() {

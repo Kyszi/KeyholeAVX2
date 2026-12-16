@@ -24,7 +24,8 @@ decodes a token's row of its embedding from the head's file in RAM. Both models 
 | where it is on | `qwen` (never waiting, the default) and `qwen-exact`, where its file is (`KEYHOLE_HEAD=0`: off) | every word, where its file is |
 | drafts a pass | 3 at most (`DRAFT`, `engine/src/qwen4.rs`) | 3 on the 8-bit files; up to 7 on the files in 4 to 6 bits (`--draft 8`, cut to a run of 8 positions less the pass's own token) |
 | the confidence a pass drafts on at (the product of its drafts' probabilities among the head's ten best) | 0.3 never waiting; exact 0.7, and 0.8 where the reply is drawn and no call is being written (`SURE`, `SAMPLED`) | the 8-bit files as Flash-Next; the files in 4 to 6 bits the first three drafts from 0.5 (`KEYHOLE_SURE`, `KEYHOLE_SURE_DRAWN`), the later ones at 0.9 (`KEYHOLE_DEEP`), and none past the third where the reply is drawn and no call is being written |
-| the head's logits over a list of tokens | no: over all 248,320 (measured, and not kept as the default) | the first 65,536 and the special tokens (`KEYHOLE_HEAD_LIST=65536`) |
+| the head's logits over a list of tokens | no: over all 248,320 (measured, and not kept as the default) | the first 65,536 and the special tokens (`KEYHOLE_HEAD_LIST=65536`); the first 32,768 where the row below holds |
+| the list also holding the tokens the context comes to hold | off, not tried | in the exact words of the files in 4 to 6 bits (`KEYHOLE_HEAD_SEEN=4096` beside a list of the first 32,768): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again ([results/qwen4-35b.md](../results/qwen4-35b.md), "The drafting head's list with the tokens the context holds") |
 | drafts copied from the context | in `qwen-exact` | in every exact word |
 | rejection sampling where the reply is drawn | off | in the exact words (`KEYHOLE_REJECT=1`) |
 

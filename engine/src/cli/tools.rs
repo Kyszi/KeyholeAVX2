@@ -99,7 +99,7 @@ pub fn keep(trace: &Path, warm: &Path, slots: usize, vram: usize, prompt: usize,
             (0..prompt).for_each(|t| (0..layers).for_each(|l| text.ids(t, l).for_each(|id| lately[id as usize] += 1.0)));
             for l in 0..layers {
                 let uses: Vec<usize> = lately[l * experts..][..experts].iter().map(|&u| u as usize).collect();
-                for (up, down) in bulk(&uses, &hot[l * experts..][..experts]) {
+                for (up, down) in bulk(&uses, &hot[l * experts..][..experts], LEAD) {
                     let (up, down) = (l * experts + up, l * experts + down);
                     (hot[up], hot[down]) = (true, false);
                     if ram.slot_of[up] != NONE {

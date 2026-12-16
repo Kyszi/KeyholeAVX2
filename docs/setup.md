@@ -57,7 +57,7 @@ cd Keyhole
 Check the tools of step 1:
 
 ```
-bash chat.sh models          # sixteen lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
+bash chat.sh models          # seventeen lines, a launcher word each; the first: qwen<TAB>Qwen3.8-Flash-Next, never waiting for the SSD, with its drafting head (...); the default
 node app/tests/claude-tools.mjs     # ok
 claude --version             # the version of Claude Code
 ```
@@ -287,7 +287,10 @@ app/engine/modes.mjs WORD` prints the command a start of WORD runs.
 
 From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (OpenAI's chat-completions API on
 `http://127.0.0.1:8080/v1` and Anthropic's Messages API on `/v1/messages`), `bash code.sh WORD` (Claude Code in the
-folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises.
+folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. A
+client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
+from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
+[other-tools.md](other-tools.md) has the settings of some coding tools; the app's Engine screen gives them filled in.
 
 ### The launch scripts' switches
 
@@ -303,15 +306,19 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/quants.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
 | `KEYHOLE_HEAD=0` | `chat.sh`, the app | no drafting head: its VRAM goes to experts; exact modes write the same text slower | with it, where its file is |
 | `KEYHOLE_VISION=0` | `chat.sh`, the app | served without the vision file: no pictures | with it, where its file is |
+| `KEYHOLE_OWN_MODEL`, `KEYHOLE_OWN_PLE`, `KEYHOLE_OWN_MTP`, `KEYHOLE_OWN_VISION`, `KEYHOLE_OWN_NAME`, `KEYHOLE_OWN_FAMILY` | `chat.sh` (the word `own`) | a model file of one's own of either family (a fine-tune): its GGUF file (its first part, where it is split); its n-gram (engram, PLE) table's file, which a fine-tune's file often leaves out (`--ple`); its drafting head, `default`, `off` or a head's file (`--mtp`, `--no-mtp`); a vision file; the model's id the server gives (`--name`); its family, `Qwen4-35B-A3B` or `Qwen3.8-Flash-Next` (its warm-up, RAM and switches). The app's "Use own model" ([app.md](app.md)) starts the same | `own` stops without the model's file; no table given apart; the head `default`; no pictures; the file's name; the family `keyhole-engine inspect` reads from the file |
 | `KEYHOLE_SPARE_GB` | the engine | the GPU memory the engine leaves free for other programs, in GB (below) | 0.5 in the engine; the scripts and the app set 0.6 |
 | `KEYHOLE_LORA` | the engine | one LoRA adapter in llama.cpp's GGUF format, merged at the load; an adapter is made for one model's tensors, and `chat.sh` leaves out a Flash-Next one on a Qwen4-35B-A3B word ([modes.md](modes.md), "A LoRA adapter") | none |
 | `KEYHOLE_THINK` | the engine | a cap on a reply's thinking, in tokens; `0`: none | half of the reply's room ([modes.md](modes.md), "Effort") |
 | `KEYHOLE_PORT` | `code.sh`, the app | the engine's port | 8080 |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
-| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; not with `--shed`, `KEYHOLE_KVRAM` in use (the exact Qwen4-35B-A3B words turn it on past a context of 131,072), the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)) | none: a second conversation overwrites the first's positions |
+| `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed`, the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
 | `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
 | `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
+| `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/qwen4-35b.md](../results/qwen4-35b.md), "The drafting head's list with the tokens the context holds") | the list alone |
+| `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/vram-scratch-balance.md](../results/vram-scratch-balance.md)) | the reference PC's |
+| `KEYHOLE_VRAM_CPU` | the engine | `1`: in a long read the CPU may take VRAM's experts that RAM holds where the GPU sets the pace, on any CPU; `0`: never | only on a CPU with AVX-512 |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
 | `KEYHOLE_MCP` | `code.sh`, the app | the name of one stdio MCP server of `~/.claude.json`, given to Claude Code ([app.md](app.md), "An MCP server") | none |
 | `KEYHOLE_NODE` | `code.sh` | the Node.js that runs the tools' servers (the app gives its own) | `node` on the PATH |
@@ -328,7 +335,8 @@ these for the words named, each only where it is not set already; the records of
 | Variable | Set to | For | The engine, unset |
 |---|---|---|---|
 | `KEYHOLE_BAR` | `0`: the experts' VRAM not mapped for the CPU | every Qwen4-35B-A3B word | mapped, where the card allows |
-| `KEYHOLE_HEAD_LIST` | `65536`: the head drafts over the vocabulary's first 65,536 tokens and the special ones (`0`: all) | every Qwen4-35B-A3B word | all of the vocabulary |
+| `KEYHOLE_HEAD_LIST` | `65536`: the head drafts over the vocabulary's first 65,536 tokens and the special ones (`0`: all); `32768` with `KEYHOLE_HEAD_SEEN` | every Qwen4-35B-A3B word; `32768` for the exact words of the files in 4 to 6 bits | all of the vocabulary |
+| `KEYHOLE_HEAD_SEEN` | `4096`: beside the list, the head drafts from up to 4,096 tokens the context comes to hold (`0`: the list of 65,536 alone, as before) | the exact words of Qwen4-35B-A3B's files in 4 to 6 bits | the list alone |
 | `KEYHOLE_TABLE` | `1`: the embedding table in RAM | every Qwen4-35B-A3B word | read from the drive in exact mode |
 | `KEYHOLE_WARM` | `64` (MiB of the GPU's cache warm-up); `share`: only while the CPU computes a fifth of the picks or more | `64`: the 8-bit words; `share`: the 4- to 6-bit words | 64 without the head, none with it |
 | `KEYHOLE_HALVES` | `0`: a checking run in one piece | the 4- to 6-bit words | in two halves |
@@ -339,8 +347,10 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units | every Flash-Next word | on |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
-The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`,
-`KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG` (`app/settings.mjs`). The app and `code.sh` start the engine with
+The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
+`KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
+[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK` and `KEYHOLE_SSD_LOG`
+(`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
 prints what a measurement needs; each is named in the code where its feature is and in the feature's record.
@@ -362,7 +372,8 @@ GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
 [modes.md](modes.md), "Context", says what each context costs. The scripts' default is 32,768 tokens; the choices are
 32,768, 49,152, 65,536, 98,304 and 131,072, 262,144 for Qwen4-35B-A3B's words, and 524,288 for its exact words of the
 files in 4 to 6 bits (`app/settings.mjs`). The app's
-"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, never past 131,072
+"auto" is the longest context whose full keys and values in 32 bits fit in 45% of the card, and for Qwen4-35B-A3B
+within what the driver's budget leaves beside its other parts (49,152 on an 8 GB card), never past 131,072
 (`app/fit.mjs`). Claude Code's longest reply is a quarter of the context (`code.sh`).
 
 ### The first minute

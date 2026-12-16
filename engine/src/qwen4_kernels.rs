@@ -299,6 +299,15 @@ pub fn top10() -> (String, usize) {
     (TOP10.replace("PARTSu", &format!("{PARTS}u")), PARTS)
 }
 
+/// TOP10 over the first of its N logits only, as many as the word after `part`'s lists says: the head's list where
+/// it grows with the tokens the context holds (qwen4/draft.rs `Seen`), whose rows past that count are not yet tokens.
+pub fn top10_live() -> (String, usize) {
+    let (source, parts) = top10();
+    let stop = "let stop = min(N, (group.x + 1u) * size);";
+    assert!(source.matches(stop).count() == 1, "TOP10's first round ends at N");
+    (source.replace(stop, "let stop = min(part[PARTS * K * 2u], (group.x + 1u) * size);"), parts)
+}
+
 /// The ten largest of N logits and their places, largest first, of equal ones the first (what
 /// qwen4.rs `head_top` finds on the CPU), so that a draft step hands the CPU 80 bytes and not the
 /// vocabulary's logits. Two rounds: with FIRST, workgroup g the ten largest of its PARTS-th of the

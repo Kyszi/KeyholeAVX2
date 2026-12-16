@@ -2,7 +2,7 @@
 
 The current numbers in one place, each with where it was measured. The records around this page
 say how each came to be; when a newer measurement replaces one here, this page changes with it.
-Last brought up to date: on 2026-12-13, Qwen4-35B-A3B's section, with release 0.1.11's numbers. The Qwen3.8-Flash-Next
+Last brought up to date: on 2026-12-14, Qwen4-35B-A3B's section, with release 0.1.12's numbers. The Qwen3.8-Flash-Next
 sections were not measured again then, but the latest release numbers were put at their top: Flash-Next's sessions are of 2026-12-04, its code reply with the
 head and the moves of 2026-12-02 and 2026-12-04, the rest of 2026-11-30. The engine runs two families: Qwen4-35B-A3B and
 Qwen3.8-Flash-Next. The records of the models it no longer runs (gpt-oss, Ornith-1.5, Qwen3.8-27B) are in
@@ -15,20 +15,21 @@ S790 2 TB NVMe, Windows 11 (`rig.json`).
 
 Flash-Next's architecture smaller: 40 layers of 256 experts, 8 of them a token, 35 billion weights. Its record is
 [qwen4-35b.md](qwen4-35b.md), its files [quants.md](quants.md) (unsloth's) and [models.md](models.md). In 4 or 5 bits
-all its experts fit VRAM and RAM, so no token reads the drive. The numbers are single runs of release 0.1.11's engine
-(2026-12-13) as the app starts each file, the most likely token written, a context of 32,768 unless a line says
-otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.11"). How they came to be, round by round from 2026-12-05:
+all its experts fit VRAM and RAM, so no token reads the drive. The numbers are single runs of release 0.1.12's engine
+(2026-12-14) as the app starts each file, the most likely token written, a context of 32,768 unless a line says
+otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.12"). How they came to be, round by round from 2026-12-05:
 [archive/now-qwen4-35b-to-0.1.7.md](archive/now-qwen4-35b-to-0.1.7.md).
 
 | | UD-IQ4_XS | UD-Q4_K_XL | UD-Q5_K_M | UD-Q6_K_XL |
 |---|---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens, tok/s | **247.57** | 246.43 | 227.46 | 192.92 |
-| Experts in VRAM, of 10,240 | 6,380 | 5,048 | 4,588 | 4,024 |
-| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 652.93 to 663.40 | 819.30 | 783.51 | 808.28 to 810.98 |
-| The same in pieces of 300 | 802.09 to 802.74 | 851.78 | 778.41 | 775.13 to 779.82 |
-| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,443.74** | 1,366.25 | 1,306.91 | 1,274.74 |
+| Writing: the code prompt's reply of 3,000 tokens, tok/s | **249.84** | 247.23 | 218.03 | 194.31 |
+| Experts in VRAM, of 10,240 | 6,469 | 5,124 | 4,661 | 4,084 |
+| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 669.48 | 822.31 | 790.92 | 811.73 |
+| The same in pieces of 300 | 829.78 | 930.03 | 900.10 | 926.28 |
+| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,448.18** | 1,373.43 | 1,316.42 | 1,281.63 |
 
-The 4-bit-experts file read the same 100,000 tokens at 1,469.04 tok/s.
+The 4-bit-experts file read the same 100,000 tokens at 1,494.23 tok/s. UD-Q5_K_M's code reply is another text than
+0.1.11's from its 303rd token on (the prompt's last bits, at a near tie): 543 passes for 527, each as fast.
 
 - **In 0.1.11** (2026-12-13): UD-Q5_K_M writes 3.2 to 5.3% faster at a context of 32,768 and 3.3% at a load of
   262,144, from a call of the CPU's experts that shares its wake-ups and gives a task to a thread without allocating
@@ -37,6 +38,13 @@ The 4-bit-experts file read the same 100,000 tokens at 1,469.04 tok/s.
   is 11 to 13% faster than on 0.1.8. A session-shaped read of 50,000 tokens at 262,144 on UD-Q5_K_M: 1,167.7 tok/s for
   0.1.10's 1,035.4 ([qwen-read.md](qwen-read.md), the sections of 2026-12-13).
 
+- **In 0.1.12** (2026-12-14): a session's reads after its replies. With the replies written between
+  them, a cycle of 24 reads took 8.4% less on UD-Q5_K_M at a context of 262,144 and 6.1% less on UD-IQ4_XS (reads of
+  300 to 700 tokens some 20% less, a whole pair of pieces as before), the replies written as fast, and a fresh read
+  of 50,000 tokens went at 1,269 tok/s for 1,173: a read no longer puts back the experts the reply before moved out
+  ([qwen-read.md](qwen-read.md#a-sessions-reads-after-its-replies-2026-12-14)). In a real session on UD-IQ4_XS, reads of
+  512 to 1,023 tokens went at 1,121 tok/s for 759, and the reads of the session before would take 6.4% less, some
+  0.9% of a session; on UD-Q5_K_M 7.8% less, the reads of 2,048 to 4,095 tokens at 1,142 tok/s for 1,024.
 - **Reads in 0.1.10** (2026-12-12, against 0.1.9 in one sitting, as the app starts each file): 50,000 tokens at a
   context of 262,144 at 1,456.63 tok/s on UD-IQ4_XS (0.1.9: 1,252.19) and 1,333.94 on UD-Q5_K_M (1,202.39); the code
   prompt in the app's pieces of 1,024 at 1,022.53 (797.85); pieces of 300 as before (587.51 for 587.42); writing as
@@ -58,7 +66,7 @@ The 4-bit-experts file read the same 100,000 tokens at 1,469.04 tok/s.
   255,000 tokens ([kv-ram.md](kv-ram.md), "Two sessions in the app"). The app offers 524,288 for the exact words of the
   files in 4 to 6 bits: a session there on UD-IQ4_XS wrote 157.6 tok/s from 262,144 to 388,292 tokens and read at 809
   ([kv-ram.md](kv-ram.md), "A session in the app at 524,288").
-- **The other files** were not measured on 0.1.11. Each file's mean KL from the 8-bit file on the code reply
+- **The other files** were not measured on 0.1.12. Each file's mean KL from the 8-bit file on the code reply
   ([quants.md](quants.md)): the IQ4_NL-experts file made on this PC 1.37e-2, UD-IQ4_XS 1.77e-2, UD-Q4_K_M 1.20e-2,
   UD-Q4_K_XL 9.44e-3, UD-Q5_K_M 5.90e-3, UD-Q5_K_XL 4.70e-3, UD-Q6_K_XL 5.38e-3. The larger a file's experts, the
   fewer VRAM holds and the more the CPU computes at RAM's rate.
@@ -69,7 +77,7 @@ likely token at 46 of 46, KL −1.2e-9, hash `c01cb1a95f03ab1d`; the 4-bit-exper
 `7b1ae35bde8da98a`; unsloth's UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
 `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL
 `0327825f23a1ce3d` (the commands: [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates"; the results:
-[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.11's own engine printed
+[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.12's own engine printed
 UD-IQ4_XS's, UD-Q5_K_M's, UD-Q4_K_M's, the 4-bit-experts file's and Flash-Next's.
 
 ### Where a pass's time goes
@@ -176,7 +184,10 @@ variable.
 
 `chat.sh qwen4-35b-q4` (Qwen4-35B-A3B's 4-bit-experts file, exact): the head, with its 4-bit copy where
 that is there, a checking run in one piece (`KEYHOLE_HALVES=0`), the cache warm-up by the CPU's share
-(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`),
+(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since 2026-12-16, not in a release yet, the
+exact words of the files in 4 to 6 bits take `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096`: the vocabulary's first
+32,768 tokens and those the context comes to hold, [qwen4-35b.md](qwen4-35b.md), "The drafting head's list with the
+tokens the context holds"),
 16 GB of RAM for experts, which hold every expert VRAM does not ([qwen4-35b.md](qwen4-35b.md), "The experts in
 4 bits"); the 8-bit words set `KEYHOLE_WARM=64` and the list, with 24 GB. The words of the files in 4 to 6 bits
 (the 4-bit-experts file, its uncensored copy and unsloth's) also draft up to 7 tokens a pass (`--draft 8`, the first

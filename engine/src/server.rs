@@ -4,8 +4,10 @@
 //!   POST /v1/chat/completions   messages (roles system, developer, user, assistant with tool_calls, tool
 //!                               with tool_call_id), tools, tool_choice, stream, max_tokens or
 //!                               max_completion_tokens, temperature, top_p, top_k, seed, reasoning_effort
-//!   GET  /v1/models              the model, with `keyhole`: {context: the context's tokens, pictures: whether
-//!                               pictures are seen}
+//!   GET  /v1/models              the model, with its context's tokens under the names other servers give them
+//!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
+//!                               conversation by its window read one of them), and with `keyhole`: {context: the
+//!                               same, pictures: whether pictures are seen, ...}
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
 //!
 //! The answer has the model's reasoning in `reasoning_content` (llama.cpp's server's name for it), its
@@ -238,6 +240,7 @@ pub struct Server {
     edge: Edge,         // how far the conversation the server holds is shed
     served: usize,
     moments: Moments, // with KEYHOLE_TIMES, a request's moments for its line of parts (`Moments::line`)
+    files: Vec<(&'static str, Json)>, // what /v1/models says of the files the model came from (`files`)
     parked: Vec<park::Slot>, // conversations parked in RAM (KEYHOLE_PARK, server/park.rs)
 }
 
@@ -279,7 +282,13 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![] }
+        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
+    }
+
+    /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
+    /// table's where --ple gave it, the drafting head's.
+    pub fn files(&mut self, files: Vec<(&'static str, Json)>) {
+        self.files = files;
     }
 
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
@@ -303,6 +312,8 @@ impl Server {
             eprintln!("the checkpoints' memory made: {:.0} MB of RAM in {:.1} ms", bytes as f64 / 1e6, 1e3 * t0.elapsed().as_secs_f64());
         }
         eprintln!("serving {} on http://{}/v1, a context of {} tokens; unless a request says otherwise, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
+        // Where other programs reach it, and where the settings of some coding tools are written down.
+        eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", listener.local_addr()?);
         self.park_said();
         for s in listener.incoming() {
             let Ok(s) = s else { continue };
@@ -331,8 +342,24 @@ impl Server {
         match (method.as_str(), route.strip_prefix("/v1").unwrap_or(route)) {
             ("GET", "/models") => {
                 // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-                let own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some()))]);
-                let model = object([("id", self.name.as_str().into()), ("object", "model".into()), ("created", 0usize.into()), ("owned_by", "keyhole".into()), ("keyhole", own)]);
+                let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+                if let Json::Object(fields) = &mut own {
+                    fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
+                }
+                // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
+                // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
+                // assumes a window of its own, and one that assumes a small one cuts the conversation short.
+                let ctx = self.m.ctx;
+                let model = object([
+                    ("id", self.name.as_str().into()),
+                    ("object", "model".into()),
+                    ("created", 0usize.into()),
+                    ("owned_by", "keyhole".into()),
+                    ("context_length", ctx.into()),
+                    ("context_window", ctx.into()),
+                    ("max_model_len", ctx.into()),
+                    ("keyhole", own),
+                ]);
                 reply(s, 200, &object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string())
             }
             ("POST", "/chat/completions") => self.chat(s, &body),

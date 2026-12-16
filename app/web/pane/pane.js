@@ -201,19 +201,34 @@ export async function openSnippet(text, kind) {
     return bring(i, { view: "preview", focus: true });
 }
 
+/** What a server's tab holds of it (`server`: its port and what is known of its program; `path`: the page asked for
+ *  there, from the site's root, where the model showed one), or null for no port; and a tab for it. */
+function serverFacts(server) {
+    const port = Math.trunc(Number(server?.port)), where = String(server?.path ?? "");
+    if (!(port >= 1 && port <= 65535)) return null;
+    return { port, pid: server.pid ?? 0, name: String(server.name ?? ""), cmd: String(server.cmd ?? ""), url: `http://localhost:${port}${where.startsWith("/") ? where : "/"}`, started: !!server.started };
+}
+const serverTab = facts => ({ path: `localhost:${facts.port}`, key: `server:${facts.port}`, view: "preview", sig: "", server: facts, file: {}, history: { changes: [] } });
+/** A server's tab that is there, told of its server again: what is known of its program now (a port named by hand says
+ *  nothing of it), and the page to show there, where one was asked for (`paged`: its frame is made again for another
+ *  page); else the page it shows stays. */
+function again(tab, facts, paged) {
+    const url = paged ? facts.url : tab.server.url;
+    if (url !== tab.server.url) tab.pv = null;
+    tab.server = facts.pid ? { ...facts, url, started: facts.started || tab.server.started } : { ...tab.server, url };
+}
+
 /** A page of a server on this PC (`server`: { port, pid, name, cmd, url, started } from the host's /api/servers or its
  *  start of a dev server, or a port the person named) in a tab of its own, as the server serves it: a build tool's dev
  *  server runs the page's sources, which the folder's own server gives as they are. The same port again is the same tab.
  *  `focus`: the person asked for it, so the focus goes to its tab; shown by itself (preview.js), it takes none. */
 export async function openServer(server, { focus = true } = {}) {
-    const port = Math.trunc(Number(server?.port));
-    if (!(port >= 1 && port <= 65535)) return;
-    const key = `server:${port}`;
-    let i = tabs.findIndex(t => t.key === key);
+    const facts = serverFacts(server);
+    if (!facts) return;
+    let i = tabs.findIndex(t => t.key === `server:${facts.port}`);
     if (i !== at && !(await leave())) return;
-    const facts = { port, pid: server.pid ?? 0, name: String(server.name ?? ""), cmd: String(server.cmd ?? ""), url: `http://localhost:${port}/`, started: !!server.started };
-    if (i < 0) { tabs.push({ path: `localhost:${port}`, key, view: "preview", sig: "", server: facts, file: {}, history: { changes: [] } }); i = tabs.length - 1; }
-    else if (facts.pid) tabs[i].server = { ...facts, started: facts.started || tabs[i].server.started };
+    if (i < 0) { tabs.push(serverTab(facts)); i = tabs.length - 1; }
+    else again(tabs[i], facts, server.path !== undefined);
     return bring(i, { view: "preview", focus });
 }
 
@@ -397,13 +412,28 @@ function changedFiles({ files: names = [], many = false }) {
 }
 /** A file the model showed (its tool Show): the pane opens on it where it was closed, without the focus; where it shows
  *  another file, the model's gets a tab of its own, marked, and what the person looks at stays. */
-function shownByModel({ path: rel, view }) {
+function shownByModel({ path: rel, view, server }) {
+    if (server) return servedByModel(server);
     if (!rel) return;
     const v = view === "preview" && !previewOf(rel) ? "code" : view, i = tabs.findIndex(t => t.key === keyOf(rel));
     if (!open) return openFile(rel, { view: v, focus: false });
     if (i < 0) { tabs.push({ path: rel, key: keyOf(rel), view: v ?? viewFor(rel), dot: true }); return drawFiles(); }
     if (i !== at) { Object.assign(tabs[i], { view: v ?? tabs[i].view, dot: true }); return drawFiles(); }
     if (v && v !== active().view && !editing(active())) switchView(v, false);
+}
+/** A page of a server on this PC that the model showed (its tool Show with an address), in the server's tab, as a file is
+ *  shown: a closed pane opens on it without taking the focus, and beside another tab it waits, marked. Its frame is made
+ *  again each time, at the page asked for: the model shows a built site again once it has built it again, and a server
+ *  of built files loads nothing again by itself. */
+function servedByModel(server) {
+    const facts = serverFacts(server);
+    if (!facts) return;
+    const i = tabs.findIndex(t => t.key === `server:${facts.port}`);
+    if (i >= 0) { again(tabs[i], facts, true); tabs[i].pv = null; }
+    if (!open) return openServer(server, { focus: false });
+    if (i < 0) { tabs.push({ ...serverTab(facts), dot: true }); return drawFiles(); }
+    if (i !== at) { tabs[i].dot = true; return drawFiles(); }
+    drawView();
 }
 
 // Esc in the pane closes it, once a question or an edit in it has had its own Esc. Outside it, Esc closes the bars

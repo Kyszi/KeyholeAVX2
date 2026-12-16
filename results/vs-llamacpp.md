@@ -11,6 +11,34 @@ of 3,000 tokens (the next sections); llama.cpp's was not, its build being the sa
 its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a sweep; the table
 gives its best of each.
 
+## Keyhole 0.1.12, the release's engine (2026-12-14)
+
+The 0.1.12 release's engine, built as `app/release/pack.mjs` says, each file as the app starts it at a context of
+32,768 (UD-Q6_K_XL with 17 GB of RAM, the others 16): the commands of "Keyhole 0.1.8" below, with
+`E=results/cache/release/target/release/keyhole-engine.exe`. One run a file. The 100,000-token reads are of the same
+night's build before the release's last two engine commits (`KEYHOLE_BALANCE_PRICES`, unset, and no loan of VRAM's
+experts to a CPU without AVX-512), which leave this PC's runs to the bit, each against 0.1.11's engine in the same
+sitting ([qwen-read.md](qwen-read.md), "The README's reads on the mended build").
+
+| File | writing, the code reply of 3,000 tokens | a tool's result in pieces of 150, 300 | the 100,000-token prompt at 131,072 |
+|---|---|---|---|
+| UD-IQ4_XS | **249.84** tok/s (6,469 experts in VRAM) | 669.48, 829.78 | **1,448.18** (5,797) |
+| UD-Q4_K_XL | **247.23** (5,124) | 822.31, 930.03 | **1,373.43** (4,585) |
+| UD-Q5_K_M | **218.03** (4,661) | 790.92, 900.10 | **1,316.42** (4,179) |
+| UD-Q6_K_XL | **194.31** (4,084) | 811.73, 926.28 | **1,281.63** (3,654) |
+| the 4-bit-experts file | | | **1,494.23** (5,339) |
+
+Against 0.1.11: writing as before on UD-IQ4_XS, UD-Q4_K_XL and UD-Q6_K_XL; on UD-Q5_K_M the reply is another text from
+its 303rd token on (the prompt's last bits moved by the read rules, at a near tie), 543 passes for 527, each as fast
+(25.0 ms for 25.2; 0.1.11's engine in the same sitting 225.08 and 222.07 tok/s, this one 219.80 and 216.61, with
+`--trades 256` 220.23 and 219.65). A tool's result in pieces of 300 2.6 to 25% faster: such a piece trades nothing
+now where RAM holds every expert VRAM lacks. The long reads as before.
+
+The release's engine printed the gates' hashes: UD-IQ4_XS `ccedd55e2892fec9`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M
+`60a33d67c58763ac`, each also as a batch of 46; with every piece trading (`--batch 46 --trades 0`) UD-Q5_K_M
+`ecc2dbba54576305`, UD-IQ4_XS `4f2f1d4867e48014`; the 4-bit-experts file `7b1ae35bde8da98a` and moving
+`8186ed5c33755dce`; Flash-Next `f6619eb5c28cdb77`; `tokcheck` 329 of 329, `servecheck` 27 of 27.
+
 ## Keyhole 0.1.11, the release's engine (2026-12-13)
 
 The 0.1.11 release's engine, built as `app/release/pack.mjs` says, each file as the app starts it at a context of

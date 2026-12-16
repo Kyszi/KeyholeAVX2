@@ -29,7 +29,7 @@ function doing(t) {
     const asking = mine.find(item => item.state === "asking");
     if (asking) {
         const { kind, key, session } = asking.ask;
-        return [kind === "command" ? "Asks to run a command" : kind === "tool" ? `Asks to call ${asking.ask.tool}` : kind === "site" ? `Asks to read ${key}`
+        return [kind === "command" ? "Asks to run a command" : kind === "tool" ? `Asks to call ${asking.ask.tool}` : kind === "site" ? `Asks to ${asking.name === "Look" ? "look at" : "read"} ${key}`
             : kind === "read" ? (session ? "Asks to read outside the folder" : `Asks to read ${base(key)}`) : session ? "Asks to change files in this folder" : `Asks to write ${base(key)}`, true];
     }
     const room = mine.find(item => (item.kind === "compact" || item.kind === "shed") && item.state && item.state !== "done");
@@ -38,6 +38,7 @@ function doing(t) {
     if (running?.name === "Bash") return ["Running a command"];
     if (running?.name.startsWith("mcp__")) return [`Calling ${String((/__call_tool$/.test(running.name) ? a.name : running.name.split("__").slice(2).join("__")) ?? "a tool")}`.slice(0, 80)]; // an MCP server's tool, by its own name
     if (running?.name === "WebSearch") return ["Searching the web"];
+    if (running?.name === "Look") return ["Looking at a page"];
     if (running?.name === "WebFetch") return [`Reading ${URL.canParse(a.url) ? new URL(a.url).hostname : "a web page"}`];
     const last = mine[0];
     if (last?.t === "tool" && last.state === "writing") { // a call the model is writing: the file, as far as its path has come

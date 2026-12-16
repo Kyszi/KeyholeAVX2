@@ -844,7 +844,13 @@ pub fn experts_in(kq: Kq) -> String {
 /// position), as qwen4_kernels::positions_together dispatches them: the same bindings and bits,
 /// dispatch (used, count, FF / ROWS_IN).
 pub fn experts_in_together(kq: Kq) -> String {
-    swap(&experts_in(kq), "    let at = group.z;\n    let j = group.y;\n    let first = group.x * R;\n", "    let at = group.y;\n    let j = group.x;\n    let first = group.z * R;\n")
+    together(&experts_in(kq))
+}
+
+/// A gate and up kernel, `experts_in`'s or `experts_in_as`', with its workgroups named (pick,
+/// position, rows) where they were (rows, pick, position): the same bindings and bits.
+pub fn together(text: &str) -> String {
+    swap(text, "    let at = group.z;\n    let j = group.y;\n    let first = group.x * R;\n", "    let at = group.y;\n    let j = group.x;\n    let first = group.z * R;\n")
 }
 
 /// Down and the weighted sum for a run of positions, down in `kq`. Bindings: the positions'
@@ -858,12 +864,44 @@ pub fn experts_out(kq: Kq) -> String {
 /// of it takes (dispatch (cols / rows, count)): `experts_out(kq)`, but for Q6_K rows of 16 units
 /// (Ornith-1.5-35B-A3B's) 8 threads a row (`experts_out_as`, 8 x 1), the same bits. A layer's 8
 /// picks with a Q6_K down took 18.6 µs as built and take 17.4 so; with a Q4_K down the shape took
-/// 13.4 for 12.4 (kbench kqstep, 21 rounds in alternation).
-pub fn experts_out_sized(kq: Kq, ff: usize) -> (String, usize) {
+/// 13.4 for 12.4 (kbench kqstep, 21 rounds in alternation). With `few` (`fewer_threads`), every
+/// other down 16 threads a row (16 x 1).
+pub fn experts_out_sized(kq: Kq, ff: usize, few: bool) -> (String, usize) {
+    let sixteen = Shape { threads: 16, rows: 1 };
     match kq {
         Kq::Q6k if ff / 32 == 16 => (experts_out_as(kq, ff, Shape { threads: 8, rows: 1 }), 1),
+        _ if few && fits(ff / 32, sixteen.threads) => (experts_out_as(kq, ff, sixteen), 1),
         _ => (experts_out(kq), ROWS_OUT),
     }
+}
+
+/// Gate and up's kernel for a layer whose gate and up are in `kq`, with rows of `cols`, and the
+/// rows of each a workgroup takes (dispatch (ff / rows, used, count)): `experts_in(kq)`, but with
+/// `few` (`fewer_threads`) 4 threads a row (`experts_in_as`, 4 x 1), the same bits.
+pub fn experts_in_sized(kq: Kq, cols: usize, ff: usize, few: bool) -> (String, usize) {
+    let four = Shape { threads: 4, rows: 1 };
+    match few && fits(cols / 32, four.threads) && ff % rows_in(four) == 0 {
+        true => (experts_in_as(kq, cols, four), rows_in(four)),
+        false => (experts_in(kq), ROWS_IN),
+    }
+}
+
+/// Whether the VRAM experts' kernels take fewer threads a row (`experts_in_sized`,
+/// `experts_out_sized`): on NVIDIA's cards. On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
+/// and up IQ4_XS, down Q4_K), us a layer's 8 picks at the median of 21 rounds in alternation, the
+/// same bits in every shape (kbench kqstep, results/kernels-kq.md): gate and up 88.0 as built and
+/// 47.9 with 4 threads a row, down 41.4 and 30.3 with 16, both 131.9 and 79.7. On the RX 7900 GRE
+/// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4), so AMD's cards keep them as built.
+/// KEYHOLE_KQ_SHAPE=0: as built on every card; =1: fewer threads on every card (to compare).
+pub fn fewer_threads(vendor: u32) -> bool {
+    static SET: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let set = *SET.get_or_init(|| std::env::var("KEYHOLE_KQ_SHAPE").ok().map(|v| v != "0"));
+    set.unwrap_or(vendor == 0x10de)
+}
+
+/// Whether a row of `units` can be laid on `threads` threads (`partials`).
+pub fn fits(units: usize, threads: usize) -> bool {
+    units % 32 == 0 || (units < 32 && units % threads == 0)
 }
 
 /// `experts_in` with `rows` rows a workgroup (dispatch (ff / rows, used, count)): every number of
@@ -1007,20 +1045,21 @@ var<workgroup> parts: array<f32, 64u * S * Q>; // [row of the group * S + sum of
 fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
     let at = group.z;
     let j = group.y;
+    let first = group.x * R;
     if (j >= routeds[at].n) {
         return;
     }
     let g = lane / P;
     let k = lane % P;
     let m = routeds[at].slot[j / 4u][j % 4u] * EXPERT + g / (G / 2u) * GATE;
-    let row = group.x * R + g % (G / 2u) * Q;
+    let row = first + g % (G / 2u) * Q;
     let xb = at * (COLS / 4u);
 #SUMS
 #HALVING
     if (lane < R) {
         let at_row = lane % Q * S * 64u + lane / Q * P;
         let gate = parts[at_row];
-        act[(at * 12u + j) * FF + group.x * R + lane] = gate / (1.0 + exp(-gate)) * parts[at_row + G / 2u * P];
+        act[(at * 12u + j) * FF + first + lane] = gate / (1.0 + exp(-gate)) * parts[at_row + G / 2u * P];
     }
 }
 "#;
@@ -1793,7 +1832,9 @@ mod tests {
                 (experts_in_as(kq, 3072, Shape { threads: 16, rows: 2 }), layout.constants(3072, 1024).to_vec()),
                 (experts_out(kq), layout.constants(3072, 1024).to_vec()),
                 (experts_out_with(kq, 4), layout.constants(3072, 1024).to_vec()),
-                (experts_out_sized(kq, 1024).0, layout.constants(3072, 1024).to_vec()),
+                (experts_out_sized(kq, 1024, false).0, layout.constants(3072, 1024).to_vec()),
+                (experts_out_sized(kq, 1024, true).0, layout.constants(3072, 1024).to_vec()),
+                (together(&experts_in_sized(kq, 3072, 1024, true).0), layout.constants(3072, 1024).to_vec()),
                 (experts_out_as(kq, 1024, Shape { threads: 8, rows: 1 }), layout.constants(3072, 1024).to_vec()),
             ];
             // Every shape a run of the 122B's products takes.
@@ -1938,12 +1979,12 @@ mod tests {
             }
             // The down the load takes for these rows of 16 units, and the shaped kernels of 8 and 16 threads a row.
             let shaped = |threads: usize, rows: usize| (experts_out_as(down, ff, Shape { threads, rows }), rows);
-            for (what, out) in [("experts_out_sized", experts_out_sized(down, ff)), ("8 x 1", shaped(8, 1)), ("16 x 2", shaped(16, 2))] {
+            for (what, out) in [("experts_out_sized", experts_out_sized(down, ff, false)), ("experts_out_sized, fewer threads", experts_out_sized(down, ff, true)), ("8 x 1", shaped(8, 1)), ("16 x 2", shaped(16, 2))] {
                 let (other, _) = run_of(&[0, 1, 2], ROWS_IN, out);
                 assert_eq!(bits(&other), bits(&mix), "{gk:?} and {down:?}, {what}: not the bits of experts_out");
             }
-            // Gate and up shaped: 16 and 8 threads a row, one and two rows a group.
-            for (threads, rows) in [(16, 1), (16, 2), (8, 1)] {
+            // Gate and up shaped: 16, 8 and 4 threads a row, one and two rows a group.
+            for (threads, rows) in [(16, 1), (16, 2), (8, 1), (4, 1)] {
                 let shape = Shape { threads, rows };
                 let (other, other_act) = run_with(&[0, 1, 2], (experts_in_as(gk, cols, shape), rows_in(shape)), (experts_out(down), ROWS_OUT));
                 assert!(bits(&other) == bits(&mix) && bits(&other_act) == bits(&act), "{gk:?} and {down:?}: gate and up at {threads} x {rows}: not the bits of experts_in");
@@ -2034,13 +2075,19 @@ mod tests {
             let hot = gpu.weights(&layer);
             let xin = gpu.weights(bytes(&x));
             // The run's way, as the engine dispatches it (qwen4/quants.rs).
-            let (k_in, k_out) = (gpu.kernel(&experts_in_together(gk), &constants), gpu.kernel(&experts_out_sized(down, ff).0, &constants));
-            let rows_out = experts_out_sized(down, ff).1;
+            let (k_in, k_out) = (gpu.kernel(&experts_in_together(gk), &constants), gpu.kernel(&experts_out_sized(down, ff, false).0, &constants));
+            let rows_out = experts_out_sized(down, ff, false).1;
             let routed: Vec<u8> = (0..count).flat_map(|t| crate::kernels::routed(&picks[t], &weights[t])).collect();
             let routeds = gpu.weights(&routed);
             let (act, mix) = (gpu.storage((count * 12 * ff * 4) as u64), gpu.storage((count * cols * 4) as u64));
             let mix_run = run(&gpu, &[(&k_in, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / ROWS_IN) as u32)), (&k_out, &[&routeds, &hot, &act, &mix], ((cols / rows_out) as u32, count as u32, 1))], &mix, count * cols);
             let act_run = run(&gpu, &[], &act, count * 12 * ff);
+            // The same with fewer threads a row, as the load takes them on NVIDIA's cards (`fewer_threads`): the same bits.
+            let ((gate_up, rows_in), (out_few, rows_few)) = (experts_in_sized(gk, cols, ff, true), experts_out_sized(down, ff, true));
+            let (k_in_few, k_out_few) = (gpu.kernel(&together(&gate_up), &constants), gpu.kernel(&out_few, &constants));
+            let mix_few = run(&gpu, &[(&k_in_few, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / rows_in) as u32)), (&k_out_few, &[&routeds, &hot, &act, &mix], ((cols / rows_few) as u32, count as u32, 1))], &mix, count * cols);
+            let act_few = run(&gpu, &[], &act, count * 12 * ff);
+            assert!(bits(&mix_few) == bits(&mix_run) && bits(&act_few) == bits(&act_run), "{gk:?} and {down:?}: fewer threads a row: not the bits of the run's way");
             // By expert: pairs by expert, then by position.
             let mut pairs: Vec<(u32, usize, usize)> = (0..count).flat_map(|t| (0..used).map(move |j| (t, j))).map(|(t, j)| (picks[t][j], t, j)).collect();
             pairs.sort_by_key(|p| p.0);

@@ -203,7 +203,7 @@ fn efforts_for_each_model() {
 fn qwen4_renders_its_own_template() {
     const QWEN4: Format = Format::Templated(qwen::Template::Qwen4);
     let (tok, vocab) = bytes_and_tags();
-    let mut header = crate::gguf::Gguf { ints: Default::default(), floats: Default::default(), strings: Default::default(), arrays: Default::default(), tokens: vec![], merges: vec![], token_types: vec![], tensors: Default::default(), taken: Default::default(), lora: None };
+    let mut header = crate::gguf::Gguf { ints: Default::default(), floats: Default::default(), strings: Default::default(), arrays: Default::default(), tokens: vec![], merges: vec![], token_types: vec![], tensors: Default::default(), taken: Default::default(), lora: None, promoted: Default::default(), converted: Default::default() };
     header.strings.insert("general.architecture".into(), "qwen4exp".into());
     assert_eq!(Format::of(&header).unwrap(), Format::Qwen, "a qwen4exp file of another template is Flash-Next's, as before");
     let render = |text: &str| crate::gguf::text(&vocab, &super::super::prompt(&tok, QWEN4, &Json::parse(text).unwrap(), &mut |_: &[u32], _: &Message| None, 0).unwrap().0);
@@ -323,7 +323,7 @@ fn bytes_and(special: &[&str], pre: &str) -> (Tokenizer, Vec<String>) {
     tokens.extend(special.iter().map(|s| s.to_string()));
     let token_types = tokens.iter().map(|t| if special.contains(&t.as_str()) { 3 } else { 1 }).collect();
     let strings = [("tokenizer.ggml.pre".to_string(), pre.to_string())].into();
-    let g = crate::gguf::Gguf { ints: Default::default(), floats: Default::default(), strings, arrays: Default::default(), tokens: tokens.clone(), merges: vec!["a b".into()], token_types, tensors: Default::default(), taken: Default::default(), lora: None };
+    let g = crate::gguf::Gguf { ints: Default::default(), floats: Default::default(), strings, arrays: Default::default(), tokens: tokens.clone(), merges: vec!["a b".into()], token_types, tensors: Default::default(), taken: Default::default(), lora: None, promoted: Default::default(), converted: Default::default() };
     (Tokenizer::new(&g), tokens)
 }
 

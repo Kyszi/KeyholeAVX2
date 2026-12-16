@@ -10,6 +10,7 @@ today", which says what still stands and which of its sections a later one overt
 | [setup.md](setup.md) | Installing, downloading the models, building, the first run, every launcher variable | how things are |
 | [app.md](app.md) | The app and the chat window: what each screen and setting does | how things are |
 | [linux-app.md](linux-app.md) | The app on Linux: what the PC needs, the release, building from a clone, what differs from Windows | how things are |
+| [other-tools.md](other-tools.md) | Other programs on the engine (VS Code, Cline, Continue, Aider, OpenCode, Claude Code): what each needs set, and why one conversation at a time | how things are |
 | [modes.md](modes.md) | The modes (`qwen`, `qwen-exact`, `qwen4-35b-iq4xs`, ...): what each does to speed and to the output | how things are |
 | [architecture.md](architecture.md) | How a token is computed, GPU, CPU and drive, with the file that does each part | how things are |
 | [benchmarks.md](benchmarks.md) | The numbers a reader repeats, Qwen4-35B-A3B's first, each with its command and record | how things are |
@@ -19,6 +20,7 @@ today", which says what still stands and which of its sections a later one overt
 | [qwen4-mtp.md](qwen4-mtp.md) | The drafting head: its layer, the checking run, what was measured | reference, long |
 | [qwen4-vision.md](qwen4-vision.md) | Pictures: the vision part and how its rows join the text | reference, long |
 | [qwen4-35b.md](qwen4-35b.md) | Qwen4-35B-A3B, Flash-Next's architecture smaller: its files, what differs, its chat format, its gate, its 4-bit-experts and uncensored files | reference |
+| [custom-models.md](custom-models.md) | Other people's files of the same models (fine-tunes): the n-gram table apart (`--ple`), packings repacked as they load, the drafting head chosen (`--mtp`), `engine inspect` | how things are |
 | [quants.md](quants.md) | unsloth's GGUF files of Qwen4-35B-A3B (UD-IQ4_XS, UD-Q4_K_M and _XL, UD-Q5_K_M and _XL, UD-Q6_K_XL): what they hold, how close and how fast each is, how to run them | how things are |
 | [prior-art.md](prior-art.md) | Who had each idea first, with sources | reference, very long: search it |
 | [check-links.mjs](check-links.mjs) | `node docs/check-links.mjs`: checks every relative link and anchor of the tracked Markdown files as GitHub reads them; run it after changing a page | tool |
