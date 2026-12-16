@@ -23,23 +23,27 @@ export const answers = port => fetch(`http://127.0.0.1:${port}/v1/models`, { sig
 
 /** Starts the engine: `program` is its command ([the exe] or a stand-in's [node, script]), `args` what follows
  *  `serve`. `rig`: the lock held for it ({ lock, line }), which the watcher frees if the app is gone. `first`: the
- *  app's own lines that open the log, before the engine's. Gives the child process, `stop()` (asks, then ends;
- *  resolves once the process is gone) and `ended` (resolves to the exit code). */
-export function launch({ root, program, args, env, log, rig, first = "" }) {
-    fs.mkdirSync(path.dirname(log), { recursive: true });
-    keepLog(log); // the last engine's lines, kept in results/cache/logs (app/logs.mjs)
-    fs.writeFileSync(log, first); // emptied before the engine starts: whoever reads it from now on reads this engine's lines
-    const stopFile = path.join(path.dirname(log), `code-${process.pid}-${++made}.stop`); // this start's own: a restart's next engine must not take it for its own
+ *  app's own lines that open the log, before the engine's. With no `log` the engine's lines go where this process's own
+ *  go, without the app's switches (app/cli.mjs). Gives the child process, `stop()` (asks, then ends; resolves once the
+ *  process is gone) and `ended` (resolves to the exit code). */
+export function launch({ root, program, args, env, log = null, rig, first = "" }) {
+    const folder = log ? path.dirname(log) : path.join(root, "results", "cache");
+    fs.mkdirSync(folder, { recursive: true });
+    if (log) {
+        keepLog(log); // the last engine's lines, kept in results/cache/logs (app/logs.mjs)
+        fs.writeFileSync(log, first); // emptied before the engine starts: whoever reads it from now on reads this engine's lines
+    }
+    const stopFile = path.join(folder, `code-${process.pid}-${++made}.stop`); // this start's own: a restart's next engine must not take it for its own
     fs.rmSync(stopFile, { force: true });
-    const out = fs.openSync(log, "a");
-    const child = spawn(program[0], [...program.slice(1), "serve", ...args], { cwd: root, env: { ...env, KEYHOLE_STOP: stopFile, KEYHOLE_TURNS: "1", KEYHOLE_TIMES: "1" },
+    const out = log ? fs.openSync(log, "a") : "inherit";
+    const child = spawn(program[0], [...program.slice(1), "serve", ...args], { cwd: root, env: { ...env, KEYHOLE_STOP: stopFile, ...(log && { KEYHOLE_TURNS: "1", KEYHOLE_TIMES: "1" }) },
         stdio: ["ignore", out, out], windowsHide: true });
-    fs.closeSync(out);
+    if (log) fs.closeSync(out);
     const ended = new Promise(resolve => {
         child.on("error", () => resolve(-1));
         child.on("exit", code => {
             // A log whose folder has gone takes no line: the host stays up and the end is still said to its waiters.
-            try { fs.appendFileSync(log, fs.existsSync(stopFile) ? "the engine was stopped\n" : "error: the engine has ended\n"); } catch {}
+            if (log) try { fs.appendFileSync(log, fs.existsSync(stopFile) ? "the engine was stopped\n" : "error: the engine has ended\n"); } catch {}
             fs.rmSync(stopFile, { force: true });
             resolve(code ?? -1);
         });

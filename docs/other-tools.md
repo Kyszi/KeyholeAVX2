@@ -15,6 +15,7 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 | Anthropic's API, the base URL | `http://127.0.0.1:PORT` |
 | The model | the id `GET /v1/models` gives: the model file's name without `.gguf` and a split's `-00001-of-00002`, such as `Qwen4-35B-A3B-UD-IQ4_XS` (`serve --name` for another); the engine serves one model, whatever name a request gives |
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
+| Whether it is up | `GET /health` (releases after 0.1.16): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
 | The API key | none; where a program asks for one, any text |
 | Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
@@ -169,6 +170,36 @@ $env:CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1"
 claude --model keyhole
 ```
 
+## A program that starts the engine itself
+
+`keyhole-cli`, in Keyhole's folder in releases after 0.1.16 (typed `.\keyhole-cli` in PowerShell), does without the window
+what the app does with it: for a terminal, and for a program that keeps several engines and starts the one it needs. It
+is `app/cli.mjs` on a release's own Node.js; such a program does best to start `runtime\node.exe app\cli.mjs` itself (in a clone `node
+app/cli.mjs`), so that the process it holds is the one that serves.
+
+| Command | What it does |
+|---|---|
+| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
+| `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error |
+| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N]` | serves a file as the app would start it, until Ctrl+C. `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
+
+A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
+that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
+files. `serve` ends with status 0 when it was asked to stop, and 1 when the engine ended by itself; ended hard, it leaves
+no engine behind: a watcher stops the engine about a second later.
+
+`list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
+
+| Field | What it says |
+|---|---|
+| `name` | what `pull` and `serve` take, and the model's id in `GET /v1/models` once it is served |
+| `family`, `quant` | the model, and what the file's weights are packed in |
+| `size`, `installed` | its bytes, and whether all of it is in the folder |
+| `url`, `made_from` | its repository on Hugging Face; or no `url` and the name of the file it is made from on this PC, which `pull` makes |
+| `context`, `context_max` | the tokens of context a `serve` of it takes unless told, and the most it takes |
+| `ram_gb`, `fits` | the RAM it locks for experts, in GB; whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
+| `modes` | the word that starts it in each of its modes ([modes.md](modes.md)); its name alone starts the first |
+
 ## What was checked
 
 The settings are those each program's own documentation gives (read in December 2026), and `code.sh`'s for Claude
@@ -179,3 +210,8 @@ OpenCode 2.5.1's source (how it finds its files and reads a version 1 provider),
 `app/tests/opencode.mjs` and `app/tests/app-page.mjs`; OpenCode itself was not run against the engine. Cline, Continue,
 Aider and OpenCode were not run against the engine for this page: how fast each is and how well the model does with its
 prompts and tools is not measured.
+
+`keyhole-cli serve` was run on the reference PC with UD-IQ4_XS at a context of 32,768. While the engine read a prompt of
+12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
+after 2.2 ms. The release before has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
+scripted engine; no program that keeps several engines was run with them.

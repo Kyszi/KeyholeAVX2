@@ -11,11 +11,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// 1,024 tokens, some 1 MB each as base64, so 512 MB leaves that room twice.
 const MAX_BODY: usize = 512 << 20;
 
-/// How long a request's head may take to come once the server has taken its connection, and then its body. The
-/// server serves one connection at a time, and a socket's own timeout is for one read: a client that sent a byte
-/// every 59 seconds held it for as long as it liked, every other client waiting. A client sends its request as
-/// soon as it connects (one that waited for the server's turn has sent it already); 512 MB through 127.0.0.1 take
-/// a second or two.
+/// How long a request's head may take to come once the server has taken its connection, and then its body. A
+/// socket's own timeout is for one read: a client that sent a byte every 59 seconds held its connection, and the
+/// thread that reads it (`door.rs`), for as long as it liked. A client sends its request as soon as it connects;
+/// 512 MB through 127.0.0.1 take a second or two.
 pub(super) const WAITS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
 /// How long one write of a reply may wait for a client that does not read it: then the write fails and the reply
@@ -63,6 +62,7 @@ pub(super) fn reply(mut s: &TcpStream, status: u16, body: &str) -> io::Result<()
         403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     s.write_all(format!("HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes())

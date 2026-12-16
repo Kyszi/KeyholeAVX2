@@ -2,8 +2,21 @@
 
 ## Unreleased
 
+### The engine (`engine/`)
+
+- **`GET /health`, and the model list, answered while a reply is written.** The server took one connection at a time, so a
+  program that only asked which model is served waited for the reply's end. Each connection is now read on a thread of its
+  own (`server/door.rs`): asked every 100 ms during a read of 12,307 tokens and a reply of 600, both addresses gave 188
+  answers, the slowest after 2.2 ms. `/health` says 503 and `{"status":"loading"}` while the model loads, then 200 and
+  `{"status":"ok","busy":false}` (`true` while a request is with the model). A request whose client went away while it
+  waited is dropped: before, one that did not stream took the context from the conversation that held it.
+
 ### The app (`app/`)
 
+- **`keyhole-cli`, Keyhole without its window**: `keyhole-cli list` names the model files and says which are here (`--json`
+  for a program), `keyhole-cli pull NAME` downloads one with its drafting head and vision file, and `keyhole-cli serve NAME`
+  serves it to other programs with the app's settings, for a terminal or a program that starts the engine itself. It needs
+  no Git ([docs/other-tools.md](docs/other-tools.md)).
 - **The Engine page counts every request, whatever program sent it.** The engine's log names a request through
   OpenAI's API (VS Code, OpenCode and most other programs) `chatcmpl-N`, and the app looked for Anthropic's `msg_N`
   alone: with such a program the session's writing and reading speeds, each request's graph and the context held stayed

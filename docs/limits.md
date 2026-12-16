@@ -103,10 +103,11 @@ of this page.
 
 ## The server
 
-- **One request at a time**, one engine at a time on the PC (`engine/src/server.rs`; the lock of `chat.sh`). So a
-  request's head must come within 10 s of its connection and its body within 60 s after that, and a write of a reply
-  that waits 60 s for a client that does not read ends the reply as if the client had gone
-  (`engine/src/server/http.rs`, `WAITS` and `WRITE_WAIT`): a client could otherwise hold every other one back.
+- **One request at a time**, one engine at a time on the PC (`engine/src/server.rs`; the lock of `chat.sh`). The others
+  wait, but for what needs no model: whether the server is up and which model it serves (`engine/src/server/door.rs`). So
+  a write of a reply that waits 60 s for a client that does not read ends the reply as if the client had gone: it could
+  otherwise hold every other one back. A request's head must come within 10 s of its connection and its body within 60 s
+  after that (`engine/src/server/http.rs`, `WRITE_WAIT` and `WAITS`).
 - **No authentication.** It listens on 127.0.0.1 only, but any program on the PC can use it
   ([SECURITY.md](../SECURITY.md)).
 - **Programs only, no web pages.** A request with an `Origin` header gets 403, and the server sends no CORS headers,

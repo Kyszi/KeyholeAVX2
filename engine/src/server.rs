@@ -8,7 +8,10 @@
 //!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
 //!                               conversation by its window read one of them), and with `keyhole`: {context: the
 //!                               same, pictures: whether pictures are seen, ...}
+//!   GET  /health                 whether the model is loaded and whether a request is with it
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
+//!
+//! The two GETs are answered while a reply is written too, and while the model loads `/health` says so (`door.rs`).
 //!
 //! The answer has the model's reasoning in `reasoning_content` (llama.cpp's server's name for it), its
 //! answer in `content`, its calls in `tool_calls`; with `stream`, server-sent events carry the same as
@@ -201,10 +204,10 @@ use crate::json::{object, Json};
 use crate::qwen4::Qwen4;
 use crate::tokenizer::Tokenizer;
 use std::io;
-use std::net::{TcpListener, TcpStream};
 use std::time::Instant;
 
 pub mod conversation;
+mod door;
 mod format;
 mod generate;
 mod http;
@@ -217,11 +220,12 @@ mod shed;
 #[cfg(test)]
 mod tests;
 
+pub use door::Door;
 pub use format::Format;
 pub use pictures::{picture_costs, PICTURE_TOKENS};
 pub use request::{model_sampling, prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
-use http::{error, read_request, reply};
+use door::To;
 use pictures::{Eyes, Look};
 use repeats::Turn;
 use request::{request, Render, Request};
@@ -252,7 +256,7 @@ pub struct Server {
 #[derive(Default)]
 pub(super) struct Moments {
     ended: Option<Instant>,    // the request before's connection closed
-    accepted: Option<Instant>, // this request's connection taken
+    accepted: Option<Instant>, // this request's connection taken, or the request before ended where that came later
     handled: Option<Instant>,  // its body read, its handler begun
     started: Option<Instant>,  // its stream's first event sent
     read: Option<Instant>,     // its read begun (`generate`, after the context went back)
@@ -305,8 +309,8 @@ impl Server {
         looks.into_iter().enumerate().filter(|(k, _)| !r.unseen.contains(k)).map(|(_, look)| look).collect()
     }
 
-    /// Answers requests on `listener` until the process is stopped.
-    pub fn run(&mut self, listener: TcpListener) -> io::Result<()> {
+    /// Answers the requests for the model that come through `door`, one at a time, until the process is stopped.
+    pub fn run(&mut self, door: Door) -> io::Result<()> {
         let (t, p, k) = self.sampling;
         // The checkpoints' memory made before the first request, not in its read and the next seven's (`checkpoints_ahead`).
         let t0 = Instant::now();
@@ -315,61 +319,49 @@ impl Server {
             eprintln!("the checkpoints' memory made: {:.0} MB of RAM in {:.1} ms", bytes as f64 / 1e6, 1e3 * t0.elapsed().as_secs_f64());
         }
         let whose = if self.model_sampling { "whatever a request says (KEYHOLE_SAMPLING=model)" } else { "unless a request says otherwise" };
-        eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
+        eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, door.at, self.m.ctx);
         // Where other programs reach it, and where the settings of some coding tools are written down.
-        eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", listener.local_addr()?);
+        eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", door.at);
         self.park_said();
-        for s in listener.incoming() {
-            let Ok(s) = s else { continue };
-            self.moments.accepted = Some(Instant::now());
-            http::taken(&s);
-            if let Err(e) = self.handle(&s) {
+        door.loaded(self.models());
+        while let Some(asked) = door.next() {
+            self.moments.accepted = Some(self.moments.ended.map_or(asked.taken, |ended| ended.max(asked.taken)));
+            self.moments.handled = Some(Instant::now());
+            let answered = match asked.to {
+                To::Chat => self.chat(&asked.s, &asked.body),
+                To::Messages => self.messages(&asked.s, &asked.body),
+                To::Count => self.count_tokens(&asked.s, &asked.body),
+            };
+            if let Err(e) = answered {
                 eprintln!("a request failed: {e}"); // the client's connection, most often: the server goes on
             }
-            drop(s);
+            drop(asked);
             self.moments.ended = Some(Instant::now());
         }
         Ok(())
     }
 
-    fn handle(&mut self, s: &TcpStream) -> io::Result<()> {
-        let (method, path, body) = match read_request(s, http::WAITS) {
-            Ok(r) => r,
-            Err((403, message)) => {
-                eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
-                return reply(s, 403, &error(&message, "permission_error", None));
-            }
-            Err((status, message)) => return reply(s, status, &error(&message, "invalid_request_error", None)),
-        };
-        self.moments.handled = Some(Instant::now());
-        let route = path.split('?').next().unwrap();
-        match (method.as_str(), route.strip_prefix("/v1").unwrap_or(route)) {
-            ("GET", "/models") => {
-                // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-                let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
-                if let Json::Object(fields) = &mut own {
-                    fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
-                }
-                // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
-                // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
-                // assumes a window of its own, and one that assumes a small one cuts the conversation short.
-                let ctx = self.m.ctx;
-                let model = object([
-                    ("id", self.name.as_str().into()),
-                    ("object", "model".into()),
-                    ("created", 0usize.into()),
-                    ("owned_by", "keyhole".into()),
-                    ("context_length", ctx.into()),
-                    ("context_window", ctx.into()),
-                    ("max_model_len", ctx.into()),
-                    ("keyhole", own),
-                ]);
-                reply(s, 200, &object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string())
-            }
-            ("POST", "/chat/completions") => self.chat(s, &body),
-            ("POST", "/messages") => self.messages(s, &body),
-            ("POST", "/messages/count_tokens") => self.count_tokens(s, &body),
-            _ => reply(s, 404, &error(&format!("no such request: {method} {path}"), "invalid_request_error", None)),
+    /// The answer to GET /v1/models, the same for as long as the model is served.
+    fn models(&self) -> String {
+        // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
+        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+        if let Json::Object(fields) = &mut own {
+            fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
         }
+        // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
+        // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
+        // assumes a window of its own, and one that assumes a small one cuts the conversation short.
+        let ctx = self.m.ctx;
+        let model = object([
+            ("id", self.name.as_str().into()),
+            ("object", "model".into()),
+            ("created", 0usize.into()),
+            ("owned_by", "keyhole".into()),
+            ("context_length", ctx.into()),
+            ("context_window", ctx.into()),
+            ("max_model_len", ctx.into()),
+            ("keyhole", own),
+        ]);
+        object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string()
     }
 }

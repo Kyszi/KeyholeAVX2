@@ -15,10 +15,9 @@
 // address and token as one line of JSON, for a scripted client. The checks are in app/tests.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { KEYHOLE } from "./common.mjs";
+import { DATA, KEYHOLE } from "./common.mjs";
 import { documents } from "./host/folder.mjs";
 import { linkShell, shellDialog } from "./host/shell.mjs";
 import { start } from "./host/start.mjs";
@@ -29,7 +28,6 @@ import { EFFORTS } from "./web/figures.js";
 import { keepLog, restartLog } from "./logs.mjs";
 
 const args = process.argv.slice(2), value = (name, otherwise) => (args.includes(name) ? args[args.indexOf(name) + 1] : otherwise);
-const data = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".local", "share"), "Keyhole");
 if (args.includes("--app") && args.includes("--detach")) {
     // Keyhole.cmd's start: the host again, apart from the console it was started in (none is shown), with its
     // own lines (counts and seconds) in results/cache/app.log. This process ends at once.
@@ -51,17 +49,17 @@ let more = {};
 if (args.includes("--app")) {
     // The app: the engine is started from the page. The tools begin in the folder last started in, or in a
     // folder of their own under Documents (made at the first start).
-    const settings = store(value("--settings", path.join(data, "settings.json")));
+    const settings = store(value("--settings", path.join(DATA, "settings.json")));
     const was = settings.get();
     process.chdir(was.folder || (fs.mkdirSync(documents("Keyhole"), { recursive: true }), documents("Keyhole")));
     // `fetch`: the app may ask GitHub for its latest release (app/host/updates.mjs), while its setting says so.
     more = { app: { repo: KEYHOLE, bash, settings, fetch, ...(shell && { dialog: shellDialog }) }, engine: `http://127.0.0.1:${was.port}`, log: path.join(KEYHOLE, "results", "cache", "code.log"), effort: was.effort };
 }
 const host = await start({ engine: value("--engine", "http://127.0.0.1:8080"), ctx, effort, log: value("--log", ""), bash,
-    chats: value("--chats", path.join(data, "chats")), window: windowed || shell, ...more });
+    chats: value("--chats", path.join(DATA, "chats")), window: windowed || shell, ...more });
 // The window's address holds no token: the page claims it, once (`/api/claim`).
 if (shell) linkShell(host);
-else if (windowed) show(host.url + "/", path.join(data, "chat-window"))?.on("exit", host.quit);
+else if (windowed) show(host.url + "/", path.join(DATA, "chat-window"))?.on("exit", host.quit);
 else console.log(JSON.stringify({ url: host.url, token: host.token }));
 for (const sign of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sign, host.quit);
 await host.ended;

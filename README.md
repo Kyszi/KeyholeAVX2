@@ -144,8 +144,9 @@ stands in for those rather than wait.
 
 - **The Keyhole app**: the model reads, writes and runs things in your folder, each step shown, commands asked first.
 - **Claude Code**: `bash code.sh qwen4-35b-iq4xs` in the folder to work in, or the app's "Open in Claude Code".
-- **Any OpenAI or Anthropic client**: `bash serve.sh qwen4-35b-iq4xs` serves both APIs at `http://127.0.0.1:8080/v1`,
-  with streaming, tool calls and pictures.
+- **Any OpenAI or Anthropic client**: `keyhole-cli serve qwen4-35b-iq4xs` (or `bash serve.sh qwen4-35b-iq4xs`) serves
+  both APIs at `http://127.0.0.1:8080/v1`, with streaming, tool calls and pictures; `keyhole-cli list` names the models.
+  Releases after 0.1.16 have `keyhole-cli` ([docs/other-tools.md](docs/other-tools.md)).
 
 ## Limits
 
