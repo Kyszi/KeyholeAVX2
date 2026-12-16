@@ -170,8 +170,9 @@ prompt, and the speeds' table ("The side panel" says what they hold); the engine
 parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
 from other programs**, folded: the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
 model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
-([other-tools.md](other-tools.md); nothing is written into another program's settings); and the log's last lines,
-folded. Where settings changed since the start, a line says so with **Restart with them**.
+([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
+the file as it was kept beside it, and **Undo** takes it out (`app/opencode.mjs`; no other program's settings are
+written); and the log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
 
 **The GPU's resets.** When a GPU stops answering for longer than the display driver's limit (2 s unless the PC sets
 another), Windows resets it and the engine, which loses its device, ends. The app reads Windows' own record of that
@@ -685,6 +686,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
 | `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
 | `app/mcp.mjs` | the MCP client, and `serve`/`count` for Claude Code and for measuring a server |
+| `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
 | `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
 | `app/claude/tools-server.mjs` | web search, web fetch and a file writer for Claude Code, through `code-mcp.json` |
 | `app/native/` | `Keyhole.exe` (Tauri 2) |
@@ -757,9 +759,10 @@ node app/tests/app.mjs           # the app's hold on the engine: starts, stops, 
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, writing anew and its Stop, a file made by a stand-in of the engine
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
+node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, OpenCode set up and undone), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends

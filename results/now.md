@@ -2,7 +2,7 @@
 
 The current numbers in one place, each with where it was measured. The records around this page
 say how each came to be; when a newer measurement replaces one here, this page changes with it.
-Last brought up to date: on 2026-12-14, Qwen4-35B-A3B's section, with release 0.1.12's numbers. The Qwen3.8-Flash-Next
+Last brought up to date: on 2026-12-16, Qwen4-35B-A3B's section, with release 0.1.15's numbers. The Qwen3.8-Flash-Next
 sections were not measured again then, but the latest release numbers were put at their top: Flash-Next's sessions are of 2026-12-04, its code reply with the
 head and the moves of 2026-12-02 and 2026-12-04, the rest of 2026-11-30. The engine runs two families: Qwen4-35B-A3B and
 Qwen3.8-Flash-Next. The records of the models it no longer runs (gpt-oss, Ornith-1.5, Qwen3.8-27B) are in
@@ -15,21 +15,30 @@ S790 2 TB NVMe, Windows 11 (`rig.json`).
 
 Flash-Next's architecture smaller: 40 layers of 256 experts, 8 of them a token, 35 billion weights. Its record is
 [qwen4-35b.md](qwen4-35b.md), its files [quants.md](quants.md) (unsloth's) and [models.md](models.md). In 4 or 5 bits
-all its experts fit VRAM and RAM, so no token reads the drive. The numbers are single runs of release 0.1.12's engine
-(2026-12-14) as the app starts each file, the most likely token written, a context of 32,768 unless a line says
-otherwise ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.12"). How they came to be, round by round from 2026-12-05:
+all its experts fit VRAM and RAM, so no token reads the drive. The numbers are release 0.1.15's engine (2026-12-16) as
+the app starts each file, the most likely token written, a context of 32,768 unless a line says otherwise: one run a
+cell, the writing the faster of two ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15"). How they came to be, round by round from 2026-12-05:
 [archive/now-qwen4-35b-to-0.1.7.md](archive/now-qwen4-35b-to-0.1.7.md).
 
 | | UD-IQ4_XS | UD-Q4_K_XL | UD-Q5_K_M | UD-Q6_K_XL |
 |---|---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens, tok/s | **249.84** | 247.23 | 218.03 | 194.31 |
-| Experts in VRAM, of 10,240 | 6,469 | 5,124 | 4,661 | 4,084 |
-| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 669.48 | 822.31 | 790.92 | 811.73 |
-| The same in pieces of 300 | 829.78 | 930.03 | 900.10 | 926.28 |
-| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,448.18** | 1,373.43 | 1,316.42 | 1,281.63 |
+| Writing: the code prompt's reply of 3,000 tokens, tok/s | **252.61** | 249.84 | 221.56 | 193.72 |
+| Experts in VRAM, of 10,240 | 6,306 | 5,013 | 4,541 | 3,996 |
+| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 668.73 | 817.92 | 790.28 | 810.23 |
+| The same in pieces of 300 | 832.06 | 917.10 | 903.00 | 929.20 |
+| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,445.45** | 1,371.54 | 1,315.23 | 1,274.13 |
 
-The 4-bit-experts file read the same 100,000 tokens at 1,494.23 tok/s. UD-Q5_K_M's code reply is another text than
-0.1.11's from its 303rd token on (the prompt's last bits, at a near tie): 543 passes for 527, each as fast.
+The 4-bit-experts file read the same 100,000 tokens at 1,479.97 tok/s. UD-Q5_K_M's code reply is another text than
+0.1.14's from its 1,022nd token on: the head's shorter list leaves VRAM to other experts, which moves a product's last
+bits; 0.1.15's engine with 0.1.14's settings writes 0.1.14's text to the token.
+
+- **In 0.1.15** (2026-12-16): the drafting head drafts from its list of 32,768 tokens and from up to 4,096 tokens the
+  context holds (`KEYHOLE_HEAD_SEEN`): the code reply 1.3% faster on UD-IQ4_XS against 0.1.14's engine in the same rig
+  jobs (the same text, 4.20 to 4.22 tokens a pass on both), UD-Q4_K_XL and UD-Q6_K_XL 0.8 and 0.9% in one pair each;
+  a long session's writing from its 60,000th token on 2 to 3% faster ([qwen4-35b.md](qwen4-35b.md), "The drafting
+  head's list with the tokens the context holds"). The reads as before. A program's side requests no longer make the
+  engine read a conversation again: two conversations taking turns at a context of 262,144 took 29.0 s for 114.5
+  ([park.md](park.md)).
 
 - **In 0.1.11** (2026-12-13): UD-Q5_K_M writes 3.2 to 5.3% faster at a context of 32,768 and 3.3% at a load of
   262,144, from a call of the CPU's experts that shares its wake-ups and gives a task to a thread without allocating
@@ -77,8 +86,8 @@ likely token at 46 of 46, KL −1.2e-9, hash `c01cb1a95f03ab1d`; the 4-bit-exper
 `7b1ae35bde8da98a`; unsloth's UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
 `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL
 `0327825f23a1ce3d` (the commands: [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates"; the results:
-[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.12's own engine printed
-UD-IQ4_XS's, UD-Q5_K_M's, UD-Q4_K_M's, the 4-bit-experts file's and Flash-Next's.
+[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.15's own engine printed
+every one of them, and Flash-Next's ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15").
 
 ### Where a pass's time goes
 
@@ -123,10 +132,13 @@ checked").
 
 ### Speed
 
-**The latest measured, release 0.1.3's engine on 2026-12-08** ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.3"; not
-run again for the releases since, whose engines printed its gate's hash): with the head, the code prompt's reply of 3,000
-tokens at **61.47 tok/s** never waiting and 36.00 exact, a reply of 250 tokens at 68.51 and 42.92, the prompt read at
-213.25 tok/s, the file just written anew and read at 6.21 GB/s. llama.cpp (b12977) writes 5.28 tok/s on the same file,
+**The latest measured on a file just written anew, release 0.1.3's engine on 2026-12-08** ([vs-llamacpp.md](vs-llamacpp.md),
+"Keyhole 0.1.3"): with the head, the code prompt's reply of 3,000 tokens at **61.47 tok/s** never waiting and 36.00
+exact, a reply of 250 tokens at 68.51 and 42.92, the prompt read at 213.25 tok/s, the file read at 6.21 GB/s. Release
+0.1.15's engine on 2026-12-16, on the same file not written anew since (the drive at 5.3 to 5.5 GB/s) and as the app
+starts it (0.6 GB of VRAM left free, where those runs left 0.5): 52.25 tok/s never waiting, 27.05 and 29.58 exact, with
+0.1.14's engine at 29.61 between those two, the same text, picks and moves; the prompt at 196 to 198 tok/s
+([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15"). llama.cpp (b12977) writes 5.28 tok/s on the same file,
 so 12 times over 3,000 tokens. The table below is older, of 2026-11-30 to 2026-12-04.
 
 The default mode (`qwen`): never waiting for the drive, with the drafting head where its file is.

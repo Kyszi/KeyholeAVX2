@@ -11,6 +11,99 @@ of 3,000 tokens (the next sections); llama.cpp's was not, its build being the sa
 its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a sweep; the table
 gives its best of each.
 
+## Keyhole 0.1.15, the release's engine (2026-12-16)
+
+The 0.1.15 release's engine, built as `app/release/pack.mjs` says, each file as the app starts it at a context of
+32,768 (UD-Q6_K_XL with 17 GB of RAM, the others 16). The app's variables for the exact Qwen4-35B-A3B files are 0.1.12's
+with two changes: the drafting head's list of tokens is 32,768 long (`KEYHOLE_HEAD_LIST`, 65,536 before) and takes in up
+to 4,096 more, tokens the context holds (`KEYHOLE_HEAD_SEEN`, new in this release); `KEYHOLE_PARK` is set as well, which
+only the server reads. The 100,000-token reads ran with the same variables and the head. One run a cell, in rig jobs of up
+to five runs; where a file has two, both are given in the order run.
+
+```
+E=results/cache/release/target/release/keyhole-engine.exe
+H=$MAIN/models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf
+ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_PARK=2"
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $P --tokens 3000 --ctx 32768 --ram-gb R --head $H --draft 8                                  # writing
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $C/qwen4-35b/wiki-1200.bin --tokens 32 --ctx 32768 --ram-gb R --head $H --draft 8 --batch S   # pieces of S
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin p100k.bin --tokens 2 --ctx 131072 --ram-gb R --head $H --draft 8                             # the long read
+```
+
+| File | writing, the code reply of 3,000 tokens | a tool's result in pieces of 150, 300 | the 100,000-token prompt at 131,072 |
+|---|---|---|---|
+| UD-IQ4_XS | **251.19, 252.61** tok/s (6,305 and 6,306 experts in VRAM) | 668.73, 832.06 | **1,445.45** (5,641) |
+| UD-Q4_K_XL | **240.37, 249.84** (4,984; 5,013) | 817.92, 917.10 | **1,371.54** (4,460) |
+| UD-Q5_K_M | **220.37, 221.56** (4,540; 4,541) | 790.28, 903.00 | **1,315.23** (4,064) |
+| UD-Q6_K_XL | **190.43, 193.72** (3,976; 3,996) | 810.23, 929.20 | **1,274.13** (3,551) |
+| the 4-bit-experts file | | | **1,479.97** (5,188) |
+
+**Against 0.1.14's release engine**, run with 0.1.14's variables (`KEYHOLE_HEAD_LIST=65536`, no `KEYHOLE_HEAD_SEEN`) in
+the same rig jobs, writing the code reply. UD-IQ4_XS, 0.1.14 first in one job and the order mirrored in the next: 249.03
+and 248.32 tok/s on 0.1.14, 251.19 and 252.61 here, 1.3% more on average, the same text, at the same 4.20 to 4.22 tokens
+a pass, with 19 and 20 more experts in VRAM (6,305 and 6,306 for 6,286): the head's output matrix over the shorter list
+takes 42.5 MB for 75.5. UD-Q4_K_XL 247.83 on 0.1.14 then 249.84 here (4,996 and 5,013 experts), UD-Q6_K_XL 193.72 here
+then 191.92 on 0.1.14 (3,996 and 3,984), one pair each, the same text in each pair. UD-Q4_K_XL's first run here, 240.37
+tok/s, wrote the same text in the same 639 passes as its second with 29 fewer experts in VRAM; why it took 4% longer was
+not looked into.
+
+On UD-Q5_K_M, 0.1.14's engine wrote 211.20 tok/s (4,526 experts in VRAM, 540 passes) and this one 220.37 and 221.56
+(4,540 and 4,541; 526 passes), but another text from the reply's 1,022nd token on. This engine with 0.1.14's variables
+wrote 0.1.14's text, to the token, at 212.82 tok/s with 4,526 experts in VRAM: the engine computes what 0.1.14's did, and
+what differs is which experts VRAM holds, which changes where a product is computed and so its last bits (the gates'
+hashes with experts moving differ from those of a pinned hot set); the reply's margin where the two texts part was not
+looked at. So a part of UD-Q5_K_M's 4.6% is the other text's longer passes (5.70 tokens a pass for 5.56), not a pass's
+speed.
+
+Against 0.1.12's table, which is of another day: the pieces and the long reads within 1.4%, the writing from 2.8% less
+(UD-Q4_K_XL's first run) to 1.6% more. The writing runs and the long reads loaded 2.2 to 2.8% fewer experts in VRAM than
+then, 0.1.14's engine as few in this sitting (6,286 on UD-IQ4_XS for 0.1.12's 6,469, with the same variables), at a VRAM budget of 15.37 GB; why
+was not looked into.
+
+**Qwen3.8-Flash-Next** (IQ4_NL, 102 GB), as the app starts it, the code prompt and 3,000 tokens with the head, a rig job
+each:
+
+```
+env KEYHOLE_SPARE_GB=0.6 KEYHOLE_MMA=0 $E run $MFLASH $WARMQ $P --tokens 3000 --ctx 32768 --ram-gb 24 [--no-wait 0] --head $HEAD
+```
+
+| Run, in the order run | loaded | the prompt | written |
+|---|---|---|---|
+| 0.1.15, never waiting | 2,325 experts in VRAM; the drive 5.50 GB/s | 196.03 tok/s | 3,000 in 57.4 s = **52.25** tok/s |
+| 0.1.15, exact | 2,155; 5.52 | 197.50 | 3,000 in 110.9 s = 27.05 |
+| 0.1.14, exact | 2,154; 5.51 | 198.15 | 3,000 in 101.3 s = 29.61 |
+| 0.1.15, exact | 2,154; 5.28 | 197.83 | 3,000 in 101.4 s = **29.58** |
+
+The three exact runs wrote the same text with the same picks and moves (46.8 picks a token read from the drive, 5,998
+experts moved into VRAM, 745 passes); the drive's part of a token was 23.2 ms in the first and 20.0 in the other two. So
+0.1.15 writes as 0.1.14 does, and the first run waited longer for the drive. All four are below the README's rows, 0.1.3's
+of 2026-12-08 (61.47 never waiting, 36.00 exact, the prompt read at 213.25 tok/s): those ran hours after the file was
+written anew, when the drive read it at 6.21 GB/s, and left the engine's own 0.5 GB of VRAM free (2,534 experts in VRAM),
+where the app leaves 0.6 GB since 0.1.4. The same evening 0.1.4's engine wrote 31.69 exact on this command ("Keyhole 0.1.4", below), with
+these same 5,998 moves and 745 passes and the drive's part 17.5 ms a token in its log, the load at 5.68 GB/s; never
+waiting, that evening's runs gave 53.28 to 69.60, and this sitting's 52.25 is 2% under the lowest. The drive on the
+file's experts just after these runs (`ssdprobe $MFLASH --secs 3 raw8 raw16 raw8`): 8 reads in flight of one matrix
+(0.92 MB) 4.23 GB/s (its seconds 1.65, 5.23, 5.80), 16 in flight 5.91, 8 again 5.83: above the aged file's 3.61 of
+2026-11-29 and below a fresh copy's 6.6 ([qwen-read.md](qwen-read.md), "The drive by read size"). The file was not
+written anew for these runs.
+
+The release's engine printed the gates' hashes (`CONTRIBUTING.md`, "The gates", and [quants.md](quants.md), "The gate"):
+Flash-Next `f6619eb5c28cdb77` a token at a time, in runs of 2 to 8 and as a batch of 46 (all 2,208 picks, KL 1.3e-9),
+`17824bbef4fa73ec` with experts moving, `af0aea7703ac6ea4` with every piece trading, the budget of 8 `0887f49479e0968f`
+(also as a batch of 49), `back` "the same bits at 9 of 9 rows" `2ccb92608d152a86` and at `--vram-gb 5`, with the head
+and without, `44fb1d4e934ae8fc`; Qwen4-35B-A3B's 8-bit file `c01cb1a95f03ab1d`, the 4-bit-experts file
+`7b1ae35bde8da98a` and moving `8186ed5c33755dce`; UD-IQ4_XS `ccedd55e2892fec9`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M
+`60a33d67c58763ac`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL `0327825f23a1ce3d`, the
+8-bit, 4-bit-experts and unsloth's files each also as a batch of 46, all 1,840 picks; with every piece trading
+(`--batch 46 --trades 0`) UD-Q5_K_M `ecc2dbba54576305` and UD-IQ4_XS `4f2f1d4867e48014`. One expert of Flash-Next 8.07e-7
+of the largest output from the lab's, where `CONTRIBUTING.md` gives 7.85e-7 of record (0.1.14's engine, and this one with
+`KEYHOLE_SIMD=avx2`, print 8.07e-7 too); of UD-Q4_K_M 7.15e-7, 7.71e-7 and 7.86e-7 at layers 5, 20 and 35. `tokcheck` 329
+of 329, `servecheck` 27 of 27. The unit tests: every line 0 failed (248 and 2 passed, 1 ignored); the tests named
+`kquant` with each fixture 15 passed (384 and 336 rows, the same bits as the reference); `kbench rewrites` "the same
+bits"; `lab/qwen4.py selfcheck` passes; `node app/tests/claude-tools.mjs` ok.
+
+Not checked here: drawn replies, a context of 262,144, a scripted agent session (`lab/session.py`), the drafting head's
+own gate (`engine mtp`), Flash-Next's 8-bit file.
+
 ## Keyhole 0.1.12, the release's engine (2026-12-14)
 
 The 0.1.12 release's engine, built as `app/release/pack.mjs` says, each file as the app starts it at a context of

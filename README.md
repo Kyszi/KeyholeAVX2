@@ -19,11 +19,11 @@
 </div>
 
 Keyhole is an inference engine written from scratch in Rust for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **250 tok/s** on Qwen4-35B-A3B and reads a 100,000-token prompt at
-**1,448 tok/s**; it runs the 125-billion-weight Qwen3.8-Flash-Next, a 102 GB file, at **61 tok/s**. It comes with an
+16 GB Radeon with 32 GB of RAM it writes **252 tok/s** on Qwen4-35B-A3B and reads a 100,000-token prompt at
+**1,445 tok/s**; it runs the 125-billion-weight Qwen3.8-Flash-Next, a 102 GB file, at **61 tok/s**. It comes with an
 app that downloads the model, starts the engine and lets the model work in your folder.
 
-- **Fast.** 5.4x llama.cpp's writing speed on Qwen4-35B-A3B and 12x on Qwen3.8-Flash-Next, on the same PC, files and
+- **Fast.** 5.5x llama.cpp's writing speed on Qwen4-35B-A3B and 12x on Qwen3.8-Flash-Next, on the same PC, files and
   prompt (below).
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9, and
   drafting never changes the most likely token; a drawn reply keeps the model's own distribution
@@ -31,23 +31,26 @@ app that downloads the model, starts the engine and lets the model work in your 
 - **Bigger than the card.** Experts live in VRAM, RAM and on the SSD, each where it pays: a 102 GB model runs on a
   16 GB GPU.
 - **Ready to work.** One app downloads (each file checked by SHA-256), starts and chats, with a live preview of what
-  the model builds. Claude Code and any OpenAI or Anthropic client can use the engine too.
+  the model builds. Claude Code, OpenCode and any OpenAI or Anthropic client can use the engine too, OpenCode set up in
+  one click ([docs/other-tools.md](docs/other-tools.md)).
 
 ## Benchmarks
 
 One PC (Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, NVMe SSD, Windows 11), the same model files and
 1,354-token code prompt, the most likely token, replies of 3,000 tokens. Keyhole as the app starts each file at a
-context of 32,768 (the 100,000-token reads at 131,072): the Qwen4-35B-A3B rows are 0.1.12's (2026-12-14), and Flash-Next's were measured in the same sitting
-as llama.cpp's, on 0.1.3 and a freshly written file. llama.cpp b12977 on Vulkan at the best of its placements.
+context of 32,768 (the 100,000-token reads at 131,072): the Qwen4-35B-A3B rows are 0.1.15's (2026-12-16; writing, the
+faster of two runs), and Flash-Next's were measured in the same sitting as llama.cpp's, on 0.1.3 and a freshly written
+file (0.1.15 on that file today, not written anew since and read by the drive at 5.5 GB/s for 6.2: 52.3 tok/s never
+waiting, 29.6 exact). llama.cpp b12977 on Vulkan at the best of its placements.
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
-| **Qwen4-35B-A3B** (UD-IQ4_XS, 32 GB): writing | **249.8 tok/s** | 45.5 tok/s | **5.5x** |
-| Qwen4-35B-A3B (UD-Q4_K_XL, 36 GB): writing | **247.2 tok/s** | not run | |
-| Qwen4-35B-A3B (UD-Q5_K_M, 42 GB): writing | **218.0 tok/s** | not run | |
-| Qwen4-35B-A3B (UD-Q6_K_XL, 52 GB): writing | **194.3 tok/s** | not run | |
-| Qwen4-35B-A3B: reading a 100,000-token prompt | **1,448 tok/s** on UD-IQ4_XS, 1,373 on UD-Q4_K_XL, 1,316 on UD-Q5_K_M, 1,282 on UD-Q6_K_XL, 1,494 on the 4-bit-experts file | not run | |
-| Qwen4-35B-A3B: reading a tool's result, 150 to 300 tokens at a time | **669 to 830 tok/s** on UD-IQ4_XS, 822 to 930 on UD-Q4_K_XL, 791 to 900 on UD-Q5_K_M, 812 to 926 on UD-Q6_K_XL | not run | |
+| **Qwen4-35B-A3B** (UD-IQ4_XS, 32 GB): writing | **252.6 tok/s** | 45.5 tok/s | **5.5x** |
+| Qwen4-35B-A3B (UD-Q4_K_XL, 36 GB): writing | **249.8 tok/s** | not run | |
+| Qwen4-35B-A3B (UD-Q5_K_M, 42 GB): writing | **221.6 tok/s** | not run | |
+| Qwen4-35B-A3B (UD-Q6_K_XL, 52 GB): writing | **193.7 tok/s** | not run | |
+| Qwen4-35B-A3B: reading a 100,000-token prompt | **1,445 tok/s** on UD-IQ4_XS, 1,372 on UD-Q4_K_XL, 1,315 on UD-Q5_K_M, 1,274 on UD-Q6_K_XL, 1,480 on the 4-bit-experts file | not run | |
+| Qwen4-35B-A3B: reading a tool's result, 150 to 300 tokens at a time | **669 to 832 tok/s** on UD-IQ4_XS, 818 to 917 on UD-Q4_K_XL, 790 to 903 on UD-Q5_K_M, 810 to 929 on UD-Q6_K_XL | not run | |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **61.5 tok/s** | 5.3 tok/s | **12x** |
 | Qwen3.8-Flash-Next: writing, exact mode | **36.0 tok/s** | 5.3 tok/s | **7x** |
 | Qwen3.8-Flash-Next: reading the prompt | **211 to 213 tok/s** | 21.5 tok/s | **10x** |
@@ -123,7 +126,7 @@ those close at hand, and never to wait.
   holds, in place, with AVX-512 or AVX2 kernels for each weight format. No expert crosses the PCIe bus to be computed.
 - **Several tokens a pass.** The model's own drafting head guesses up to 8 tokens ahead, and drafts are copied from
   the context where a reply repeats it; one pass checks them all and keeps only what the model would have written.
-  On the code reply that is 4.2 tokens a pass: 248 tok/s on UD-IQ4_XS, where it writes 112 without the head.
+  On the code reply that is 4.2 tokens a pass: 252 tok/s on UD-IQ4_XS, where it writes 112 without the head.
 - **A tool's result read fast.** The model reads what a command or a file gave in pieces: a piece of 64 tokens or
   more computes each expert once for all the positions that picked it, with the same output to the bit.
 - **Kernels made for these models.** Hand-written Vulkan kernels for every step of a layer, and CPU kernels for

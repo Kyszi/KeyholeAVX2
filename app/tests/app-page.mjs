@@ -235,6 +235,23 @@ try {
     const [, , [shell, metadata]] = await told();
     assert.deepStrictEqual([shell.split("\n")[2], JSON.parse(metadata)], [`aider --model openai/scripted`,
         { "openai/scripted": { max_input_tokens: ctx - out, max_output_tokens: out, max_tokens: out, litellm_provider: "openai", mode: "chat" } }]);
+    // OpenCode, with its settings in the scratch folder ($XDG_CONFIG_HOME, which the host reads at each call): set up from
+    // the card, its file as OpenCode reads it and the lines shown alike, then taken out by Undo.
+    const xdg = process.env.XDG_CONFIG_HOME, settings = path.join(box.home, "xdg", "opencode", "opencode.json");
+    process.env.XDG_CONFIG_HOME = path.join(box.home, "xdg");
+    await page.run(`document.querySelector('[data-name="connect-opencode"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-set"]')`, "OpenCode's button");
+    await page.run(`document.querySelector('[data-name="opencode-set"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-undo"]')`, "OpenCode set up");
+    const written = JSON.parse(fs.readFileSync(settings, "utf8")), [, , [lines]] = await told();
+    assert.deepStrictEqual([written.model, written.provider.keyhole.options.baseURL, written.provider.keyhole.models.scripted.limit],
+        ["keyhole/scripted", `${url}/v1`, { context: ctx, output: out }]);
+    assert.deepStrictEqual(JSON.parse(lines), { provider: written.provider, model: written.model });
+    await page.run(`document.querySelector('[data-name="opencode-undo"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-set"]')`, "OpenCode's set-up taken out");
+    assert.strictEqual(fs.existsSync(settings), false);
+    if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = xdg;
     await page.key("Escape");
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Engine"));

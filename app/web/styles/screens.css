@@ -207,6 +207,9 @@
 .connect-value .copy { flex: none; height: 22px; padding: 0 6px; }
 .connect-tools { flex-wrap: wrap; max-width: 100%; margin: 12px 0 4px; }
 .connect-where { margin: 6px 0 8px; color: var(--second); }
+.connect-act { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 8px; }
+.connect-act > span { min-width: 0; overflow-wrap: anywhere; }
+.connect-card .notice { margin: 0 0 8px; }
 .connect-card figure.code { margin: 0 0 8px; }
 .connect-card figure.code pre { max-height: 240px; overflow-y: auto; }
 

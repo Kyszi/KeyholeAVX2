@@ -71,7 +71,7 @@ it ([results/avx2.md](results/avx2.md)).
 | Unit tests | `cargo test --release --manifest-path engine/Cargo.toml` | every line `0 failed` |
 | Tokenizer | `$E tokcheck $MFLASH $F/qwen-texts.bin` | every text of the fixture (329 of 329), as llama.cpp cuts them |
 | Chat format | `$E servecheck $MFLASH $F/qwen-requests.json $F/qwen-requests.bin` | 27 of 27 requests, as llama.cpp's server renders them |
-| One expert | `$E check $MFLASH $C/expert-check-qwen.bin` | the largest difference from the reference at most 1e-4 of the largest output, or the command fails (7.85e-7 of record) |
+| One expert | `$E check $MFLASH $C/expert-check-qwen.bin` | the largest difference from the reference at most 1e-4 of the largest output, or the command fails (7.85e-7 of record; 8.07e-7 on releases 0.1.14 and 0.1.15, with AVX-512 and AVX2 alike) |
 | The whole model, 46 tokens, nothing moving | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/model-check-qwen.bin --vram-gb 9 --still` | all 2,208 picks the same, KL about 1e-9, hash `f6619eb5c28cdb77` |
 | The same in short runs and as a batch | the same with `--batch 2` to `--batch 8`, and `--batch 46` | `f6619eb5c28cdb77` |
 | Experts moving | the same without `--still` | `17824bbef4fa73ec`; the picks and the KL as above |

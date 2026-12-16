@@ -4,8 +4,8 @@ The engine serves OpenAI's chat-completions API and Anthropic's Messages API on 
 app's engine and `bash serve.sh` on port 8080 (`KEYHOLE_PORT` for another). A program that speaks either can use it.
 This page gives the settings of some coding tools. The app gives the same, filled in with the running engine's
 address, model and context, on the Engine screen under "Use it from other programs", each ready to copy; and the engine
-says where it is reached when it begins to serve (`other programs: ...` in its log). Nothing in Keyhole writes another
-program's settings.
+says where it is reached when it begins to serve (`other programs: ...` in its log). Only OpenCode's settings are
+written by Keyhole, at your word, and taken out again the same way (below); every other program's are yours to paste.
 
 ## What every program needs
 
@@ -102,11 +102,49 @@ may take):
 
 ## OpenCode
 
-A custom OpenAI-compatible provider in OpenCode's config (its documentation: Providers, "Custom provider"), with the
-base URL `http://127.0.0.1:PORT/v1`, the model `MODEL`, a context limit of `CONTEXT` and an output limit of `REPLY`, and
-no API key. The form of that file differs between OpenCode's versions (`provider` with `npm` and `options.baseURL` in
-some, `providers` with `settings.baseURL` in others), so it is not written out here: its documentation for the version
-installed has it.
+Keyhole sets OpenCode up itself: on the Engine screen, "Use it from other programs", OpenCode, **Set up OpenCode**; or,
+for an engine started by `serve.sh` or `code.sh`, from a terminal in Keyhole's folder (the address is the engine's, the
+port 8080 if none is given):
+
+```
+node app/opencode.mjs http://127.0.0.1:PORT
+node app/opencode.mjs --undo
+```
+
+It adds a provider named `keyhole` to OpenCode's own settings file, the one OpenCode reads for your user:
+`opencode.json` in `.config\opencode` in your user folder (`$XDG_CONFIG_HOME/opencode` where that is set), or
+`opencode.jsonc` there if that is the one you have. The provider is the running engine's address, model and context,
+whether the model sees pictures, and replies of up to a quarter of the context; the model is made OpenCode's. The file
+as it was is kept beside it as `opencode.json.before-keyhole` (or `.jsonc.before-keyhole`), and Undo takes out what was
+added, putting back the model OpenCode had where you did not change it since. A file with comments is left as it is,
+since writing it again would lose them; the card shows the lines to add by hand, which also go in a project's own
+`opencode.json`:
+
+```json
+{
+  "provider": {
+    "keyhole": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Keyhole",
+      "options": { "baseURL": "http://127.0.0.1:PORT/v1" },
+      "models": {
+        "MODEL": {
+          "name": "MODEL (Keyhole)",
+          "tool_call": true,
+          "limit": { "context": CONTEXT, "output": REPLY },
+          "modalities": { "input": ["text", "image"], "output": ["text"] }
+        }
+      }
+    }
+  },
+  "model": "keyhole/MODEL"
+}
+```
+
+This is the form OpenCode 1 reads (`provider`, `npm`, `options.baseURL`), which OpenCode 2 reads too, as its guide to
+moving from version 1 says; OpenCode 2's own form (`providers`, `package`, `settings.baseURL`) would stop OpenCode 1 from
+starting. Fields that OpenCode 2 warns about (`attachment`, `reasoning`) are left out. `"input": ["text"]` where the
+model does not see pictures, so that OpenCode does not send them.
 
 ## Claude Code
 
@@ -127,5 +165,8 @@ claude --model keyhole
 The settings are those each program's own documentation gives (read in December 2026), and `code.sh`'s for Claude
 Code, whose sessions on the engine are recorded in [results/client.md](../results/client.md). VS Code's
 gateway was run against the engine by a user, who found that the engine's `GET /v1/models` lacked the context's length
-under the names it reads; it gives them since. Cline, Continue, Aider and OpenCode were not run against the engine for
-this page: how fast each is and how well the model does with its prompts and tools is not measured.
+under the names it reads; it gives them since. OpenCode's settings as Keyhole writes them were checked against
+OpenCode 2.5.1's source (how it finds its files and reads a version 1 provider), and the writing and Undo by
+`app/tests/opencode.mjs` and `app/tests/app-page.mjs`; OpenCode itself was not run against the engine. Cline, Continue,
+Aider and OpenCode were not run against the engine for this page: how fast each is and how well the model does with its
+prompts and tools is not measured.

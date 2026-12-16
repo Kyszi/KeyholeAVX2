@@ -1,11 +1,14 @@
 // "Use it from other programs", on the Engine screen while an engine runs: the addresses it answers on, its model's id
 // and context, and for a few coding tools what to set, ready to copy (docs/other-tools.md says the same, with the
-// reasons). Nothing is written into another program's settings: what is pasted where is the person's.
+// reasons). Another program's settings are written only for OpenCode, at the person's word, and taken out again by
+// Undo (app/opencode.mjs); everything else is pasted by the person.
 import { coloured } from "../ui/blocks.js";
 import { copyButton } from "../ui/copy.js";
 import { el, number } from "../ui/dom.js";
+import { post } from "../ui/page.js";
 
 let open = false, chosen = "vscode"; // kept across the screen's drawings
+let oc = null, asking = ""; // OpenCode's settings as the host last told them, for the start they were asked for; a call under way
 
 /** Each tool's settings for an engine at `url` (http://127.0.0.1:PORT) that serves the model `id` with a context of
  *  `ctx` tokens: its key and name, where the settings go, and the texts to paste, each with its label and language.
@@ -27,8 +30,8 @@ export function setups({ url, id, ctx }) {
         { key: "aider", name: "Aider", where: "Aider in PowerShell, in the project's folder; the second file, .aider.model.metadata.json in your user folder, gives it the context.",
           texts: [{ label: "PowerShell", lang: "powershell", text: [`$env:OPENAI_API_BASE = "${api}"`, `$env:OPENAI_API_KEY = "keyhole"`, `aider --model openai/${id}`].join("\n") },
               { label: ".aider.model.metadata.json", lang: "json", text: JSON.stringify({ [`openai/${id}`]: { max_input_tokens: ctx - out, max_output_tokens: out, max_tokens: out, litellm_provider: "openai", mode: "chat" } }, null, 2) }] },
-        { key: "opencode", name: "OpenCode", where: "OpenCode's config: a custom OpenAI-compatible provider (its docs: Providers, \"Custom provider\"), with these values. Its file's form differs between its versions, so it is not written out here.",
-          texts: [{ label: "the provider's values", lang: "text", text: [`Base URL: ${api}`, `Model: ${id}`, `Context limit: ${ctx}`, `Output limit: ${out}`, `API key: none (where one is asked, any text)`].join("\n") }] },
+        { key: "opencode", name: "OpenCode", where: "Keyhole can add itself to OpenCode's own settings as a provider and make its model OpenCode's; the file as it was is "
+            + "kept beside it, and Undo takes out what was added. The same lines also go in a project's opencode.json.", texts: [] }, // its lines: the host's (opencodeRow)
         { key: "claude", name: "Claude Code", where: "Keyhole starts Claude Code set up for the engine itself (the button at the top, or code.sh). One you start yourself, from PowerShell in the project's folder:",
           texts: [{ label: "PowerShell", lang: "powershell", text: [`$env:ANTHROPIC_BASE_URL = "${url}"`, `$env:ANTHROPIC_API_KEY = "local"`, `$env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = "${out}"`,
               `$env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"`, `$env:CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1"`, `claude --model keyhole`].join("\n") }] }
@@ -39,6 +42,30 @@ export function setups({ url, id, ctx }) {
 const block = t => el("figure", { class: "code", "data-lang": t.lang },
     el("figcaption", {}, el("span", { class: "code-lang" }, t.label), el("span", { class: "code-acts" }, copyButton({ label: `Copy ${t.label}`, words: true, text: () => t.text }))),
     el("pre", {}, el("code", {}, coloured(t.text, t.lang))));
+
+/** OpenCode's row: whether its settings use this engine, the button that sets them up or takes that out again, and the
+ *  lines it adds, as the host says them (POST /api/opencode); asked once for each start of the engine. */
+function opencodeRow(served, again) {
+    const key = `${served.url} ${served.id} ${served.ctx}`;
+    const ask = async what => {
+        asking = key;
+        const answer = await post("/api/opencode", { do: what });
+        asking = "";
+        oc = answer.status === 200 ? { ...answer, key } : { ...oc, key, said: answer.error };
+        again();
+    };
+    if (oc?.key !== key && asking !== key) ask("state");
+    const busy = asking === key, button = (name, text, what, kind = "btn") =>
+        el("button", { type: "button", class: kind, "data-name": name, disabled: busy, onclick: () => ask(what) }, text);
+    const line = !oc?.file ? "Looking at OpenCode's settings…" : oc.set ? `OpenCode uses Keyhole: ${oc.file}` : oc.other ? `Set up for another start of the engine: ${oc.file}` : `Not set up: ${oc.file}`;
+    return [
+        el("div", { class: "connect-act" }, el("span", { class: "small" }, line),
+            oc?.file && !oc.error && !oc.set && button("opencode-set", oc.other ? "Update" : "Set up OpenCode", "set"),
+            (oc?.set || oc?.other) && button("opencode-undo", "Undo", "undo", "link")),
+        (oc?.said || oc?.error) && el("p", { class: "notice bad" }, `${oc.said || oc.error}.`),
+        oc?.text && block({ label: "opencode.json", lang: "json", text: oc.text }),
+    ];
+}
 
 /** A fact, and where it is a value to paste, in the code's letters with a copy of it beside it. */
 const fact = (name, value, copied = value) => el("div", { class: "fact" }, el("dt", {}, name),
@@ -60,9 +87,9 @@ export function connectCard(served, again) {
         el("div", { class: "segments connect-tools", role: "group", "aria-label": "Program" },
             all.map(t => el("button", { type: "button", "data-name": "connect-" + t.key, "aria-pressed": String(t.key === tool.key), onclick: () => { chosen = t.key; again(); } }, t.name))),
         el("p", { class: "small connect-where" }, tool.where),
-        tool.texts.map(block),
+        tool.key === "opencode" && open ? opencodeRow(served, again) : tool.texts.map(block),
         el("p", { class: "small muted" }, "The engine holds one conversation: it keeps the last request's context and reads only what is new. A program's side "
             + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again, except where the other "
-            + "one is parked in RAM, which the exact modes do (KEYHOLE_PARK). Nothing here changes another program's settings; "
+            + "one is parked in RAM, which the exact modes do (KEYHOLE_PARK). Only OpenCode's button changes another program's settings; "
             + "docs/other-tools.md in Keyhole's folder says more."));
 }

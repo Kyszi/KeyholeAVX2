@@ -1,6 +1,6 @@
 # Changelog
 
-## Not yet released
+## 0.1.15 (2026-12-16)
 
 ### The engine (`engine/`)
 
@@ -35,8 +35,13 @@
 ### The app (`app/`)
 
 - **Use it from other programs**, on the Engine screen while an engine runs (folded): the addresses of its two APIs,
-  the model's id and context, and each of those programs' settings filled in, ready to copy. Nothing is written into
-  another program's settings.
+  the model's id and context, and each of those programs' settings filled in, ready to copy.
+- **OpenCode set up in one click**: **Set up OpenCode** on that card, or `node app/opencode.mjs [URL]` for an engine
+  started from a terminal, adds a provider named `keyhole` to OpenCode's own settings file (the engine's address, model,
+  context and whether it sees pictures) and makes its model OpenCode's; the file as it was is kept beside it, and
+  **Undo** (`--undo`) takes out what was added. It writes the form OpenCode 1 reads and OpenCode 2 reads too, and leaves
+  a file with comments as it is, showing the lines to add by hand ([docs/other-tools.md](docs/other-tools.md)). No
+  other program's settings are written.
 - **Conversations parked by default** (`KEYHOLE_PARK=2`, set by the app's table and `chat.sh` for the exact modes
   where nothing is shed): programs that send requests of their own between a conversation's turns no longer make the
   engine read it again. VS Code's Copilot through its gateway sent one between every two, and the engine read 22,000
