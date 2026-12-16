@@ -70,6 +70,7 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | Idea | How judged | Verdict | The number that decided it | When |
 |---|---|---|---|---|
 | The DFlash 2 draft model in place of Qwen4-35B-A3B's drafting head | measured in llama.cpp | not built | 3.21 tokens a pass on code for 4.15 | 2026-12-11 |
+| The model as its own block drafter (SoloSpec: a LoRA on its attention and recurrent projections) | priced from its paper and our pass costs | not built | no adapter for this model; a draft pass costs about one written step here, the head's draft step 0.05: drawn text about 126 to 138 tok/s at best for 142 to 174 | 2026-12-16 |
 | A pass past 8 positions | measured | not built | 0.5 to 2.2% of the reply | 2026-12-11 |
 | The head's list with the tokens the model writes | measured | not built | 221.53 and 221.06 tok/s | 2026-12-11 |
 | The head's list cut to its first 16,384 tokens, with the tokens the context holds | measured | lost | 244.13 tok/s against 244.34 to 245.69 | 2026-12-15 |
@@ -529,6 +530,30 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 
 ## Several tokens a pass
 
+- **The model as its own block drafter: SoloSpec** (priced, 2026-12-16; not built). NVIDIA's SoloSpec (arXiv 2612.23239,
+  https://github.com/NVlabs/SoloSpec) puts a LoRA on the target's attention and recurrent projections (never the
+  experts, routers or head) and drafts a block of B tokens in one pass of the whole model with it on: inside the block
+  every row sees every other, the recurrent layers run over the block from the committed state and are put back after,
+  and all the block's rows share one set of 8 experts; the same weights with the LoRA off verify a chain or a small
+  tree, so only the verifier decides the text. On Qwen3.6-35B-A3B at batch size 1 the paper keeps 5.0 to 6.5 tokens a
+  pass at temperature 1 and 5.6 to 7.8 greedy, for 1.46 to 1.82 times plain decoding: a block costs about 3.5 plain
+  steps there. Here the head already writes the code reply at 2.26 times plain decoding (252.6 tok/s for 111.8, 4.2
+  tokens a pass) and drawn text at 1.8 to 2.2 tokens a pass (142 to 174 tok/s). Priced with this engine's pass costs on
+  UD-IQ4_XS at 32,768 positions ([qwen4-35b.md](../results/qwen4-35b.md), a verify pass about 8.2 ms plus 1.42 ms a
+  position; a draft pass about one plain step of 8.94 ms, plus 0.54 ms a row and about 1 ms for the LoRA): two passes
+  with blocks of 8 take about 33 ms, so even 8 tokens kept a block is 4.2 ms a token for the code reply's 3.96 today;
+  drawn text would need 4.7 to 5.8 kept where blocks of 8 keep about 4.2 to 4.6, about 126 to 138 tok/s; blocks of 16
+  with a tree about 150 to 185 on code and 102 to 133 drawn. Deep in a context (UD-Q5_K_M at 99,820 positions) both
+  passes pay the context: about 72 tok/s for the head's 137.6. One pass (verify one block, draft the next) needs an
+  adapter trained for it: about 120 drawn. Why it loses here and not on the paper's cards: a pass's rows each bring
+  their own experts (a 16-row verify costs about 3.5 plain steps here, about 2 there), and a full draft pass costs about
+  one plain step where the head's draft step costs about 0.05. And no adapter fits: NVIDIA's three (Qwen3.8-27B,
+  Nemotron 3.5 Lightning, DiffusionGemma) are other models, and the Qwen3.6-35B-A3B one it announces is fitted to
+  another model's weights (its config qwen3_5_moe; this one's qwen4_moe, with the n-gram layer and the indexer); one
+  trained here would be a file users do not get from the model's makers. Its other parts are already priced here: its
+  hedge is "Drafts made by the draw's number as well as the head's probability" and its trees are "Draft trees: a
+  second candidate beside the head's first draft" (both below). What would change the verdict: an
+  official adapter for Qwen4-35B-A3B's own weights, and drawn text keeping about 6 tokens a block of 8 with it.
 - **The DFlash 2 draft model in place of Qwen4-35B-A3B's drafting head** (measured in llama.cpp, 2026-12-11). unsloth's
   repository gained `dflash-Qwen4-35B-A3B-*.gguf` on 2026-12-09: a model of its own of 5 layers and 395 million weights
   that reads the main model's states at five layers and drafts 7 tokens in one pass. In llama.cpp b12977 on UD-IQ4_XS,

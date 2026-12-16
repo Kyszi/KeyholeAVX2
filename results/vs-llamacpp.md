@@ -1,4 +1,4 @@
-# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05; Keyhole again 2026-12-08, 2026-12-09 and 2026-12-11)
+# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05 and 2026-12-16; Keyhole also 2026-12-08 to 2026-12-14)
 
 Both engines on the reference PC (`rig.json`) in one sitting, one run each, on the two models'
 files that the app offers first: Qwen4-35B-A3B's UD-IQ4_XS (unsloth's, 32 GB) and
@@ -9,7 +9,151 @@ release for Windows (`tools/llama.cpp/b12977-vulkan`, as in `qwen4-35b.md`, "On 
 same AMD driver (Vulkan, with cooperative matrices). Keyhole's side was run again for 0.1.3, 0.1.4, 0.1.5 and 0.1.8, with replies
 of 3,000 tokens (the next sections); llama.cpp's was not, its build being the same. llama.cpp was given the placements it offers:
 its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a sweep; the table
-gives its best of each.
+gives its best of each. llama.cpp's newest build, b13358, was measured on 2026-12-16 on four of unsloth's files (the next
+section).
+
+## llama.cpp b13358 (2026-12-16)
+
+llama.cpp build b13358 (`08c00f2be`), the newest on this day, its prebuilt Vulkan build for Windows
+(`tools/llama.cpp/b13358-vulkan`); its latest release marked stable, v1.1.1, is b12977, the build of the sections below. The
+AMD driver of the day, Vulkan with cooperative matrices (`KHR_coopmat`), llama.cpp's CPU code for Zen 4 and its default of 8
+threads. Four of unsloth's Qwen4-35B-A3B files and Flash-Next's IQ4_NL, one run a cell, as in "The sitting of 2026-12-05",
+the same day as "Keyhole 0.1.15" below. `llama-bench` times the prompt (`pp`) and the writing (`tg`) as separate tests, the
+writing from an empty context.
+
+```
+L=tools/llama.cpp/b13358-vulkan
+# each Qwen4-35B-A3B file (MUX): its automatic fit, then experts on the CPU for some layers, three placements a rig job
+$L/llama-bench.exe -m MUX -fitt 1024 -p 1354 -n 250 -r 1
+$L/llama-bench.exe -m MUX -ngl 99 -ncmoe A,B,C -p 1354 -n 250 -r 1
+# a tool's result in pieces of 150 and of 300, at the file's best placement for the prompt (one rig job a file)
+$L/llama-bench.exe -m MUX PLACEMENT -p 1200 -n 0 -b 150 -ub 150 -r 1
+$L/llama-bench.exe -m MUX PLACEMENT -p 1200 -n 0 -b 300 -ub 300 -r 1
+# the long read, UD-IQ4_XS only (a long rig job)
+$L/llama-bench.exe -m MUX -ngl 99 -ncmoe 16 -p 100000 -n 0 -r 1 --no-warmup
+# Qwen3.8-Flash-Next, IQ4_NL (a long rig job each)
+$L/llama-bench.exe -m MFLASH -fitt 1024 -p 1354 -n 0 -r 1 --no-warmup
+$L/llama-bench.exe -m MFLASH -fitt 1024 -p 0 -n 128 -r 1 --no-warmup
+$L/llama-bench.exe -m MFLASH -ngl 99 -ncmoe 48 -p 0 -n 64 -r 1 --no-warmup
+```
+
+### The numbers
+
+| File | writing 250 tokens, its best | reading the 1,354-token prompt, its best | a tool's result in pieces of 150, 300 | the 100,000-token prompt |
+|---|---|---|---|---|
+| UD-IQ4_XS | **54.98** tok/s (`-ncmoe 14`); b12977 45.53 (`-ncmoe 18`) | **622.92** (`-ncmoe 16`); b12977 674.49 (its fit) | 258.01, 420.26 (`-ncmoe 16`) | **196.76** (`-ncmoe 16`) |
+| UD-Q4_K_XL | **43.94** (`-ncmoe 20`) | **530.44** (its fit) | 279.52, 442.11 (its fit) | not run |
+| UD-Q5_K_M | **36.76** (`-ncmoe 22`) | **381.12** (`-ncmoe 24`) | 176.37, 297.07 (`-ncmoe 24`) | not run |
+| UD-Q6_K_XL | **34.34** (`-ncmoe 24`) | **238.81** (`-ncmoe 24`) | 139.24, 166.26 (`-ncmoe 24`) | not run |
+
+**Against Keyhole 0.1.15** (the next section, the same day; Keyhole's writing is the code reply of 3,000 tokens after the
+prompt, with its drafting head, the better of two runs; its pieces follow a warm-up prompt; its long read is at a context of
+131,072):
+
+| File | writing | pieces of 150 | pieces of 300 | the 100,000-token prompt |
+|---|---|---|---|---|
+| UD-IQ4_XS | 252.61 / 54.98 = **4.6x** | 668.73 / 258.01 = **2.6x** | 832.06 / 420.26 = **2.0x** | 1,445.45 / 196.76 = **7.3x** |
+| UD-Q4_K_XL | 249.84 / 43.94 = **5.7x** | 817.92 / 279.52 = **2.9x** | 917.10 / 442.11 = **2.1x** | |
+| UD-Q5_K_M | 221.56 / 36.76 = **6.0x** | 790.28 / 176.37 = **4.5x** | 903.00 / 297.07 = **3.0x** | |
+| UD-Q6_K_XL | 193.72 / 34.34 = **5.6x** | 810.23 / 139.24 = **5.8x** | 929.20 / 166.26 = **5.6x** | |
+
+The Keyhole 0.1.15 section has no 1,354-token prompt read of these files, so the prompt has no ratio here. The long reads of
+UD-Q4_K_XL, UD-Q5_K_M and UD-Q6_K_XL were not run this time; UD-IQ4_XS's took 508 s, and its placement was the prompt's
+best at 1,354 tokens, not swept at 100,000.
+
+### Every placement
+
+The prompt (`pp1354`) and the writing (`tg250`) in tok/s, in the order of the placements, not the order run. "Its fit" is
+`-fitt 1024`; at a context of 2,048, `llama-fit-params` gives it as every layer on the GPU with the experts of the last
+layers on the CPU: of layers 29 to 39 and two of layer 28's three matrices for UD-IQ4_XS, 25 to 39 and all of 24 for
+UD-Q4_K_XL, 21 to 39 and layer 20's down matrix for UD-Q5_K_M, 18 to 39 for UD-Q6_K_XL. (Its list names layer 40 too, the
+next-token layer these files carry, which llama.cpp does not load without its drafting.) `-ncmoe N` keeps the experts of
+the first N layers on the CPU.
+
+| UD-IQ4_XS | the prompt | written | b12977, the prompt | b12977, written |
+|---|---|---|---|---|
+| its fit | 280.26 | 38.05 | **674.49** | 28.74 |
+| `-ngl 99 -ncmoe 12` | 247.14 | 51.57 | | |
+| `-ncmoe 14` | 230.17 | **54.98** | 535.99 | 38.27 |
+| `-ncmoe 16` | **622.92** | 53.21 | | |
+| `-ncmoe 18` | 555.22 | 48.52 | 470.17 | **45.53** |
+| `-ncmoe 20` | 541.92 | 47.72 | | |
+| `-ncmoe 22` | 415.91 | 43.84 | 472.53 | 39.77 |
+
+| UD-Q4_K_XL | the prompt | written |
+|---|---|---|
+| its fit | **530.44** | 21.94 |
+| `-ngl 99 -ncmoe 16` | 176.74 | 35.31 |
+| `-ncmoe 18` | 181.20 | 36.69 |
+| `-ncmoe 20` | 172.65 | **43.94** |
+| `-ncmoe 22` | 443.04 | 41.95 |
+| `-ncmoe 24` | 399.97 | 38.72 |
+| `-ncmoe 26` | 434.03 | 37.70 |
+
+| UD-Q5_K_M | the prompt | written |
+|---|---|---|
+| its fit | 162.14 | 19.97 |
+| `-ngl 99 -ncmoe 20` | 143.97 | 36.10 |
+| `-ncmoe 22` | 333.21 | **36.76** |
+| `-ncmoe 24` | **381.12** | 35.45 |
+| `-ncmoe 26` | 334.27 | 33.54 |
+| `-ncmoe 28` | 311.00 | 32.55 |
+
+| UD-Q6_K_XL | the prompt | written |
+|---|---|---|
+| its fit | 135.79 | 14.49 |
+| `-ngl 99 -ncmoe 20` | 115.13 | 28.76 |
+| `-ncmoe 22` | 104.36 | 27.94 |
+| `-ncmoe 24` | **238.81** | **34.34** |
+| `-ncmoe 26` | 211.98 | 32.71 |
+| `-ncmoe 28` | 214.10 | 30.79 |
+| `-ncmoe 32` | 177.98 | 28.76 |
+
+Against b12977 on UD-IQ4_XS, the best writing is 20.8% faster (54.98 for 45.53), at a placement with four fewer layers'
+experts on the CPU, and the best prompt 7.6% slower (622.92 for 674.49); the automatic fit reads the prompt at 280.26, 58%
+below b12977's fit, and writes 32% faster than it. On each file, one or two layers fewer on the CPU than the prompt's best
+placement, the prompt reads at a third to a half of its best (UD-IQ4_XS at `-ncmoe 14`, UD-Q4_K_XL at 20, UD-Q5_K_M at 20,
+UD-Q6_K_XL at 22), while the writing there is at or near its best: a placement that writes fastest reads a prompt slowly. That
+the card's memory then spills into system memory (Windows lends a card system memory, read over PCIe) is a guess; it was not
+looked into. The automatic fit of UD-Q5_K_M and UD-Q6_K_XL wrote at 19.97 and 14.49 tok/s, half of their `-ncmoe`
+placements; why was not looked into either. UD-Q6_K_XL's file (48.62 GiB) is larger than the PC's 32 GB of RAM; whether
+its CPU part was read from the drive during the runs was not checked.
+
+### Qwen3.8-Flash-Next
+
+| llama.cpp, Flash-Next IQ4_NL | b13358 | b12977 | Keyhole 0.1.15 / b13358 |
+|---|---|---|---|
+| `-fitt 1024`, the prompt of 1,354 tokens | 17.58 tok/s | 21.52 | 196.03 to 197.83 / 17.58 = **11.2 to 11.3x** |
+| `-fitt 1024`, 128 tokens written | 4.61 | 4.32 | |
+| `-ngl 99 -ncmoe 48` (every expert on the CPU), 64 tokens written | **5.36** | 5.28 | never waiting 52.25 / 5.36 = **9.7x**; exact 29.58 / 5.36 = **5.5x** |
+
+The prompt read 18.3% slower than b12977's, the writing 6.7% and 1.5% faster. The drive's rate was not measured with these
+runs.
+
+### Its server's drafting
+
+`llama-bench` does not draft; its server does. UD-IQ4_XS at its best writing placement, the code prompt's tokens sent once
+to `/completion` (`{"prompt": [the 1,354 tokens], "n_predict": 250, "temperature": 0, "cache_prompt": false}`), a rig job
+each, the drafting at the server's defaults (3 tokens drafted at most):
+
+```
+$L/llama-server.exe -m MUX -ngl 99 -ncmoe 14 -c 4096 -np 1 --port 8097
+$L/llama-server.exe -m MUX -ngl 99 -ncmoe 14 -c 4096 -np 1 --port 8097 -md $MAIN/models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf -ngld 99 --spec-type draft-mtp
+$L/llama-server.exe -m MUX -ngl 99 -ncmoe 14 -c 4096 -np 1 --port 8097 -md $MAIN/models/Qwen4-35B-A3B-GGUF/dflash-Qwen4-35B-A3B-Q4_K_M.gguf -ngld 99 --spec-type draft-dflash
+```
+
+| llama-server, UD-IQ4_XS, `-ncmoe 14` | the prompt, tok/s | written, tok/s | drafts kept |
+|---|---|---|---|
+| without a draft | 216.83 | **46.12** | |
+| the 4-bit drafting head (`draft-mtp`) | 289.39 | 34.47 | 168 of 242 |
+| the DFlash draft (`draft-dflash`; the server took it as `draft-dflash2`, block size 8) | 155.69 | 38.13 | 146 of 305 |
+
+Neither draft writes faster than the server without one, nor than `llama-bench`'s 54.98, which stays llama.cpp's best
+writing here. b12977's server at `-ncmoe 18` wrote 43.86 without a draft and 32.43 with the 4-bit head. Without a draft the
+server writes after the 1,354-token prompt, where `llama-bench` writes from an empty context: 46.12 against 54.98 at the same
+placement. The two drafted replies part from the undrafted one at the same place, the 185th character, and agree with each
+other over the 600 characters kept. Before loading the DFlash draft the server logged that the draft's memory could not be
+measured and that it fitted without it.
 
 ## Keyhole 0.1.15, the release's engine (2026-12-16)
 

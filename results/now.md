@@ -60,8 +60,10 @@ bits; 0.1.15's engine with 0.1.14's settings writes 0.1.14's text to the token.
   before (the code reply 248.92, the same text). What changed: a long piece's delta rule by chunks, its moves by the
   copy engine, a lone piece and a short last one read as a pair ([qwen-read.md](qwen-read.md), the sections of
   2026-12-12).
-- **Against llama.cpp** (b12977, the same file and PC, its best setting): 45.5 tok/s written on UD-IQ4_XS, so 5.5
-  times ([vs-llamacpp.md](vs-llamacpp.md)). Without its drafting head the engine writes that reply at 111.82 tok/s.
+- **Against llama.cpp** (b13358, its newest build on 2026-12-16, the same files and PC, its best placement for each):
+  written 54.98 tok/s on UD-IQ4_XS, 43.94 on UD-Q4_K_XL, 36.76 on UD-Q5_K_M, 34.34 on UD-Q6_K_XL, so 4.6 to 6.0 times;
+  100,000 tokens read at 196.76 on UD-IQ4_XS, 7.3 times; its own drafting (MTP, DFlash) wrote slower than without
+  ([vs-llamacpp.md](vs-llamacpp.md), "llama.cpp b13358"). b12977 wrote 45.53 on 2026-12-05. Without its drafting head the engine writes that reply at 111.82 tok/s.
 - **A scripted agent session** of eight requests with tools' results: 9.2 s on UD-IQ4_XS (4.5 reading, 4.5 writing),
   15.1 s on UD-Q6_K_XL.
 - **Where the reply is drawn** (a chat, a session's thinking) a pass keeps fewer drafts: on the 4-bit-experts file
@@ -138,8 +140,9 @@ exact, a reply of 250 tokens at 68.51 and 42.92, the prompt read at 213.25 tok/s
 0.1.15's engine on 2026-12-16, on the same file not written anew since (the drive at 5.3 to 5.5 GB/s) and as the app
 starts it (0.6 GB of VRAM left free, where those runs left 0.5): 52.25 tok/s never waiting, 27.05 and 29.58 exact, with
 0.1.14's engine at 29.61 between those two, the same text, picks and moves; the prompt at 196 to 198 tok/s
-([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15"). llama.cpp (b12977) writes 5.28 tok/s on the same file,
-so 12 times over 3,000 tokens. The table below is older, of 2026-11-30 to 2026-12-04.
+([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15"). llama.cpp b13358 writes 5.36 tok/s on the same file that day
+(every expert on the CPU) and reads the prompt at 17.58: 9.7 times never waiting, 5.5 times exact, 11 times the
+prompt; b12977 on 2026-12-08's fresh file gave 5.28 and 21.52 against 0.1.3's 61.47 never waiting. The table below is older, of 2026-11-30 to 2026-12-04.
 
 The default mode (`qwen`): never waiting for the drive, with the drafting head where its file is.
 `run` writes 250 tokens after the prompt: `$E run $MFLASH $WARMQ PROMPT --tokens 250 --ctx 32768

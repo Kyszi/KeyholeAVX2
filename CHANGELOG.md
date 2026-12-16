@@ -1,5 +1,17 @@
 # Changelog
 
+## Not yet released
+
+### The records
+
+- **llama.cpp's newest build, b13358, against Keyhole 0.1.15** on the same PC, files and prompt, the same day
+  ([results/vs-llamacpp.md](results/vs-llamacpp.md), "llama.cpp b13358"): it writes 20.8% faster than b12977 on
+  UD-IQ4_XS (54.98 tok/s), Keyhole 4.6 to 6.0 times as fast on the four files, 7.3 times on a 100,000-token read, 9.7
+  and 5.5 times on Flash-Next; its own drafting (MTP, DFlash) wrote slower than without. The README's table and
+  [docs/benchmarks.md](docs/benchmarks.md) carry it, Flash-Next's rows with Keyhole's numbers of that day.
+- **SoloSpec** (the model as its own block drafter) priced for this engine and not built
+  ([docs/negative-results.md](docs/negative-results.md)).
+
 ## 0.1.15 (2026-12-16)
 
 ### The engine (`engine/`)
