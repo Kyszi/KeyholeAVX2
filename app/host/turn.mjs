@@ -33,6 +33,10 @@ const choices = given => {
     return (Array.isArray(list) ? list : []).map(o => String(o ?? "").replace(/\s+/g, " ").trim().slice(0, 200)).filter(Boolean).slice(0, 6);
 };
 
+/** The tools whose calls only read: calls of them that stand side by side in a reply, and that nobody is asked about,
+ *  run together (`turn`). */
+const TOGETHER = new Set(["Read", "Glob", "Grep", "WebSearch", "WebFetch"]);
+
 /** The share of the size at which a conversation is compacted at which the person is told so (`full`), and the share
  *  below which a conversation may be told again. */
 const FULL = 0.9, CLEAR = 0.8;
@@ -207,8 +211,8 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         const failed = (words, state = "error") => { tally.failed[kind] = (tally.failed[kind] ?? 0) + 1; tell.patch(n, { state, result: words, ask: null }); return result(words, true); };
         tally.calls[kind] = (tally.calls[kind] ?? 0) + 1;
         if (signal.aborted) return failed("stopped by the user before it ran", "denied");
-        if ((!TOOLS[call.name] && !own) || (call.name === "Show" && !h.showing()) || (call.name === "Skill" && !h.picking?.())) return failed(`no such tool: ${call.name}`);
-        if (call.name === "Show" && reply.shown) return failed("Show puts one file before the user a reply: the first one of this reply is shown, this one is not");
+        if ((!TOOLS[call.name] && !own) || (call.name === "Show" && !h.showing()) || (call.name === "Look" && !h.looking?.()) || (call.name === "Skill" && !h.picking?.())) return failed(`no such tool: ${call.name}`);
+        if (call.name === "Show" && reply.shown) return failed("Show puts one file or page before the user a reply: the first one of this reply is shown, this one is not");
         // Not JSON and not cut by the limit: the model wrote it so, or the engine ended it so because a value held the
         // call format's own closing tag with a tag after it, where a value cannot be told from its end (results/client.md,
         // "Calls the model writes in other shapes"). A value that begins with that line is read whole.
@@ -231,9 +235,11 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         if (call.name === "Bash" && call.input.background === true && h.jobs?.full()) return failed(`${MOST} background jobs run already: Stop one first, or run this without background`);
         try {
             // What the server would run: a call_tool that names no tool of its fails here, before anyone is asked. Read in
-            // the conversation's own folder of background output is not asked (`output`, allow.mjs).
+            // the conversation's own folder of background output is not asked (`output`, allow.mjs), nor a Look at a page
+            // of the working folder's own server or a Show of one (`mine`, their ports: start.mjs).
             const goal = own && h.mcp.offered.target(own, call.input);
-            const need = own ? goal && decide("MCP", { server: h.mcp.name, tool: goal.tool, arguments: goal.args }, h.allowed) : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id) });
+            const need = own ? goal && decide("MCP", { server: h.mcp.name, tool: goal.tool, arguments: goal.args }, h.allowed)
+                : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...((call.name === "Look" || call.name === "Show") && { mine: await h.mine(call.input) }) });
             if (need) {
                 tally.asked++;
                 tell.patch(n, { state: "asking", ask: need });
@@ -260,9 +266,10 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
                 if (done.error) return failed(done.text);
                 out = done.text;
             } else out = await TOOLS[call.name].run(call.input, { ...h.env, signal, chat: h.chat.id, call: call.id });
-            const { text: words, pictures = [], diff, show } = typeof out === "string" ? { text: out } : out;
+            const { text, pictures = [], diff, show, after } = typeof out === "string" ? { text: out } : out;
             const undo = !!kept && changes.after(call, kept);
             if (show) { reply.shown = true; tell.emit({ type: "show", show }); } // the page opens it beside the chat, without taking the focus
+            const words = after ? text + await after : text; // what a tool learns once its work is done: of a page shown, what went wrong as it loaded (tools/show.mjs)
             tell.patch(n, { state: "done", result: words, ...(diff && { diff }), ...(pictures.length && { pictures: pictures.map(p => p.source) }), ...(undo && { undo: true }) });
             return result(pictures.length ? [{ type: "text", text: words }, ...pictures] : words);
         } catch (e) {
@@ -301,8 +308,16 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
                     else if (!said.some(b => b.type === "text")) tell.note("cut", "The model ended its reply without an answer.");
                     break;
                 }
+                // The reply's calls, in their order. Calls that only read and need no question, side by side, run together:
+                // a reply's four WebFetches then take as long as the slowest of them, not as their sum (in one session 27
+                // of 73 replies made 2 to 4 calls, 4 of them 2 to 4 WebFetches and nothing else). What writes, runs a command or is asked
+                // about keeps its place: it starts when the calls before it have ended.
                 const results = [], reply = {};
-                for (const call of calls) results.push(await act(call, signal, stop === "max_tokens" && call === calls.at(-1), reply));
+                const free = call => { try { return TOGETHER.has(call.name) && !call.bad && decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id) }) === null; } catch { return false; } };
+                for (let i = 0, j; i < calls.length; i = j) {
+                    for (j = i + 1; free(calls[i]) && j < calls.length && free(calls[j]);) j++;
+                    results.push(...await Promise.all(calls.slice(i, j).map(call => act(call, signal, stop === "max_tokens" && call === calls.at(-1), reply))));
+                }
                 // A background job that has ended since the model was last told: a line with this step's last result.
                 const ended = h.jobs?.told(h.chat.id);
                 if (ended) { const r = results.at(-1); r.content = typeof r.content === "string" ? `${r.content}${r.content.endsWith("\n") ? "\n" : "\n\n"}${ended}` : [...r.content, { type: "text", text: ended }]; }

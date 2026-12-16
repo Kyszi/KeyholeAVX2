@@ -1,10 +1,11 @@
 // The host's calls, as the page makes them: each by its method and path. Every one but the claim needs the token
 // (server.mjs); the app's own calls (app.mjs: start, stop, restart, a folder, the settings) are added to them.
-import { WINDOWS, fail } from "../common.mjs";
+import { fail } from "../common.mjs";
 import { PICTURES } from "../tools/read.mjs";
 import { fresh } from "./chats.mjs";
 import { devScript } from "./dev-server.mjs";
 import { HEADERS } from "./server.mjs";
+import { serversOf } from "./servers.mjs";
 import { sent, skills, wanted } from "./skills.mjs";
 import { shellClose } from "./shell.mjs";
 
@@ -73,12 +74,8 @@ export function routes(h, { tell, chats, turns, changes }) {
         // names the folder) or started from the pane; `started`: started from the pane (dev-server.mjs). With `path`, a
         // page of the folder: the dev script of its package, which the pane offers to start.
         "POST /api/servers": async b => {
-            const listed = h.env.listening ? await h.env.listening.servers() : [], started = h.dev.list();
-            const norm = text => (WINDOWS ? text.toLowerCase() : text).replaceAll("\\", "/"), folder = norm(h.root).replace(/\/+$/, "") + "/";
-            const servers = listed.map(s => ({ ...s, started: started.some(d => d.port === s.port), mine: norm(s.cmd).includes(folder) || started.some(d => d.port === s.port) }));
-            for (const d of started) if (!servers.some(s => s.port === d.port)) servers.push({ port: d.port, pid: d.pid, name: "", cmd: d.command, url: `http://localhost:${d.port}/`, mine: true, started: true });
             const script = typeof b.path === "string" && b.path ? devScript(h.root, b.path) : null;
-            return { servers: servers.sort((a, z) => z.mine - a.mine || a.port - z.port), script: script && { command: script.command, dir: script.dir, text: script.text, installed: script.installed, subject: script.subject } };
+            return { servers: await serversOf(h), script: script && { command: script.command, dir: script.dir, text: script.text, installed: script.installed, subject: script.subject } };
         },
         // The dev script of a page's package, started (dev-server.mjs) once the person has been shown it in a command's
         // question (`shown`, its subject) and said Start: its server's address once it has written it.

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { KEYHOLE, fold, port } from "../common.mjs";
 import { owner } from "../app.mjs";
+import { browser } from "./browser.mjs";
 import { chatLog } from "./chat-log.mjs";
 import { devServers } from "./dev-server.mjs";
 import { chats as chatFiles, fresh, kept } from "./chats.mjs";
@@ -26,6 +27,7 @@ import { mcpLink } from "./mcp-link.mjs";
 import { previewServer } from "./preview.mjs";
 import { routes } from "./routes.mjs";
 import { serve } from "./server.mjs";
+import { serversOf } from "./servers.mjs";
 import { shellClose } from "./shell.mjs";
 import { listed, sent, skills } from "./skills.mjs";
 import { reader } from "./status.mjs";
@@ -37,6 +39,8 @@ import { updateChecker } from "./updates.mjs";
 import { watcher } from "./watch.mjs";
 import { toolJob } from "../tools/job.mjs";
 import { listening } from "../tools/listening.mjs";
+import { local } from "../tools/look.mjs";
+import { scale } from "../tools/sizes.mjs";
 
 /** Starts the host in the working folder (the process's). Gives its address, its token, `quit`, and `ended`,
  *  which resolves when it has quit: asked to, or because the window is gone. */
@@ -69,13 +73,33 @@ export async function start(opts) {
         // any site with no question asked, so it is on only once the person turns it on.
         previewNetwork: false,
     };
+    // A file the conversation at hand may write anew with no question (tools/files.mjs, `known`): one made since its
+    // first message was sent (what a command of it made: a scaffold's files, a build's), or one the model has read in it.
+    h.env.own = target => {
+        const began = h.chat.items.find(item => item.t === "user")?.at ?? Infinity, born = fs.statSync(target, { throwIfNoEntry: false })?.birthtimeMs ?? 0;
+        return born >= began || (h.chat.reads ?? []).some(p => fold(p) === fold(target));
+    };
+    // How many times their base sizes a Read and a WebFetch give in a call (tools/sizes.mjs): by the context, and by how
+    // fast this engine has read in this session, which its log says once its first request has ended (read here, since
+    // the call may come before the next look at the log).
+    h.env.scale = () => { try { h.status.poll(); } catch {} return scale(h.ctx, h.status.view().counts.read); };
+    // The host's own browser without a window (browser.mjs), started with the first call that needs it: the tool Look gets
+    // a page from it as pictures, and Show what went wrong as the page it showed loaded. A page of the folder is loaded as
+    // the pane loads it, from the preview's server, and under the pane's switch of the network (`closed`). `opts.look`: a
+    // check's own, or none (null). Look is offered where the model sees pictures and there is a browser (`looking`); a
+    // page of a server on this PC is looked at unasked where the server is the folder's own (`mine`: their ports, for a
+    // call that names such a page; allow.mjs).
+    const looks = opts.look === undefined ? browser({ home: path.join(path.dirname(opts.chats), "browser") }) : opts.look;
+    h.env.look = looks && { there: looks.there, page: looks.look, base: () => h.preview.base, closed: () => h.previewNetwork !== true, servers: () => serversOf(h) };
+    h.looking = () => h.env.look?.there === true && h.env.sees === true;
+    h.mine = async a => (local(a) ? (await serversOf(h)).filter(s => s.mine).map(s => s.port) : []);
     // Whether the model is offered the tool Skill and told the skills' names: the app's setting "Let the model pick
     // skills"; off without the app. The system text is made again, its day kept, where what it says may have changed:
     // a setting, the folder, a skill installed since (each turn looks). Only a change makes the engine read it again.
     h.picking = () => opts.app?.settings?.get().pickSkills === true;
     h.resystem = (show = h.showing(), pick = h.picking()) => {
         const day = /Today is (\S+)\./.exec(h.system)?.[1], list = pick ? listed(skills(h.root)) : "";
-        const now = instructions(h.root, day, show) + (list && "\n" + list);
+        const now = instructions(h.root, day, show, h.looking()) + (list && "\n" + list);
         if (now !== h.system) h.system = now;
     };
     h.resystem();
@@ -175,11 +199,13 @@ export async function start(opts) {
         try { h.status.poll(); } catch {} // a log that cannot be read just now is read at the next look
         const app = h.app;
         if (!h.ready && (!app || app.looking())) {
-            // The engine answers: it says how long its context is and whether the model sees pictures.
+            // The engine answers: it says how long its context is and whether the model sees pictures, and its model's id,
+            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js).
             const models = await fetch(new URL("/v1/models", h.engine), { signal: AbortSignal.timeout(1000) }).then(res => (res.ok ? res.json() : null), () => null);
             const says = models?.data?.[0]?.keyhole ?? {};
             if (models && (!app || app.looking())) {
-                Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity) });
+                Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity),
+                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0 } });
                 h.env.sees = says.pictures === true;
             }
             if (h.ready) app?.answered();
@@ -207,6 +233,7 @@ export async function start(opts) {
         server.closeAllConnections();
         h.preview.close();
         watch.stop();
+        looks?.end(); // the host's own browser, if it runs
         h.dev.end(); // the dev servers started from the pane, where no job ends them
         h.jobs.end(); // the background commands, as every command ends with the app
         h.env.job?.end(); // what the commands left running ends now (tools/job.mjs)

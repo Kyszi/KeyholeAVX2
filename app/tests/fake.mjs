@@ -170,3 +170,24 @@ if (process.argv[2] === "serve") {
     const { existsSync } = await import("node:fs"), stop = process.env.KEYHOLE_STOP;
     if (stop) setInterval(() => { if (existsSync(stop)) { console.error("the engine stops as asked, in 0 ms: nothing of the GPU's was left waiting"); process.exit(0); } }, 50);
 }
+
+// Run as `inspect MODEL [--ple FILE] [--mtp default|FILE | --no-mtp] [--vision FILE] --json`, it stands in for the
+// engine's check of a model of one's own (engine/src/cli/inspect.rs) in app/tests/own.mjs: one JSON object of the
+// engine's form, and status 1 where a start would stop. A model file whose text begins with "flash" is Flash-Next's,
+// any other Qwen4-35B-A3B's; one that begins with "no-table" has no n-gram table unless --ple gives one, and "not gguf"
+// is none. FAKE_INSPECT_MS: how long it takes.
+if (process.argv[2] === "inspect") {
+    const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
+    await sleep(+(process.env.FAKE_INSPECT_MS ?? 0));
+    const model = args[0], text = fs.readFileSync(model, "utf8"), name = model.split(/[\\/]/).pop().replace(/\.gguf$/, "");
+    if (text.startsWith("not gguf")) { console.log(JSON.stringify({ ok: false, file: model, name, errors: [`${model}: it is not a GGUF file`], warnings: [] })); process.exit(1); }
+    const ple = flag("--ple") ? { status: "from --ple", file: flag("--ple"), type: "IQ4_NL" } : text.startsWith("no-table") ? { status: "missing" } : { status: "in the model's file", file: model, type: "Q8_0" };
+    const asked = args.includes("--no-mtp") ? "off" : flag("--mtp") === "default" ? "default" : flag("--mtp") ? "custom" : "none";
+    const mtp = { mode: asked, file: asked === "custom" ? flag("--mtp") : null, type: asked === "custom" ? "Q4_0" : null, own_layer: false, refused: asked === "default" ? [{ file: model, why: "its head is Q4_K, where the head's kernels read Q4_0 or Q8_0" }] : [] };
+    const errors = ple.status === "missing" ? [`${model} has no per_layer_token_embd.weight, the model's n-gram (engram, PLE) table: give it with --ple FILE`] : [];
+    const repacked = [{ tensors: "attn_q.weight", count: 1, from: ["Q4_K"] }, { tensors: "attn_q.weight", count: 1, from: ["Q6_K"] }];
+    console.log(JSON.stringify({ ok: !errors.length, file: model, name, architecture: "qwen4exp", general_name: name, types: { Q4_K: 2 }, gb: 0.01, shape: { width: 2048, layers: 40, experts: 256, used: 8 },
+        family: text.startsWith("flash") ? "Qwen3.8-Flash-Next" : "Qwen4-35B-A3B", ple, repacked_q8_0: repacked, mtp, ...(flag("--vision") && { vision: { file: flag("--vision"), fits: true } }), errors,
+        warnings: ["repacked in Q8_0 as they load, 2 tensors the engine has no product for in their file's packing there: 2 attn_q.weight (Q4_K, Q6_K)"] }));
+    process.exit(errors.length ? 1 : 0);
+}

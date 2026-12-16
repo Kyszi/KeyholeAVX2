@@ -262,7 +262,12 @@
 //! each expert's uses by written tokens (`written`: a `step`, not a prompt's run), and in a
 //! piece's trades an expert that written tokens used outranks every expert they did not,
 //! whatever the piece's counts (`standing`): the piece fills
-//! the places written experts do not claim. A step's moves are as they were. A warm-up
+//! the places written experts do not claim. Where RAM holds every expert VRAM lacks, those experts keep
+//! their places altogether and the piece trades the others among themselves, for a lead of a 64th of its
+//! positions, a piece of fewer than 1,024 nothing (batch.rs `written_keep`, `picks_lead`; `TRADES_HELD`):
+//! ranked, a read's first piece after a reply put back the experts written most often over the ones the
+//! reply's own moves had brought in (results/qwen-read.md, "A session's reads after its replies"). A step's
+//! moves are as they were. A warm-up
 //! recorded from written tokens alone (`run --learn-written`) can seed the counts at load
 //! (`written_from`, `--warm-written`), for a session's first reply. KEYHOLE_WRITTEN=0 in the
 //! environment gives the old trades; KEYHOLE_TURNS=1 prints, at each prompt, where the tokens
@@ -489,6 +494,8 @@ mod warm; // the card's cache warmed in a wait
 mod busy; // the card kept busy in a piece's wait
 mod cpu_part; // a layer's experts on the CPU, the read rule
 mod draft; // the head's drafts and their checking run
+pub mod mtp; // which head a start writes with: --head, --mtp default|off|FILE, --no-mtp
+pub mod fit; // packings repacked in Q8_0 where the load has no product for a file's
 mod lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places
@@ -511,7 +518,7 @@ use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, 
 use encode::{enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
-pub use draft::head_flags;
+pub use draft::{head_choice, head_flags};
 use draft::{behind, Head, Split, SplitRun, ALL};
 use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;
@@ -599,6 +606,18 @@ const SCRATCH_FROM_COPIED: usize = 32;
 /// (module documentation; --trades N): a quarter of a batch, 2,560 picks a layer over its
 /// 512 experts, where a tail of 19 has 190.
 const TRADES: usize = 256;
+/// The same where RAM holds every expert VRAM lacks (`trades_from`): a whole piece of 1,024. There an expert
+/// out of VRAM costs the CPU's time for it, not a read from the drive, and once a session has written, a
+/// piece's trades put back the experts written tokens used most over the ones the reply before moved in
+/// (`standing`): a read of 330 tokens after a reply moved some 1,600 experts and took 531 ms, and 389 with
+/// none moved, the reply after it written as fast (results/qwen-read.md, "A session's reads after its replies").
+const TRADES_HELD: usize = 1024;
+
+/// The fewest positions of a piece that trades (`Qwen4::trades`): TRADES, or TRADES_HELD where RAM's `slots`
+/// hold every one of the model's `experts` that VRAM (`in_vram`) does not.
+fn trades_from(slots: usize, experts: usize, in_vram: usize) -> usize {
+    if slots >= experts.saturating_sub(in_vram) { TRADES_HELD } else { TRADES }
+}
 /// Slots for experts per position in the VRAM experts' activations (kernels::ROUTED holds 12).
 const SLOTS: usize = 12;
 /// A batch's move whose expert leaving VRAM some of its positions picked waits until the layer
@@ -1104,6 +1123,10 @@ pub struct Qwen4 {
     rope: Buffer,           // the rotary table, [place][32 cosines, 32 sines]: a text's until a picture is seen (`pictured`)
     turns: Vec<f32>,        // its frequencies
     turned: bool,           // a picture has been seen: every run writes its places' rows of the table
+    /// The staging buffers a park and a take back copy through (park.rs, `stage`), made at the first, each way:
+    /// the buffer and its mapped address. Memory of `Gpu::host` is never freed, so one made at every copy
+    /// stayed for good, 64 MB each way at every switch of conversations.
+    stages: [std::sync::OnceLock<(Buffer, usize)>; 2],
     pipes: Vec<ComputePipeline>,
     kinds: Vec<&'static str>, // [pipeline]: what it computes, for `time_gpu`
     labels: Vec<String>,      // [pipeline]: its constants, for `time_gpu`

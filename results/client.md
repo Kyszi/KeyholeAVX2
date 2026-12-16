@@ -3025,6 +3025,157 @@ written. A unit test (`a_server_that_sheds_nothing_holds_nothing_back`) holds it
 a served session on Qwen4-35B-A3B's 4-bit-experts file (23 requests), a review that ended in several edits in one reply
 showed each call's text as it was written. With `--shed` the guard is as it was.
 
+## The app's tools in a session that built a site (2026-12-14)
+
+One turn in the app's chat built a site with Astro from one message: Qwen4-35B-A3B's UD-Q4_K_M with a LoRA adapter
+merged (250 tensors, ranks 32 to 64), exact, a context of 262,144 tokens. Its line: 73 requests, 63,120 tokens written in 365.3 s, 107 calls, 580.7 s, 118,890 tokens held at its
+end. What its calls did was counted from the conversation's file (`python -I lab/chatcalls.py --looks WORDS CHAT.json`,
+WORDS the name of the browser for the command line that the task's message told the model to use; the script prints
+counts only):
+
+| Tool | Calls | Failed |
+|---|---|---|
+| Read | 32 | 1 |
+| Bash | 25 | 4 |
+| Write | 23 | 5 |
+| Edit | 13 | 0 |
+| WebFetch | 12 | 0 |
+| Stop, Show | 1 each | 0 |
+
+- **Looking at the page took 32 of the 73 replies.** The app had no tool that shows the model a page: the task's
+  message named a browser for the command line on the PC, and the model drove it through Bash, then read each picture
+  with Read. In 14 replies every call
+  was such a command (in 12 of them one that takes a picture), with 34 s of `sleep` written into them; in 18 every call was a Read
+  of a picture. The conversation held 31 pictures.
+- **WebFetch gave 6,000 characters of a page, and the model went on without the rest.** 12 calls gave a page: 4 all of
+  it, and 7 pages were cut at 6,000 characters, of 12,002, 12,300, 23,989, 25,335, 40,142, 66,006 and 99,443. One of
+  them (12,300) was asked for once more. The engine read 1,069 tokens a second in that session (55,842 tokens in 52.2 s, its log's
+  lines of record), and the size was set for 100. At that speed and context a call now gives four times as much: 24,000
+  characters of a page, 1,600 lines of a file.
+- **Write refused 5 calls for a confirmation, and 4 times the content came again.** Three were creates over the files
+  the scaffold's command had made a moment before; two were the same replace of a scaffold's file by a shorter one,
+  with a call for another file between them, after which the file was never written. The refusal's line "Do not send
+  the content again, it is remembered" was followed in none of the creates.
+- **The conversation's file was 22.6 MB**, 21.6 MB of it the 31 pictures, each held twice as base64: in the messages
+  the engine is sent, and in the items the page shows. The file is written whole at every step of a turn.
+
+What was changed for it, each with its check: the tool Look and what Show tells the model (`app/tools/look.mjs`,
+`app/host/browser.mjs`; `node app/tests/look.mjs`); Read's and WebFetch's sizes by the context and the engine's reading
+speed (`app/tools/sizes.mjs`; `node app/tests/host.mjs`); Write over the conversation's own files, and the same replace
+taken a second time (`app/tools/files.mjs`; `node app/tests/claude-tools.mjs`, `host.mjs`); a conversation's pictures
+as files beside it (`app/host/chats.mjs`). For the last, `node app/tests/host.mjs` writes a conversation of 31
+pictures of 260 KB both ways: as one file 21.5 MB, written in 19 to 21 ms and read in 18 to 19 ms (the app's start
+reads every conversation for its title); with its pictures beside it 13 KB, written in 0.8 ms (21 to 22 ms the first
+time, with the pictures' files) and read in 0.4 to 0.5 ms, in two runs.
+
+**Not checked:** another model or another task. The same task again with these changes, its message without the
+browser's name, is the next section.
+
+## The same task with those tools (2026-12-14, later)
+
+The task of the section above again, in the app's chat with the tools it led to: the same message without the sentence
+that named a browser for the command line, UD-Q4_K_M with no adapter, exact, a context of 262,144 tokens, nothing asked
+first. One turn. Its line: 52 requests, 70,197 tokens written in 417.3 s, 85 calls, 569.8 s, 151,082 tokens held at
+its end. Counted as above (`python -I lab/chatcalls.py --looks WORDS CHAT.json`), and the engine's reading and writing
+summed from its log's line of each request:
+
+| | The session above | This one |
+|---|---|---|
+| Requests | 73 | 52 |
+| Calls | 107 | 85: Write 22, Edit 21, Look 18, Bash 15, WebFetch 7, Grep 1, Show 1 |
+| Replies whose every call was a command of that browser, or a Read of its picture | 14 and 18 | 0 and 0 |
+| `sleep` written into such commands | 34 s | none |
+| Calls of Write refused for a confirmation | 5 of 23 | 0 of 22 |
+| Pages WebFetch gave whole | 4 of 12 (7 cut at 6,000 characters) | 6 of 7 (one gave 27,000 of 40,142) |
+| The conversation's file | 22.6 MB, 31 pictures in it | 1.2 MB, 39 pictures of 4.2 MB beside it |
+| Read by the engine | 55,842 tokens in 52.2 s, 1,069 tok/s | 80,936 in 68.3 s, 1,184 tok/s |
+| Written | 63,120 tokens in 365.3 s | 70,197 in 417.3 s |
+| The turn | 580.7 s, 163 s of it outside the engine | 569.8 s, 84 s outside the engine |
+| The prompt at its end | 118,890 tokens | 151,082 |
+
+- **The model looked at its page with Look, unasked: 18 calls, 39 pictures.** 14 were of the page at its preview
+  server (10 at the desktop's width, 3 at the phone's, 1 at the tablet's; 8 from an element by a selector, 1 to 4
+  screens a call; one of the 14 is the failed call below) and 4 of picture files of the folder. No command of the turn
+  ran a browser.
+- **The time outside the engine halved**, 163 s to 84 s, in a turn that read 45% more tokens and wrote 11% more. The
+  two sites are not the same site, the text is drawn (temperature 1) and the first session had an adapter merged, so
+  the two lines compare what the calls did, not a speed.
+- **The larger sizes are context.** Six of seven pages came whole and the seventh gave 27,000 characters, where a page
+  gave 6,000 before; with those and 39 pictures the prompt ended 32,000 tokens longer.
+- **Two calls failed, and each cost the model something; both are changed.** A Look in the same reply as the
+  background command that started the preview server was told "nothing answers at localhost:4321", and the next
+  reply was a wait and a second look: Look now waits for the port, 10 s at the most, where a background job of the
+  conversation started in the last 30 s. The turn's last call was Show with `index.html`, which was in `dist/`: "no
+  such file", and the model ended without showing its page: Show and Look now say where the folder has a file of that
+  name (`node app/tests/look.mjs` has both cases).
+- No command ended a program by its name: the model started its server with the tool's `background` and left it.
+
+**Not checked:** another model, another task, a second run of this one; the two changes above in a session.
+
+## The same task on the build of 0.1.13, and Show by a server's address (2026-12-14, afternoon)
+
+The task of the two sections above a third time, with the app's tools as the section above left them and the engine's
+build that loads other people's model files ([custom-models.md](custom-models.md)): the same message, UD-Q4_K_M with
+no adapter, exact, a context of 262,144 tokens, nothing asked first; then a second message, "Show index.html". The
+app's lines: 73 requests, 73,931 tokens written in 420.1 s, 101 calls, 697.0 s, 146,037 tokens held at its end; then
+2 requests, 560 tokens, one call of Show, 4.0 s. Counted as above (`python -I lab/chatcalls.py CHAT.json`), reading
+and writing summed from the log's line of each request:
+
+| | The session above | This one |
+|---|---|---|
+| Requests | 52 | 73 |
+| Calls | 85 | 101: Bash 26, Look 25, Write 23, Edit 22, WebFetch 4, Grep 1 |
+| Calls that failed | 2: Look, Show | 2: Bash, the same command twice |
+| Calls of Write refused for a confirmation | 0 of 22 | 0 of 23 |
+| Pages WebFetch gave whole | 6 of 7 | 3 of 4 (one gave 27,000 of 69,346) |
+| The conversation's file | 1.2 MB, 39 pictures of 4.2 MB beside it | 1.2 MB, 30 pictures of 4.1 MB beside it |
+| Read by the engine | 80,936 tokens in 68.3 s, 1,184 tok/s | 72,178 in 61.7 s, 1,170 tok/s |
+| Written | 70,197 tokens in 417.3 s, 168 tok/s | 73,931 in 420.1 s, 176 tok/s |
+| The turn | 569.8 s, 84 s outside the engine | 697.0 s, 215 s outside the engine |
+
+- **The engine's build is no slower in a session.** It loaded in 14.8 s with 4,778 experts in VRAM (16.1 s and 4,795
+  above, of a budget of 15.42 GB for 15.43) and repacked no tensor. The two texts differ, so the two lines are not a
+  comparison of speeds: they say that nothing fell.
+- **One command waited about 130 s of the 215.** `npm install` ran in the foreground, with a timeout of 300 s: from the
+  text of the reply that ran it to the text of the next reply but one the clock went 154 s, about 20 s of them the
+  engine's. In the session above the model gave the install `background: true` and wrote files meanwhile. By the log's
+  parts of each request the engine had 504.9 s of the turn; of the 192 s left, 142.5 s fall in the replies before the
+  first Look (1 to 22) and 49.6 s in the 51 after it, where a reply with one Look has 0.8 to 1.9 s outside the engine
+  and one with a build 1.3 to 2.2 s (from the times of the pictures' files and of the builds' own lines).
+- **Two commands failed, both for the folder they ran in.** A command began with `cd keyhole-site`; the next reply's
+  `cp ../repo/...` ran in the working folder, where every command starts, and found no such file; the reply after it
+  sent the same command, and the third asked `pwd`. A failed command's result now names the folder it ran in
+  (`app/tools/bash.mjs`; `node app/tests/host.mjs`).
+- **The finished site was not put before the person.** The turn ended with no Show. Asked "Show index.html", the model
+  called Show for `keyhole-site/dist/index.html` with the view `code`, and wrote that a file's preview cannot render a
+  built page, whose files are named from `/_astro/`, and that the server's address was where to see it. It had looked
+  at `http://localhost:4321/` 20 times with Look, which takes an address; Show took a file alone. (With the folder's
+  server running, the pane shows that server's page by itself for such a file in the view `preview`: the model did not
+  ask for it.) In the first session Show named the built file of a server that had been stopped, in the second a path
+  that was not there: in none of the three did the model's own Show leave the finished site in the pane. **Show now
+  takes a server's address as Look does** (`url: http://localhost:PORT/...`): the page comes in the server's tab of the
+  pane, made again each time it is shown, a closed pane opens on it without taking the focus, and the call's row in the
+  chat opens it again. The folder's own server is shown unasked and another server of this PC is asked about by its
+  port, as for Look; where nothing answers at the port nothing is shown, after the same wait for a server that a
+  background job just started (`app/tools/show.mjs`, `app/web/pane/pane.js`; `node app/tests/look.mjs`,
+  `node app/tests/pane.mjs`).
+- Look: 25 calls, none failed. 5 were of picture files of the folder and 20 of the page at its server (16 at the
+  desktop's width, 3 at the phone's, 1 at the tablet's; 15 from an element by a selector). Three of the 33 pictures
+  were ones the conversation held already, and are files once.
+- One command ran Chrome without a window over a test page of the model's own (`--dump-dom`), to check what the page's
+  scripts do after a click and a scroll: Look loads a page and looks, and clicks nothing.
+- The two changes of the section above were not met: the server was started inside a command (`... > ../preview.log
+  2>&1 & sleep 3; curl ...`) and Look came a reply later, and Show named its file where it was.
+
+**Show by an address, in a session.** A new conversation in the same folder, the same file and context, one message:
+"start the preview server of keyhole-site and show me the site." Its line: 7 requests, 466 tokens written in 3.1 s,
+calls Glob 1, Bash 4, Read 2, Show 1, 11.4 s. The model started the server with `background: true`, read the job's
+output until it named its address, and called Show with `http://localhost:4321/`: "shown", and the site was in the
+pane.
+
+**Not checked:** the folder named after a failed command in a session (no command failed in that turn; it has the
+check named above). Another model, another task.
+
 ## What follows
 
 1. **A longer context** (built the same day for gpt-oss-120b: 16,384 tokens,

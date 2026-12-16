@@ -9,6 +9,9 @@ const GB = 1e9, GIB = 2 ** 30;
 /** What Windows and the other programs keep of RAM: about 12 GB of a 32 GB PC was used by everything but the engine in a
  *  real session; three eighths of a smaller PC's. */
 export const reserve = total => Math.min(12 * GIB, (3 * total) / 8);
+/** The most RAM, in whole GB, a start may lock on a PC of `total` bytes: all but 4 GB, which Windows keeps; 8 at least.
+ *  28 on a 32 GB PC, 44 on a 48 GB one, 60 on a 64 GB one. The figure reckoned for a file leaves more (`reserve`). */
+export const ramMost = total => Math.max(8, Math.round(total / GIB) - 4);
 /** The records' card: the experts in VRAM that the catalog gives were held by a 16 GB GPU. */
 const CARD = 16 * GIB;
 /** Bytes a context's position takes of VRAM for the attention's keys and values in 32 bits: Flash-Next's 52 KB,
@@ -17,6 +20,14 @@ const CARD = 16 * GIB;
  *  output: that is on only where a person chooses 262,144. 131,072 on a 16 GB card, as the records ran it. */
 const KV = { flash: 52e3, q35: 10.7e9 / 262144 }, KV_SHARE = 0.45;
 export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144];
+/** Qwen4-35B-A3B's full keys also fit what the driver's budget leaves beside the model's other parts: those took 4.61 GB
+ *  with the drafting head (UD-IQ4_XS at 65,536 on the RX 7900 GRE, KEYHOLE_VRAM_WATCH=1: 4,613 MB since the load began),
+ *  and the engine keeps 0.5 GB spare (engine/src/qwen4/layout.rs, MARGIN); the budget is the lowest share of a card seen,
+ *  an RTX 3070 Laptop GPU's 7.60 GB of 8.59 (`kbench mem`; the RX 7900 GRE's 0.949). So 49,152 on an 8 GB card, where
+ *  that laptop's load at 131,072 ended for want of room and 49,152 loaded with 1,915 experts in VRAM; 131,072 still on
+ *  a 12 or 16 GB one. The 8-bit files and the IQ4_NL-experts file take more beside their experts: on an 8 GB card the
+ *  load says how long a context fits. Flash-Next's other parts alone take more than an 8 GB card. */
+const Q35_BESIDE = 4.61e9 + 0.5e9, BUDGET = 0.885;
 /** Past 131,072 positions Qwen4-35B-A3B's starts hold only a cache of 81,920 positions' keys and values in VRAM (1.68 GB in
  *  16 bits) and the rest, at least as many, in a pool in RAM that comes out of the RAM locked (KEYHOLE_KVRAM, which
  *  app/engine/modes.mjs sets for the exact modes; engine/src/qwen4/kvram.rs): 3.69 GB at 262,144, 9.06 at 524,288. The
@@ -30,7 +41,7 @@ const CACHE = 81920, KV16 = 20480; // positions; bytes a position takes of the t
 const BESIDE = 5248;
 
 /** This PC's defaults for `file` (a catalog file) at a context of `ctx` positions (0 or none: `context`, the auto one),
- *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to 28), `need` the GB that
+ *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`), `need` the GB that
  *  hold every expert VRAM does not once the context is full, `room` what this PC leaves the engine, `fits` (every expert
  *  in VRAM or RAM), `drive` the GB of experts held nowhere, read from the drive when a token picks them (exact mode waits
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
@@ -42,9 +53,10 @@ const BESIDE = 5248;
 export function fit(file, pc, ctx = 0) {
     const f = file?.fit, total = pc?.ram, card = pc?.gpu?.bytes;
     if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null };
-    const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(28, free));
+    const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(ramMost(total), free));
     const flash = file.kind.startsWith("flash"), kv = flash ? KV.flash : KV.q35, can = (card ?? CARD) * KV_SHARE;
-    const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can).at(-1) ?? 32768;
+    const keyRoom = (card ?? CARD) * BUDGET - Q35_BESIDE; // Qwen4-35B-A3B's (Q35_BESIDE)
+    const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can && (flash || n * kv <= keyRoom)).at(-1) ?? 32768;
     // Past 131,072 a start holds the 35B's keys in 16 bits, the cache's in VRAM and the rest in RAM (CACHE, BESIDE).
     const full = ctx || context, pooled = !flash && full > 131072;
     const keys = pooled ? Math.min(full, CACHE) * KV16 + Math.max(0, full - 262144) * BESIDE : full * kv, pool = pooled ? Math.max(full - CACHE, CACHE) * KV16 : 0;

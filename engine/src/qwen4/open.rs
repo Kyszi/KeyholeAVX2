@@ -18,9 +18,12 @@ pub(super) fn head_list(k: &str, vocab: usize, token_types: &[u32]) -> io::Resul
 /// split (kernels::split: the scales behind the codes), F16 widened to f32, f32 and BF16 as stored,
 /// K-quants and IQ4_XS as kquant_kernels::pack lays them out (quants.rs).
 pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: u32) -> io::Result<Buffer> {
+    // F16 is asked for where a kernel reads f32 (the n-gram layer's convolution). A file that holds such a tensor in
+    // BF16 (OpenUncensored's 8-bit file) gives the kernel the same f32: each weight is exactly its BF16 value.
+    let wide = typ == gguf::F16 && names.iter().all(|name| g.tensors.get(name).is_some_and(|t| t.typ == gguf::BF16));
     let mut raw = vec![];
     for name in names {
-        raw.extend(g.bytes(file, name, typ)?);
+        raw.extend(g.bytes(file, name, if wide { gguf::BF16 } else { typ })?);
     }
     let raw = match typ {
         gguf::Q8_0 | gguf::IQ4_NL | gguf::Q4_0 => {
@@ -28,6 +31,7 @@ pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: 
             kernels::split(&raw, &mut packed, 2, if typ == gguf::Q8_0 { 32 } else { 16 });
             packed
         }
+        gguf::F16 if wide => raw.chunks_exact(2).flat_map(|h| [0, 0, h[0], h[1]]).collect(), // a bf16 is the high half of its f32
         gguf::F16 => raw.chunks_exact(2).flat_map(|h| half(u16::from_le_bytes([h[0], h[1]])).to_le_bytes()).collect(),
         t => match crate::kquants::Kq::of(t) {
             Some(kq) => {
@@ -132,7 +136,8 @@ impl Qwen4 {
         if ctx == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a context of 0 positions: it takes 1 or more"));
         }
-        let mut g = gguf::read(path)?;
+        let mut g = crate::sources::read_model(path)?; // with --ple, the n-gram table from its own file (sources.rs)
+        crate::sources::require_table(&g, path)?; // a fine-tune's file without the table, and no --ple: said before anything loads
         let t_open = Instant::now(); // with KEYHOLE_TIMES, the load says where its time went
         // KEYHOLE_FIXED8=FILE: the tensors FILE holds, in their packing, in place of the model file's. FILE is
         // what lab/qfixed8.py copies out of the model's 8-bit file: the 100 tensors every token uses that the
@@ -154,6 +159,20 @@ impl Qwen4 {
             let taken = g.take(gguf::read(&other)?, |name, own, theirs| own.typ != theirs.typ && !name.contains("_exps."));
             println!("KEYHOLE_MIX: {taken} tensors but the experts from {}, as it packs them", other.display());
         }
+        // A tensor the load reads whole (`load`) from a file of the model other than the embedding's is read from its own
+        // file (`Gguf::bytes`): a split made otherwise than the catalog's, whose files keep every such tensor with the
+        // embedding. The catalog's files have none, so nothing changes for them.
+        if let Some(home) = g.tensors.get("token_embd.weight").map(|t| t.file.clone()) {
+            let elsewhere: Vec<String> = g.tensors.iter().filter(|(name, t)| t.file != home && !name.contains("_exps.") && name.as_str() != crate::sources::PLE).map(|(name, _)| name.clone()).collect();
+            g.taken.extend(elsewhere);
+        }
+        // Packings the load has no product for where a tensor is (a fine-tune's F16, a Q4_K_M file's K-quant mixers):
+        // repacked in Q8_0 as they load (fit.rs). Nothing for the catalog's files.
+        let blocks_less_head = g.ints.get("qwen4exp.block_count").map_or(0, |&n| n as usize).saturating_sub(g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize));
+        let fitted = super::fit::fit(&mut g, blocks_less_head)?;
+        if let Some(line) = super::fit::said(&fitted) {
+            println!("{line}");
+        }
         // KEYHOLE_LORA=FILE: a LoRA adapter, merged into the tensors it names as they load (lora.rs), each kept in
         // its own packing: the same bytes a tensor, so that nothing after the load changes but those weights. A
         // tensor that KEYHOLE_FIXED8 also names is the side file's, with the adapter merged into it. Refused here,
@@ -165,6 +184,18 @@ impl Qwen4 {
                 if let Some(name) = lora.names().find(|name| Path::new(&dir).join(format!("{name}.bin")).exists()) {
                     return Err(io::Error::other(format!("KEYHOLE_LORA: {}: names {name}, which KEYHOLE_IQ4 reads from its copy in {}: the adapter is not merged into those", Path::new(&file).display(), Path::new(&dir).display())));
                 }
+            }
+            // A tensor it names that the file holds in a K-quant is taken in Q8_0, the adapter added (lora.rs, `promote`):
+            // the engine computes it by the product of that packing, as the files that hold it in Q8_0 have it.
+            let more: usize = lora.promoted().map(|(name, &stored)| {
+                let t = g.tensors.get_mut(name).expect("a tensor the adapter was held against");
+                let before = t.bytes();
+                t.typ = gguf::Q8_0;
+                g.promoted.insert(name.clone(), stored);
+                t.bytes() - before
+            }).sum();
+            if more > 0 {
+                println!("KEYHOLE_LORA: {} tensors the file holds in K-quants taken in Q8_0 to merge the adapter into: {:.0} MB more", g.promoted.len(), more as f64 / 1e6);
             }
             g.lora = Some(lora);
         }
@@ -205,6 +236,9 @@ impl Qwen4 {
         assert!(warm.layers == layers && warm.experts == experts && warm.used == used, "the warm-up trace is from another model");
         let ple_layer = array("ple.layers")[0] as usize;
         let rows_table = tensor("per_layer_token_embd.weight");
+        if crate::sources::ple().is_some() {
+            println!("  the n-gram (engram, PLE) table from {} ({}, {:.2} GB), given with --ple", rows_table.file.display(), gguf::type_name(rows_table.typ), rows_table.bytes() as f64 / 1e9);
+        }
         let ngram = Ngram {
             multipliers: array("ple.layer_multipliers"),
             sizes: array("ple.head_vocab_sizes"),
@@ -446,13 +480,14 @@ impl Qwen4 {
         // of a type it reads but those `skip` names.
         let stored = |g: &gguf::Gguf, skip: &dyn Fn(&str) -> bool| -> u64 {
             let read = [gguf::F32, gguf::Q8_0, gguf::Q4_0, gguf::IQ4_NL, gguf::F16, gguf::BF16, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS];
-            g.tensors.iter().filter(|(name, t)| read.contains(&t.typ) && !skip(name.as_str())).map(|(_, t)| t.bytes() as u64 * if t.typ == gguf::F16 { 2 } else { 1 }).sum()
+            g.tensors.iter().filter(|(name, t)| read.contains(&t.typ) && !skip(name.as_str())).map(|(name, t)| t.bytes() as u64 * if t.typ == gguf::F16 || (t.typ == gguf::BF16 && name.ends_with(".ple_conv1d.weight")) { 2 } else { 1 }).sum()
         };
         let beyond = |name: &str| name.strip_prefix("blk.").and_then(|rest| rest.split('.').next()?.parse::<usize>().ok()).is_some_and(|l| l >= layers); // a drafting layer the file holds: not loaded
         let experts_or_cpu = |name: &str| name.ends_with("_exps.weight") || name == "token_embd.weight" || name == "per_layer_token_embd.weight" || beyond(name); // the store's, and the CPU's two tables
         let cpu = |name: &str| name == "token_embd.weight"; // the head's experts are all in VRAM, its table in RAM
         let asked = std::env::var("KEYHOLE_LEND").ok().and_then(|n| n.parse::<usize>().ok()).filter(|_| batch_max >= LEND_FROM).map_or(0, |n| n.min(ctx));
-        let head_file = head.map(|(path, _, _)| gguf::read(path).and_then(|g| g.readable().map(|_| g))).transpose()?; // read once: here, and to load the head
+        let model_path = path;
+        let head_file = head.map(|(path, _, _)| if path == model_path { crate::sources::read_model(path) } else { gguf::read(path) }.and_then(|g| g.readable().map(|_| g))).transpose()?; // read once: here, and to load the head; the model's own file where it holds its head (mtp.rs)
         let (weights, head_weights) = if asked > LEND_FROM { (stored(&g, &experts_or_cpu), head_file.as_ref().map(|hg| stored(hg, &cpu))) } else { (0, None) };
         let head_stored = head_file.as_ref().map(|hg| stored(hg, &cpu)); // for KEYHOLE_VRAM_WATCH's ledger
         let (vram, keys_least) = (gpu.vram(), (2 * z.attention * kv_floats * 4) as u64);
@@ -495,7 +530,11 @@ impl Qwen4 {
         // A slot of VRAM for each layer's experts: of a file whose layers' experts differ in size, each layer's own (`slot_sizes`).
         let expert_sizes: Vec<usize> = (0..layers).map(|l| store.kinds.get(l).map_or(store.expert_bytes(), |&kinds| crate::kquant_kernels::Layout::new(d, ff, kinds).bytes())).collect();
         let ones = slot_sizes(&expert_sizes, store.expert_bytes(), 2 * z.attention, asked > LEND_FROM);
-        let kq_experts = (!store.kinds.is_empty()).then(|| super::quants::kexperts(&mut make, &store, &ones));
+        let few_threads = crate::kquant_kernels::fewer_threads(gpu.vendor);
+        if few_threads && !store.kinds.is_empty() {
+            println!("  the VRAM experts' kernels with fewer threads a row, this card's shape (KEYHOLE_KQ_SHAPE=0: as built)");
+        }
+        let kq_experts = (!store.kinds.is_empty()).then(|| super::quants::kexperts(&mut make, &store, &ones, few_threads));
         let q8_experts = format == Format::Q8;
         let words = |cols: usize| cols / 32 * format.body() / 4; // of a row of `cols` weights
         // The VRAM experts' kernels over IQ4_NL (and the head's over Q4_0) take their levels from a
@@ -593,7 +632,13 @@ impl Qwen4 {
             Some(k) => head_list(&k, vocab, &g.token_types)?,
             None => None,
         };
-        let head_rows = head_list.as_ref().map_or(vocab, |list| list.len());
+        // With KEYHOLE_HEAD_SEEN=N beside a list, room in it for N tokens more: those the context comes to hold
+        // (`draft::Seen`). The head's output matrix and the ten are made for the list at its longest.
+        let head_seen = match (&head_list, std::env::var("KEYHOLE_HEAD_SEEN")) {
+            (Some(_), Ok(n)) => n.parse::<usize>().map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, format!("KEYHOLE_HEAD_SEEN is {n:?}: it takes a number of tokens, such as 8192, or 0 for none")))?,
+            _ => 0,
+        };
+        let head_rows = head_list.as_ref().map_or(vocab, |list| list.len() + head_seen);
         let head_kernels = head.map(|_| {
             let shapes = [(d, d), (low + inject, dd), (dd, low), (low, dd), (qkv_row, d), (d, heads * dim), (2 * ff, d), (d, ff), (head_rows, d)];
             let products = shapes.map(|(rows, cols)| match head_q8 {
@@ -602,7 +647,7 @@ impl Qwen4 {
             });
             let input = make(small, (k::head_in(), vec![("D", f(d)), ("EPS", eps)]));
             // A draft step's ten most likely, found on the GPU as the CPU finds them (k::TOP10).
-            let top10 = [1.0, 0.0].map(|first| make("the ten largest logits", (k::top10().0, vec![("N", f(head_rows)), ("FIRST", first)])));
+            let top10 = [1.0, 0.0].map(|first| make("the ten largest logits", (if head_seen > 0 { k::top10_live().0 } else { k::top10().0 }, vec![("N", f(head_rows)), ("FIRST", first)])));
             // The model's most likely tokens after a pass's run, for the next pass's first draft step on a
             // guess (k::BEST), and the residual it starts from (k::COPY_ROW).
             let best = ([1.0, 0.0].map(|first| make("the most likely token", (k::best().0, vec![("N", f(vocab)), ("FIRST", first)]))), make(small, (k::copy_row(), vec![("N", f(dd))])));
@@ -1029,16 +1074,23 @@ impl Qwen4 {
                 let (idx_qnorm, idx_knorm) = (weights(&["indexer.q_norm.weight"], gguf::F32)?, weights(&["indexer.k_norm.weight"], gguf::F32)?);
                 let (shared_gu, shared_down) = (weights(&["ffn_gate_shexp.weight", "ffn_up_shexp.weight"], head_typ)?, weights(&["ffn_down_shexp.weight"], head_typ)?);
                 let (router, halved) = load_halved(&hg, &mut file, &gpu, &[name("ffn_gate_inp.weight"), name("ffn_gate_inp_shexp.weight")])?;
+                let mut head_out = None; // the whole output matrix as stored, kept where the list grows (`draft::Seen`)
                 let w_logits = match &head_list {
                     None => load(&hg, &mut file, &gpu, &["output.weight".to_string()], head_typ)?,
-                    // The list's rows, in its order, laid out as `load` lays out a whole matrix.
+                    // The list's rows, in its order, laid out as `load` lays out a whole matrix; then rows of
+                    // zeros for the tokens it may come to hold (`head_seen`).
                     Some(list) => {
                         let code = if head_q8 { 32 } else { 16 }; // bytes of a block's codes
                         let (all, row) = (hg.bytes(&mut file, "output.weight", head_typ)?, d / 32 * (2 + code));
-                        let rows: Vec<u8> = list.iter().flat_map(|&t| &all[t as usize * row..][..row]).copied().collect();
+                        let mut rows: Vec<u8> = list.iter().flat_map(|&t| &all[t as usize * row..][..row]).copied().collect();
+                        rows.resize(head_rows * row, 0);
                         let mut packed = vec![0; rows.len()];
                         kernels::split(&rows, &mut packed, 2, code);
                         println!("  the head's drafts over a list of {} of the {vocab} tokens (KEYHOLE_HEAD_LIST): its output matrix {:.1} MB for {:.1}", list.len(), rows.len() as f64 / 1e6, all.len() as f64 / 1e6);
+                        if head_seen > 0 {
+                            println!("  and over up to {head_seen} tokens more, those the context holds (KEYHOLE_HEAD_SEEN)");
+                            head_out = Some(all);
+                        }
                         gpu.weights(&packed)
                     }
                 };
@@ -1145,8 +1197,13 @@ impl Qwen4 {
                         (rest, Some(top), Some((at as *const u8, gpu.event())))
                     }
                 };
+                let mut seen_count = None; // where the ten's kernel reads the list's length (k::top10_live)
                 if let Some(top) = &top {
-                    let tens = floats(parts * 20);
+                    let tens = floats(parts * 20 + (head_seen > 0) as usize);
+                    if let (true, Some(list)) = (head_seen > 0, &head_list) {
+                        gpu.queue.write_buffer(&tens, parts as u64 * 80, &(list.len() as u32).to_le_bytes());
+                        seen_count = Some((tens.clone(), parts as u64 * 80));
+                    }
                     rest.push(job(top10[0], &[&logits_buffer, &tens, top], [parts as u32, 1, 1], Per::None));
                     rest.push(job(top10[1], &[&logits_buffer, &tens, top], [1, 1, 1], Per::None));
                 }
@@ -1167,10 +1224,12 @@ impl Qwen4 {
                 // where the head drafts over a list: the list's rows of the head's embedding by place,
                 // in RAM that k::HEAD_NEXT reads (75.5 MB for Qwen4-35B-A3B's list of 65,569 tokens,
                 // none of VRAM), the chain's words in RAM, and a draft step's workgroups.
+                let mut seen_rows = None; // the chain's rows in RAM, where the list grows
                 let chain = match (&guessing, &head_list, &top) {
                     (Some(_), Some(list), Some(top)) if draft::chaining() => {
                         let row = d / 32 * if head_q8 { 34 } else { 18 };
-                        let (rows, at) = gpu.host_storage((list.len() * row) as u64, false);
+                        let (rows, at) = gpu.host_storage((head_rows * row) as u64, false);
+                        seen_rows = Some(at);
                         for (i, &t) in list.iter().enumerate() {
                             // Safety: the buffer's mapped bytes, row i of the list's; no GPU work reads it yet.
                             unsafe { std::ptr::copy_nonoverlapping(table[t as usize * row..][..row].as_ptr(), at.add(i * row), row) };
@@ -1186,7 +1245,14 @@ impl Qwen4 {
                     }
                     _ => None,
                 };
-                Some(Head { table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain })
+                let seen = head_out.map(|out| {
+                    let list = head_list.as_ref().expect("a list that grows");
+                    let mut place = vec![NONE; vocab];
+                    list.iter().enumerate().for_each(|(i, &t)| place[t as usize] = i as u32);
+                    let body = if head_q8 { 32 } else { 16 };
+                    draft::Seen { room: head_seen, place, out, logits: w_logits.clone(), rows: seen_rows, count: seen_count, blocks: d / 32, body, rows_most: head_rows, fixed: list.len(), added: 0, anew: 0 }
+                });
+                Some(Head { seen, table, q8: head_q8, params: run, fan, x: x.clone(), last, jobs: [first, fanned, cache, rest], state: [cache_k, cache_v, raw, pooled], top: top.map(|top| (top, gpu.staging(80))), top_host, list: head_list, ahead: None, saved, guessing, chain })
             }
             _ => None,
         };
@@ -1241,11 +1307,19 @@ impl Qwen4 {
         // experts fit its holes (`lenders`): room that costs nothing beside the rows.
         let holes: &[u32] = block.as_ref().map_or(&[][..], |block| &block.3[..]);
         let (t_before, mut tries) = (t_open.elapsed().as_secs_f64(), 0);
-        // With a copy engine, and where the CPU may write VRAM (Resizable BAR), the shared buffers are
-        // made mapped (`Gpu::vram_mapped`), so that a pass's moves are packed straight into their slots
-        // and the engine copies only the ones that leave (`Qwen4::moves_dma`): not with KEYHOLE_BAR=0,
-        // nor with the rows' block lent, whose experts are on memory of its own.
-        let bar = gpu.dma.is_some() && gpu.has_mapped_vram() && block.is_none() && std::env::var_os("KEYHOLE_BAR").is_none_or(|v| v != "0");
+        // With a copy engine, and where the CPU may write all of VRAM (Resizable BAR on,
+        // `Gpu::bar_window`), the shared buffers are made mapped (`Gpu::vram_mapped`), so that a
+        // pass's moves are packed straight into their slots and the engine copies only the ones that
+        // leave (`Qwen4::moves_dma`): not with KEYHOLE_BAR=0, nor with the rows' block lent, whose
+        // experts are on memory of its own. Without Resizable BAR the CPU writes only a window of
+        // VRAM, which these buffers outgrow (each is as long as its keys at least): made there, they
+        // found no room at any size, and the load ended.
+        let window = gpu.bar_window();
+        let whole = window > 0 && window >= gpu.vram_size();
+        if gpu.dma.is_some() && window > 0 && !whole {
+            println!("  Resizable BAR is off: the CPU writes {:.2} GB of the card's {:.2} GB of VRAM, so the experts' moves are copied there rather than packed straight into VRAM", window as f64 / 1e9, gpu.vram_size() as f64 / 1e9);
+        }
+        let mut bar = gpu.dma.is_some() && whole && block.is_none() && std::env::var_os("KEYHOLE_BAR").is_none_or(|v| v != "0");
         // KEYHOLE_HEAD_ROOM=1 (`Qwen4::head_room`): the head's keys and its values, each made for the whole
         // context at `key_bytes` a position as a layer's are (and so as many slots long as a full context's
         // keys), are two more homes, after the shared buffers: each of whole layers whose experts fit its
@@ -1374,6 +1448,19 @@ impl Qwen4 {
                 buffers.extend(pair.iter().cloned());
                 handles.extend(head_raw.into_iter().flatten()); // with a copy engine: they are on memory of their own
             }
+            // The VRAM the CPU writes refused at the first buffer, where the driver gives it as large
+            // as VRAM: the same buffers in VRAM alone, as with KEYHOLE_BAR=0. A refusal after some
+            // were made is VRAM short of room, which fewer experts answer below, still mapped: the
+            // loads at a full VRAM take two or three tries, and the moves packed straight into VRAM
+            // stay (results/qwen.md, "The moves packed straight into VRAM").
+            if short && bar && memories.is_empty() {
+                println!("  the card refused {:.2} GB of the shared buffers in the VRAM the CPU writes: they are made in VRAM alone, and the experts' moves copied (as KEYHOLE_BAR=0)", unmade as f64 / 1e9);
+                bar = false;
+                drop(buffers);
+                gpu.wait(); // frees them
+                memories.into_iter().for_each(|memory| gpu.free(memory));
+                continue;
+            }
             let over = match (before, gpu.vram()) {
                 (Some((_, start)), Some((budget, used))) if used as f64 + margin > budget as f64 => Some(budget as f64 - start as f64 - margin),
                 _ => None,
@@ -1386,7 +1473,15 @@ impl Qwen4 {
                     gpu.wait(); // frees them
                     memories.into_iter().for_each(|memory| gpu.free(memory));
                 }
-                _ if short => panic!("VRAM has no room for the experts and the keys: {unmade} bytes of them after {tries} tries"),
+                _ if short => {
+                    // The context's keys alone outgrow what VRAM has beside the model's other parts: say so,
+                    // and how long a context's keys fit there.
+                    let gb = |bytes: f64| bytes / 1e9;
+                    let need = (shared as u64 * keys) as f64;
+                    let (budget, left) = before.map_or((0.0, 0.0), |(budget, used)| (budget as f64, (budget as f64 - used as f64 - margin).max(0.0)));
+                    let fits = (left / (need / key_room(ctx) as f64)) as usize / 16384 * 16384;
+                    panic!("VRAM has no room for the context's keys and values: a context of {ctx} positions takes {:.2} GB of them, and VRAM has {:.2} GB for them: its budget of {:.2} GB less the model's other parts and {:.2} GB kept spare (the card refused {unmade} bytes of them after {tries} tries). Start with a shorter context: the keys of about {fits} positions fit", gb(need), gb(left), gb(budget), gb(margin));
+                }
                 _ => break (hot, recent, slot, home, held, buffers, handles, at),
             }
         };
@@ -1558,6 +1653,8 @@ impl Qwen4 {
         // of their rows the batch's own part only, which no expert is lent.
         let big_slots = max.min(LEND_FROM) * score_row * 4 / one;
         let short_in = kq_experts.is_none().then(|| (in_by_expert, hot_buffers.iter().map(|w| gpu.bind(&pipes[in_by_expert], &[&columns, w, &hm, &act_experts, &xrow])).collect()));
+        // The scratch's way in from RAM: memory the queue copies from, and the copy engine (its raw handle).
+        let from_hosts = [0, 1].map(|_| gpu.host_raw((p.size() / one as u64 * one as u64).max(256), true));
         let grouped = Grouped {
             kernels: grouped_kernels,
             parts: parts.clone(),
@@ -1586,10 +1683,8 @@ impl Qwen4 {
             slots: slots_now,
             to: p.clone(),
             sums: moe_gpu.clone(),
-            from: [0, 1].map(|_| {
-                let (buffer, at) = gpu.host((p.size() / one as u64 * one as u64).max(256), true);
-                (buffer, at, gpu.event(), false)
-            }),
+            from: from_hosts.clone().map(|(buffer, at, _)| (buffer, at, gpu.event(), false)),
+            from_raw: from_hosts.map(|(_, _, raw)| raw),
             rounds: 0,
             packed: vec![],
             short_in,
@@ -1632,6 +1727,7 @@ impl Qwen4 {
             let rows = [(&x, x2, dd), (&hm, hm2, d), (&route_out, &route2, experts + 1), (&w_ffn, &w2, inject), (&picked, &picked2, 3 * used)];
             let mut own: Vec<(Buffer, Buffer, u64)> = rows.iter().map(|&(to, from, words)| (to.clone(), from.clone(), 4 * words as u64)).collect();
             own.push((routed.clone(), routed2.clone(), 112));
+            let from_hosts2 = [0, 1].map(|_| gpu.host_raw((p.size() / one as u64 * one as u64).max(256), true));
             Box::new(super::pairs::Pair {
                 jobs,
                 params: params2,
@@ -1644,10 +1740,8 @@ impl Qwen4 {
                 scratch: (0..layers).map(|l| on2(l, &p)).collect(),
                 scratch_big: (0..layers).map(|l| on2(l, &grouped.big)).collect(),
                 sum: gpu.bind(&pipes[grouped_kernels[4]], &[&grouped.take, &picked2, &n, &moe_gpu]),
-                from: [0, 1].map(|_| {
-                    let (buffer, at) = gpu.host((p.size() / one as u64 * one as u64).max(256), true);
-                    (buffer, at, gpu.event(), false)
-                }),
+                from: from_hosts2.clone().map(|(buffer, at, _)| (buffer, at, gpu.event(), false)),
+                from_raw: from_hosts2.map(|(_, _, raw)| raw),
                 rounds: 0,
                 short_in: match kq_experts {
                     None => hot_buffers.iter().enumerate().map(|(l, w)| gpu.bind(&pipes[in_by_expert], &[&grouped.columns, w, home(l).1, &act_experts, &grouped.xrow])).collect(),
@@ -1809,7 +1903,7 @@ impl Qwen4 {
             back,
             long: LONG,
             scratch_from: None,
-            trades: TRADES,
+            trades: super::trades_from(store.slots, layers * experts, ids.len()),
             grouped,
             pair,
             moved_host,
@@ -1855,6 +1949,7 @@ impl Qwen4 {
             rope,
             turns,
             turned: false,
+            stages: Default::default(),
             events: (0..layers).map(|_| [gpu.event(), gpu.event()]).collect(),
             warm_up,
             busy: busy::Busy::new(&gpu),

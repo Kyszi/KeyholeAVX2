@@ -1,9 +1,10 @@
 // The Engine screen. With no engine running, the Start page: what to start (a model file on this PC, from a list, and
 // its mode, each mode with what it does; with none on this PC, a way to the Models screen), and in a column beside it
 // what this start needs (the effort, the context, the RAM, the folder the model works in, a way to every setting);
-// where its experts will sit, and Start. With one running: its state and
+// where its experts will sit, and Start; under them a model of one's own (own.js), started with the same choices. With one running: its state and
 // what can be done (stop, restart with other choices), its speed by request, its facts, the memory it holds of VRAM and
-// RAM and this PC's parts (as in the side bar, ui/memory.js), the session by context length, and the log's last lines.
+// RAM and this PC's parts (as in the side bar, ui/memory.js), the session by context length, the addresses and settings
+// for other programs (connect.js), and the log's last lines.
 import { engineState, facts, factValue, hardware, memory, pcParts } from "../facts.js";
 import * as F from "../figures.js";
 import { el, number } from "../ui/dom.js";
@@ -11,6 +12,8 @@ import { hardwareRows, memorySource, partsList } from "../ui/memory.js";
 import { page, post, redraw } from "../ui/page.js";
 import { speedFigures, speedGraphs, speedTable } from "../ui/speeds.js";
 import { coming, fitMark, gb, itemOf, making, tagsOf } from "./files.js";
+import { connectCard } from "./connect.js";
+import { ownCard } from "./own.js";
 import { card, checkSummary, drawn, head } from "./parts.js";
 import { changed, scope, settingRow, settingsVersion, takes } from "./setting-row.js";
 import { updateNotice } from "./update.js";
@@ -282,7 +285,7 @@ export function drawEngine(root) {
     // typed in, would be taken away by a drawing: while one of the screen's fields has the focus, only a change of the
     // first kind draws it.
     const chosen = [app.phase, JSON.stringify(draft), wide.why, said, choosing, app.why, app.holder, JSON.stringify(app.load), app.modes?.length, JSON.stringify(app.loads), JSON.stringify(app.checks),
-        JSON.stringify(settings), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update)].join("|");
+        JSON.stringify(settings), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own)].join("|");
     const moving = [JSON.stringify(s), JSON.stringify(app.models), JSON.stringify(app.starts), JSON.stringify(app.make), JSON.stringify(app.tail), JSON.stringify(app.usage), JSON.stringify(app.hw), JSON.stringify(app.pc), st.chat.items.length, loading && Math.floor(Date.now() / 1000)].join("|");
     const typing = root.contains(document.activeElement) && document.activeElement.matches("select, textarea, input:not([type=checkbox], [type=button])");
     if (root.dataset.screen === "engine" && chosen === drawnFor[0] && (moving === drawnFor[1] || typing)) return; // drawn already, and the screen is still this one
@@ -295,6 +298,7 @@ export function drawEngine(root) {
             app.phase === "ended" && el("p", { class: "notice bad", role: "alert" }, el("b", {}, "The engine stopped by itself. "), "Its log's last word: ", el("span", { class: "said-words" }, app.why), ".",
                 app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]),
             choices(app),
+            ownCard(app, draft, again, running(app)),
             el("div", { class: "grid start" }, files?.length > 0 && shelf(app),
                 card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files"))));
     }
@@ -328,6 +332,7 @@ export function drawEngine(root) {
             (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
             parts.length > 0 && card("This PC", null, partsList(parts))),
         ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
+        ready && connectCard(s.served, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
             el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),
             el("pre", { class: "log-tail" }, app.tail.slice(-10).join("\n"))));

@@ -64,6 +64,9 @@ export function jobs({ folder, update, cap = CAP }) {
         place,
         /** Whether no more may start now. */
         full: () => running().length >= MOST,
+        /** Whether a job of the conversation `chat` that still runs started in the last `ms`: a server it starts may not
+         *  answer yet (tools/look.mjs waits for it). */
+        young: (chat, ms) => running().some(j => j.chat === chat && Date.now() - j.since < ms),
         /** Starts `command` for the call `call` of the conversation `chat`, with the tools' environment `env`: the words the
          *  call answers with. */
         start(command, { chat, call, env }) {

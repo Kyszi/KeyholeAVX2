@@ -23,7 +23,7 @@ function fold(n, part, open, summary, ...body) {
 }
 
 // What a call is about, in one line, and how it went.
-const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
+const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Look: a.url ?? a.path ?? a.file_path, Show: a.url ?? a.file_path ?? a.path, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
     ?? (name.startsWith("mcp__") ? served(name, a) : a.file_path ?? a.path) ?? "");
 // An MCP server's tool: the server, then the tool it runs with its arguments, the tool it reads about, or the words it looks for.
 function served(name, a) {
@@ -58,7 +58,7 @@ function outcome(item) {
     return "done";
 }
 // The word before what a call is about: what it does, as the mockup's rows say it.
-const VERBS = { Read: "Read", Write: "Write", Edit: "Edit", Bash: "Run", Glob: "Find", Grep: "Search", WebSearch: "Web search", WebFetch: "Fetch", Show: "Show", Ask: "Asks", Skill: "Skill", Stop: "Stop" };
+const VERBS = { Read: "Read", Write: "Write", Edit: "Edit", Bash: "Run", Glob: "Find", Grep: "Search", WebSearch: "Web search", WebFetch: "Fetch", Show: "Show", Look: "Look", Ask: "Asks", Skill: "Skill", Stop: "Stop" };
 
 /** What a call that is still being written will do, as far as its arguments have come: the file's content, an
  *  edit's new text, a command. The block has a scroll of its own and follows its end only while it is at its end. */
@@ -94,13 +94,27 @@ function room(item, n) {
     return fold(n, "note compact" + (busy ? " busy" : ""), busy, said, el("div", { class: "think-text" }, item.text));
 }
 
+/** The server of this PC that a Show's address names, as the pane's tab takes it ({ port, path }), or null: http at
+ *  localhost alone, as the tool has it (tools/show.mjs). The model writes the address under either name. */
+const HERE = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
+function serverOf(a) {
+    const given = [a.url, a.path, a.file_path].map(v => String(v ?? "").trim()).find(Boolean) ?? "", to = URL.canParse(given) ? new URL(given) : null;
+    return to && to.protocol === "http:" && HERE.includes(to.hostname.toLowerCase()) ? { port: +(to.port || 80), path: to.pathname + to.search + to.hash } : null;
+}
+
 /** A write's, an edit's or a Show's "Open": the file beside the chat, in the preview pane (pane/pane.js): a written page
- *  as it is (its text for another file), an edit's change, what a Show named; "Shown" while the pane shows it. Its click
- *  opens the file and leaves the row folded as it was. */
+ *  as it is (its text for another file), an edit's change, what a Show named, a server's page too; "Shown" while the pane
+ *  shows it. Its click opens the file and leaves the row folded as it was. */
 function opener(item) {
     if (!["Write", "Edit", "Show"].includes(item.name) || !["writing", "waiting", "running", "done"].includes(item.state)) return null;
     const st = page.state, a = item.input ?? partial(item.json ?? "");
     if (!item.input && a.content === undefined && a.old_string === undefined) return null; // its path is whole once what follows it has begun
+    const server = item.name === "Show" ? serverOf(a) : null;
+    if (server) {
+        const key = `server:${server.port}`, on = redraw.shownFile?.() === key;
+        return el("button", { type: "button", class: "open-file", "data-file": key, "aria-current": on ? "true" : null, title: `localhost:${server.port}: open its page beside the chat`,
+            onclick: e => { e.preventDefault(); e.stopPropagation(); redraw.server?.(server); } }, on ? "Shown" : "Open");
+    }
     const file = item.file ?? relative(a.file_path ?? a.path ?? "", st.folder);
     if (!file) return null;
     const shown = redraw.shownFile?.() === keyOf(file);
@@ -131,7 +145,7 @@ function call(item, n) {
             } }, `Stop job ${item.job.n}`));
         body.push(written());
         if (item.diff) body.push(lines(item.diff, true));
-        if (item.pictures) body.push(item.pictures.map(p => viewable(`data:${p.media_type};base64,${p.data}`, "A picture the model read", String(about(item.name, a)) || "A picture the model read")));
+        if (item.pictures) body.push(item.pictures.map(p => viewable(`data:${p.media_type};base64,${p.data}`, item.name === "Look" ? "The page as the model saw it" : "A picture the model read", String(about(item.name, a)) || "A picture the model read")));
         if (item.result && !item.job) body.push(el("pre", { class: "out" + (item.state === "error" || item.state === "denied" ? " bad" : "") }, item.result));
         if (item.state === "running") body.push(el("p", { class: "ask-why" }, "Stop ends it."));
         // A write or an edit can be put back while the file is still as this call left it.

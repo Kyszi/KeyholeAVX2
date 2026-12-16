@@ -48,9 +48,19 @@
 .form .setting { grid-template-columns: 60px minmax(0, 1fr); gap: 4px 10px; min-height: 0; padding: 0; border-top: 0; }
 .form .setting-name { color: var(--muted); font-size: var(--small); }
 .form .setting-control { justify-self: start; }
+/* A file's or a folder's row (the LoRA adapter): the column's width, the path taking what its button and "default"
+   leave, cut short at its start so the file's name shows; at its own width it ran over the boxes beside the column. */
+.form .setting:is(.kind-file, .kind-folder) .setting-control { justify-self: stretch; }
+.form .setting .path { flex: 0 1 auto; min-width: 0; }
 .form .setting > :is(.setting-note, .setting-says, .setting-wrong) { grid-column: 2; }
 .all-settings { color: var(--muted); }
 .pick { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* A model of one's own (screens/own.js): its files' rows, the engine's check of them, and its buttons. */
+.own .field-row { grid-template-columns: 96px minmax(0, 1fr); }
+.own .segments { justify-self: start; }
+.own-check { display: flex; flex-direction: column; gap: 8px; }
+.own-list { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.own-go { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .modes-row { align-items: start; }
 .modes-row > span:first-child { padding-top: 8px; }
 .file-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: -4px 0 0 70px; }
@@ -184,10 +194,21 @@
 .anew { justify-content: space-between; flex-wrap: nowrap; }
 .anew > span { flex: 1; min-width: 0; }
 
-/* The log's last lines, folded under their heading until opened. */
-.log-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.log-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
-.log-card[open] > summary h2::before { transform: rotate(90deg); }
+/* The log's last lines, and the settings for other programs, folded under their heading until opened. */
+.log-card > summary, .connect-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.log-card > summary h2::before, .connect-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
+.log-card[open] > summary h2::before, .connect-card[open] > summary h2::before { transform: rotate(90deg); }
+
+/* The settings for other programs (screens/connect.js): the addresses with a copy of each, a program's choice, what goes
+   where, and the texts to paste as the chat shows code. */
+.connect-card .facts { margin-top: 8px; }
+.connect-value { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.connect-value > span { min-width: 0; overflow-wrap: anywhere; }
+.connect-value .copy { flex: none; height: 22px; padding: 0 6px; }
+.connect-tools { flex-wrap: wrap; max-width: 100%; margin: 12px 0 4px; }
+.connect-where { margin: 6px 0 8px; color: var(--second); }
+.connect-card figure.code { margin: 0 0 8px; }
+.connect-card figure.code pre { max-height: 240px; overflow-y: auto; }
 
 /* The notice of a newer release (screens/update.js): a row of its version and its links, and the release's notes under
    it, drawn as a reply is, in a box of their own that scrolls. */

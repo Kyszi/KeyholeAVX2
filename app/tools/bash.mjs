@@ -1,6 +1,6 @@
 // The tool Bash: a command in Git's bash, in the working folder.
 import path from "node:path";
-import { WINDOWS } from "../common.mjs";
+import { WINDOWS, slash } from "../common.mjs";
 import { exactly, run } from "./run.mjs";
 
 /** The environment a command gets: the one this program was started in, without what is the host's or a client's own,
@@ -29,7 +29,9 @@ export async function bash(a, env) {
     const { args, env: shell } = exactly(String(a.command), shellEnv(env));
     const done = await run(env.bash, args, { seconds, signal: env.signal, env: shell, shell: true, job: env.job });
     const ports = env.listening ? await env.listening.told(env.chat ?? "") : ""; // what began or stopped listening (listening.mjs)
-    const text = (done.text || "(no output)") + (done.why ? `\n[${done.why}]` : done.code ? `\n[exit status ${done.code}]` : "") + (ports ? "\n" + ports : "");
+    // A failed command's result names the folder it ran in: every command starts in the working folder, and a model that
+    // had changed folder in one command took the next for being there, failed twice and asked `pwd` (results/client.md).
+    const text = (done.text || "(no output)") + (done.why ? `\n[${done.why}]` : done.code ? `\n[exit status ${done.code}, run in ${slash(process.cwd())}: each command starts there]` : "") + (ports ? "\n" + ports : "");
     if (done.why || done.code) throw new Error(text);
     return text;
 }

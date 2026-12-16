@@ -61,9 +61,29 @@ fn profiling() -> u8 {
 /// confidence, for `Qwen4::sure`.
 pub fn head_flags(args: &[String]) -> (Option<(std::path::PathBuf, usize, usize)>, f64) {
     let value = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].as_str());
-    let draft = value("--draft").map_or(DRAFT, |k| k.parse().expect("--draft needs a number"));
-    let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
+    let (draft, copied) = draft_counts(args);
     (value("--head").map(|file| (Path::new(file).to_path_buf(), draft, copied)), value("--sure").map_or(BY_RULE, |p| p.parse().expect("--sure needs a number")))
+}
+
+/// The most drafts a pass makes (--draft, DRAFT) and the most it copies from the context (lookup.rs), with a head.
+pub(super) fn draft_counts(args: &[String]) -> (usize, usize) {
+    let draft = args.iter().position(|a| a == "--draft").map_or(DRAFT, |i| args[i + 1].parse().expect("--draft needs a number"));
+    let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
+    (draft, copied)
+}
+
+/// `head_flags`, with the head chosen by --mtp default|off|FILE or --no-mtp too (mtp.rs) for the model at `model`.
+/// Without those flags, `head_flags` as it is.
+pub fn head_choice(args: &[String], model: &Path) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
+    let (strict, sure) = head_flags(args);
+    match super::mtp::mode(args)? {
+        None | Some(super::mtp::Mode::Strict(_)) => Ok((strict, sure)),
+        Some(_) => {
+            let g = crate::sources::read_model(model)?;
+            let (draft, copied) = draft_counts(args);
+            Ok((super::mtp::choose(args, model, &g)?.map(|file| (file, draft, copied)), sure))
+        }
+    }
 }
 
 /// A copy out of the context for a pass (`Qwen4::copy_found`): where its match ends and how long
@@ -75,9 +95,36 @@ struct Copy {
     floor: f64,
 }
 
+/// The head's list where it grows (KEYHOLE_HEAD_SEEN=N beside KEYHOLE_HEAD_LIST=K): after the vocabulary's first K
+/// tokens and the control tokens, each token the context comes to hold, in the order they come, up to N of them
+/// (`Qwen4::head_seen`). A reply's rarer tokens are mostly ones its context already holds (a name, a path, a word of
+/// the request), so a short list with them drafts what a long one does, and a draft step's output product reads fewer
+/// rows. A draft is checked by the model whatever list it came from, so the text is the same. The rows past the
+/// list's length are zeros, and the ten are found among the list's alone (k::top10_live). A row is written into VRAM
+/// with the next commands sent, so a token is drafted from the pass after the one that first holds it.
+pub(super) struct Seen {
+    pub(super) room: usize,                   // rows the list may still take
+    pub(super) place: Vec<u32>,               // [vocabulary]: a token's place in the list, or NONE
+    pub(super) out: Vec<u8>,                  // the head's output matrix as its file has it, every token's row
+    pub(super) logits: Buffer,                // the list's rows of it in VRAM, split (`mxfp4::split`), `rows_most` of them
+    pub(super) rows: Option<*mut u8>,         // the list's rows of the head's embedding in RAM, by place (`Chain`)
+    pub(super) count: Option<(Buffer, u64)>,  // where k::top10_live reads the list's length
+    pub(super) blocks: usize,                 // blocks of 32 weights a row
+    pub(super) body: usize,                   // bytes of a block's codes
+    pub(super) rows_most: usize,              // the list at its longest
+    pub(super) fixed: usize,                  // the list's tokens at the load: the first K and the control tokens
+    pub(super) added: usize,                  // tokens the context gave the list
+    pub(super) anew: usize,                   // times the context's tokens left it for room (`Qwen4::head_seen_anew`)
+}
+
+/// The share of its room the list keeps free where a prompt's piece begins: with less, the tokens the context gave it
+/// leave, and its latest ones come back into half the room (`Qwen4::head_seen_anew`).
+const SEEN_FREE: usize = 8;
+
 /// The head that drafts further tokens (module documentation; docs/qwen4-mtp.md): its runs on
 /// the layers' buffers (`head_run`), and what it keeps.
 pub(super) struct Head {
+    pub(super) seen: Option<Seen>, // its list where it grows with the context's tokens
     pub(super) table: Vec<u8>, // its token_embd as its file has it (Q4_0, or Q8_0 where `q8`): the CPU decodes a token's row
     pub(super) q8: bool,
     pub(super) params: Buffer, // its run's `Pos`; pad0: how many rows before its own a position's residual is in x (k::head_in)
@@ -629,6 +676,8 @@ impl Qwen4 {
             lookup.learn(kept - 1);
             lookup.put(first, &run[..kept]);
         }
+        self.head_seen(&run[..kept]);
+        self.head_seen(&picked); // and the token the pass ends on, which the next pass runs
         self.wrote(tally);
         self.lent_reads();
         (self.turn[5], self.turn[6], self.turn[7]) = (self.turn[5] + 1, self.turn[6] + run.len() - 1, self.turn[7] + kept - 1);
@@ -696,6 +745,74 @@ impl Qwen4 {
         self.broken = false;
         self.watched(kept, t0);
         Ok(())
+    }
+
+    /// Tokens the context now holds, for the head's list where it grows (`Seen`): each one the list lacks takes its
+    /// next place while there is room, its row of the head's embedding into the chain's rows in RAM and its row of the
+    /// output matrix into VRAM with the list's new length, both by the queue's next submission.
+    pub(super) fn head_seen(&mut self, tokens: &[u32]) {
+        self.head_take(tokens.iter().copied(), usize::MAX);
+    }
+
+    /// Before a prompt's piece that begins at `start` gives the list its tokens (`head_seen`): where the context begins
+    /// anew, or the list has less than a SEEN_FREE-th of its room left, the tokens the context gave it leave it, and of
+    /// the context before `start` the latest come back, the newest first, into half the room. A conversation after
+    /// another would otherwise fill the room with the tokens of the ones before. No draft step is under way then whose
+    /// ten a pass will read (a chain is of the position it was sent for), so a place may change its token.
+    pub(super) fn head_seen_anew(&mut self, start: usize) {
+        let gpu = &self.gpu;
+        let Some(Head { seen: Some(seen), list: Some(list), .. }) = self.head.as_mut() else { return };
+        let room = seen.rows_most - seen.fixed;
+        if start > 0 && seen.room * SEEN_FREE >= room {
+            return;
+        }
+        if list.len() > seen.fixed {
+            list[seen.fixed..].iter().for_each(|&t| seen.place[t as usize] = NONE);
+            list.truncate(seen.fixed);
+            (seen.room, seen.anew) = (room, seen.anew + 1);
+            if let Some((buffer, at)) = &seen.count {
+                gpu.queue.write_buffer(buffer, *at, &(list.len() as u32).to_le_bytes());
+            }
+        }
+        let before: Vec<u32> = self.lookup.as_ref().map_or(vec![], |lookup| lookup.before(start).iter().rev().copied().collect());
+        self.head_take(before.into_iter(), room / 2);
+    }
+
+    /// `head_seen` of at most `most` tokens the list lacks.
+    fn head_take(&mut self, tokens: impl Iterator<Item = u32>, most: usize) {
+        let gpu = &self.gpu;
+        let Some(Head { seen: Some(seen), list: Some(list), table, .. }) = self.head.as_mut() else { return };
+        let first = list.len();
+        for t in tokens {
+            if seen.room == 0 || list.len() - first == most {
+                break;
+            }
+            if seen.place.get(t as usize) == Some(&NONE) {
+                seen.place[t as usize] = list.len() as u32;
+                list.push(t);
+                seen.room -= 1;
+            }
+        }
+        let added = list.len() - first;
+        if added == 0 {
+            return;
+        }
+        seen.added += added;
+        let (codes, scales, row) = (seen.blocks * seen.body, seen.blocks * 2, seen.blocks * (2 + seen.body));
+        let (mut bodies, mut heads) = (vec![0u8; added * codes], vec![0u8; added * scales]);
+        for (i, &t) in list[first..].iter().enumerate() {
+            crate::mxfp4::split_into(&seen.out[t as usize * row..][..row], &mut bodies[i * codes..][..codes], &mut heads[i * scales..][..scales], 2, seen.body);
+            if let Some(rows) = seen.rows {
+                // Safety: the chain's rows in RAM are `rows_most` rows of `row` bytes, and the list holds no more;
+                // no kernel reads a place the list did not have when its step's ten were found.
+                unsafe { std::ptr::copy_nonoverlapping(table[t as usize * row..][..row].as_ptr(), rows.add((first + i) * row), row) };
+            }
+        }
+        gpu.queue.write_buffer(&seen.logits, (first * codes) as u64, &bodies);
+        gpu.queue.write_buffer(&seen.logits, (seen.rows_most * codes + first * scales) as u64, &heads);
+        if let Some((buffer, at)) = &seen.count {
+            gpu.queue.write_buffer(buffer, *at, &(list.len() as u32).to_le_bytes());
+        }
     }
 
     /// The head's drafts of the tokens that follow `token`, which is at the current position

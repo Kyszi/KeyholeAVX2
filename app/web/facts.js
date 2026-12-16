@@ -81,8 +81,10 @@ export function facts(state, now = Date.now()) {
     const up = running && app.phase !== "waiting" ? Math.round((now - app.since) / 1000) : 0;
     const many = (n, one, more) => `${number(n)} ${n === 1 ? one : more}`;
     const out = [];
-    if (ran) out.push({ name: "Mode", text: `${F.startOf(state.app, ran.mode) ? `${F.startOf(state.app, ran.mode).file}, ${F.startOf(state.app, ran.mode).mode.toLowerCase()}` : F.MODES[ran.mode]?.name ?? ran.mode} (${ran.mode}), effort ${state.effort}, a context of ${number(ran.context)}`, word: ran.mode });
+    if (ran?.own) out.push({ name: "Mode", text: `${ran.own.name}, a model of one's own, exact (${ran.mode}), effort ${state.effort}, a context of ${number(ran.context)}`, word: ran.mode });
+    else if (ran) out.push({ name: "Mode", text: `${F.startOf(state.app, ran.mode) ? `${F.startOf(state.app, ran.mode).file}, ${F.startOf(state.app, ran.mode).mode.toLowerCase()}` : F.MODES[ran.mode]?.name ?? ran.mode} (${ran.mode}), effort ${state.effort}, a context of ${number(ran.context)}`, word: ran.mode });
     else if (rows.Mode || rows.Model) out.push({ name: "Mode", text: [rows.Model, rows.Mode].filter(Boolean).join(", ") });
+    if (rows.Files) out.push({ name: "Files", text: rows.Files });
     if (held) out.push({ name: "Experts", text: `${number(held.vram)} in VRAM, ${number(held.ram)} in RAM${load.locked ? " (locked)" : " (not locked: Windows may page them out)"}, ${number(held.drive)} on the drive, of ${number(held.all)}; loaded in ${load.seconds.toFixed(1)} s` });
     if (up > 0) out.push({ name: "Running for", text: `${Math.floor(up / 60)} min ${up % 60} s` });
     const pct = Math.round((100 * (s.used ?? 0)) / s.room);

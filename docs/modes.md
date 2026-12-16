@@ -38,7 +38,7 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b-exact` | Qwen4-35B-A3B, the 8-bit file | exact, with the head | yes |
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
-| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head | yes |
+| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 151 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products, `ssm_beta_alpha`) load repacked in Q8_0, and the load says so | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
 | `qwen-exact` | the same | exact, with the head where its file is | yes |
 | `qwen-q8` (experimental) | Qwen3.8-Flash-Next, the 8-bit file | exact, without the head | yes, among the experimental files |
@@ -214,7 +214,9 @@ s, and a short code reply written at 42.38 tok/s where the same run without it w
 
 **What it changes.** The output, as the adapter means to: that adapter moved the two kept replies' most likely token at
 9 and 11 of 249 positions, KL 2.70e-2 and 1.09e-2 from the model without it. One adapter a start, merged into the
-tensors the GPU holds in Q8_0, F32, F16 or BF16; what it refuses is in [limits.md](limits.md). An adapter it cannot
+tensors the GPU holds in Q8_0, F32, F16 or BF16, and into those a file holds in a K-quant taken in Q8_0 (unsloth's UD-IQ4_XS
+and UD-Q5_K_M hold the attention's 30 `attn_qkv_gate` in Q5_K and Q6_K: 283 and 183 MB more of VRAM with an adapter
+that names them); what it refuses is in [limits.md](limits.md). An adapter it cannot
 merge stops the engine at the load, with one line that says why. An adapter is made for one model's tensors
 (Qwen4-35B-A3B's are narrower than Flash-Next's), so the app has a setting for each model and gives only that model's
 to a start; `chat.sh` leaves out an adapter whose file name says Flash-Next on a Qwen4-35B-A3B word. On Qwen4-35B-A3B's
@@ -246,7 +248,8 @@ words 262,144, and for its exact words of the files in 4 to 6 bits 524,288: past
 values go to RAM (9.06 GB of the RAM for experts at 524,288 in 16 bits; [results/kv-ram.md](../results/kv-ram.md),
 "Past 262,144 in the engine"), so that RAM holds fewer experts; the 8-bit files and the never-waiting mode do not offer
 it. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
-fit in 45% of the card, never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
+fit in 45% of the card, and Qwen4-35B-A3B's within what the driver's budget leaves beside its other parts (49,152 on
+an 8 GB card), never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
 may ask for is a quarter of the context.
 
 **A context costs VRAM only as it fills.** A position's keys take their room from the experts in VRAM only once the

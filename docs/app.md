@@ -95,6 +95,20 @@ top ("Updates").
   why, and **Start** waits.
 - **No models detected**, in place of the choices, when no model file the engine can start is here: the folder it
   looked in, and **Go to Models**.
+- **Use own model**, under the choices: a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next that is not in the
+  catalog, a fine-tune most often. **Model** (its first part, where it is split), **N-gram table** (the n-gram, engram
+  or PLE table, which a fine-tune's file often leaves out: a file of the table alone, unsloth's
+  `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`, or the `-00002-of-00002.gguf` part of unsloth's split files),
+  **Drafting head** (Default: the first `mtp-*.gguf` beside the model or in the folders beside its folder that fits it,
+  else the head inside the model's file; Custom file; Off) and **Vision**, each typed or chosen in Windows' file dialog.
+  **Check** asks the engine about the files' headers (`keyhole-engine inspect`, no GPU, a second or two) and shows what
+  it said: whether a start would stop and why, the family, where the n-gram table comes from (a missing one with what
+  to choose), the tensors repacked in Q8_0 as they load, the head chosen or why each was refused, whether the vision
+  file fits. **Save** keeps it by its name (16 at most; the name is the model's id the server gives), **Saved** switches
+  between them, **Delete** forgets one. **Start this model** starts the one saved with the effort, context and folder
+  chosen above, exact, as `bash chat.sh own` does (`setup.md`, "The launch scripts' switches"); its files are checked
+  again first, and a start that would stop says why and does not begin. A check that said a start would stop holds
+  the button.
 - **Beside the list**: the effort (low, medium, high, xhigh, max), the context, a line of what they give (how long a
   reply may think and be), the **RAM for experts**, **Vision** and the mode's **LoRA adapter** (the Settings screen's
   rows, here as well), a line naming any setting the chosen mode's engine does not take,
@@ -128,13 +142,20 @@ leaves, so a few GB of their experts are read from the drive.
 - **RAM to lock**: what holds every expert VRAM will not once the context is full (the experts not in VRAM at the load,
   scaled by this card's memory beside a 16 GB one, plus those the chosen context's keys and values take the room of,
   times a slot, and 1 GB more), within what Windows and the other programs leave: all but 12 GB of RAM, or all but three
-  eighths of a smaller PC's; 8 GB at least, 28 at most. On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
+  eighths of a smaller PC's; 8 GB at least, and at most all of the PC's RAM but 4 GB (28 on a 32 GB PC, 60 on a
+  64 GB one). On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
   GB for UD-Q5_K_M, 15 for the IQ4_NL-experts file, 14 for UD-IQ4_XS, and 21 for the 8-bit files and Flash-Next (whose
   launch scripts lock 24); at 32,768: 16, 11 and 10.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
 - **Context**: the longest whose keys and values, full and in 32 bits, fit in 45% of the card (Flash-Next's 52 KB a
-  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 16 GB card. 262,144, and 524,288 for the exact
-  modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand ([modes.md](modes.md), "Context").
+  position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 12 or 16 GB card. Qwen4-35B-A3B's also fit what
+  the driver's budget leaves beside the model's other parts: those took 4.61 GB with the drafting head (UD-IQ4_XS at
+  65,536 on this PC, `KEYHOLE_VRAM_WATCH=1`), the engine keeps 0.5 GB spare, and the budget is reckoned at 88.5% of the
+  card (an RTX 3070 Laptop GPU's driver gave 7.60 GB of 8.59, `kbench mem`). So 49,152 on an 8 GB card: there that
+  laptop's load at 131,072 ended for want of room, and 49,152 loaded with 1,915 experts in VRAM. The 8-bit files and the
+  IQ4_NL-experts file take more beside their experts: on an 8 GB card the load says how long a context fits. 262,144,
+  and 524,288 for the exact modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand
+  ([modes.md](modes.md), "Context").
 - **fastest**: of Qwen4-35B-A3B's files that fit this PC, the one that wrote the same reply fastest
   ([results/quants.md](../results/quants.md), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
@@ -146,8 +167,11 @@ With an engine running: its state, **Restart with other choices** (the Start pag
 and **Stop**; four figures (the session's writing and reading speeds, tokens a pass and drafts kept, the share of picks
 from VRAM with the share stood in for); the speed of each request, a graph for writing over one for reading the
 prompt, and the speeds' table ("The side panel" says what they hold); the engine's facts; its hardware and this PC's
-parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); and the
-log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
+parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
+from other programs**, folded: the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
+model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
+([other-tools.md](other-tools.md); nothing is written into another program's settings); and the log's last lines,
+folded. Where settings changed since the start, a line says so with **Restart with them**.
 
 **The GPU's resets.** When a GPU stops answering for longer than the display driver's limit (2 s unless the PC sets
 another), Windows resets it and the engine, which loses its device, ends. The app reads Windows' own record of that
@@ -220,14 +244,15 @@ range (all of it while it has the focus). The settings the chosen start's engine
 for other modes" at the end. **Find a setting**, the filter on top (`/` or Ctrl+F), shows the settings whose name or
 words hold every word typed; Enter goes to the first, Esc empties it.
 
-The start's file, mode, effort, context and folder are chosen on the Start page and kept here too. The rest, with the
+The start's file, mode, effort, context and folder are chosen on the Start page and kept here too, and so are the models
+of one's own ("Use own model" above) and the one chosen. The rest, with the
 default and the range that `app/settings.mjs` checks:
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | Asks before commands | yes | yes or no | whether the model asks first when the app opens |
 | MCP server | none | a stdio server of `~/.claude.json` | "An MCP server" below |
-| RAM for experts | this PC's figure | 8 to 28 GB | the RAM the engine locks for experts (`KEYHOLE_RAM_GB`; the scripts' own is 24) |
+| RAM for experts | this PC's figure | 8 GB to all of the PC's RAM but 4 (28 on a 32 GB PC) | the RAM the engine locks for experts (`KEYHOLE_RAM_GB`; the scripts' own is 24) |
 | VRAM for experts, at most | all the driver gives | 1 to 16 GB, steps of 0.5 | a cap on the VRAM the experts take (`--vram-gb`) |
 | Room left on the GPU for other programs | 0.6 GB | 0.5 to 4 GB, steps of 0.1 | the GPU memory left free at a start (`KEYHOLE_SPARE_GB`; [modes.md](modes.md)) |
 | Stale steps leave from | 0 (off) | 0 to 262,144 tokens, steps of 1,024 | where the engine holds a session's older steps in a short form (`KEYHOLE_SHED`) |
@@ -243,7 +268,7 @@ default and the range that `app/settings.mjs` checks:
 | The engine's port | 8080 | 1024 to 65535 | where the engine answers, on 127.0.0.1 only (`KEYHOLE_PORT`) |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
-| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
+| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
 | Look | dark | dark, light, or the system's | |
 | Check for updates | on | on or off | "Updates" below |
 
@@ -261,20 +286,36 @@ system text the model gets names the folder, the day and how to work there (`app
 
 | Tool | What it does | Limits |
 |---|---|---|
-| Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call, a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures |
-| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before (a file this session wrote is written anew); a replace by less than half of the file asks the model again |
+| Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call at the least, up to five times that ("How much a call gives" below), a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures |
+| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again |
 | Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all" |
-| Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; with `background`, it runs on ("Background commands" below) |
+| Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; a command that fails is told the folder it ran in, since each one starts in the working folder; with `background`, it runs on ("Background commands" below) |
 | Stop | ends a background command by its job's number, with all it started | this conversation's jobs |
-| Glob, Grep | lists files by a pattern; finds lines by a regular expression | 200 files, 100 lines; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
+| Glob, Grep | lists files by a pattern; finds lines by a regular expression, with up to 10 lines around each where the model asks for them | 200 files; 100 matches, 400 lines with those around them; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
 | WebSearch | a search's first 8 results (DuckDuckGo's HTML page) | may be refused by the search engine |
-| WebFetch | a web page as text | 6,000 characters a call; http and https only |
-| Show | puts a file of the folder in the preview pane: as it is, its text, or its changes | inside the working folder; once a reply; never asked; offered while **Let the model open the preview** is on |
+| WebFetch | a web page as text | 6,000 characters a call at the least, up to five times that; http and https only |
+| Show | puts a file of the folder in the preview pane: as it is, its text, or its changes; or a page of a server on this PC, by its address (`http://localhost:PORT/...`), in the server's own tab | a file inside the working folder, never asked; a page of the folder's own server unasked, of another server on this PC asked about by its port, as for Look; nothing at a port where nothing answers, and no port of the app's own; once a reply; offered while **Let the model open the preview** is on; of a page the model is told what you will see wrong: files named from its site's root, which the preview shows it without, and what went wrong as the page loaded ("What the model sees of a page" below) |
+| Look | a page as pictures the model reads, with what went wrong as it loaded: a page of the folder (`.html`, `.svg`; a picture file is given as Read gives it), or of a server on this PC | 1,280 by 800 pixels (desktop), 768 by 1,024 (tablet) or 390 by 844 (phone); from the page's top or from an element (a CSS selector), 1 to 4 screens a call; it loads the page and looks, and clicks and types nothing; offered where the model sees pictures and this PC has Edge or Chrome |
 | Ask | asks you a question with 2 to 6 options (or several to pick, where it says so), shown under its row; your choice, or your own words, is its result | **Skip** answers nothing, and the model goes on without (Esc stops the turn); never a permission: "Asks nothing" does not skip it |
 | Skill | loads a skill by its name | offered while **Let the model pick skills** is on |
 | an MCP server's | the tools of the one server the settings name, or three that find, describe and call them | its text, 16,000 characters a call ("An MCP server" below) |
 
 Three replies in a row cut by their length limit inside a call end the turn, with a word to ask for smaller steps.
+
+A reply's calls run in their order. Calls that only read (Read, Glob, Grep, WebSearch, WebFetch), stand side by side
+and are not asked about run together, so three pages fetched in one reply take as long as the slowest one; a call
+that writes, runs a command or is asked about starts when the calls before it have ended.
+
+**How much a call gives.** Read's and WebFetch's sizes above are for an engine that reads a tool's result at about 100
+tokens a second into a context of 32,768 tokens. A call gives more as the context is longer than that and as the
+engine reads faster than 250 tokens a second, whichever says less: at most five times, in halves
+(`app/tools/sizes.mjs`). The speed is this session's own, from the engine's log: all the tokens its requests read over
+the seconds they took, so a session's first call gives the base. With a context of 262,144 tokens and an engine that
+reads 1,200 tokens a second, a Read gives 1,800 lines or 72,000 characters and a WebFetch 27,000 characters; with
+Flash-Next reading 110 a second, the base. In one recorded session at the base sizes the model read the first 6,000
+characters of each of five pages of 24,000 to 99,000 and went on without the rest
+([results/client.md](../results/client.md), "The app's tools in a session that built a site"). The tools' descriptions name no
+size, so they are the same text in every request; a result that is cut says where the next part begins.
 
 ### Background commands
 
@@ -297,9 +338,13 @@ next tool result while it works, else with your next message. No turn starts by 
 | create or change a file inside the working folder | you are asked once in a session, with the folder named |
 | write outside the working folder, through a link out of it, or into `.git` or `.claude` (by any of their names, such as Windows' short name `GIT~1`) | never, whatever you allowed |
 | run a command | you are asked, every time, with the command shown |
+| end programs by a name that is the app's own (`taskkill /IM node.exe`, `Stop-Process -Name node`, `pkill node`: Keyhole's host is a node.exe) | never, whatever you allowed: the model is told to end its server by its process id, or to start it with `background` and end it with Stop. Read from the command's usual forms: a net, not a wall |
 | call a tool of the MCP server | you are asked, every time, with the server, the tool and its arguments shown |
 | find tools of the MCP server, or read one's description | it does: nothing is called |
 | load a skill, ask you a question, show a file in the preview pane | it does (a skill's scripts run as commands, which are asked) |
+| look at a page of the working folder, or of the folder's own server (its command line names the folder, or you started it from the pane) | it does |
+| look at a page of another server on this PC | you are asked, by its port (`localhost:8000`) |
+| look at a page of the web, or at a port of the app's own | never (WebFetch reads the web, site by site) |
 | search the web | it does |
 | read a web page | you are asked, site by site |
 | send to a site from a page in the preview pane (one it wrote and shows, or a reply's code block) | never while the pane's **Network** is off, as it is at each start (what still leaves is under **Preview**, below); once you turn it on, for the session, a page loads from and sends to any site without asking, the folder's files it read included |
@@ -321,6 +366,7 @@ first half second, so that a click on its way elsewhere answers nothing. The ans
   text that is allowed, not what it runs: allow `npm test`, and the model can change the test script and run it again
   unasked); for a tool of the MCP server, the same tool with the same text of arguments; for a site, every page of it
   (`example.com` is not `www.example.com`; a redirect to another site is not followed, and is asked as a new site); for
+  a server on this PC that Look is asked about, every page at that port; for
   reading outside, that folder; for writing, every file in the working folder.
 - **Allow everything** (a second click confirms): no more questions this session. A command can then do whatever you
   can do on this PC, also outside the working folder; the file tools still never write outside it.
@@ -446,7 +492,8 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   Show's row in the chat opens its file, even while the model still writes it. **Preview** on a reply's code block of
   HTML, SVG or Markdown opens the block in a tab of its own ("Reply 1.html"); the app keeps the last 32 such blocks.
   The model opens a file itself with its tool Show, without taking the focus: a closed pane opens on the file, an open
-  one gets a marked tab while what you look at stays.
+  one gets a marked tab while what you look at stays. It shows a site that runs through a server the same way, by the
+  server's address: the page comes in the server's tab, loaded again each time it is shown.
 - **The pane** sits between the chat and the right bar. Drag its divider, or give it the focus and use the arrow keys (a
   double click puts it back); its width is kept. While it is open the left bar folds to its signs and the right bar to a
   strip (the engine's lamp and speed, and the Files with their count), each of which brings its bar back over the pane.
@@ -476,7 +523,9 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   1,000 rows (a CSV with more semicolons than commas in its first line is split at semicolons); a PDF in the browser's
   own viewer, whose frame is not sandboxed.
 - **A page from its own server.** A page made for a build tool (Vite's `index.html` loads `/src/main.ts`) runs only
-  through that tool's dev server. Then a bar over the page says why and lists the servers on this PC that began to
+  through that tool's dev server, and a page a build tool made (Astro's or Vite's `dist/index.html`) names its files from
+  its site's root (`/_astro/site.css`), an address the preview's server has not, so it shows without its styles and
+  pictures. Then a bar over the page says why and lists the servers on this PC that began to
   listen since the app started, each with its program and command line, and takes a port for one that ran before. One
   click shows a server's page in a tab of its own at `http://localhost:PORT/`, with the same widths; its own live
   reload updates it. The switch **Network** does not reach such a page: no policy of the preview's server is on it, and
@@ -490,6 +539,31 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   else: a package changed since is refused, and shown again. It runs as the model's commands run, in the package's
   folder, with `BROWSER=none`; it has 60 s to write its address at localhost, its tab says **Started here**, and
   **Stop** ends it (else it ends with the app). Nothing is installed. The list is on Windows only.
+- **What the model sees of a page.** The model does not see the pane. Its tool Look loads the page anew in a browser
+  of the host's own, without a window (this PC's Edge or Chrome, headless; `app/host/browser.mjs`), and reads the
+  pictures of it: a page of the folder from the preview's server, sandboxed as in the pane and under the same
+  **Network** switch, or a server's page at `localhost`. So it sees the page as it loads, at the width it asks for, and
+  not what you scrolled to, typed or clicked in the pane. With the pictures it is told what went wrong as the page
+  loaded: what its scripts threw and wrote to the console as errors, the files it could not load, and the sites the
+  network kept it from. Show tells the model the same of a page it shows (it loads the page there once, after the
+  pane has it): told only "shown", a model took a page for seen as it meant it. In one recorded session without this
+  tool, 32 of 73 replies went into looking at the page being built through a browser for the command line: 14 that only
+  ran its commands, with 34 s of waits written into them, and 18 that only read a picture one of them had taken
+  ([results/client.md](../results/client.md), "The app's tools in a session that built a site"). With it, the same
+  task took 52 replies, none of them such a command, and the model called Look 18 times unasked ("The same task with
+  those tools"). A look that comes in the same reply as the background command that starts the page's server waits
+  for its port, 10 s at the most; and where a file is not where the model names it, Look and Show say where the folder
+  has a file of that name. Show takes a server's address as Look does: in a third session of that task the model had
+  looked at its site's server 20 times, ended without showing it, and, asked to, showed the built file's text ("The same
+  task on the build of 0.1.13"). A call of Look
+  took 0.87 to 0.94 s with the browser's start and 0.65 to 0.67 s after it in three runs (`node app/tests/look.mjs`,
+  the scripted engine's answers included). The browser draws without the GPU, whose memory is the engine's; it is driven over a pipe, so nothing
+  listens on this PC for it; it starts with the first call that needs it and ends 90 s after the last, and with the
+  app. Idle after a look it was 6 or 7 processes holding 98 to 103 MB of their own (310 to 321 MB with what they share). Each look has a
+  context of its own: no cookie, storage or service worker of one page is there for the next, and nothing is
+  downloaded. With the network off, the browser's requests beyond this PC go to a proxy that is not there, which holds
+  also where no policy of a page does (a page that goes to another address by itself); a page that has left its
+  address is not shown to the model, with the network on either.
 - **Code**: the file's text, coloured, its lines numbered, with **Wrap** and **Copy**; while the model writes the file,
   its text as it comes. **Edit** makes it editable: **Save** (Ctrl+S) or **Cancel** (Esc); leaving it with changes not
   saved asks first. A file whose lines end in CR LF keeps them. The model is told of your save with your next message.
@@ -579,7 +653,8 @@ rights ([SECURITY.md](../SECURITY.md), "Downloads").
 
 | What | Where | What it holds |
 |---|---|---|
-| conversations | `%LOCALAPPDATA%\Keyhole\chats\`, one `.json` file each | what you and the model wrote, the pictures, the tools' results; for each write and edit and each save of yours, the file's text before and after (for undo and Changes); the paths of the files the model read |
+| conversations | `%LOCALAPPDATA%\Keyhole\chats\`, one `.json` file each | what you and the model wrote, the tools' results, the names of its pictures; for each write and edit and each save of yours, the file's text before and after (for undo and Changes); the paths of the files the model read |
+| a conversation's pictures | beside its file, in `ID.pictures\` | the pictures you sent and the ones a tool gave the model (a file read, a page looked at), each a file named by its content, written once |
 | a conversation's engine log | beside its file, `ID.log` | the engine's lines of its turns, each engine start's own lines first, and the host's line of each turn: counts and seconds, never what was said; `python -I lab/logparts.py` reads it |
 | background commands' output | `%LOCALAPPDATA%\Keyhole\jobs\ID\N.log` | what each job wrote, 10 MB at most a job |
 | the settings | `%LOCALAPPDATA%\Keyhole\settings.json` | the last start's choices, the folders started in, the settings |
@@ -588,11 +663,12 @@ rights ([SECURITY.md](../SECURITY.md), "Downloads").
 | the release dismissed | `%LOCALAPPDATA%\Keyhole\updates.json` | the version whose notice was dismissed |
 | the GPU's resets told | `%LOCALAPPDATA%\Keyhole\resets.json` | the time of the last look at Windows' logs, and the reports told |
 | the window's data | `%LOCALAPPDATA%\Keyhole\window\` (`Keyhole.exe`) and `chat-window\` (the Edge window) | the page's storage (the pane's width, Wrap, Unified or Side by side, the right bar's tab, the folds) and cache; no extensions, no account |
+| the host's browser | `%LOCALAPPDATA%\Keyhole\browser\` | while it runs, the profile of the browser without a window that Look and Show use, in a folder of each start's own, removed when the browser has ended; what a page stored goes with each look |
 | the models' files | `models\` in Keyhole's folder, or the folder **Model files** names | each model in a folder of its own, as its repository names it |
 | the engine's log | `results\cache\code.log` in Keyhole's folder | counts and seconds of each request, never what was said; emptied at each start of the engine, the last one first copied to `results\cache\logs\code-DATE-TIME.log` (the newest 40 kept) |
 | the app's log | `results\cache\app.log` in Keyhole's folder | the host's lines: counts of requests, tokens and calls by kind, the seconds of each start and stop; never what was said, a command or a path of yours (the line of a failed update or make carries the error's own words, which may name a file of Keyhole's folder or of the temporary folder); emptied at each start of the app, the last one first copied to `results\cache\logs\app-DATE-TIME.log` (the newest 40 kept) |
 
-A conversation deleted on the page takes its log and its jobs' output with it. Conversations are plain files, readable by
+A conversation deleted on the page takes its log, its pictures and its jobs' output with it. Conversations are plain files, readable by
 anyone who can read your files, and are never put into Keyhole's folder. What "for the session" allowed is kept nowhere.
 
 ## How the app is made
@@ -606,8 +682,8 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults, its parts and loads, the look at this PC, the GPU's resets |
 | `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the rig's lock (`rig.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`) |
 | `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`), files written anew (`rewrite.mjs`) |
-| `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs` the preview pane; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
-| `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on |
+| `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
+| `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
 | `app/mcp.mjs` | the MCP client, and `serve`/`count` for Claude Code and for measuring a server |
 | `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
 | `app/claude/tools-server.mjs` | web search, web fetch and a file writer for Claude Code, through `code-mcp.json` |
@@ -659,7 +735,15 @@ window", has these rules whole. Besides:
 - The list of servers holds what began to listen since the app started, by any program; a server on another address of
   the PC than its own is not listed; one started through a program elsewhere (`python -m http.server`) is listed but
   not shown by itself. The checks use a small Node server in a dev server's place; Vite itself was not tried there.
-- Conversations with pictures are large files, and every conversation is read at the start for its title.
+- Look gives a page as it loads: it clicks, types and waits for nothing, so a state reached by using the page is not
+  seen. In the host's browser the page is the window's own, not a frame's as in the pane: a script that asks for its
+  parent finds itself there. A server is known as the folder's own by its command line; one that names the folder
+  nowhere (`python -m http.server`, a Django or Flask server) is asked about. A page's entrance is ended before the
+  picture is taken (animations and transitions that have an end), so one that never ends is seen where it stood.
+- Every conversation's file is read at the start for its title. A conversation kept by 0.1.12 or an earlier version holds
+  its pictures in that file, as base64 and twice (a session's 31 pictures of a page made 22.6 MB), until it is opened
+  and saved again. The page is still sent every picture of the conversation it shows, and the engine every picture of
+  the conversation with each request.
 - `Keyhole.cmd`, in a clone without `Keyhole.exe`, opens a second window when started again, whose start waits for the
   rig the first one's engine holds. In that Edge window a link opens in the window's own browser profile.
 - The window opens at its first size (1,240 by 860) in the middle of the screen and keeps no size or place; `Keyhole.exe`'s
@@ -670,12 +754,14 @@ window", has these rules whole. Besides:
 ```
 node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, an MCP server
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
+node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, writing anew and its Stop, a file made by a stand-in of the engine
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine, Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
+node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends
 node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a zip made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
 node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]   # pictures of every screen in both looks at 1240 by 860, 760 by 860 and 480 by 560, and at a zoom of 125%; flags text under 4.5:1, a cut with no sign, a control past the window's edge

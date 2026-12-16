@@ -120,6 +120,29 @@ And one rule for the simulator:
   `lab/sim.py` with it; the simulator replays recorded runs and must still say "the same at N of N
   tokens".
 
+## Runs on other hardware
+
+Every number in `results/` comes from a few PCs: the reference PC (`results/rig.json`), an RTX 4070
+([results/rtx4070.md](results/rtx4070.md)), an RX 9070 XT
+([results/rx9070xt-host.md](results/rx9070xt-host.md)) and an RTX 3070 Laptop GPU's kernels
+([results/kernels-kq.md](results/kernels-kq.md)). What the engine does on any other card is not known
+until someone runs it there, and a run of yours is a contribution in itself, with no code: above all
+an NVIDIA desktop card, a card of 8, 10 or 12 GB, an Intel card, and integrated graphics that share
+the processor's memory (Ryzen AI and the like), which no one has run yet.
+
+1. **A session in the app as you use it.** Its log is `results\cache\code.log` in Keyhole's folder,
+   the earlier ones in `results\cache\logs\`: counts and seconds of each request, never what was
+   said. Say the GPU with its memory, the CPU, the RAM, the model file and the context.
+2. **On an NVIDIA card, the same work twice:** once as it starts, once with `KEYHOLE_KQ_SHAPE` set
+   to `0` in the app's Further switches (the VRAM experts' kernels as they were before 0.1.14). The
+   two logs say what the kernels' shape gives the writing on that card.
+3. **If you build the engine** ("Build and test", above): `engine\target\release\kbench.exe mem`
+   (the card's memory: its heaps, their budget, Resizable BAR) and `kbench.exe kqstep` (the VRAM
+   experts' kernels in each shape, with the same bits or not).
+
+Open an issue with the logs, or a pull request with a record of its own in `results/`, as
+`results/rtx4070.md` is.
+
 ## Changing the documentation
 
 A change to a Markdown file must pass `node docs/check-links.mjs`, run from anywhere in the

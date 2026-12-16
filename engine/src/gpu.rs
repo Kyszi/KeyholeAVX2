@@ -83,6 +83,8 @@ pub struct Gpu {
     pub name: String,
     /// The adapter is an integrated GPU, whose memory is the machine's RAM (qwen4/open.rs).
     pub integrated: bool,
+    /// The card's maker by its PCI number (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel).
+    pub vendor: u32,
     raw: ash::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
     instance: ash::Instance,
@@ -401,7 +403,7 @@ impl Gpu {
         });
         let period = unsafe { instance.get_physical_device_properties(physical) }.limits.timestamp_period as f64;
         let watch_mb = std::env::var("KEYHOLE_VRAM_WATCH").ok().and_then(|v| v.parse::<f64>().ok()).filter(|mb| mb.is_finite() && *mb > 0.0).unwrap_or(0.0);
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default() };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor: adapter.get_info().vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default() };
         // The matrix units' kernels are written for this card's subgroups (crate::mma::WAVE threads,
         // each holding HELD components of a 16 x 16 matrix) and write NaN on others: where the
         // probe finds other subgroups (another vendor's GPU or driver), the engine keeps its own.
@@ -592,24 +594,18 @@ impl Gpu {
 
     /// The VRAM this process may use before Windows starts moving its memory out to shared
     /// memory in RAM (slow, and silent), and how much of it the process uses now, in bytes:
-    /// the budget and usage of the largest device-local heap (VK_EXT_memory_budget). None if
+    /// the budget and usage of the heap VRAM's buffers come from (`vram_heap`; VK_EXT_memory_budget). None if
     /// the driver does not report them.
     pub fn vram(&self) -> Option<(u64, u64)> {
         if !self.budget {
             return None;
         }
         let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
-        let heaps = {
+        {
             let mut props = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
             unsafe { self.instance.get_physical_device_memory_properties2(self.physical, &mut props) };
-            props.memory_properties
-        };
-        let heap = heaps.memory_heaps[..heaps.memory_heap_count as usize]
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
-            .max_by_key(|(_, h)| h.size)?
-            .0;
+        }
+        let heap = self.vram_heap()?;
         Some((budget.heap_budget[heap], budget.heap_usage[heap]))
     }
 
@@ -632,10 +628,48 @@ impl Gpu {
         Some([budget, used, ram])
     }
 
-    /// The size of the largest device-local heap, in bytes: the card's VRAM as the driver gives it.
+    /// The size of the heap VRAM's buffers come from (`vram_heap`), in bytes: the card's VRAM as
+    /// the driver gives it.
     pub fn vram_size(&self) -> u64 {
+        self.vram_heap().map_or(0, |heap| self.memory.memory_heaps[heap].size)
+    }
+
+    /// The heap VRAM's buffers come from: that of the first memory type in VRAM alone
+    /// (device-local and not host-visible, as `vram_raw` and `own` take), else the largest
+    /// device-local heap. A driver may give the VRAM the CPU writes (Resizable BAR) a heap of its
+    /// own beside it, whose budget and usage are not those of the buffers.
+    fn vram_heap(&self) -> Option<usize> {
+        use vk::MemoryPropertyFlags as M;
+        let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
         let heaps = &self.memory.memory_heaps[..self.memory.memory_heap_count as usize];
-        heaps.iter().filter(|h| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).map(|h| h.size).max().unwrap_or(0)
+        let alone = types.iter().find(|t| t.property_flags.contains(M::DEVICE_LOCAL) && !t.property_flags.contains(M::HOST_VISIBLE));
+        alone.map(|t| t.heap_index as usize).or_else(|| heaps.iter().enumerate().filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL)).max_by_key(|(_, h)| h.size).map(|(i, _)| i))
+    }
+
+    /// The device's memory as the driver gives it, a line a heap: its size, budget and use
+    /// (VK_EXT_memory_budget, where the driver reports them), whether it is VRAM's (`vram_heap`),
+    /// and the memory types on it with their flags (`kbench mem`).
+    pub fn memory_lines(&self) -> Vec<String> {
+        use vk::MemoryPropertyFlags as M;
+        let mut budget = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
+        if self.budget {
+            let mut props = vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget);
+            unsafe { self.instance.get_physical_device_memory_properties2(self.physical, &mut props) };
+        }
+        let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
+        let names = [(M::DEVICE_LOCAL, "device-local"), (M::HOST_VISIBLE, "host-visible"), (M::HOST_COHERENT, "coherent"), (M::HOST_CACHED, "cached"), (M::DEVICE_COHERENT_AMD, "AMD-coherent"), (M::DEVICE_UNCACHED_AMD, "AMD-uncached")];
+        let gb = |bytes: u64| bytes as f64 / 1e9;
+        (0..self.memory.memory_heap_count as usize)
+            .map(|h| {
+                let heap = self.memory.memory_heaps[h];
+                let on: Vec<String> = types.iter().enumerate().filter(|(_, t)| t.heap_index as usize == h).map(|(i, t)| {
+                    let flags: Vec<&str> = names.iter().filter(|(flag, _)| t.property_flags.contains(*flag)).map(|(_, name)| *name).collect();
+                    format!("{i} {}", if flags.is_empty() { "plain".to_string() } else { flags.join("+") })
+                }).collect();
+                let what = if Some(h) == self.vram_heap() { "VRAM's" } else if heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL) { "device-local" } else { "RAM" };
+                format!("heap {h}, {what}: {:.2} GB, budget {:.2} GB, used {:.2} GB; types {}", gb(heap.size), gb(budget.heap_budget[h]), gb(budget.heap_usage[h]), on.join(", "))
+            })
+            .collect()
     }
 
     /// What `vram` says while this process holds `bytes` more of VRAM. Windows gives a process a
@@ -819,6 +853,15 @@ impl Gpu {
         self.memory.memory_types[..self.memory.memory_type_count as usize].iter().any(|t| Self::mapped_kind(t.property_flags))
     }
 
+    /// How much VRAM the CPU writes, in bytes: the largest heap of a memory type `vram_mapped`
+    /// takes (`mapped_kind`), 0 if none. All of the card's VRAM (`vram_size`) where Resizable BAR
+    /// is on; without it a driver still gives such a type, on a window of its own, 256 MB on most
+    /// cards.
+    pub fn bar_window(&self) -> u64 {
+        let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
+        types.iter().filter(|t| Self::mapped_kind(t.property_flags)).map(|t| self.memory.memory_heaps[t.heap_index as usize].size).max().unwrap_or(0)
+    }
+
     /// A memory type `vram_mapped` takes: VRAM the CPU sees, and not the kinds the GPU does not
     /// cache (VK_AMD_device_coherent_memory), as kernels read the experts there.
     fn mapped_kind(f: vk::MemoryPropertyFlags) -> bool {
@@ -845,7 +888,10 @@ impl Gpu {
             let need = self.raw.get_buffer_memory_requirements(buffer);
             let types = &self.memory.memory_types[..self.memory.memory_type_count as usize];
             let kind = |f: M| if mapped { Self::mapped_kind(f) } else { f.contains(M::DEVICE_LOCAL) && !f.contains(M::HOST_VISIBLE) };
-            let Some(index) = (0..types.len()).find(|&i| need.memory_type_bits & 1 << i != 0 && kind(types[i].property_flags)) else {
+            // Of the types that fit, the first on the largest heap: a driver may give the VRAM the
+            // CPU writes a window of its own of 256 MB beside a heap of all of it.
+            let heap = |i: usize| self.memory.memory_heaps[types[i].heap_index as usize].size;
+            let Some(index) = (0..types.len()).filter(|&i| need.memory_type_bits & 1 << i != 0 && kind(types[i].property_flags)).max_by_key(|&i| (heap(i), std::cmp::Reverse(i))) else {
                 assert!(mapped, "no memory type in VRAM alone");
                 self.raw.destroy_buffer(buffer, None);
                 return None;

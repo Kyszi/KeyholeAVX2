@@ -20,7 +20,7 @@ pub fn open_qwen(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usiz
     let batch = args.iter().position(|a| a == "--batch").map_or(1024, |i| args.get(i + 1).and_then(|v| v.parse().ok()).expect("--batch needs a number"));
     let t0 = Instant::now();
     // --head FILE [--draft K] [--sure P]: the head that drafts further tokens, and writing with it (qwen4.rs `write`).
-    let (head, sure) = keyhole_engine::qwen4::head_flags(&args);
+    let (head, sure) = keyhole_engine::qwen4::head_choice(&args, model)?;
     let mut m = Qwen4::open_with(model, &Trace::read(warm)?, vram_gb * 1e9, (ram_gb * 1e9) as usize, ctx, batch, None, true, head.as_ref().map(|(file, draft, copied)| (file.as_path(), *draft, *copied)))?;
     m.sure = sure;
     m.still = args.iter().any(|a| a == "--still");

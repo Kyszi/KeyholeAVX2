@@ -4,6 +4,230 @@
 
 ### The engine (`engine/`)
 
+- **The drafting head's list with the tokens the context holds** (`KEYHOLE_HEAD_SEEN=N`, off unless set). Beside its
+  list of the vocabulary's first tokens (`KEYHOLE_HEAD_LIST`), the head drafts from each token the context comes to
+  hold, up to N of them. A reply's rarer tokens are mostly ones its context already holds: of the code reply's 2,309
+  kept drafts the list of 65,536 cannot make 32, and 12 with the context's tokens. With `KEYHOLE_HEAD_LIST=32768
+  KEYHOLE_HEAD_SEEN=4096`, one text written again: the code reply at 248.7 and 249.8 tok/s for 242.8 to 246.2, a
+  conversation of 12,693 written tokens at 215.4 and 214.3 for 210.3 to 212.9, a long session from its 60,000th token
+  on at 179.9 to 181.3 for 175.8 to 176.8. The same text: the model checks every draft
+  ([results/qwen4-35b.md](results/qwen4-35b.md), "The drafting head's list with the tokens the context holds").
+  `chat.sh` and the app set those two for the exact words of the files in 4 to 6 bits; `KEYHOLE_HEAD_SEEN=0` keeps
+  the list of 65,536 alone, as before. The engine alone has the switch off.
+- **Where a picture's encode goes** (`KEYHOLE_VISION_PROFILE=1`, a measurement): `engine vision` prints each kind of
+  kernel's time on the GPU's clock. A screenshot of 1,008 tokens on Qwen4-35B-A3B's vision file takes 0.77 s, of it
+  the attention 0.32 and the four products 0.39 ([docs/qwen4-vision.md](docs/qwen4-vision.md), section 15). The rows
+  are the same bytes.
+- **The server's account of a reply** says how many of the context's tokens the head's list holds, where it takes them.
+- **`GET /v1/models` gives the context's length under the names other servers give it**: `context_length`,
+  `context_window` and `max_model_len`, beside `keyhole.context`. A client that finds none of them assumes a window of
+  its own: VS Code's LLM Gateway did, and could not tell how long the context was.
+- **Parking past a context of 131,072**: with the old keys in RAM (`KEYHOLE_KVRAM`) a conversation is parked with
+  the VRAM cache's slots and the RAM pools' blocks it holds, and taken back to the same places. Two conversations
+  interleaved at 262,144: 29.0 s for 114.5; with the long one past a small cache, 31.0 s for 101.4. The same bits
+  (`KEYHOLE_PARK_PROBE`, KL 0, before and past the cache).
+- **Parking no longer keeps 128 MB of RAM at every switch**: a park and a take back each made a staging buffer of 64 MB
+  that was never freed; the two are made once.
+- **The engine says where other programs reach it** when it begins to serve (`other programs: ...`), and points to
+  [docs/other-tools.md](docs/other-tools.md): the settings of VS Code's gateway, Cline, Continue, Aider, OpenCode and
+  Claude Code, and why the engine wants one conversation at a time.
+
+### The app (`app/`)
+
+- **Use it from other programs**, on the Engine screen while an engine runs (folded): the addresses of its two APIs,
+  the model's id and context, and each of those programs' settings filled in, ready to copy. Nothing is written into
+  another program's settings.
+- **Conversations parked by default** (`KEYHOLE_PARK=2`, set by the app's table and `chat.sh` for the exact modes
+  where nothing is shed): programs that send requests of their own between a conversation's turns no longer make the
+  engine read it again. VS Code's Copilot through its gateway sent one between every two, and the engine read 22,000
+  to 44,000 tokens again each time; two conversations interleaved so took 30.9 s for 118.4 at a context of 65,536 and
+  29.0 s for 114.5 at 262,144 ([results/park.md](results/park.md)). Same bits. "Further switches" take `KEYHOLE_PARK`
+  (`0`: none).
+- **The launch table sets the head's list with the context's tokens** for the exact words of Qwen4-35B-A3B's files
+  in 4 to 6 bits (above), and "Further switches" take `KEYHOLE_HEAD_SEEN` (`0`: the list as before).
+
+### The records
+
+- Runs of every length made ahead, a chain of fewer draft steps after a short run, and the head's list cut to its
+  first 16,384 tokens, each measured on release 0.1.14's engine and not kept
+  ([docs/negative-results.md](docs/negative-results.md)). `lab/headlist.py` counts the drafts a list of the head's
+  cannot make; `lab/adltuning.py` reads what the driver's tuning page allows on the reference PC's card and what is
+  set (nothing is set: every number in the records is at the card's defaults).
+
+## 0.1.14 (2026-12-15)
+
+### The engine (`engine/`)
+
+- **NVIDIA's cards: the VRAM experts' kernels with fewer threads a row.** For unsloth's files (their K-quant and
+  IQ4_XS experts), gate and up take 4 threads a row and down 16, in place of 32, every row's sums halved in
+  workgroup memory as before: the same bits. On an RTX 3070 Laptop GPU, UD-IQ4_XS, a layer's 8 picks: gate and up
+  87.6 to 47.6 us, down 40.5 to 30.1, both 128.4 to 77.9 (`kbench kqstep`, the load's choice;
+  [results/kernels-kq.md](results/kernels-kq.md), "On an NVIDIA card: fewer threads a row"). AMD's cards keep the
+  kernels as built, where the fewer threads are slower (the RX 7900 GRE: 46.2 us for 27.3, 13.4 for 12.4).
+  `KEYHOLE_KQ_SHAPE=0` keeps them as built on every card, `=1` takes the fewer threads on every card; with `=1` the
+  K-quant files' gates print their hashes on the RX 7900 GRE. What it gives the writing on a desktop NVIDIA card is
+  not measured: at most some 14% by the RTX 4070's record, whose VRAM experts' kernels took 2.88 of its 9.55 ms a
+  token ([results/rtx4070.md](results/rtx4070.md)), nothing where the processor holds the writing back.
+- **A context too long for VRAM says so.** Where the context's keys and values alone outgrow what VRAM has beside
+  the model's other parts, the load ends saying what they take, what VRAM has for them (its budget less the other
+  parts and the 0.5 GB kept spare) and the longest context whose keys fit, where it said "no room for the experts
+  and the keys".
+- **Resizable BAR off.** Where the processor writes only a window of VRAM (256 MB on most cards without Resizable
+  BAR), the shared buffers are made in VRAM alone and the experts' moves copied there, as with `KEYHOLE_BAR=0`, and
+  the load says so: made in that window, which they outgrow, they found no room. A driver that refuses the VRAM the
+  processor writes at the first buffer gets the same.
+- **VRAM's budget from VRAM's own heap**, where a driver lists the VRAM the processor writes as a heap of its own;
+  the mapped buffers come from the largest heap that fits. `kbench mem` lists each heap with its size, budget, use
+  and memory types, and how much of VRAM the processor writes.
+
+### The app (`app/`)
+
+- **The auto context of Qwen4-35B-A3B on an 8 GB card: 49,152** (it was 65,536). Its full keys and values now also
+  fit what the driver's budget leaves beside the model's other parts: 4.61 GB with the drafting head, the engine's
+  0.5 GB spare, and a budget of 88.5% of the card (an RTX 3070 Laptop GPU's 7.60 GB of 8.59). On that laptop the
+  load at 131,072 ended for want of room and 49,152 loaded with 1,915 experts in VRAM. 10 to 16 GB cards, and a card
+  not read, get what they got; Flash-Next's is as it was. A context saved before is kept
+  ([docs/app.md](docs/app.md), "Defaults from this PC").
+- **RAM for experts up to all of the PC's RAM but 4 GB**, where the setting and the figure the app reckons stopped
+  at 28 GB, a 32 GB PC's most: 44 on a 48 GB PC, 60 on a 64 GB one. Qwen4-35B-A3B's 8-bit file on a 16 GB card needs
+  32 GB to hold every expert at 131,072; a 48 GB PC now gives it that, where the rest was read from the drive. The
+  figure the app reckons still leaves Windows and the other programs 12 GB, and is no more than the file needs.
+- **`KEYHOLE_KQ_SHAPE` among the Further switches**, to compare the VRAM experts' kernels as built with the fewer
+  threads on one card. [CONTRIBUTING.md](CONTRIBUTING.md), "Runs on other hardware", says what a run on another card
+  is worth sending and how.
+
+## 0.1.13 (2026-12-14)
+
+### The engine (`engine/`)
+
+- **A LoRA adapter on unsloth's UD-IQ4_XS and UD-Q5_K_M.** These files hold the attention's 30 `attn_qkv_gate` tensors
+  in Q5_K and Q6_K, which the merge had no packing to round back into, so an adapter that names them stopped the
+  engine at the load. Such a tensor is now taken in Q8_0: each row as ggml decodes it, the adapter added, then packed
+  as Q8_0, and computed as the files that hold it in Q8_0 compute it; 283 and 183 MB more of VRAM. An adapter of ranks
+  32 to 64 for 250 tensors loads and writes on both files.
+
+- **Other people's files of the same models** ([docs/custom-models.md](docs/custom-models.md)): `--ple FILE` gives the
+  n-gram table (`per_layer_token_embd`) from a file of its own, for the fine-tunes whose files leave it out (a table
+  alone, unsloth's `engram/*.gguf_file`, or the second file of unsloth's split files); a file without the table stops
+  before the load and says which files hold one. Fixed weights of packings with no product where they are (a merged
+  LoRA's F16 tensors, a Q4_K_M file's K-quant mixers) are repacked in Q8_0 as they load, and the load says which.
+  `--mtp default|off|FILE` and `--no-mtp` choose the drafting head, one that does not fit said and left out.
+  `engine inspect` says all of it from the headers before a start. `serve --name`; `/v1/models` names a split model
+  without its `-00001-of-0000N` and says its files. Without the flags a load is the same to the bit: UD-IQ4_XS's run
+  followed the base's at KL 0.00e0, and with `--ple` naming its second file as closely as the base's own second run
+  (KL 4.41e-13 both). The Fable-5 distill's Q4_K_M, with that file as its table, writes the same 512 tokens with the
+  stock head and without it, 73.17 and 56.04 tok/s on an RX 9070 XT ([results/custom-models.md](results/custom-models.md)).
+
+- **OpenUncensored's 8-bit file starts** (`qwen4-35b-unc-q8`, and the app's start of that file). It holds its mixers,
+  `ssm_beta_alpha` and the n-gram layer's convolution in BF16, and the load stopped at the first of them: the start
+  never ran. The 151 mixer and `ssm_beta_alpha` tensors now load repacked in Q8_0, as a fine-tune's do (above), and the
+  convolution is widened to f32, each weight exactly its BF16 value. 200 tokens after the code prompt: 134.41 tok/s,
+  the stock head keeping 136 of 153 drafts ([results/custom-models.md](results/custom-models.md), "On the reference
+  PC"). The layers a load repacks for can no longer wrap or outrun the file's tensors on a header that states a wrong
+  count of blocks.
+
+### The app (`app/`)
+
+- **The model can look at the page it builds: the tool Look.** It gives the model a page as pictures, with what went
+  wrong as the page loaded (what its scripts threw, the files it could not load, the sites the network kept it from):
+  a page of the working folder, or of a server on this PC, at a desktop's, a tablet's or a phone's width, from its top
+  or from an element, up to 4 screens a call. The page is loaded in a browser of the app's own without a window (this
+  PC's Edge or Chrome), under the preview's sandbox and its **Network** switch; a page of the folder and of the
+  folder's own server is looked at without a question, another server of this PC is asked about, and the web is not
+  looked at. In one recorded session without it, 32 of 73 replies went into looking at the page through a
+  browser for the command line: running its commands, then reading the pictures they took. A call took 0.9 s with the browser's start and 0.65 s after it
+  (`node app/tests/look.mjs`). Offered where the model sees pictures.
+- **Read and WebFetch give more a call on a fast engine with a long context.** Their sizes (400 lines or 16,000
+  characters of a file, 6,000 characters of a page) were set for an engine that reads 100 tokens a second into 32,768
+  tokens of context; in one recorded session the model read the first 6,000 characters of each of five pages of 24,000
+  to 99,000 and went on without the rest. Now a call gives up to five times as much, as the context is longer and as
+  the engine has read faster in the session: 1,800 lines and 27,000 characters at 262,144 tokens of context and 1,200
+  tokens a second; the same as before with Flash-Next. The other tools' sizes are as they were.
+- **Write takes a file over a scaffold's.** A create over a file that exists is refused and asked about, so that a
+  file from before is not overwritten blindly; in one recorded session that refused the three files a scaffold's
+  command had just made, and the model sent each one's content again. Now a file made since the conversation's first
+  message, and one the model has read in the conversation, are written anew at once, as its own files are. A replace
+  by name of the model's own file is done at once however short, and where a replace by name is asked about (a file
+  from before, by less than half of it), the answer names the replace to confirm, not an append.
+- **A conversation's pictures are files beside it.** A conversation's file held every picture twice as base64 (in
+  what the engine is sent and in what the page shows) and was written whole at every step of a turn: a session's 31
+  pictures of a page made it 22.6 MB. Now each picture is a file in `ID.pictures` beside the conversation, written
+  once, and the conversation's file holds its name: 13 KB for such a conversation, written in 0.8 ms for 20
+  (`node app/tests/host.mjs` prints it). A conversation kept before opens as it is and is kept so from its next save.
+- Calls of one reply that only read and are not asked about run together: several pages fetched in one reply take as
+  long as the slowest one, not as their sum. Grep gives up to 10 lines around each match where the model asks for them
+  (`context`), as grep does, so that it need not Read around every match.
+- **A command of the model's can no longer end Keyhole itself.** The app's host is a node.exe, so `taskkill /F /IM node.exe`,
+  meant for a site's server the model left running, ends Keyhole with it. In a session, the host, the engine's watcher
+  and another program's node.exe ended in the same second as a call of the model's began: the window said its host
+  was gone, and the rig stayed held. A command that ends programs by such a name (taskkill by image name, PowerShell's
+  `Stop-Process -Name`, `pkill`, `killall`) is now never run, also where nothing is asked, and the model is told to end
+  its server by its process id or to start it with `background` and end it with Stop.
+- Look gives a picture file of the folder as Read gives it: a model asked it to see a `.png`.
+- **The same task with these tools: 52 replies for 73, and none spent looking through a command.** The model called Look
+  18 times unasked, no Write was refused, six of seven pages came whole, and the turn's time outside the engine fell
+  from 163 s to 84 s ([results/client.md](results/client.md), "The same task with those tools"). Two calls of it failed,
+  and both are changed: Look waits up to 10 s for the port of a server that a background job of the conversation
+  started a moment ago, where a look in the same reply as the job was told that nothing answers; and Show and Look say
+  where the folder has a file of the name asked for, where a model named `index.html`, which was in `dist/`, got "no
+  such file" and ended without showing its page.
+- **Show takes a server's address, as Look does.** A site of a build tool runs only through its server, and Show took a
+  file alone: in three sessions that built such a site the model's own Show never left the finished site in the pane.
+  In the third it had looked at `http://localhost:4321/` 20 times with Look, ended without showing it, and, asked to,
+  showed the built file's text and wrote that the server's address was where to see it
+  ([results/client.md](results/client.md), "The same task on the build of 0.1.13"). Now `url` puts the server's page
+  in the pane, in the server's own tab, loaded again each time it is shown; the call's row in the chat opens it again.
+  The folder's own server is shown unasked, another server of this PC is asked about by its port, and nothing is shown
+  where nothing answers. In a session after it, told to start the site's server and show the site, the model called
+  Show with the server's address, and the site was in the pane.
+- A command that fails is told the folder it ran in: each one starts in the working folder, and in that session a
+  model that had changed folder in one command failed twice in the next ones and then asked `pwd`.
+- **Show tells the model what you will see wrong.** Of a page it shows, the model is now told what went wrong as the
+  page loaded: a file it could not load, an error of its scripts, a site the preview's network kept it from. Told only
+  "shown", it took a page for seen as it meant it.
+- A page's errors in the preview's console name the lines of the page's own file: the script the preview puts before
+  the page's own took 19 lines, by which every line of the page's inline scripts was told too high.
+- On the Start page, a LoRA adapter's file no longer runs over the boxes beside the settings: its path takes what the
+  column leaves, cut short at its start.
+- **A built site in the preview.** A page a build tool made (Astro's or Vite's `dist/index.html`) names its files from
+  its site's root (`/_astro/site.css`), which the preview's server has not: it showed without its styles and pictures
+  and nothing said why. Now the pane's bar of servers opens by itself with the reason and the offer to start the
+  project's dev server, as for a build tool's source; the tool Show tells the model that the page is shown without those
+  files, and its description says to leave a build tool's dev server running.
+- **Fixed: a file the model meant to replace was never written.** A replace by less than half of a file's size is asked
+  about once, and the same call again confirms it; where a call for another file ran between the two (a reply's calls run
+  one after another), the same replace was refused again each time. It is taken now.
+
+## 0.1.12 (2026-12-14)
+
+### The engine (`engine/`)
+
+- **A session's reads after its replies are shorter**, on the files whose experts VRAM and RAM hold (Qwen4-35B-A3B
+  in 4 to 6 bits). Once a session had written, the first piece of a read put back the experts written most often
+  over the ones the reply before had moved in, some 800 to 1,900 experts a read. Now the experts written tokens used
+  keep their places, a piece of fewer than 1,024 positions trades nothing, a long piece that trades goes alone and
+  not as its halves, a trade by picks takes a lead of a 64th of the piece's positions, and a long piece's scratch
+  experts in RAM the GPU does not reach go through the copy engine. With a session's replies written between the
+  reads, a cycle of 24 reads took 8.4% less on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% less, a whole pair
+  of pieces as before) and 6.1% less on UD-IQ4_XS, the replies written as fast; a fresh read of 50,000 tokens went
+  at 1,269 tok/s for 1,173. The gates print their hashes. Each has a switch (`--trades 256`, `KEYHOLE_WRITTEN=rank`,
+  `KEYHOLE_TRADING_HALVES=1`, `KEYHOLE_PICKS_LEAD=2`, `KEYHOLE_SCRATCH_RAW=0`). In a real session on UD-IQ4_XS, reads
+  of 256 to 1,023 tokens went 23 to 48% faster by their size, and the reads of the session before would take 6.4% less;
+  on UD-Q5_K_M 7.8% less, the reads of 1,024 to 4,095 tokens 9 to 12% faster.
+- `engine run` replays a session's reads with `KEYHOLE_READS` (its replies written with `KEYHOLE_READS_WRITE=1`), and
+  `lab/readcycle.py` makes a cycle of reads after replies from a session's tokens and sums a run's log.
+
+- **On a CPU without AVX-512, a long read no longer lends the CPU VRAM's experts.** The balance's prices are an
+  AVX-512 CPU's; on a Ryzen 9 5900X beside an RX 9070 XT the loan doubled the CPU's part, and a read of 17,814 tokens
+  went at 1,396 tok/s without it for 1,072. On the reference PC nothing changes (AVX-512); on its AVX2 kernels the
+  read was 1.5% faster. `KEYHOLE_VRAM_CPU=1` lends on AVX2 too, `=0` never. And `KEYHOLE_BALANCE_PRICES` sets the
+  balance's prices for the PC it runs on, its line under `KEYHOLE_TIMES` priced beside the CPU's measured time to
+  fit them by (`results/vram-scratch-balance.md`). Contributed by Sharkjpg (pull request #8), the default after it
+  from its numbers.
+- **Fixed: a long read could wait for good** on UD-Q5_K_M in the first prompts after the load, in the change above
+  before any release: where a long piece's scratch had more experts the GPU does not reach yet than the copy engine's
+  room and one round, its second packed round waited for memory that only the end of the same call frees. The copy
+  engine's round now comes after the packed ones; the reply is the same to the bit.
 - **Fixed: a run could stop with `allocating a host buffer: ERROR_OUT_OF_DEVICE_MEMORY`** after a long read on a file
   with K-quant experts, where the pools of old keys and values were larger than the default's. The GPU took pieces of
   the experts' RAM until the driver refused one, which left what came after as little room as the sizes' chance gave;

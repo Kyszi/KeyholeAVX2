@@ -43,6 +43,7 @@ pub mod sampling;
 pub mod scores;
 pub mod server;
 pub mod simd;
+pub mod sources;
 pub mod store;
 pub mod tokenizer;
 pub mod tiers;

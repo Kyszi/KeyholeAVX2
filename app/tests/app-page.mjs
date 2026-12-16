@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
 import { store } from "../settings.mjs";
 import { gitBash } from "../tools/run.mjs";
@@ -72,13 +73,14 @@ try {
 
     // 1. No engine runs and no model file is on this PC: the Start page is what the window shows, its place in the left
     // bar marked, the right bar folded away and the top bar saying so; in place of the choices, "No models detected" and
-    // a way to the Models screen; this PC in one line; no opening sentence and no Start.
+    // a way to the Models screen, with the card of a model of one's own under it; this PC in one line; no opening
+    // sentence and no Start of the catalog's.
     await page.until(`document.querySelector(".screen:not([hidden]) h1")?.textContent === "Start the engine" && ${field("go-models")}`, "the Start page");
     await page.until(`/^This PC: \\d+ of \\d+ fine/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "the look at this PC");
     assert.deepStrictEqual(await page.run(`[${PLACES}, document.querySelector(".place[aria-current=page]").textContent, document.querySelector(".top-state .state").textContent, document.querySelector(".top-state .lamp").className,
         document.body.classList.contains("no-side"), getComputedStyle(document.querySelector(".side")).display, [...document.querySelectorAll(".screen h2")].map(h => h.textContent), ${field("go-models")}.textContent,
         !!${field("start")}, !!${field("file")}, document.querySelectorAll(".screen-head .lede").length, document.querySelector(".pc-sum").textContent.replace(/\\d+ of \\d+/, "N of M")]`),
-        [["Chat", "Engine", "Models", "Settings"], "Engine", "Not running", "lamp idle", true, "none", ["No models detected"], "Go to Models", false, false, 0, "This PC: N of M fine; not fine: the model files · look again"]);
+        [["Chat", "Engine", "Models", "Settings"], "Engine", "Not running", "lamp idle", true, "none", ["No models detected", "Use own model"], "Go to Models", false, false, 0, "This PC: N of M fine; not fine: the model files · look again"]);
     assert.deepStrictEqual(await page.run(contrast(NONE)), []);
     await shot("1-start-none-dark");
     await look("light");
@@ -217,6 +219,22 @@ try {
     assert.deepStrictEqual(await page.run(contrast(ENGINE)), []);
     await shot("6b-engine-light");
     await look("dark");
+    // Use it from other programs: folded; opened, the engine's address, its model and context, and a program's settings,
+    // which the engine's figures, drawn again meanwhile, leave open and as chosen. Aider's file is JSON.
+    const CONNECT = `document.querySelector('[data-name="connect"]')`, told = () => page.run(`(() => { const c = ${CONNECT};
+        return [c.open, [...c.querySelectorAll(".fact dd")].map(d => d.textContent), [...c.querySelectorAll("figure.code code")].map(n => n.textContent)]; })()`);
+    assert.strictEqual(await page.run(`${CONNECT}.open`), false);
+    await page.run(`${CONNECT}.querySelector("summary").click()`);
+    await page.run(`document.querySelector('[data-name="connect-continue"]').click()`);
+    await sleep(1200);
+    const [opened, dds, [yaml]] = await told(), ctx = Number(dds[3].match(/^([\d,]+) tokens/)[1].replace(/,/g, "")), out = Math.floor(ctx / 4), url = dds[1];
+    assert.deepStrictEqual([opened, dds[0], dds[2], dds[3]], [true, `${url}/v1`, "scripted", `${ctx.toLocaleString("en-US")} tokens; replies up to ${out.toLocaleString("en-US")}`]);
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.ok(yaml.includes(`    model: scripted\n    apiBase: ${url}/v1\n`) && yaml.endsWith(`contextLength: ${ctx}\n      maxTokens: ${out}`), yaml);
+    await page.run(`document.querySelector('[data-name="connect-aider"]').click()`);
+    const [, , [shell, metadata]] = await told();
+    assert.deepStrictEqual([shell.split("\n")[2], JSON.parse(metadata)], [`aider --model openai/scripted`,
+        { "openai/scripted": { max_input_tokens: ctx - out, max_output_tokens: out, max_tokens: out, litellm_provider: "openai", mode: "chat" } }]);
     await page.key("Escape");
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Engine"));
@@ -305,9 +323,10 @@ try {
     await pick("ramGb", 20);
     await page.until(`${field("ramGb")}?.value === "20" && ${field("reset-ramGb")}`, "RAM kept at 20");
     assert.strictEqual(JSON.parse(fs.readFileSync(box.settings, "utf8")).ramGb, 20);
-    await pick("ramGb", 30);
+    const most = ramMost(os.totalmem()); // all of this PC's RAM but 4 GB: 28 on a 32 GB PC
+    await pick("ramGb", most + 2);
     await page.until(`document.querySelector(".setting-wrong")`, "the refusal");
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), ["Not changed: the RAM is a whole number from 8 to 28.", "20", true]);
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), [`Not changed: the RAM is a whole number from 8 to ${most}.`, "20", true]);
     await page.run(clickText(".place", "Settings"));
     await page.until(`document.querySelector(".settings-screen") && document.activeElement === document.querySelector(".screen")`, "the Settings screen");
     await page.key("/", "/");
@@ -352,7 +371,7 @@ try {
     await page.run(`${field("vramGb")}.focus()`);
     assert.strictEqual(await page.run(`getComputedStyle(${SAYS}).webkitLineClamp`), "none");
     await page.run(`${field("vramGb")}.blur()`);
-    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_SSD_LOG"]);
+    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");
     await page.run(`${field("reset-all")}.click()`);

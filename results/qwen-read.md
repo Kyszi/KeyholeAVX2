@@ -2,7 +2,7 @@
 
 **Status:** A study of where a prompt's time goes (2026-11-26), written as measurement with nothing built, then extended. Where its first sections say a lever was not built, the later sections report what was: see "The batch's rows lent to experts" and, for the drive after the file was written anew, "The file written anew" and "The drive by read size" (2026-11-29). Numbers of the day: [now.md](now.md).
 
-In this file: [In short](#in-short) · [The ranked list](#3-the-ranked-list) · [The batch's rows lent to experts](#the-batchs-rows-lent-to-experts-2026-11-27) · [The file written anew](#the-file-written-anew) · [The drive by read size](#the-drive-by-read-size-one-matrix-a-read-stays-2026-11-29) · [Two pieces a layer at a time](#two-pieces-a-layer-at-a-time-2026-12-04) · [Qwen4-35B-A3B's read: the GPU's part](#qwen4-35b-a3bs-read-the-gpus-part-2026-12-04) · [A long piece's products on the card's matrix units](#a-long-pieces-products-on-the-cards-matrix-units-2026-12-09) · [A long piece's delta rule by chunks](#a-long-pieces-delta-rule-by-chunks-2026-12-12)
+In this file: [In short](#in-short) · [The ranked list](#3-the-ranked-list) · [The batch's rows lent to experts](#the-batchs-rows-lent-to-experts-2026-11-27) · [The file written anew](#the-file-written-anew) · [The drive by read size](#the-drive-by-read-size-one-matrix-a-read-stays-2026-11-29) · [Two pieces a layer at a time](#two-pieces-a-layer-at-a-time-2026-12-04) · [Qwen4-35B-A3B's read: the GPU's part](#qwen4-35b-a3bs-read-the-gpus-part-2026-12-04) · [A long piece's products on the card's matrix units](#a-long-pieces-products-on-the-cards-matrix-units-2026-12-09) · [A long piece's delta rule by chunks](#a-long-pieces-delta-rule-by-chunks-2026-12-12) · [A session's reads after its replies](#a-sessions-reads-after-its-replies-2026-12-14)
 
 A study of 2026-11-26. A prompt is read in
 pieces of up to 1,024 positions; the kernel work of the last two days went into a written token. The
@@ -22,7 +22,8 @@ GPU on one piece's layer up to its picks while the CPU computes the other's expe
 once for both: the default since 2026-12-04 (`KEYHOLE_PAIRS=0` off), Flash-Next's 12,500-token read 24 to 25% shorter
 ([2026-12-04](#two-pieces-a-layer-at-a-time-2026-12-04)); a server's call carries a pair, so checkpoints come every 2,048
 positions. A shorter piece of 32 or more goes as its two halves, one half's CPU experts under the other's layer
-(`KEYHOLE_HALVES_FROM=N`, 0: none; [2026-12-06](#what-a-session-reads-2026-12-06)), and since 2026-12-07 one that trades too.
+(`KEYHOLE_HALVES_FROM=N`, 0: none; [2026-12-06](#what-a-session-reads-2026-12-06)); from 2026-12-07 to 2026-12-14 one that trades
+too, which now goes alone where it is long.
 
 **The path, by length** (a piece read as halves counts a half's positions). Up to 8 positions: as a step goes
 (`step_inner`). 9 to 63: the VRAM experts position by position, with a step's bits. 64 to 511: by expert, each expert's
@@ -43,6 +44,14 @@ A long piece's delta rule goes by chunks of 32 positions, every chunk's own part
 GPU's layer at what it then takes (`KEYHOLE_DELTA_CHUNK=0` off, `KEYHOLE_DELTA_CHUNK_FROM=N`, 512): 50,000 tokens at a
 full context's load +17.0% on UD-IQ4_XS and +7.9% on the 4-bit-experts file; UD-Q5_K_M, whose pairs wait for the
 CPU's experts, no faster in the last pairs ([2026-12-12](#a-long-pieces-delta-rule-by-chunks-2026-12-12)).
+**Its trades.** A piece of 1,024 positions trades experts between RAM and VRAM, a shorter one nothing, where RAM holds
+every expert VRAM lacks (`--trades N`; elsewhere from 256); the experts written tokens used keep their places
+(`KEYHOLE_WRITTEN=rank`: ranked first by their written uses), and the others trade by the piece's picks for a lead of a
+64th of its positions (`KEYHOLE_PICKS_LEAD=2`: of 2). A long piece that trades goes alone (`KEYHOLE_TRADING_HALVES=1`: as its halves), and a long
+piece's scratch experts in RAM the GPU does not reach go through the copy engine as the file has them
+(`KEYHOLE_SCRATCH_RAW=0`): reads after a reply 8.4% shorter in a cycle of them on UD-Q5_K_M, a fresh 50,000 tokens 8.2%
+faster, and in real sessions the reads 6.4% shorter on UD-IQ4_XS and 7.8% on UD-Q5_K_M on the same mix of reads
+([2026-12-14](#a-sessions-reads-after-its-replies-2026-12-14)).
 A long piece's last bits are not a step's: its sums follow what RAM holds and how the work is split. A piece that trades
 has its moves copied by the card's copy engine beside the queue's work, the layer's next experts waiting on the GPU for
 them (`KEYHOLE_READ_MOVES_DMA=0` off): UD-Q5_K_M's 50,000 tokens at a full context's load +3.6%, a pair's layer 1.6 ms
@@ -109,6 +118,7 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-12 | [A long piece's delta rule by chunks](#a-long-pieces-delta-rule-by-chunks-2026-12-12) | 50,000 tokens: UD-IQ4_XS 1,441.09 tok/s for 1,231.47; UD-Q5_K_M no faster | holds: the default |
 | 2026-12-13 | [UD-Q5_K_M's long read: the scratch from RAM and the balance](#ud-q5_k_ms-long-read-the-scratch-from-ram-and-the-balance-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; UD-IQ4_XS as before | holds: the default |
 | 2026-12-13 | [A long piece's moves packed on the copy engine's thread](#a-long-pieces-moves-packed-on-the-copy-engines-thread-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48, UD-Q4_K_M 1,303.15 for 1,238.12, UD-IQ4_XS 1,344.39 and 1,346.54 for 1,285.52 and 1,297.73 | holds: the default |
+| 2026-12-14 | [A session's reads after its replies](#a-sessions-reads-after-its-replies-2026-12-14) | after a reply, with the replies written: the cycle's 24 reads 22.28 s for 24.32 on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% shorter, a whole pair as before), 20.75 for 22.11 on UD-IQ4_XS; a fresh 50,000 tokens 1,269 tok/s for 1,173; in real sessions, the reads of the session before 6.4% shorter at its speeds by size on UD-IQ4_XS, 7.8% on UD-Q5_K_M | holds: the defaults |
 
 ## In short
 
@@ -2594,7 +2604,7 @@ its scratch packed by the CPU.
 ### Where the time went
 
 The commands are the section before's, with `--ram-gb 20`: what the app gives UD-Q5_K_M at a context of 262,144 on this
-PC (`app/fit.mjs`; a real session of Claude Code on the engine in the app locked 16.3 GB for experts and 3.69 GB for the
+PC (`app/fit.mjs`; a real session in the app's chat locked 16.3 GB for experts and 3.69 GB for the
 old keys, the same split).
 `PROMPT` is the first 50,000 tokens of this repository's text (as before), or the session-shaped text: the 10,000-token
 chat prompt (`$C/qwen-keep/chat.bin`: a system prompt with tools, a conversation, tools' results) five times over
@@ -2619,7 +2629,7 @@ the GPU waits for the CPU; on the CPU's clock the CPU's experts of a piece, and 
 | UD-IQ4_XS, the same (`--ram-gb 16`) | 1,426.04 | 34.7 | 0.79 | 11.4 (10.5) | 0.0 |
 | UD-Q5_K_M, the session-shaped text | 1,037.26 | 47.6 | 7.02 | 18.2 (15.3) | 1.0 |
 | UD-Q5_K_M, 100,000 tokens of this repository's text: its pairs past 84,000 positions | 1,315.09 (the read) | 44.0 | 4.46 | 16.1 (13.7) | 0.7 |
-| a real session of Claude Code on the engine in the app, this file, its 17 pairs of 1,024 positions and more | | 45.1 | 6.32 | 14.4 (13.3) | 3.0 |
+| a real session in the app's chat, this file, its 17 pairs of 1,024 positions and more | | 45.1 | 6.32 | 14.4 (13.3) | 3.0 |
 
 So at the app's RAM the repository's text keeps UD-Q5_K_M's pairs on the GPU, as UD-IQ4_XS's, and a session's text, or
 a context past the cache of 81,920 positions, puts them on the CPU. With `KEYHOLE_TIMELINE`, the CPU's clock of the
@@ -2855,3 +2865,325 @@ time a token 1.8 ms for 1.2; with `KEYHOLE_MOVES_PACKER=0` 778.21, with the othe
 672.21. A piece shorter than the long pieces (`self.long`) packs its moves on the main thread again (`Pieces::long`):
 779.82 and 775.13 tok/s for the engine before's 779.46; UD-IQ4_XS's pieces of 300 802.09 and 802.74 for 784.95 and
 803.50. Pieces of 150 never changed (806 to 812 on UD-Q6_K_XL).
+
+## A session's reads after its replies (2026-12-14)
+
+Every read measured in this record so far was a prompt read into a fresh context. A session's reads are not that:
+each comes after a reply, deep in a context, and most are short. This section measures them as a session has them,
+finds what they cost that a fresh read does not, and changes four rules and one copy.
+
+**In short:**
+- **A benchmark with the replies in it.** `engine run` with `KEYHOLE_READS=@KINDS` replays a session: each run of
+  tokens the model read is a read of its own, timed, and with `KEYHOLE_READS_WRITE=1` each reply is written token by
+  token as the session wrote it, the head's drafts kept where they are its tokens. `lab/readcycle.py` makes a cycle from
+  a session's tokens: after a prefix of 40,000, 24 times 300 tokens written and then a read of 2,048, 3,000, 700, 330,
+  96 or 43 tokens in turn. Without the replies the same session's reads misled: a change that took 7.9% off them
+  there took nothing off them with the replies written.
+- **Once a session has written, a read's trades undid the reply's.** A piece ranked the experts written tokens
+  used by how often (`standing`), so the first piece of a read after a reply put back the experts written most
+  often over the ones the reply's own moves had just brought in: 800 to 1,900 experts moved for one read, each
+  packed, copied, and its leaver read from the drive again, and the pieces after it moved nothing. A read of
+  330 tokens took 750 to 890 ms so, where one of 249 tokens, which trades nothing, took 412.
+- **Five changes**, each with a switch that gives the behaviour before. Where RAM holds every expert VRAM lacks: a
+  piece of fewer than 1,024 positions trades nothing (`--trades 256`); the experts written tokens used keep their
+  places in a piece's trades (`KEYHOLE_WRITTEN=rank`); and a piece that trades by its picks moves an expert for a
+  lead of a 64th of its positions, 16 picks for a piece of 1,024, not 2 (`KEYHOLE_PICKS_LEAD=2`). On every file: a long piece that trades goes alone, not as its
+  halves (`KEYHOLE_TRADING_HALVES=1`); and a long piece's scratch experts in RAM the GPU does not reach go through
+  the copy engine as the file has them, the same bytes in the scratch (`KEYHOLE_SCRATCH_RAW=0`).
+- **The cycle, in one sitting on the final build** (UD-Q5_K_M as the app starts it at a context of 262,144; this
+  build, the behaviour before by the switches twice, this build): the 24 reads in 21.59 and 22.97 s for 23.75 and
+  24.88, **8.4% less** on the means; by size, reads of 700 tokens 19.0% less, of 330 21.3% less, of 3,000 (a pair and
+  a piece of 952) 7.9% less, of 2,048 (one pair) 0.6% less, of 96 and 43 as before; the 7,200 tokens written in
+  48.27 and 48.64 s for 48.15 and 48.64. UD-IQ4_XS, the behaviour before then this build: 20.75 s for 22.11 (6.1%
+  less), the reads of 700 tokens 28.3% less, of 2,048 8.0% more in that order and 1.5% less in the other.
+- **A fresh read of 50,000 tokens** (the session-shaped text, nothing written before it), UD-Q5_K_M, two rig jobs,
+  one in each order: 1,280.63 and 1,258.20 tok/s for 1,202.53 and 1,144.24, 8.2% more on the means, with 23,900
+  moves for 40,800.
+- **In real sessions** in the app's chat, against the last one on the same file before these rules: on UD-IQ4_XS (80
+  requests, to a prompt of 120,620 tokens) reads of 256 to 1,023 tokens 23 to 48% faster by their size, of 4,096 and
+  more 6%, a whole pair and the reads under 256 tokens as before, and the reads of the session before take 6.4% less
+  at these speeds, some 0.9% of a session; on UD-Q5_K_M (134 requests, after the mending below) 7.8% less, reads of
+  1,024 to 4,095 tokens 9 to 12% faster too.
+- **The bits.** The 46-token gates print their hashes; the copy engine's raw path gives the reply the packed path
+  gives, to the bit (249 of 249 tokens, KL 0.00e0); all five together are as far from the behaviour before as a
+  control that changes only the order of the experts' sums (98.0% and KL 2.07e-3 for 97.6% and 3.11e-3).
+
+### What a session reads
+
+A real session in the app's chat (UD-Q5_K_M, exact, a context of 262,144; 94 requests, its
+log's request lines; no token of it was read twice, every request kept what the one before left):
+
+| tokens a read | requests | tokens | seconds | tok/s |
+|---|---|---|---|---|
+| under 32 | 8 | 157 | 0.69 | 228 |
+| 32 to 63 | 33 | 1,424 | 4.26 | 334 |
+| 64 to 127 | 15 | 1,228 | 2.78 | 442 |
+| 128 to 255 | 7 | 1,284 | 2.35 | 546 |
+| 256 to 511 | 5 | 1,769 | 3.70 | 478 |
+| 512 to 1,023 | 3 | 2,543 | 3.54 | 718 |
+| 1,024 to 2,047 | 10 | 12,441 | 12.20 | 1,020 |
+| 2,048 to 4,095 | 10 | 23,440 | 22.89 | 1,024 |
+| 4,096 and more | 3 | 25,482 | 21.23 | 1,200 |
+| all | 94 | 69,768 | 73.6 | 947 |
+
+It wrote 68,797 tokens in 428.4 s: reading was 14.7% of the two. Three quarters of the reading is in reads of 1,024
+tokens or more, mostly one or two pairs of pieces and a shorter last piece, each right after a reply.
+
+### The benchmark
+
+`KEYHOLE_READS` in `engine run` (`qwen4/commands.rs`, `generate`), three forms:
+
+- `KEYHOLE_READS=N,N,...`: the prompt's last tokens as reads of their own after the rest, each timed.
+- `KEYHOLE_READS=@KINDS.bin`, a byte a token as `lab/qhot_sessions.py tokens` writes it (0 a token the model read, 1
+  of its thinking, 2 of its answer, 3 of a call): each run of tokens it read is a read of its own, timed
+  (`read of N tokens after P: MS ms`), and each reply is read as a prompt of its own (`text of ...`).
+- With `KEYHOLE_READS_WRITE=1` a reply is written instead (`written of ...`): each token run as the file has it
+  (`Qwen4::write`, no draw), the head drafting with a call's floors where the pass begins in a call, a draft kept
+  where it is the file's token. `KEYHOLE_READS_FROM=N`: the calls that end at position N or before are one prompt.
+
+```
+# the cycle's files, from Claude Code's own record of a session as lab/qhot_sessions.py rendered it (not shipped)
+python -I lab/readcycle.py make $C/qwen-hot/cc-engine.bin OUT        # 72,068 tokens, 24 reads
+export KEYHOLE_SPARE_GB=0.6 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=65536 \
+  KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_REJECT=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1
+KEYHOLE_TIMES=1 KEYHOLE_READS=@OUT/cycle-kinds.bin KEYHOLE_READS_WRITE=1 $E run $MU5 $C4/warm-wiki-1200.bin OUT/cycle.bin \
+  --tokens 2 --ctx 262144 --batch 1024 --ram-gb 20 --head $HEAD4Q --draft 8 > LOG       # UD-IQ4_XS: $MUX, --ram-gb 16
+# the behaviour before: --trades 256 KEYHOLE_SCRATCH_RAW=0 KEYHOLE_TRADING_HALVES=1 KEYHOLE_WRITTEN=rank KEYHOLE_PICKS_LEAD=2
+python -I lab/readcycle.py sum LOG_BEFORE LOG
+# the session itself, its first 60,000 tokens read as one prompt:
+KEYHOLE_READS=@$C/qwen-hot/cc-engine-kinds.bin KEYHOLE_READS_WRITE=1 KEYHOLE_READS_FROM=60000 $E run $MU5 ... $C/qwen-hot/cc-engine.bin ...
+```
+
+The replay of the session without its replies written reads its 56 reads at the real session's speeds by size (235,
+322, 398, 616, 516, 747 and 1,035 tok/s for the table's first seven rows), and with them written it writes 32,709
+tokens at 157 tok/s, as the real session did. But the two do not agree on a change. A lead of 16 picks for every
+trade took 7.9% off the reads without the replies (26.57 s for 28.84, the drive waited for 2.2 s for 10.1) and
+nothing with them (15.07 s for 15.10): between two reads a reply gives the drive the time to catch up, and with the
+ranking below a session's pieces hardly trade by picks at all. Every number below is with the replies written.
+
+**The same build runs slower right after another run.** Two runs of one build of the cycle computed the same pairs
+(the same counts of VRAM pairs a piece, the CPU's experts in the same 9.4 to 11.5 ms) at 36.8 to 40.0 ms a
+pair's layer in a run made right after a build and at 39.6 to 46.7 in a run made right after another run. So two
+behaviours are compared in both orders, and a difference of 5% between two single runs is not one.
+
+### What a read after a reply pays
+
+With `KEYHOLE_TIMELINE`, which now stamps the GPU's clock around the scratch's copies, its lay-out and its experts,
+the wait for the moves' copies and the CPU's sum (`batch.rs`, `gpu_mark`): the first pair of a read of 4,859 tokens
+after a reply, at 63,826 positions, ms a pair's layer of 42.8.
+
+- **The GPU is what the pair waits for.** Its clock runs 12 to 14 ms behind the CPU's submissions (a layer up to its
+  picks submitted at 0.00 begins at 14.75), and the CPU waits 4.87 and 2.98 ms for the two pieces' picks. On the
+  GPU: the two layers up to their picks 19.87 and their picks copied back 0.68; the first piece's VRAM experts 4.06
+  for 4,895 of its 8,192 (expert, position) pairs, where the second pair's VRAM serves 5,917; its scratch's experts
+  1.99 for 37.6 experts and 2,222 pairs; its scratch's experts packed by the CPU copied in the queue's line 1.06 (the
+  second piece's 0.40); the CPU's sums copied in 0.45 and 0.43; 2.80 until the first piece's next layer begins.
+- **The trades.** With the ranking by written uses the first piece of each read moved 7.8 experts a layer before
+  its experts and 11.4 after (the read of 4,859 tokens: 792 in all), a read of 867 tokens 1,863, reads of 327 to 383
+  tokens 1,364 to 1,716 each; the pieces after a read's first 0.0 to 0.5 a layer. The reply before had brought its
+  own experts in by their uses lately (`tiers::Recent`, 8 a position), and the reply after did so again.
+- **A piece's halves.** A piece of 256 to 1,023 positions that trades went as its two halves with both halves'
+  picks waited for before the first half's experts (`Joint`), the CPU computing the layer's experts once for each
+  half: 16.6 to 19 ms a layer for 330 positions with no expert moved, where 249 positions as halves that trade
+  nothing (each half's experts under the other's layer) took 10.2.
+
+### What was built
+
+1. **A piece under 1,024 positions trades nothing where RAM holds every expert VRAM lacks** (`qwen4.rs`,
+   `TRADES_HELD`, `trades_from`; Flash-Next and a file RAM does not hold keep 256). It then goes as halves that trade
+   nothing, or alone if it is long. The session replayed from 60,000 with its replies written: its four reads of 329
+   to 383 tokens in 2.37 s for 3.29 (530.8, 557.5, 640.7 and 636.4 ms for 749.4, 791.6, 862.0 and 890.9), its read of
+   867 in 973 ms for 1,075, the 32,709 tokens written in 207.37 s for 208.04.
+2. **A long piece that trades goes alone** (`batch.rs`, `trading_halves`; `pairs.rs`, `halves`), where its products
+   take the matrix units. Measured before the first change, on the session's reads without its replies: those of 512
+   to 1,023 tokens in 4.00 s for 4.64 on UD-Q5_K_M (13.9% less) and 3.91 for 4.82 on UD-IQ4_XS (18.8% less); those of
+   256 to 511, which are not long, 3.0% more and 8.5% less, and they keep their halves. With the first change only a
+   whole piece of 1,024 alone still trades.
+3. **The experts written tokens used keep their places** (`batch.rs`, `written_keep`): a piece trades only the
+   experts no written token has used, among themselves, by its picks. A read after a reply then moves none of the
+   others, and the reply after it starts from what the one before left. On the session: its reads of 329 to 383
+   tokens 11 to 16% shorter with nothing else changed, its two reads of 4,859 and 4,286 tokens 1% and 5% longer
+   (inside the runs' spread), the writing as before (208.55 s for 208.04). With `KEYHOLE_WRITTEN=0`, the piece's
+   picks alone, the reads took 15.12 s for 15.10 and the writing 209.81 s for 208.04: not taken.
+4. **A lead of a 64th of the piece's positions** for a trade by picks (`batch.rs`, `picks_lead`): 16 picks for a
+   piece of 1,024, and 2 as before for a piece of 191 or fewer, so that the gates that trade in pieces of 46 print
+   their hashes. With the third change a trade by picks is a fresh context's: a first prompt, a conversation read
+   again after it was compacted. Measured as a lead of 16 for every piece (`KEYHOLE_PICKS_LEAD=16`). The session's 103,003 tokens read
+   with no reply written: 94.3 s for 103.9, 56,244 moves for 116,008, 2.2 s waiting for the drive for 10.1; a lead
+   of 32 95.6 s, of 64 97.5 s.
+5. **The scratch's experts in RAM the GPU does not reach, through the copy engine** (`batch.rs`, `scratch_plan`,
+   `staged_raw`; `direct.rs`, `encode_staged`, `Hosted`). The driver gives the GPU 9.6 GB of UD-Q5_K_M's 16.3 GB of
+   experts; an expert past that was packed over the threads and copied in the queue's line. Now the CPU copies its
+   three matrices as RAM holds them into memory of the engine's own, a matrix a task, the copy engine takes them
+   from there with the ones it takes from RAM, and the lay-out kernel lays them out from the room, as many as the
+   room holds after those. The scratch holds the bytes `pack` wrote (below). On the cycle its gain is inside the
+   runs' spread (whole pairs: 1,554 and 1,653 ms with it, 1,654 to 1,724 without, in runs of other builds).
+
+### The reads
+
+The cycle on the final build, one rig job a run, in the order run (this build, the behaviour before twice, this
+build); the mean of each size's four reads, ms, and the seconds of the 24 reads and of the 24 replies:
+
+| | this build | before | before | this build | the means |
+|---|---|---|---|---|---|
+| a read of 3,000 tokens | 2,473.9 | 2,708.1 | 2,800.8 | 2,602.1 | 2,538.0 for 2,754.5 (-7.9%) |
+| of 2,048 | 1,587.9 | 1,571.3 | 1,691.2 | 1,656.1 | 1,622.0 for 1,631.3 (-0.6%) |
+| of 700 | 688.6 | 884.4 | 921.8 | 773.7 | 731.2 for 903.1 (-19.0%) |
+| of 330 | 382.4 | 506.8 | 524.9 | 429.5 | 406.0 for 515.9 (-21.3%) |
+| of 96 | 167.6 | 171.7 | 178.4 | 180.2 | 173.9 for 175.1 |
+| of 43 | 96.5 | 96.2 | 103.9 | 100.7 | 98.6 for 100.1 |
+| a reply of 300 tokens | 2,011.0 | 2,006.4 | 2,026.6 | 2,026.8 | 2,018.9 for 2,016.5 |
+| the reads, s | 21.59 | 23.75 | 24.88 | 22.97 | 22.28 for 24.32 (**-8.4%**) |
+| the replies, s | 48.27 | 48.15 | 48.64 | 48.64 | 48.46 for 48.40 |
+
+Runs of builds on the way, each a rig job, with what each had: the behaviour before 24.88, 24.74 and 25.21 s; the
+first two changes and the fifth 21.75 and 22.87; with the third 21.24 and 22.83; the final build 22.03.
+
+UD-IQ4_XS (5,803 experts in VRAM), the final build, the behaviour before and then this build: the reads 22.11 s →
+20.75 (-6.1%); of 3,000 tokens 2,514.9 → 2,312.3 ms, of 2,048 1,475.9 → 1,593.6, of 700 817.3 → 585.8, of 330 447.1 →
+424.0, of 96 and 43 as before; the replies 40.38 → 40.58 s. A build before the fourth change, this build first: the
+reads 19.72 s for 22.46 (-12.2%), of 2,048 tokens 1,474.2 ms for 1,497.3.
+
+The session from 60,000 positions with its replies written (25 reads of 12,506 tokens, 25 replies of 32,709), one
+rig job each, not in one sitting, this build's before its fourth change: the reads 13.87 s for 15.10 (-8.2%), the 24 after the first 9.70 for 10.88
+(-10.8%), the replies 206.79 s for 208.04. Its first 57,788 tokens, read as one fresh prompt, took 45.64 s for 43.59
+in those two runs and waited 2.60 ms a piece's layer for the drive for 1.35: a fresh read's time moves with the drive.
+
+A fresh read of 50,000 tokens (the session-shaped text of the sections before, `--ram-gb 20`), two rig jobs:
+
+| | first | second |
+|---|---|---|
+| this build, then the behaviour before | **1,280.63** tok/s, 23,848 moves, 3.3 s waiting for the drive | 1,202.53, 40,736 moves, 4.0 s |
+| the behaviour before, then this build | 1,144.24, 40,884 moves, 6.5 s | **1,258.20**, 23,916 moves, 4.0 s |
+
+### The bits
+
+- The 46-token gates (`verify ... --vram-gb 9 --still`, a token at a time and `--batch 46`) on the final build:
+  UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS `ccedd55e2892fec9`, 46 of 46 each way; with every piece trading (`--batch
+  46 --trades 0`, no `--still`) `ecc2dbba54576305` and `4f2f1d4867e48014`, as of record. `cargo test`: 231 passed,
+  0 failed. Flash-Next's gates were not run: its trades, halves and scratch take none of the five.
+- The chat prompt of 10,000 tokens in pieces of 1,024 and 250 tokens written, UD-Q5_K_M with the hot set pinned
+  (`--vram-gb 9.5`: 4,126 experts in VRAM); the run with `KEYHOLE_SCRATCH_RAW=0` keeps its reply (`--save`) and
+  runs follow it (`--follow`), in one rig job:
+
+| following the kept run (this build, the scratch packed) | the same most likely token | KL |
+|---|---|---|
+| this build | 100% (249 of 249) | 0.00e0 |
+| the behaviour before (`KEYHOLE_SCRATCH_RAW=0 KEYHOLE_TRADING_HALVES=1 KEYHOLE_WRITTEN=rank KEYHOLE_PICKS_LEAD=2`) | 98.0% (244) | 2.07e-3 |
+| this build with `KEYHOLE_SCRATCH_RAW=0 KEYHOLE_PAIRS=0`, a control that changes only the order of the experts' sums | 97.6% (243) | 3.11e-3 |
+
+  The rules change which experts VRAM holds while a prompt is read, which moves a long read's last bits as any two
+  hot sets do; none changes a pick's arithmetic. A piece that trades nothing, or goes alone where it went as its
+  halves, gives its positions the operations they had.
+
+### In a real session
+
+A real session in the app's chat on this build (UD-IQ4_XS, exact, a context of 262,144, the head drafting,
+`KEYHOLE_HEAD_ROOM=1`; 80 requests, to a prompt of 120,620 tokens), against the last real session on the same file
+before it (2026-12-13: 111 requests, to 141,058 tokens, without `KEYHOLE_HEAD_ROOM`), each read by its size
+from the two logs' request lines (`python -I lab/readcycle.py session BEFORE.log AFTER.log`):
+
+| tokens a read | before: requests | tokens | tok/s | this build: requests | tokens | tok/s |
+|---|---|---|---|---|---|---|
+| under 32 | 6 | 122 | 349 | 7 | 167 | 388 |
+| 32 to 63 | 36 | 1,553 | 446 | 25 | 1,085 | 450 |
+| 64 to 127 | 19 | 1,617 | 556 | 11 | 858 | 546 |
+| 128 to 255 | 8 | 1,397 | 662 | 2 | 416 | 705 |
+| 256 to 511 | 7 | 2,444 | 661 | 2 | 690 | 812 |
+| 512 to 1,023 | 7 | 4,991 | 759 | 6 | 5,189 | 1,121 |
+| 1,024 to 2,047 | 17 | 20,479 | 1,218 | 17 | 18,977 | 1,228 |
+| 2,048 to 4,095 | 7 | 19,570 | 1,298 | 7 | 17,940 | 1,327 |
+| 4,096 and more | 4 | 18,027 | 1,311 | 3 | 14,680 | 1,384 |
+| all | 111 | 70,200 | 1,084 | 80 | 60,002 | 1,199 |
+
+The two sessions were different tasks with different reads, so the speeds by size are what compares: the reads of the
+session before at this build's speeds by size take 60.62 s for 64.78, **6.4% less**. Reading was 14.4% of each
+session's reading and writing, so that is some 0.9% of a session. The gain is in the reads of 256 to 1,023 tokens,
+at like depths: 525 tokens at a context of 86,474 at 921 tok/s for 543 at 87,512 at 679; four reads of 992 tokens
+at 108,364 to 111,896 at 1,115 to 1,181 tok/s for one of 963 at 135,254 at 777. The reads of 4,096 tokens and more
+went 6% faster, deeper in the context than before (13,016 to 39,412 for 7,756 to 21,810); a whole pair and the reads
+under 256 tokens went as before, as the cycle said.
+
+The replies went at 206.4 tok/s for 186.0, but that is mostly the task's: 3.709 tokens a pass for 3.443, 80.2% of the
+drafts kept for 78.8%, and 17.97 ms a pass for 18.51 (2.9% less, with 5,994 experts in VRAM at the load for 5,582, 163
+of them in the drafting head's buffers). The cycle wrote its replies as fast with these rules as without them.
+
+**On UD-Q5_K_M the first build of these rules stopped for good** in the first prompt of a real session in the app:
+the second read (1,844 tokens after 1,337) after the GPU had taken 2 of the 13 pieces of the store's RAM, one thread
+spinning, twice. In `scratch_plan` the experts in RAM the GPU did not reach yet went through the copy engine first and
+the rest were packed in rounds of the scratch's experts after them; the copy engine's memory is free only once the
+call's last submission has it read, and a second packed round came back to that memory and waited for it. A run that
+takes every expert picked twice or more into the scratch (`--scratch-from 2`), three reads of 1,100 tokens after
+2,048 (a lone piece of 1,024 each), stopped the same way, at 100 s by the rig; with the copy engine's round after the
+packed ones it reads them in 1.36, 1.20 and 1.20 s, and the chat prompt's reply through the copy engine's path is the
+packed path's to the bit (249 of 249 tokens, KL 0.00e0). The replays above did not reach it, nor a run of the app's
+first prompt's shape on another text (a pair's scratch takes at most the copy engine's room of experts, and there the
+balance took none).
+
+On UD-Q5_K_M with the mended build, a real session in the app's chat (the same settings, without
+`KEYHOLE_HEAD_ROOM`; 134 requests, 152,215 tokens held at its end), against the session of 2026-12-13 on the build
+before these rules ([What a session reads](#what-a-session-reads), with `KEYHOLE_HEAD_ROOM`, which changed nothing
+measurable there; 94 requests), by `lab/readcycle.py session`:
+
+| tokens a read | before: requests | tokens | tok/s | mended build: requests | tokens | tok/s |
+|---|---|---|---|---|---|---|
+| under 32 | 8 | 157 | 228 | 8 | 175 | 269 |
+| 32 to 63 | 33 | 1,424 | 334 | 42 | 1,774 | 346 |
+| 64 to 127 | 15 | 1,228 | 442 | 25 | 2,099 | 442 |
+| 128 to 255 | 7 | 1,284 | 546 | 18 | 3,263 | 558 |
+| 256 to 511 | 5 | 1,769 | 478 | 11 | 4,200 | 624 |
+| 512 to 1,023 | 3 | 2,543 | 718 | 4 | 2,654 | 769 |
+| 1,024 to 2,047 | 10 | 12,441 | 1,020 | 9 | 9,816 | 1,108 |
+| 2,048 to 4,095 | 10 | 23,440 | 1,024 | 13 | 29,602 | 1,142 |
+| 4,096 and more | 3 | 25,482 | 1,200 | 4 | 20,842 | 1,259 |
+| all | 94 | 69,768 | 947 | 134 | 74,425 | 955 |
+
+The reads of the session before at these speeds by size take 67.92 s for 73.64, **7.8% less** (against the twelve
+requests of that evening's session without `KEYHOLE_HEAD_ROOM`, 8.1% less); reading was 13.6% of this session's
+reading and writing, so some 1.1% of a session. Unlike the cycle, the reads of 1,024 to 4,095 tokens, one or two pairs
+and a last piece, went 9 to 12% faster, deeper in the context on the means than before (90,241 positions for 82,048);
+the reads of 4,096 and more 5%, shallower (16,668 for 28,254); the reads under 256 tokens as before. The replies
+went at 156.9 tok/s for 160.6: 3.474 tokens a pass for 3.663 (the task's drafts, 79.1% kept for 80.4%), 22.14 ms a
+pass for 22.81. The next session, with `KEYHOLE_HEAD_ROOM=1` as the session before had it (105 requests): the reads of
+the session before 7.0% less at its speeds by size, and 1.8% more than the session above without the switch
+([qwen4-35b.md](qwen4-35b.md), "The drafting head's keys and values as homes of experts").
+
+### The README's reads on the mended build
+
+The README's read rows (docs/benchmarks.md, "Qwen4-35B-A3B": its commands and `ENV`, each file as the app starts it),
+release 0.1.11's own engine and the mended build back to back in one sitting, each file a rig job, the order turned
+from one file to the next; one run each, but the pieces of 150 on UD-Q5_K_M three times each, alternating:
+
+| | this build | 0.1.11, the same sitting | the README (0.1.11, 2026-12-13) |
+|---|---|---|---|
+| 100,000 tokens at a context of 131,072, UD-IQ4_XS | 1,448.18 tok/s | 1,440.06 | 1,443.74 |
+| the same, UD-Q4_K_XL | 1,373.43 | 1,376.23 | 1,366.25 |
+| the same, UD-Q5_K_M | 1,316.42 | 1,302.19 | 1,306.91 |
+| the same, UD-Q6_K_XL | 1,281.63 | 1,282.15 | 1,274.74 |
+| the same, the 4-bit-experts file | 1,494.23 | 1,483.55 | 1,469.04 |
+| a tool's result, 1,200 tokens in pieces of 150: UD-IQ4_XS | 665.75 | 663.45 | 652.93 to 663.40 |
+| UD-Q4_K_XL | 816.82 | 814.38 | 819.30 |
+| UD-Q5_K_M (three runs each) | 788.86, 791.27, 790.61 | 787.44, 789.78, 792.15 | 783.51 |
+| UD-Q6_K_XL | 803.87 | 799.68 | 808.28 to 810.98 |
+| in pieces of 300: UD-IQ4_XS | 826.45 | 805.57 | 802.09 to 802.74 |
+| UD-Q4_K_XL | 927.94 | 860.70 | 851.78 |
+| UD-Q5_K_M | 897.81 | 798.80 | 778.41 |
+| UD-Q6_K_XL | 920.87 | 735.23 | 775.1 |
+
+A fresh long read is as it was, within 1.1%: nothing has been written before it, and its pieces of 1,024 trade as
+before. The pieces of 150 trade nothing on either build and read as fast. The pieces of 300 trade nothing now where
+RAM holds every expert VRAM lacks, as it does for each file at a context of 32,768: 2.6% faster on UD-IQ4_XS, 7.8% on
+UD-Q4_K_XL, 12.4% on UD-Q5_K_M, 25.2% on UD-Q6_K_XL (one run each). The first run of the pieces of 150 on UD-Q5_K_M
+in its file's job, this build's, read at 762.27 tok/s, where the six runs after read at 787 to 792.
+
+### Not done, not checked
+
+- The gates were not run again after the mending: pieces of 46 positions take no scratch, so they do not reach it. The other files (UD-Q4_K_M, UD-Q6_K_XL, the 4-bit-experts and 8-bit files) were not run;
+  Flash-Next keeps its trades (its RAM does not hold its experts) and its halves (its products are not on the units).
+- A whole pair right after a reply is no faster: its GPU's layers up to their picks and VRAM experts are 30 of its
+  42 ms, and VRAM serves 55 to 60% of the first piece's picks where it serves 72% a pair later.
+- The CPU's sums and the picks copied in the queue's line (0.9 and 0.7 ms a pair's layer) and the 2.8 ms until a
+  piece's next layer begins were measured and not changed.
+- Reads under 256 tokens (a quarter of a session's reading) are as before: 2.3 to 4.7 ms a token where a long read
+  takes 0.9, their CPU reading each expert's 2.3 MB for one or two positions.
+- What was tried here and did not gain is in [docs/negative-results.md](../docs/negative-results.md), "Prompts".
