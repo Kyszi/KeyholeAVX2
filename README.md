@@ -42,6 +42,9 @@ context of 32,768 (the 100,000-token reads at 131,072), replies of 3,000 tokens 
 llama.cpp b13358, its newest build, on Vulkan at the best of its placements for each cell: its writing is `llama-bench`'s
 250 tokens from an empty context; its server wrote slower with its own drafting (MTP or DFlash) than without.
 
+**Every number with its command, and other PCs' results** (an RX 9070 XT with a Ryzen 7 9800X3D wrote 309.3 tok/s):
+[docs/benchmarks.md](docs/benchmarks.md).
+
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
 | **Qwen4-35B-A3B** (UD-IQ4_XS, 32 GB): writing | **252.6 tok/s** | 55.0 tok/s | **4.6x** |
