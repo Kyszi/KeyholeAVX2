@@ -219,6 +219,22 @@ try {
     assert.deepStrictEqual(await page.run(contrast(ENGINE)), []);
     await shot("6b-engine-light");
     await look("dark");
+    // Use it from other programs: folded; opened, the engine's address, its model and context, and a program's settings,
+    // which the engine's figures, drawn again meanwhile, leave open and as chosen. Aider's file is JSON.
+    const CONNECT = `document.querySelector('[data-name="connect"]')`, told = () => page.run(`(() => { const c = ${CONNECT};
+        return [c.open, [...c.querySelectorAll(".fact dd")].map(d => d.textContent), [...c.querySelectorAll("figure.code code")].map(n => n.textContent)]; })()`);
+    assert.strictEqual(await page.run(`${CONNECT}.open`), false);
+    await page.run(`${CONNECT}.querySelector("summary").click()`);
+    await page.run(`document.querySelector('[data-name="connect-continue"]').click()`);
+    await sleep(1200);
+    const [opened, dds, [yaml]] = await told(), ctx = Number(dds[3].match(/^([\d,]+) tokens/)[1].replace(/,/g, "")), out = Math.floor(ctx / 4), url = dds[1];
+    assert.deepStrictEqual([opened, dds[0], dds[2], dds[3]], [true, `${url}/v1`, "scripted", `${ctx.toLocaleString("en-US")} tokens; replies up to ${out.toLocaleString("en-US")}`]);
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.ok(yaml.includes(`    model: scripted\n    apiBase: ${url}/v1\n`) && yaml.endsWith(`contextLength: ${ctx}\n      maxTokens: ${out}`), yaml);
+    await page.run(`document.querySelector('[data-name="connect-aider"]').click()`);
+    const [, , [shell, metadata]] = await told();
+    assert.deepStrictEqual([shell.split("\n")[2], JSON.parse(metadata)], [`aider --model openai/scripted`,
+        { "openai/scripted": { max_input_tokens: ctx - out, max_output_tokens: out, max_tokens: out, litellm_provider: "openai", mode: "chat" } }]);
     await page.key("Escape");
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Engine"));
@@ -355,7 +371,7 @@ try {
     await page.run(`${field("vramGb")}.focus()`);
     assert.strictEqual(await page.run(`getComputedStyle(${SAYS}).webkitLineClamp`), "none");
     await page.run(`${field("vramGb")}.blur()`);
-    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_SSD_LOG"]);
+    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");
     await page.run(`${field("reset-all")}.click()`);

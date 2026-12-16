@@ -3,7 +3,8 @@
 // what this start needs (the effort, the context, the RAM, the folder the model works in, a way to every setting);
 // where its experts will sit, and Start; under them a model of one's own (own.js), started with the same choices. With one running: its state and
 // what can be done (stop, restart with other choices), its speed by request, its facts, the memory it holds of VRAM and
-// RAM and this PC's parts (as in the side bar, ui/memory.js), the session by context length, and the log's last lines.
+// RAM and this PC's parts (as in the side bar, ui/memory.js), the session by context length, the addresses and settings
+// for other programs (connect.js), and the log's last lines.
 import { engineState, facts, factValue, hardware, memory, pcParts } from "../facts.js";
 import * as F from "../figures.js";
 import { el, number } from "../ui/dom.js";
@@ -11,6 +12,7 @@ import { hardwareRows, memorySource, partsList } from "../ui/memory.js";
 import { page, post, redraw } from "../ui/page.js";
 import { speedFigures, speedGraphs, speedTable } from "../ui/speeds.js";
 import { coming, fitMark, gb, itemOf, making, tagsOf } from "./files.js";
+import { connectCard } from "./connect.js";
 import { ownCard } from "./own.js";
 import { card, checkSummary, drawn, head } from "./parts.js";
 import { changed, scope, settingRow, settingsVersion, takes } from "./setting-row.js";
@@ -330,6 +332,7 @@ export function drawEngine(root) {
             (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
             parts.length > 0 && card("This PC", null, partsList(parts))),
         ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
+        ready && connectCard(s.served, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
             el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),
             el("pre", { class: "log-tail" }, app.tail.slice(-10).join("\n"))));

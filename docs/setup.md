@@ -290,6 +290,7 @@ From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (Ope
 folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. A
 client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
 from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
+[other-tools.md](other-tools.md) has the settings of some coding tools; the app's Engine screen gives them filled in.
 
 ### The launch scripts' switches
 
@@ -348,7 +349,7 @@ these for the words named, each only where it is not set already; the records of
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
 `KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
-[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN` and `KEYHOLE_SSD_LOG`
+[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or

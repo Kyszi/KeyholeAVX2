@@ -22,9 +22,18 @@
 - **`GET /v1/models` gives the context's length under the names other servers give it**: `context_length`,
   `context_window` and `max_model_len`, beside `keyhole.context`. A client that finds none of them assumes a window of
   its own: VS Code's LLM Gateway did, and could not tell how long the context was.
+- **The engine says where other programs reach it** when it begins to serve (`other programs: ...`), and points to
+  [docs/other-tools.md](docs/other-tools.md): the settings of VS Code's gateway, Cline, Continue, Aider, OpenCode and
+  Claude Code, and why the engine wants one conversation at a time.
 
 ### The app (`app/`)
 
+- **Use it from other programs**, on the Engine screen while an engine runs (folded): the addresses of its two APIs,
+  the model's id and context, and each of those programs' settings filled in, ready to copy. Nothing is written into
+  another program's settings.
+- **"Further switches" take `KEYHOLE_PARK`**: up to N other conversations kept in RAM while one is served, for programs
+  that send requests of their own between a conversation's turns (VS Code's Copilot through its gateway sent one
+  between every two, and the engine read 22,000 to 44,000 tokens again each time). Up to a context of 131,072.
 - **The launch table sets the head's list with the context's tokens** for the exact words of Qwen4-35B-A3B's files
   in 4 to 6 bits (above), and "Further switches" take `KEYHOLE_HEAD_SEEN` (`0`: the list as before).
 

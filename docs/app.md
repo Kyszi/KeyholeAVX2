@@ -167,8 +167,11 @@ With an engine running: its state, **Restart with other choices** (the Start pag
 and **Stop**; four figures (the session's writing and reading speeds, tokens a pass and drafts kept, the share of picks
 from VRAM with the share stood in for); the speed of each request, a graph for writing over one for reading the
 prompt, and the speeds' table ("The side panel" says what they hold); the engine's facts; its hardware and this PC's
-parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); and the
-log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
+parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
+from other programs**, folded: the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
+model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
+([other-tools.md](other-tools.md); nothing is written into another program's settings); and the log's last lines,
+folded. Where settings changed since the start, a line says so with **Restart with them**.
 
 **The GPU's resets.** When a GPU stops answering for longer than the display driver's limit (2 s unless the PC sets
 another), Windows resets it and the engine, which loses its device, ends. The app reads Windows' own record of that
@@ -265,7 +268,7 @@ default and the range that `app/settings.mjs` checks:
 | The engine's port | 8080 | 1024 to 65535 | where the engine answers, on 127.0.0.1 only (`KEYHOLE_PORT`) |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
-| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
+| Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
 | Look | dark | dark, light, or the system's | |
 | Check for updates | on | on or off | "Updates" below |
 
@@ -756,7 +759,7 @@ node app/tests/models.mjs        # downloads (a pause and its range, a shared sh
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine, Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends

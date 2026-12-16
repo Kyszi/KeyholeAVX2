@@ -199,11 +199,13 @@ export async function start(opts) {
         try { h.status.poll(); } catch {} // a log that cannot be read just now is read at the next look
         const app = h.app;
         if (!h.ready && (!app || app.looking())) {
-            // The engine answers: it says how long its context is and whether the model sees pictures.
+            // The engine answers: it says how long its context is and whether the model sees pictures, and its model's id,
+            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js).
             const models = await fetch(new URL("/v1/models", h.engine), { signal: AbortSignal.timeout(1000) }).then(res => (res.ok ? res.json() : null), () => null);
             const says = models?.data?.[0]?.keyhole ?? {};
             if (models && (!app || app.looking())) {
-                Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity) });
+                Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity),
+                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0 } });
                 h.env.sees = says.pictures === true;
             }
             if (h.ready) app?.answered();
