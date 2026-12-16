@@ -7,7 +7,9 @@ client, the prompt's tokens and those the engine kept, what it wrote (to compare
     python -I lab/interleave.py PORT OUT.json [A|B]    # from the repository's root, an engine serving on PORT
 
 With A or B, that conversation's requests alone, as without the other: what a parked run writes is to be the same.
-Read again from its start, a conversation is read in other pieces, and writes the same only to the rounding."""
+Read again from its start, a conversation is read in other pieces, and writes the same only to the rounding. The
+requests ask for temperature 0: the engine must take it (KEYHOLE_SAMPLING unset or "request", as `engine serve` has it
+alone; the launchers and the app set "model", which draws every request at the model's own sampling)."""
 import http.client, json, sys, time
 port, out = int(sys.argv[1]), sys.argv[2]
 only = sys.argv[3] if len(sys.argv) > 3 else "AB"

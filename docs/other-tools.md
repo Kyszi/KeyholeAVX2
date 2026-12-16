@@ -17,6 +17,7 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
 | The API key | none; where a program asks for one, any text |
+| Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
 
 Below, `PORT`, `MODEL`, `CONTEXT` and `REPLY` stand for those values (on port 8080 at a context of 262,144 with
 UD-IQ4_XS: `8080`, `Qwen4-35B-A3B-UD-IQ4_XS`, `262144`, `65536`).
@@ -45,6 +46,14 @@ does not, this line in `settings.json` does:
 ```json
 "github.copilot.llm-gateway.modelContextWindows": { "MODEL": CONTEXT }
 ```
+
+Copilot asks for nearly the most likely token at every step: its requests carry a temperature of its own (0.1, or 0),
+which no setting of VS Code's changes. A thinking model decoded so repeats itself without end, as its makers warn: in a
+session of VS Code's agent on Qwen4-35B-A3B at a context of 524,288, every written token of the agent's requests was the
+most likely one, and from its 17th request on the model wrote the same call of 84 tokens and read the same result of
+3,703, 42 times, until it was stopped. So the engine draws every request at the model's own sampling, whatever it
+asks (`KEYHOLE_SAMPLING=model`, which the app and `chat.sh` set; the log says what a request asked for); an engine
+started by hand needs it set, and `KEYHOLE_SAMPLING=request` gives a program its own way.
 
 ## Cline
 

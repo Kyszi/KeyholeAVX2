@@ -26,13 +26,13 @@ function output(program, args) {
 const fields = line => line.match(/"([^"]*)"/g)?.map(f => f.slice(1, -1)) ?? [];
 
 /** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU with the most memory, the one the engine
- *  takes (its name and bytes; null where the registry does not say). */
+ *  takes (its name, bytes and driver's version; null where the registry does not say). */
 export async function parts() {
     const cpus = os.cpus(), cpu = { name: (cpus[0]?.model ?? "").replace(/\s+/g, " ").trim(), threads: cpus.length };
     let gpu = null;
     if (WINDOWS) {
         // Each adapter's key, then its values: the name and the memory are read in two queries and matched by key.
-        const [names, sizes] = await Promise.all(["DriverDesc", "HardwareInformation.qwMemorySize"].map(value => output("reg", ["query", ADAPTERS, "/s", "/v", value])));
+        const [names, sizes, versions] = await Promise.all(["DriverDesc", "HardwareInformation.qwMemorySize", "DriverVersion"].map(value => output("reg", ["query", ADAPTERS, "/s", "/v", value])));
         const byKey = (text, rule) => {
             const out = {};
             let key = "";
@@ -43,7 +43,8 @@ export async function parts() {
             return out;
         };
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
-        gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)) })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
+        const version = byKey(versions, /^\s+DriverVersion\s+REG_SZ\s+(.+?)\s*$/);
+        gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
     }
     return { cpu, gpu, ram: os.totalmem() };
 }

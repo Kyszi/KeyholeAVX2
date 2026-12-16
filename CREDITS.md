@@ -282,7 +282,8 @@ uses, tried, or only measured against:
   contributors. The warm-up file is which experts the model picked on 1,200 tokens of its first
   article (`engine/fixtures/qwen-warm-wiki-1200.bin`: expert numbers only, no text), and so are the
   other warm-up fixtures; 60 of its rows are among the tokenizer's test texts as tokens
-  (`engine/fixtures/qwen-texts.bin`), and those rows stay under CC BY-SA, as `NOTICE` says. The lab's
+  (`engine/fixtures/qwen-texts.bin`), and the first 1,200 tokens of that article are the app's measurement of a tool's
+  result (`engine/fixtures/qwen4-35b-wiki-1200.bin`, `app/bench.mjs`); those stay under CC BY-SA, as `NOTICE` says. The lab's
   long texts come from it, and so does part of gpt-oss's recorded routing in `results/archive/traces/`
   (`wiki-*.npz`); the rest there (`chat-*.npz`) is routing on the lab's own chat prompts.
 - **Wikipedia**: the gates' prose prompt (`engine/fixtures/qwen-ref-prose-tokens.*`) is the opening

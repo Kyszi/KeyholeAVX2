@@ -1,6 +1,26 @@
 # Changelog
 
-## Not yet released
+## 0.1.16 (2026-12-16)
+
+### The engine (`engine/`)
+
+- **Every request drawn at the model's own sampling, whatever a program asks** (`KEYHOLE_SAMPLING=model`; the engine
+  alone keeps a request's own, `request`). VS Code's Copilot asks for nearly the most likely token at every step, and a
+  thinking model decoded so repeats itself without end, as its makers warn: in a session of VS Code's agent on
+  Qwen4-35B-A3B the model wrote the same call 42 times, until it was stopped. The log says what a request asked for
+  where it differs ([docs/other-tools.md](docs/other-tools.md)).
+
+### The app (`app/`)
+
+- **The app and `chat.sh` set `KEYHOLE_SAMPLING=model`** for every start, and "Further switches" take it (`request`: a
+  program's own sampling).
+
+- **Measure this PC**, on the Engine page: the README's own measurement of a Qwen4-35B-A3B file on your PC in one click
+  (the code prompt's reply of 3,000 tokens, the prompt read, a tool's result read 300 tokens at a time; about a minute),
+  each number beside the reference PC's, and a report to share: **Share on GitHub** opens a new issue under the
+  benchmark template with it filled in, for you to read and send; **Copy the report**; **Save** as a file. It holds your
+  PC's parts and the numbers, no folder or name of yours. From a terminal: `node app/bench.mjs`. The release carries
+  its two prompts (`engine/fixtures/qwen-code-prompt.bin`, `qwen4-35b-wiki-1200.bin`).
 
 ### The records
 

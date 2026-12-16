@@ -23,7 +23,7 @@ export function shared(root) {
  *  without freeing it; a holder keeps its lock fresh every 30 s. With KEYHOLE_RIG_HELD set in the environment the caller
  *  holds the rig already (a check that runs inside a job of rig.sh, as chat.sh takes the same variable): nothing is
  *  waited for, taken or freed. */
-export async function take(root, { told = () => {}, signal } = {}) {
+export async function take(root, { told = () => {}, signal, what = "serve" } = {}) {
     if (process.env.KEYHOLE_RIG_HELD) return { lock: "", line: "", release: () => {} };
     const base = shared(root), lock = path.join(base, "rig.lock"), queue = path.join(base, "rig.queue");
     fs.mkdirSync(queue, { recursive: true });
@@ -50,7 +50,7 @@ export async function take(root, { told = () => {}, signal } = {}) {
     } finally {
         fs.rmSync(ticket, { force: true });
     }
-    const at = new Date(), line = `owner, since ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}: serve`;
+    const at = new Date(), line = `owner, since ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}: ${what}`;
     fs.writeFileSync(path.join(lock, "who"), line + "\n");
     // A lock nobody touches for 12 minutes is cleared by the next waiter: kept fresh while it is this holder's.
     const fresh = setInterval(() => { if (holds(lock, line)) { const now = new Date(); try { fs.utimesSync(lock, now, now); } catch {} } }, 30000);

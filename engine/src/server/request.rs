@@ -173,6 +173,16 @@ pub(super) struct Request {
     pub(super) at: usize,            // the prompt's tokens before the first step left whole, where a checkpoint is to stay (0: nowhere)
     pub(super) made: Option<Made>,   // what this request shed
     pub(super) unseen: Vec<usize>,   // the request's pictures that the short form no longer shows (`Cut::unseen`)
+    pub(super) asked: Option<(f64, f64, Option<usize>)>, // with KEYHOLE_SAMPLING=model, the temperature, top_p and top_k the request asked for where they differ from the model's
+}
+
+/// KEYHOLE_SAMPLING=model: every request is drawn at the model file's temperature, top_p and top_k, whatever it asks.
+/// A client may ask for nearly the most likely token at every step (VS Code's Copilot sends a temperature of its own,
+/// 0.1 or 0, and no setting changes it), which makes a thinking model repeat itself without end, as its makers warn: a
+/// session of VS Code on Qwen4-35B-A3B wrote the same call 42 times. Unset, or "request", a request's own values win, as
+/// OpenAI's and Anthropic's APIs have it; the app and chat.sh set "model" (docs/other-tools.md).
+pub fn model_sampling() -> bool {
+    std::env::var("KEYHOLE_SAMPLING").is_ok_and(|v| v == "model")
 }
 
 /// Temperature, top_p and top_k as the model file sets them (`general.sampling.*`), or 1, 1 and none.
@@ -188,10 +198,11 @@ pub(super) fn parse(body: &[u8]) -> Result<Json, String> {
 
 /// The request in `body`, its prompt rendered by `prompt` (the API's) with the model's turns `own` gives
 /// (none with keyhole_restart), or what to refuse it with (an invalid_request_error). `sampling`:
-/// temperature, top_p and top_k where the request gives none. Whether the prompt fits the context is the
+/// temperature, top_p and top_k where the request gives none, and with `model_sampling` (KEYHOLE_SAMPLING=model)
+/// whatever it gives (what it gives is checked all the same). Whether the prompt fits the context is the
 /// caller's to check. `shed`: when stale parts of the history leave and how far the conversation the server
 /// holds is shed (`rendered`); None: never. `vocab`: the tokens the model's logits are of.
-pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Option<usize>), vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, String> {
+pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Option<usize>), model_sampling: bool, vocab: usize, body: &Json, prompt: Render, own: Own, shed: (Option<Shed>, Edge)) -> Result<Request, String> {
     let restart = body.get("keyhole_restart") == Some(&Json::Bool(true));
     let none = &mut |_: &[u32], _: &Message| None;
     let own: Own = if restart { none } else { own };
@@ -212,6 +223,10 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
     // A top_k past the vocabulary is the whole vocabulary, which draws what no top_k draws: taken as that, as
     // llama.cpp's sampler cuts it to the tokens it has, and not refused (a client may send any count).
     let top_k = number("top_k")?.map_or(sampling.2, |k| (k >= 1.0).then_some(k.min(vocab as f64) as usize));
+    // KEYHOLE_SAMPLING=model: the model's own, whatever the request gave (`model_sampling`); what it asked for, where
+    // that differs, is said in the log (`asked`).
+    let asked = (model_sampling && (temperature, top_p, top_k) != sampling).then_some((temperature, top_p, top_k));
+    let (temperature, top_p, top_k) = if model_sampling { sampling } else { (temperature, top_p, top_k) };
     // The reply's limit, by the first of its two names that is given. One past the context is taken, and the reply
     // ends at the context's end; the Messages API refuses it instead (`messages::fits`).
     let limit = match (number("max_completion_tokens")?, number("max_tokens")?) {
@@ -233,6 +248,7 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
         at: cut.at,
         made,
         unseen: cut.unseen,
+        asked,
     })
 }
 

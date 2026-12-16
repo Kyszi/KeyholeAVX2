@@ -129,7 +129,9 @@
 //! Choices of this server: tool_choice "none" declares no tools to the model (llama.cpp declares them and
 //! drops the calls the model then makes), and a call the model writes all the same ends the reply;
 //! "required" and a named function are taken as "auto". Temperature, top_p and top_k not given are the
-//! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20),
+//! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20), and with KEYHOLE_SAMPLING=model they are
+//! the model file's whatever a request gives (`request::model_sampling`: a client that asks for nearly the most likely
+//! token makes a thinking model repeat itself),
 //! and where it has none 1, 1 and no top_k (the APIs' defaults); top_k 0 is no top_k, and one past the vocabulary
 //! is the whole vocabulary; the seed is the clock's. A temperature outside 0 to 2 (OpenAI's range), a top_p outside
 //! (0, 1] and a max_tokens below 1 are refused with a message that names the field and its range (`request`).
@@ -217,7 +219,7 @@ mod tests;
 
 pub use format::Format;
 pub use pictures::{picture_costs, PICTURE_TOKENS};
-pub use request::{prompt, prompt_seen, sampling, Own};
+pub use request::{model_sampling, prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
 use http::{error, read_request, reply};
 use pictures::{Eyes, Look};
@@ -230,6 +232,7 @@ pub struct Server {
     tok: Tokenizer,
     format: Format,
     sampling: (f64, f64, Option<usize>), // temperature, top_p and top_k when a request gives none: the file's
+    model_sampling: bool, // KEYHOLE_SAMPLING=model: the file's whatever a request gives (`request::model_sampling`)
     vocab: Vec<String>,
     name: String,   // the model, as /v1/models names it
     held: Vec<u32>, // the tokens the model's context holds
@@ -282,7 +285,7 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
+        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
     }
 
     /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
@@ -294,7 +297,7 @@ impl Server {
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
     /// (`request`, `rendered`); the model's own turns are those the context holds.
     fn read(&self, body: &Json, prompt: Render) -> Result<Request, String> {
-        request(&self.tok, self.format, self.sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
+        request(&self.tok, self.format, self.sampling, self.model_sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
     }
 
     /// The pictures of a request that its prompt holds (`see`): not those that the short form no longer shows.
@@ -311,7 +314,8 @@ impl Server {
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             eprintln!("the checkpoints' memory made: {:.0} MB of RAM in {:.1} ms", bytes as f64 / 1e6, 1e3 * t0.elapsed().as_secs_f64());
         }
-        eprintln!("serving {} on http://{}/v1, a context of {} tokens; unless a request says otherwise, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
+        let whose = if self.model_sampling { "whatever a request says (KEYHOLE_SAMPLING=model)" } else { "unless a request says otherwise" };
+        eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
         // Where other programs reach it, and where the settings of some coding tools are written down.
         eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", listener.local_addr()?);
         self.park_said();

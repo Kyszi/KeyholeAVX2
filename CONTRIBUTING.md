@@ -130,6 +130,11 @@ until someone runs it there, and a run of yours is a contribution in itself, wit
 an NVIDIA desktop card, a card of 8, 10 or 12 GB, an Intel card, and integrated graphics that share
 the processor's memory (Ryzen AI and the like), which no one has run yet.
 
+The quickest is one click: the app's Engine page, **Measure this PC**, measures the README's own test on your
+Qwen4-35B-A3B file (about a minute) and shows each number beside the reference PC's; **Share on GitHub** opens a new
+issue with the report filled in, which you read and send (it holds your PC's parts and the numbers, no folder or name
+of yours). From a terminal in Keyhole's folder, `node app/bench.mjs` prints the same report. Beyond that:
+
 1. **A session in the app as you use it.** Its log is `results\cache\code.log` in Keyhole's folder,
    the earlier ones in `results\cache\logs\`: counts and seconds of each request, never what was
    said. Say the GPU with its memory, the CPU, the RAM, the model file and the context.
