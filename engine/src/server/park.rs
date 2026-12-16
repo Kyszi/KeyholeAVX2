@@ -11,9 +11,10 @@
 //! What the context shares with the prompt stays where it is either way. The model's own turns of a
 //! parked conversation render its requests as they do the context's (`own`).
 //!
-//! Not parked: a context that holds pictures, or one the engine refuses (`Qwen4::park_refused`:
-//! KEYHOLE_KVRAM, the never-waiting mode); nothing is with --shed, whose edge is of the conversation the
-//! context holds. Each parked conversation takes its keys and values in the process's pageable RAM (fitted on the
+//! Not parked: a context that holds pictures, or any where the engine refuses (`Qwen4::park_refused`: a
+//! picture seen since the load, the never-waiting mode); nothing is with --shed, whose edge is of the
+//! conversation the context holds. With KEYHOLE_KVRAM a context past the positions its VRAM cache holds parks
+//! the cache's slots and the pools' blocks too (qwen4/park.rs). Each parked conversation takes its keys and values in the process's pageable RAM (fitted on the
 //! parks of a served session with the head, results/park.md: some 50 KB a position with 32-bit keys and 30 with
 //! KEYHOLE_KV16, beside some 0.4 GB); all of them together at most KEYHOLE_PARK_GB
 //! (8), and a park leaves MARGIN of RAM free, the oldest parked leaving first where it would not (`room`);

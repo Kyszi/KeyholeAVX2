@@ -1934,6 +1934,7 @@ impl Qwen4 {
             rope,
             turns,
             turned: false,
+            stages: Default::default(),
             events: (0..layers).map(|_| [gpu.event(), gpu.event()]).collect(),
             warm_up,
             busy: busy::Busy::new(&gpu),

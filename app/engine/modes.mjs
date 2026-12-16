@@ -117,7 +117,19 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = []) {
         q35Vars(vars, env, ctx, { exact, q4, head: true, seen: exact && q4 }); // the head's list is set whether or not its file is there, as chat.sh does
         args = [model, warm, "--ctx", ctx, "--ram-gb", ram(file.ram ?? (q4 ? 16 : 24)), ...fast, ...sees(path.join(dir, "mmproj-F16.gguf"), "mmproj-F16"), ...extra];
     }
+    parkVars(vars, env, exact);
     return { args, env: vars, used, without, faster };
+}
+
+/** Conversations parked in RAM (KEYHOLE_PARK=2; 0: none): where a program sends requests of another conversation
+ *  between its own (Claude Code's side requests, VS Code's), the conversation the context held is kept in RAM and put
+ *  back when it comes again, the same bits, where the engine read it again from where the two part (results/park.md:
+ *  two conversations interleaved, 29 to 31 s at the client for 114 to 118). Set where the engine can park, as chat.sh
+ *  sets it: an exact mode and no shed (KEYHOLE_SHED). With the old positions' keys in RAM (KEYHOLE_KVRAM, past a context
+ *  of 131,072) the VRAM cache's slots and the RAM pools' blocks are parked too. Elsewhere the engine would park nothing;
+ *  the further switches still set it. */
+function parkVars(vars, env, exact) {
+    if (exact && !(+(env.KEYHOLE_SHED ?? 0) > 0)) vars.KEYHOLE_PARK = env.KEYHOLE_PARK ?? "2";
 }
 
 /** The engine's own name of a model file (engine/src/sources.rs, `display_name`): its file's name without its extension
@@ -172,6 +184,7 @@ function ownPlan(own, env, root, extra) {
         if (head) vars.KEYHOLE_REJECT = env.KEYHOLE_REJECT ?? "1";
         q35Vars(vars, env, ctx, { exact: true, q4: true, head });
     } else vars.KEYHOLE_MMA = env.KEYHOLE_MMA ?? "0";
+    parkVars(vars, env, true);
     const sees = own.vision && env.KEYHOLE_VISION !== "0" && wanted(own.vision, "vision") ? ["--vision", own.vision] : [];
     const args = [own.model, warm, "--ctx", ctx, "--ram-gb", String(env.KEYHOLE_RAM_GB ?? family.ram), ...(own.ple ? ["--ple", own.ple] : []), ...mtp, ...sees, "--name", own.name, ...extra];
     return { args, env: vars, used, without, faster: [], family: own.family };

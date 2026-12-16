@@ -1,4 +1,67 @@
-# Conversations parked in RAM (`KEYHOLE_PARK=N`, off by default)
+# Conversations parked in RAM (`KEYHOLE_PARK=N`, off in the engine alone)
+
+**Since 2026-12-16 the launchers and the app set `KEYHOLE_PARK=2`** for the exact modes where the engine can park
+(their old keys not in RAM, nothing shed): `chat.sh` and `app/engine/modes.mjs` (`parkVars`). Why: a served session of
+VS Code's Copilot through its gateway sent a request of another conversation between almost every two of its own, and
+the engine read 775,844 of 1,053,112 prompt tokens again ([docs/other-tools.md](../docs/other-tools.md)). Measured
+then on that release's build with the launchers' settings for UD-IQ4_XS at 131,072 (`KEYHOLE_PARK_PROBE`): 1,354
+positions (0.195 GB) parked in 0.041 s and taken back in 0.037 s, and the 199 tokens written after were the kept run's,
+KL 0. Two conversations interleaved as that session's (`lab/interleave.py`: one growing from 18,419 to 22,500 prompt
+tokens, a short one of 6,501 between every two of its requests, six each, 40 tokens written at temperature 0), served
+as `chat.sh` serves UD-IQ4_XS at a context of 65,536 on the reference PC, each run a rig job:
+
+```
+KEYHOLE_RIG_HELD=1 KEYHOLE_COMMAND=serve KEYHOLE_CTX=65536 [KEYHOLE_PARK=0] bash chat.sh qwen4-35b-iq4xs --port PORT &
+python -I lab/interleave.py PORT OUT.json
+```
+
+| | `KEYHOLE_PARK=2` (the launchers' now) | `KEYHOLE_PARK=0` |
+|---|---|---|
+| the twelve requests, at the client | 30.92 s | 118.35 s |
+| the long conversation's requests after its first | 1.27 to 1.35 s each, 18,459 to 21,000 tokens kept | 13.7 to 14.4 s each, 13 kept |
+| the short one's after its first | 1.17 to 1.18 s each, 6,157 kept | 4.85 to 4.91 s each, 13 kept |
+| a park, or a park and a take back | 0.22 to 0.55 s (1.39 GB for 18,459 tokens) | |
+
+A Claude Code task of six requests (`code.sh qwen4-35b-iq4xs -p ...`, `--bare`) sent no request of another
+conversation: nothing was parked, and the log says parking is on.
+
+**Past a context of 131,072, with the old keys in RAM (`KEYHOLE_KVRAM`), since 2026-12-16.** Until a context passes
+the positions the VRAM cache holds (81,920 at its 20,480 slots), every position's keys and values are at their own
+rows of the shared buffers, as without the switch: such a context is parked and taken back as any. One past them holds
+its blocks in the cache's slots, which are the shared buffers' rows up to the cache's, and in the pools in RAM: it
+parks those rows, every buffer of the cache's that says where each block is and which slot goes next (its table, the
+slots' owners and ages, its state, its list, its stack of free pool slots and its queue), and of each pool the slots
+below the highest any of its blocks is in (`engine/src/qwen4/park.rs`, `pool_used`; `kvram.rs`, `KvRam::parts`).
+Taken back, the same bytes go to the same places and the cache is in use again. The same machine and settings at a
+context of 262,144 (16-bit keys, the cache):
+
+| | `KEYHOLE_PARK=2` | `KEYHOLE_PARK=0` |
+|---|---|---|
+| the twelve requests, at the client | 28.97 s | 114.49 s |
+| the long conversation's requests after its first | 1.20 to 1.21 s each | 12.9 to 14.2 s each |
+
+- **The same bits.** `KEYHOLE_PARK_PROBE` at 262,144 with the launchers' settings: 1,354 positions (0.165 GB) parked
+  in 0.038 s and taken back in 0.034 s, and the 199 tokens written after are the kept run's, KL 0. In the parked run
+  the long conversation, parked and taken back five times, wrote what it writes alone (`lab/interleave.py PORT OUT A`:
+  the six replies the same, the same tokens kept). The short one wrote what it writes alone at one reply of six: its
+  first read went on from the long one's first 13 tokens and so read its prompt in other pieces, which rounds
+  otherwise (without parking, two of six).
+- **Past the cache.** With a cache of 4,096 slots (`KEYHOLE_KVRAM_SLOTS=4096`, 16,384 positions) the long
+  conversation passed it at its first request. Before the cache's parts were parked it was not parked at any switch
+  and was read again each time, 14.2 to 17.1 s a request, 101.41 s in all; with them it was parked and taken back
+  five times (0.98 to 1.1 GB, 0.30 to 0.47 s a switch), 1.33 to 1.58 s a request, 31.03 s in all.
+- **Past the cache, the same bits.** `KEYHOLE_PARK_PROBE` with a cache of 1,024 slots (4,096 positions) after a
+  prompt of 4,354 tokens (the code reply's prompt and text, `KEYHOLE_TIMES=1` says the cache came into use at 4,096):
+  parked (0.242 GB) in 0.097 s, taken back in 0.056 s, the 199 tokens after the kept run's, KL 0. Both conversations
+  past a cache of 1,024 slots, so that the short one's runs move the long one's blocks out of the slots and through
+  the pools between its turns: with the experts kept still (`--still`), the long one parked and taken back five times
+  wrote what it writes alone, six replies of six; without `--still`, three of six, the same as the experts the short
+  one's writing moves into VRAM part any two runs (the long one alone, twice: six of six).
+- **A leak mended.** A park and a take back each made a staging buffer of 64 MB in memory the GPU sees and never
+  freed it (`Gpu::host`'s memory is never freed): 128 MB of RAM at every switch, kept until the engine ended. The
+  two are now made once, at the first switch (`Qwen4::stage`).
+
+The record below is of 2026-12-13.
 
 A served context holds one conversation. A client that interleaves two of them has each switch read the other's whole
 prompt again from where they part: in a Claude Code session on Qwen4-35B-A3B on the RX 9070 XT (2026-12-10), the main

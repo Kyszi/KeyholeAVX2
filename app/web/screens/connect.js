@@ -62,7 +62,7 @@ export function connectCard(served, again) {
         el("p", { class: "small connect-where" }, tool.where),
         tool.texts.map(block),
         el("p", { class: "small muted" }, "The engine holds one conversation: it keeps the last request's context and reads only what is new. A program's side "
-            + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again; KEYHOLE_PARK=2 in Settings, "
-            + "Further switches, keeps the other one in RAM, at a context of 128k or less. Nothing here changes another program's settings; "
+            + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again, except where the other "
+            + "one is parked in RAM, which the exact modes do (KEYHOLE_PARK). Nothing here changes another program's settings; "
             + "docs/other-tools.md in Keyhole's folder says more."));
 }

@@ -143,7 +143,7 @@ export const SWITCHES = [
     { name: "KEYHOLE_KQ_SHAPE", only: ONLY.q35, says: "0: the VRAM experts' kernels of unsloth's files as built, on every card; 1: with fewer threads a row, on every card (NVIDIA's cards have them unless 0): to compare the two" },
     { name: "KEYHOLE_WRITTEN", only: ONLY.served, says: "0: a prompt's batch trades experts between RAM and VRAM by its own counts alone, as the engine did before" },
     { name: "KEYHOLE_SHED_PIN", only: ONLY.served, says: "0: a shed keeps no checkpoint at its edge (for measuring what the checkpoint saves)" },
-    { name: "KEYHOLE_PARK", only: ONLY.served, says: "N: up to N other conversations kept in RAM while one is served, each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not past a context of 131,072 (the old keys in RAM), with pictures, never waiting, or with a shed (results/park.md)" },
+    { name: "KEYHOLE_PARK", only: ONLY.served, says: "0: no conversation parked; N: up to N other conversations kept in RAM while one is served (the exact modes have 2 where they can park), each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not with pictures, never waiting, or with a shed (results/park.md)" },
     { name: "KEYHOLE_SSD_LOG", says: "a file: every expert read from the SSD is written to it, for ssdprobe/ssdlog.py" },
 ];
 const PLAINLY = /^[A-Za-z0-9._:\\/-]{1,200}$/;

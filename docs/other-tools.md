@@ -28,11 +28,11 @@ it ([architecture.md](architecture.md), "Only what is new is read"). A program t
 between its conversation's own (a title for the chat, a summary, a helper's conversation of its own), or two programs
 at once, make the engine read a conversation again from where the two differ: at some 1,000 to 1,300 tokens a second
 on the reference PC ([results/now.md](../results/now.md)), a conversation of 50,000 tokens takes 40 to 50 s.
-`KEYHOLE_PARK=N` keeps up to N other conversations in RAM and puts each back when it comes again
-([setup.md](setup.md); the app's Settings take it under "Further switches"); it is off unless set, and it parks no
-context that holds pictures, none with its old keys in RAM
-(`KEYHOLE_KVRAM`, which the launchers set past a context of 131,072), and none in the never-waiting mode or with
-`--shed`. The engine's log has a line for every request
+`KEYHOLE_PARK=N` keeps up to N other conversations in RAM and puts each back when it comes again, in about a second
+([setup.md](setup.md)). The launchers and the app set `KEYHOLE_PARK=2` for the exact modes where it can park
+(`KEYHOLE_PARK=0` under the app's "Further switches" turns it off); it parks no context that holds pictures, none in
+the never-waiting mode or with `--shed`; past a context of 131,072, where the launchers keep the old keys in RAM
+(`KEYHOLE_KVRAM`), it parks those too. The engine's log has a line for every request
 (`results\cache\code.log` in the app): where the tokens it kept are far fewer than the prompt's, the program changed its
 prompt from the request before.
 

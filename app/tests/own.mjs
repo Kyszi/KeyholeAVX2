@@ -74,7 +74,7 @@ try {
     fs.mkdirSync(root);
     const p = plan({ own }, { KEYHOLE_CTX: "65536" }, root, ["--draft", "5"]);
     assert.deepStrictEqual(p.args, [fable, fixture4, "--ctx", "65536", "--ram-gb", "16", "--ple", table, "--mtp", head, "--vision", eyes, "--name", "Fable-5", "--draft", "5"]);
-    assert.deepStrictEqual([p.env, p.used, p.without, p.family], [{ KEYHOLE_SPARE_GB: "0.6", KEYHOLE_REJECT: "1", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "65536", KEYHOLE_TABLE: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share" },
+    assert.deepStrictEqual([p.env, p.used, p.without, p.family], [{ KEYHOLE_SPARE_GB: "0.6", KEYHOLE_REJECT: "1", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "65536", KEYHOLE_TABLE: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share", KEYHOLE_PARK: "2" },
         ["mtp", "vision"], [], "Qwen4-35B-A3B"]);
     const args = (o, env = {}) => plan({ own: { ...own, ...o } }, env, root).args.slice(6);
     assert.deepStrictEqual([args({ mtp: "default" }), args({ mtp: "off" }), args({ ple: "", vision: "" }), args({}, { KEYHOLE_VISION: "0" }), args({}, { KEYHOLE_HEAD: "0" })], [
@@ -91,7 +91,7 @@ try {
     assert.deepStrictEqual([{ model: lost }, { ple: lost }, { family: "" }].map(o => /^Fable-5 (needs|is not)/.test(plan({ own: { ...own, ...o } }, {}, root).error)), [true, true, true]);
     // Flash-Next's: its warm-up, 24 GB, the long prompt's products off the matrix units, none of Qwen4-35B-A3B's switches.
     const flash = plan({ own: { ...own, family: "Qwen3.8-Flash-Next", model: flashy, ple: "", mtp: "default" } }, {}, root);
-    assert.deepStrictEqual([flash.args.slice(1, 6), flash.env], [["engine/fixtures/qwen-warm-wiki-1200.bin", "--ctx", "32768", "--ram-gb", "24"], { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_MMA: "0" }]);
+    assert.deepStrictEqual([flash.args.slice(1, 6), flash.env], [["engine/fixtures/qwen-warm-wiki-1200.bin", "--ctx", "32768", "--ram-gb", "24"], { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_MMA: "0", KEYHOLE_PARK: "2" }]);
     // The cache's warm-up where it is there, as for the catalog's words.
     fs.mkdirSync(path.join(root, "results", "cache", "qwen4-35b"), { recursive: true });
     fs.writeFileSync(path.join(root, "results", "cache", "qwen4-35b", "warm-wiki-1200.bin"), "");
@@ -107,7 +107,7 @@ try {
     const iq4 = plan("qwen4-35b-iq4xs", { KEYHOLE_CTX: "262144" }, root), q = plan("qwen", {}, root);
     assert.deepStrictEqual([iq4.args.map(slash), iq4.env, q.args.map(slash), q.env, tail(served(iq4.args, shed, 9000))], [
         ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "results/cache/qwen4-35b/warm-wiki-1200.bin", "--ctx", "262144", "--ram-gb", "16"],
-        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "32768", KEYHOLE_HEAD_SEEN: "4096", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share" },
+        { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_BAR: "0", KEYHOLE_HEAD_LIST: "32768", KEYHOLE_HEAD_SEEN: "4096", KEYHOLE_TABLE: "1", KEYHOLE_KV16: "1", KEYHOLE_KVRAM: "1", KEYHOLE_HALVES: "0", KEYHOLE_WARM: "share", KEYHOLE_PARK: "2" },
         ["models/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf", "engine/fixtures/qwen-warm-wiki-1200.bin", "--ctx", "32768", "--ram-gb", "24", "--no-wait", "0"],
         { KEYHOLE_SPARE_GB: "0.6", KEYHOLE_MMA: "0" }, ["--port", "9000", "--ctx", "262144", "--shed", "49152", "--shed-whole", "4"]]);
     const lists = env => { const e = plan("qwen4-35b-iq4xs", env, root).env; return [e.KEYHOLE_HEAD_LIST, e.KEYHOLE_HEAD_SEEN]; };

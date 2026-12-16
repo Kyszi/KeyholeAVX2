@@ -1,0 +1,40 @@
+"""Two conversations interleaved against a served engine, as VS Code's Copilot sent them in a served session: a growing
+one (A, a system text of 60,000 characters of this repository's documents and a question of 3,000 more each turn) and a
+short one (B, another system text) between every two of A's, A B A B ... six times each; each request's seconds at the
+client, the prompt's tokens and those the engine kept, what it wrote (to compare two runs), and the total
+(results/park.md).
+
+    python -I lab/interleave.py PORT OUT.json [A|B]    # from the repository's root, an engine serving on PORT
+
+With A or B, that conversation's requests alone, as without the other: what a parked run writes is to be the same.
+Read again from its start, a conversation is read in other pieces, and writes the same only to the rounding."""
+import http.client, json, sys, time
+port, out = int(sys.argv[1]), sys.argv[2]
+only = sys.argv[3] if len(sys.argv) > 3 else "AB"
+text = open("docs/architecture.md", encoding="utf-8").read() + open("docs/app.md", encoding="utf-8").read()
+def ask(messages):
+    body = json.dumps({"model": "x", "messages": messages, "max_tokens": 40, "temperature": 0, "stream": False})
+    t = time.time()
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=900)
+    c.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
+    r = json.loads(c.getresponse().read())
+    return time.time() - t, r["choices"][0]["message"].get("content") or "", r["usage"]
+while True:
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2); c.request("GET", "/v1/models"); c.getresponse().read(); break
+    except OSError:
+        time.sleep(1)
+a = [{"role": "system", "content": "You answer questions about the documents below.\n\n" + text[:60000]}]
+b_system = "You write a short title for a chat.\n\n" + text[60000:84000]
+log, t0 = [], time.time()
+for i in range(6):
+    a.append({"role": "user", "content": f"Question {i}: in one sentence, what does this part say?\n\n" + text[84000 + 3000 * i: 87000 + 3000 * i]})
+    if "A" in only:
+        s, said, u = ask(a)
+        a.append({"role": "assistant", "content": said})
+        log.append({"who": "A", "s": round(s, 2), "prompt": u["prompt_tokens"], "kept": (u.get("prompt_tokens_details") or {}).get("cached_tokens"), "said": said})
+    if "B" in only:
+        s, said, u = ask([{"role": "system", "content": b_system}, {"role": "user", "content": f"Title for chat number {i}?"}])
+        log.append({"who": "B", "s": round(s, 2), "prompt": u["prompt_tokens"], "kept": (u.get("prompt_tokens_details") or {}).get("cached_tokens"), "said": said})
+json.dump({"total_s": round(time.time() - t0, 2), "requests": log}, open(out, "w"), indent=1)
+print(json.dumps({"total_s": round(time.time() - t0, 2), "A_s": round(sum(r["s"] for r in log if r["who"] == "A"), 2), "B_s": round(sum(r["s"] for r in log if r["who"] == "B"), 2)}))

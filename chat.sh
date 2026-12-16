@@ -301,6 +301,17 @@ case "$word" in
         fi
         set -- "$model" "$warm" --ctx "${KEYHOLE_CTX:-32768}" --ram-gb "${KEYHOLE_RAM_GB:-$ram}" "${ple[@]}" "${fast[@]}" "${vision[@]}" "${name[@]}" "$@" ;;
 esac
+# Conversations parked in RAM (KEYHOLE_PARK=2; 0: none) where the engine can park: the exact words, where nothing is
+# shed (KEYHOLE_SHED). A program that sends requests of another conversation between its own (Claude Code's side
+# requests, VS Code's) then finds its conversation again in about a second, where the engine read it again from where
+# the two part (results/park.md: two conversations interleaved, 29 to 31 s at the client for 114 to 118). The same
+# bits. With the old positions' keys in RAM (KEYHOLE_KVRAM, which the exact words of Qwen4-35B-A3B set past 131,072)
+# the VRAM cache's slots and the RAM pools' blocks are parked too. The app's table (app/engine/modes.mjs, `parkVars`)
+# has the same rule.
+case $word in
+    qwen | qwen-lean | qwen-fixed8 | qwen4-35b) ;;
+    *) [ "${KEYHOLE_SHED:-0}" = 0 ] && export KEYHOLE_PARK=${KEYHOLE_PARK:-2} ;;
+esac
 # With KEYHOLE_DRY set: what would run, and nothing is run (no rig is taken, no model is read).
 if [ -n "${KEYHOLE_DRY:-}" ]; then
     echo "$engine ${KEYHOLE_COMMAND:-chat} $*"

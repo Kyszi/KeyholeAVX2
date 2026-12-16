@@ -1122,6 +1122,10 @@ pub struct Qwen4 {
     rope: Buffer,           // the rotary table, [place][32 cosines, 32 sines]: a text's until a picture is seen (`pictured`)
     turns: Vec<f32>,        // its frequencies
     turned: bool,           // a picture has been seen: every run writes its places' rows of the table
+    /// The staging buffers a park and a take back copy through (park.rs, `stage`), made at the first, each way:
+    /// the buffer and its mapped address. Memory of `Gpu::host` is never freed, so one made at every copy
+    /// stayed for good, 64 MB each way at every switch of conversations.
+    stages: [std::sync::OnceLock<(Buffer, usize)>; 2],
     pipes: Vec<ComputePipeline>,
     kinds: Vec<&'static str>, // [pipeline]: what it computes, for `time_gpu`
     labels: Vec<String>,      // [pipeline]: its constants, for `time_gpu`

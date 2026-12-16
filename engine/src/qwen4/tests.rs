@@ -581,11 +581,11 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
 #[test]
 fn parking_refuses_what_it_cannot_copy() {
     use super::park::refused;
-    assert_eq!(refused(false, false, false), None);
-    for (kvram, turned, no_wait) in [(true, false, false), (false, true, false), (false, false, true), (true, true, true)] {
-        assert!(refused(kvram, turned, no_wait).is_some(), "{kvram} {turned} {no_wait}");
+    assert_eq!(refused(false, false), None);
+    for (turned, no_wait) in [(true, false), (false, true), (true, true)] {
+        assert!(refused(turned, no_wait).is_some(), "{turned} {no_wait}");
     }
-    assert!(refused(true, true, true).unwrap().contains("KEYHOLE_KVRAM"), "the first reason is said");
+    assert!(refused(true, true).unwrap().contains("picture"), "the first reason is said");
 }
 
 /// The head's buffers take whole layers with fewest experts in VRAM first, as many as fit
