@@ -11,6 +11,7 @@ import { engineState, hardware, memory, pcParts } from "../facts.js";
 import * as F from "../figures.js";
 import { el, fill, number } from "./dom.js";
 import { drawFiles, filesBox } from "./files-list.js";
+import { whenFree } from "./hold.js";
 import { hardwareTiles, memorySource } from "./memory.js";
 import { page, redraw } from "./page.js";
 import { speedFigures, speedGraphs, speedTable } from "./speeds.js";
@@ -138,7 +139,8 @@ export function drawSide() {
     const pill = (words, on, title) => el("span", { class: "run-pill" + (on === false ? " off" : ""), title }, on != null && el("i", { "aria-hidden": "true" }), words);
     const pills = [st.effort && pill(`${st.effort} effort`), drafts && pill(drafts === "off" ? "head" : `head ${drafts}`, drafts !== "off", `The drafting head: ${drafts}`),
         s.ready && pill("vision", !!s.sees, `Pictures: ${s.sees ? "seen" : "off"}`), c.lora && pill(`LoRA ${c.lora}`)].filter(Boolean);
-    fill(engineBox,
+    // Drawn once the person no longer scrolls the bar, presses in it or has text selected in it (ui/hold.js).
+    whenFree(side, () => fill(engineBox,
         // Now: the state, the speed big, the graphs of the last requests' writing and reading, each with its last value.
         el("section", { class: "panel now" }, state,
             // The speed big, with the tokens of the reply it is about at the line's end.
@@ -168,6 +170,6 @@ export function drawSide() {
             // This PC in one faint line, each part's whole words in its hover text; a drive that read the model's file slowly, in red.
             slow && el("p", { class: "hw-warn" }, `Drive: ${slow.text}`),
             pcLine && el("p", { class: "pc-line", title: parts.map(p => `${p.name}: ${p.text}`).join("\n") }, pcLine))),
-        s.note && el("p", { class: "notice bad" }, el("b", {}, "The log says: "), el("span", { class: "said-words" }, s.note)));
+        s.note && el("p", { class: "notice bad" }, el("b", {}, "The log says: "), el("span", { class: "said-words" }, s.note))));
 }
 redraw.side = drawSide; // the screens' router folds the bar away at once when the Engine screen is shown

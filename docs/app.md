@@ -173,6 +173,8 @@ model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Cl
 ([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
 the file as it was kept beside it, and **Undo** takes it out (`app/opencode.mjs`; no other program's settings are
 written); and the log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
+The screens and the side bar are not drawn again while you scroll them, hold the mouse down in them or have text
+selected there; what is newest is drawn once you let go (`app/web/ui/hold.js`).
 
 **The GPU's resets.** When a GPU stops answering for longer than the display driver's limit (2 s unless the PC sets
 another), Windows resets it and the engine, which loses its device, ends. The app reads Windows' own record of that
@@ -762,7 +764,7 @@ node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, wh
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, OpenCode set up and undone), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, OpenCode set up and undone, a selection held while it is drawn), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends

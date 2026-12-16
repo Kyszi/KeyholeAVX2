@@ -42,6 +42,10 @@
   **Undo** (`--undo`) takes out what was added. It writes the form OpenCode 1 reads and OpenCode 2 reads too, and leaves
   a file with comments as it is, showing the lines to add by hand ([docs/other-tools.md](docs/other-tools.md)). No
   other program's settings are written.
+- **The Engine screen and the side bar hold still while you use them**: while the engine works they were drawn again
+  several times a second, which took away the text you selected and pulled against the mouse wheel. Now a drawing waits
+  while you scroll them, hold the mouse down in them or have text selected there, and what is newest is drawn once you
+  let go (`app/web/ui/hold.js`).
 - **Conversations parked by default** (`KEYHOLE_PARK=2`, set by the app's table and `chat.sh` for the exact modes
   where nothing is shed): programs that send requests of their own between a conversation's turns no longer make the
   engine read it again. VS Code's Copilot through its gateway sent one between every two, and the engine read 22,000
@@ -53,6 +57,9 @@
 
 ### The records
 
+- Release 0.1.15's engine measured as the app starts each file, against 0.1.14's in the same sitting, with every
+  gate's hash ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.15"); the README's table and
+  [results/now.md](results/now.md) carry its numbers.
 - Runs of every length made ahead, a chain of fewer draft steps after a short run, and the head's list cut to its
   first 16,384 tokens, each measured on release 0.1.14's engine and not kept
   ([docs/negative-results.md](docs/negative-results.md)). `lab/headlist.py` counts the drafts a list of the head's

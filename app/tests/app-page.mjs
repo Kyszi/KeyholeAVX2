@@ -252,6 +252,14 @@ try {
     assert.strictEqual(fs.existsSync(settings), false);
     if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = xdg;
+    // Text selected on the Engine screen holds its drawing (ui/hold.js): the selection stays while the engine's figures
+    // move, and the screen is drawn again once it is let go.
+    await page.run(`(() => { const n = window.held = document.querySelector('[data-name="connect"] .fact dd span'), r = document.createRange();
+        r.selectNodeContents(n); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
+    await sleep(2500);
+    assert.deepStrictEqual(await page.run(`[window.held.isConnected, getSelection().toString() === window.held.textContent]`), [true, true]);
+    await page.run(`getSelection().removeAllRanges()`);
+    await page.until(`!window.held.isConnected`, "the Engine screen drawn again once the selection is let go");
     await page.key("Escape");
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Engine"));
