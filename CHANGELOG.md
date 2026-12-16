@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### The app (`app/`)
+
+- **The Engine page counts every request, whatever program sent it.** The engine's log names a request through
+  OpenAI's API (VS Code, OpenCode and most other programs) `chatcmpl-N`, and the app looked for Anthropic's `msg_N`
+  alone: with such a program the session's writing and reading speeds, each request's graph and the context held stayed
+  empty. A request whose client went away (a stop) counts now too.
+
+### The records
+
+- **Other PCs** ([docs/benchmarks.md](docs/benchmarks.md)): the first, an RX 9070 XT with a Ryzen 7 9800X3D, measured
+  with Measure this PC on 0.1.16 (issue #14): UD-IQ4_XS's code reply written at 309.3 tok/s where the reference PC
+  writes 252.61, the code prompt read at 1,312.0 tok/s (951.2), a tool's result at 1,026.9 (832.06).
+
 ## 0.1.16 (2026-12-16)
 
 ### The engine (`engine/`)

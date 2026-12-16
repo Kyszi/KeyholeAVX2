@@ -716,9 +716,10 @@ try {
     fs.appendFileSync(log, "now msg_1: written 90 in 2.0 s\nnow msg_1: written 160 in 3.0 s\nnow msg_1: written 240 in 4.0 s\nnow msg_1: written 330 in 5.0 s\n");
     await q.until(s => s.status.now === "330 tokens", "the engine's counts while it writes");
     assert.deepStrictEqual([q.state.status.speed, q.state.status.used], ["80.0 tok/s", 2184], "the pace of the last 3 seconds, not the 66.0 since the reply began");
+    // The second request comes through OpenAI's API, as another program's (VS Code's) do: its id is chatcmpl-N, and it counts the same.
     fs.appendFileSync(log, "msg_1: the thinking reached its cap at 2048 tokens, and the server closes it\nmsg_1: 1854 prompt tokens, 0 kept, 1854 run in 18.00 s = 103.0 tok/s; 2230 written in 60.00 s = 37.2 tok/s; finish_reason stop\n"
-        + "now msg_2: reading 135 of 4219 prompt tokens\n  the 2230 tokens written before this prompt: VRAM 66.2%, RAM 33.7%, SSD 0.1% of their picks; 3.7% stood in for\n"
-        + "msg_2: 4219 prompt tokens, 4084 kept, 135 run in 3.29 s = 41.1 tok/s; 21 written in 0.93 s = 22.7 tok/s; finish_reason length\n");
+        + "now chatcmpl-2: reading 135 of 4219 prompt tokens\n  the 2230 tokens written before this prompt: VRAM 66.2%, RAM 33.7%, SSD 0.1% of their picks; 3.7% stood in for\n"
+        + "chatcmpl-2: 4219 prompt tokens, 4084 kept, 135 run in 3.29 s = 41.1 tok/s; 21 written in 0.93 s = 22.7 tok/s; finish_reason length\n");
     await q.until(s => s.status.state === "Idle", "the log's line of record");
     assert.deepStrictEqual(q.state.status.rows, [["Model", "Qwen3.8-Flash-Next (IQ4_NL)"], ["Mode", "Never waits for the SSD, lighter weights (experimental), LoRA adapter an-adapter-F32, MTP off, effort low, thinking cut at its cap in 1 reply"],
         ["Memory", "3,589 experts in VRAM, room for 8,642 in RAM, VRAM 15.1 of 15.6 GB"], ["Last reply", "wrote 21 at 22.7 tok/s, read 135 at 41 tok/s, cut at its limit"],
@@ -736,6 +737,13 @@ try {
     assert.deepStrictEqual(shown.speeds.map(e => [+e.r.toFixed(2), e.w]), [[103, 37.2], [41.03, 22.7]]);
     // The session by the context its requests held, a band of 16,384 tokens: both requests here are in the first.
     assert.deepStrictEqual(shown.bands.map(b => [b.from, b.requests, b.written, b.told]), [[0, 2, 2251, 2230]]);
+    // A request whose client went away while its prompt was read (a stop) counts too: its reading, the context keeps what
+    // was read, and with no token written the last reply's speed is not said as this one's.
+    fs.appendFileSync(log, "now chatcmpl-3: read 1024 of 4781 in 2.0 s\nchatcmpl-3: 9000 prompt tokens, 4219 kept, 1024 run in 2.00 s = 512.0 tok/s; 0 written in 0.00 s = 0.0 tok/s; the client went away while the prompt was read: the context keeps its first 5243 tokens\n");
+    await q.until(s => s.status.counts.requests === 3, "the line of a request its client left");
+    assert.deepStrictEqual([q.state.status.state, q.state.status.speed, q.state.status.used, q.state.status.rows.find(([name]) => name === "Last reply")[1]],
+        ["Idle", "", 5243, "read 1,024 at 512 tok/s, interrupted"]);
+    assert.deepStrictEqual([q.state.status.counts.rate, q.state.status.counts.speeds.at(-1).r, q.state.status.counts.speeds.at(-1).w], [22.7, 512, null]);
     fake.script.push({ blocks: [{ name: "Read", input: { file_path: "dot.png" } }] }, { blocks: [{ text: "a dot" }] });
     items = await q.turn("what is this?", [], { images: [{ media_type: "image/png", data: PNG.toString("base64") }] });
     const source = { type: "base64", media_type: "image/png", data: PNG.toString("base64") };

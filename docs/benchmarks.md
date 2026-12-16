@@ -1,15 +1,16 @@
 # Benchmarks
 
 The numbers a reader asks for first, each with the command that made it and the record that holds it. Every one was
-measured on one PC. [results/now.md](../results/now.md) is the page of record for the day's numbers and wins where the
-two differ; [results/README.md](../results/README.md) says how to read the records (the variables their commands use,
-the gates, how far a timing can be trusted, and that their commit hashes name the development history before
-publication). Most numbers are one run: a difference under about 0.5 tok/s is not one (`results/README.md`, "How far a
-timing can be trusted").
+measured on one PC, but for "Other PCs", which people measured on their own. [results/now.md](../results/now.md) is the
+page of record for the day's numbers and wins where the two differ; [results/README.md](../results/README.md) says how
+to read the records (the variables their commands use, the gates, how far a timing can be trusted, and that their
+commit hashes name the development history before publication). Most numbers are one run: a difference under about
+0.5 tok/s is not one (`results/README.md`, "How far a timing can be trusted").
 
 ## The reference PC
 
-The PC every number below was measured on. One other PC has run the engine ([limits.md](limits.md)).
+The PC every number below was measured on, but for "Other PCs". Other PCs that have run the engine:
+[limits.md](limits.md).
 
 | Part | What | Measured |
 |---|---|---|
@@ -77,6 +78,25 @@ are not tracked.
 hash). Forced on the reference PC (`KEYHOLE_SIMD=avx2`) the 4-bit-experts file wrote 136.07 and 134.02 tok/s for 142.25
 and 142.49, and Flash-Next's default mode 61.79 for 63.69 (`results/avx2.md`, 2026-12-05). A Ryzen 9 5900X with an
 RX 9070 XT has run the AVX2 path ([limits.md](limits.md)).
+
+## Other PCs
+
+Measured on each PC by the person who runs it, with the app's **Measure this PC** ([app.md](app.md), "The Engine
+screen"), and posted as an issue under the benchmark template: the file as the app starts it, at a context of 32,768
+and the app's own settings, the code prompt's reply of 3,000 tokens after its 1,354 tokens are read, then 1,200 tokens
+of an article read 300 at a time; one run each. The reference PC's row is the one the app compares with
+(`app/bench.mjs`): release 0.1.15's runs above, the prompt's read as the writing command printed it. Release 0.1.16
+changed no speed ([CHANGELOG.md](../CHANGELOG.md)).
+
+| PC | Release, file | Writing, tok/s | Tokens a pass | Reading the code prompt, tok/s | A tool's result in pieces of 300, tok/s | Experts in VRAM, of 10,240 | Record |
+|---|---|---:|---:|---:|---:|---:|---|
+| The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.15, UD-IQ4_XS | 252.61 | 4.20 | 951.2 | 832.06 | 6,306 | above |
+| RX 9070 XT 16 GB (driver 32.0.32029.2010), Ryzen 7 9800X3D, 63 GB of RAM (21 GB locked for experts), Windows 11 | 0.1.16, UD-IQ4_XS | **309.3** | 4.21 | **1,312.0** | **1,026.9** | 5,795 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14), 2026-12-16 |
+
+On the RX 9070 XT the drafting head kept as many tokens a pass, so the gain is in the passes themselves: each took
+about 18% less time (252.61 / 309.3 = 0.817). Not checked: where that time was saved. By the makers' ratings the RX 9070
+XT moves 640 GB/s to the RX 7900 GRE's 576 and runs at a higher clock, and the Ryzen 7 9800X3D (Zen 5) computes AVX-512
+at its full width where the 7800X3D (Zen 4) takes it in two halves; none of these was measured on that PC.
 
 ## Qwen3.8-Flash-Next
 

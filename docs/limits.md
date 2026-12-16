@@ -4,16 +4,19 @@ What is not built, what was never tested, and what is known to be weak. Where th
 with its record; where they have none, this page says so rather than guess. The README's "Limits" is the short form
 of this page.
 
-## One PC, and a second
+## One PC, and two others
 
 - **Every number of record was measured on one PC** ([benchmarks.md](benchmarks.md), "The reference PC"): an RX 7900
   GRE (16 GB, driver Adrenalin 26.11.2), a Ryzen 7 7800X3D, 32 GB of DDR5-6000, one NVMe drive.
-- **One other PC has run the engine**: a contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
+- **Two other PCs have run the engine.** A contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
   with a Ryzen 9 5900X (no AVX-512) and 32 GB of DDR4. There five of the GPU's unit tests failed (four on the later
   driver) until kernels' loops over function arrays were written out, which the engine now chooses at start
   (`engine/src/unroll.rs`; [results/rx9070xt.md](../results/rx9070xt.md)). UD-IQ4_XS's code reply of 600 tokens was
   written there at 140.00 to 164.21 tok/s ([results/rx9070xt-host.md](../results/rx9070xt-host.md), "The checks
   run"). The model gates' check files were not on that PC, so its gates were not run.
+- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.16 from the
+  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 309.3 tok/s where the reference PC writes 252.61
+  ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
 - **Not verified:** any other card (NVIDIA and Intel were never tried), a card with less VRAM, less RAM, another
   drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
 - **The speeds depend on the PC's parts.** VRAM sets how many experts are fast; the RAM's rate to the CPU (61 to 63

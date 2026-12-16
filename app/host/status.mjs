@@ -5,10 +5,16 @@ import { loadOf } from "../engine/load.mjs";
 /** What the engine's log says: the engine writes a line of
  *  record for every finished request and, while it works, lines that begin with "now". Counts and seconds
  *  only. `poll` reads what the log has gained; `view` is what the page shows; `live` is the request the
- *  latest "now" line is about, by the id its reply's stream carries (`msg_N`): the prompt's tokens it reads,
+ *  latest "now" line is about, by the id its reply's stream carries (`ID` below): the prompt's tokens it reads,
  *  or the tokens it has written so far (the engine says so about once a second). The load's lines (engine/load.mjs)
  *  are in `view().load` from the moment the engine has said them, before its server answers. `take`, if given, gets every
  *  whole line `poll` reads, in order, as one text a poll (chat-log.mjs keeps them with the conversations). */
+// A request's id in the engine's lines, the one its reply's stream carries: msg_N for a request through Anthropic's API
+// (this app's chat, Claude Code), chatcmpl-N through OpenAI's (VS Code, OpenCode and most other programs); one count
+// numbers both (engine/src/server/). `rx` makes a rule of a pattern written as a literal's, ${ID} where the id stands.
+const ID = String.raw`(?:msg_|chatcmpl-)\d+`;
+const rx = (raw, ...parts) => new RegExp(String.raw(raw, ...parts));
+
 export function reader(log, effort, take = null) {
     const s = { model: "", mode: "", head: "", state: "", now: "", speed: "", used: 0, last: "", note: "" };
     const n = { requests: 0, run: 0, kept: 0, read: 0, written: 0, wrote: 0, caps: 0, told: 0, tiers: [0, 0, 0, 0], stands: false, lean: false, lora: "", prompt: 0, mtp: null, ple: null, repacked: 0,
@@ -19,8 +25,8 @@ export function reader(log, effort, take = null) {
     // What the load says the engine runs without, each said once, in the order the engine said them.
     const note = text => { if (!s.note.includes(text)) s.note = s.note ? `${s.note}; ${text}` : text; };
     const rules = [
-        [/^now (msg_\d+): (?:reading (\d+) of \d+ prompt tokens|read \d+ of (\d+) in|written (\d+) in)/, m => { live = { id: m[1], reading: +(m[2] ?? m[3] ?? 0), written: +(m[4] ?? 0) }; }],
-        [/^(msg_\d+): \d+ prompt tokens/, m => { if (live.id === m[1]) live = { id: "", reading: 0, written: 0 }; }],
+        [rx`^now (${ID}): (?:reading (\d+) of \d+ prompt tokens|read \d+ of (\d+) in|written (\d+) in)`, m => { live = { id: m[1], reading: +(m[2] ?? m[3] ?? 0), written: +(m[4] ?? 0) }; }],
+        [rx`^(${ID}): \d+ prompt tokens`, m => { if (live.id === m[1]) live = { id: "", reading: 0, written: 0 }; }],
         [/^loaded in [\d.]+ s: \d+ experts in VRAM/, (m, line) => {
             Object.assign(s, { state: "Starting", mode: line.includes("never waits") ? "Never waits for the SSD" : "Exact", head: "off" });
             if (line.includes("NOT locked")) note("RAM is not locked: Windows may page experts out, and replies slow down");
@@ -44,18 +50,19 @@ export function reader(log, effort, take = null) {
         [/^\s*the n-gram \(engram, PLE\) table from (.+) \((\w+), ([\d.]+) GB\), given with --ple/, m => { n.ple = { file: m[1], type: m[2], gb: +m[3] }; }],
         [/^\s*repacked in Q8_0 as they load, (\d+) tensors/, m => { n.repacked = +m[1]; }],
         [/^serving (\S+) on .*a context of \d+ tokens/, m => { Object.assign(s, { state: "Ready", model: m[1].replace(/-\d+-of-\d+$/, "").replace(/-(IQ4_NL|Q8_0|MXFP4)$/, " ($1)") }); }],
-        [/^msg_\d+: the thinking reached its cap/, () => { n.caps++; }],
-        [/^now msg_\d+: reading (\d+) of (\d+) prompt tokens/, m => { Object.assign(s, { state: "Reading", used: (n.prompt = +m[2]), now: `${num(m[1])} new tokens of a prompt of ${num(m[2])}`, speed: "" }); }],
-        [/^now msg_\d+: read (\d+) of (\d+) in ([\d.]+) s/, m => { Object.assign(s, { state: "Reading", now: `${num(m[1])} of ${num(m[2])} tokens`, speed: `${rate(m[1], m[3])} tok/s` }); }],
+        [rx`^${ID}: the thinking reached its cap`, () => { n.caps++; }],
+        [rx`^now ${ID}: reading (\d+) of (\d+) prompt tokens`, m => { Object.assign(s, { state: "Reading", used: (n.prompt = +m[2]), now: `${num(m[1])} new tokens of a prompt of ${num(m[2])}`, speed: "" }); }],
+        [rx`^now ${ID}: read (\d+) of (\d+) in ([\d.]+) s`, m => { Object.assign(s, { state: "Reading", now: `${num(m[1])} of ${num(m[2])} tokens`, speed: `${rate(m[1], m[3])} tok/s` }); }],
         // While a reply is written: its pace over the last 3 seconds of the engine's counts (about one a second), so
         // that a slower start does not weigh on the figure until the reply ends. The line of record gives its average.
-        [/^now (msg_\d+): written (\d+) in ([\d.]+) s/, m => {
+        [rx`^now (${ID}): written (\d+) in ([\d.]+) s`, m => {
             const at = [+m[2], +m[3]], same = pace.id === m[1] && at[1] > pace.points.at(-1)[1];
             pace = { id: m[1], points: same ? [...pace.points, at].slice(-4) : [at] };
             const [[t0, s0], [t1, s1]] = [pace.points[0], at], speed = pace.points.length > 1 ? (t1 - t0) / (s1 - s0) : t1 / Math.max(s1, 0.01);
             Object.assign(s, { state: "Writing", used: n.prompt + t1, now: `${num(t1)} tokens`, speed: `${speed.toFixed(1)} tok/s` });
         }],
-        [/^msg_\d+: (\d+) prompt tokens, (\d+) kept, (\d+) run in ([\d.]+) s = [\d.]+ tok\/s; (\d+) written in ([\d.]+) s = ([\d.]+) tok\/s; finish_reason (\w+)/, (m, line) => {
+        // A request whose client went away (a stop) ends its line so in place of a finish_reason: it counts as any other.
+        [rx`^${ID}: (\d+) prompt tokens, (\d+) kept, (\d+) run in ([\d.]+) s = [\d.]+ tok/s; (\d+) written in ([\d.]+) s = ([\d.]+) tok/s; (?:finish_reason (\w+)|the client went away)`, (m, line) => {
             n.requests++; n.kept += +m[2]; n.run += +m[3]; n.read += +m[4]; n.written += +m[5]; n.wrote += +m[6];
             // By the context the request held: a band of 16,384 tokens. Its tiers come with the next request's lines.
             const band = Math.floor(+m[1] / 16384), b = (n.bands[band] ??= { requests: 0, written: 0, seconds: 0, told: 0, vram: 0, stood: 0 });
@@ -68,13 +75,17 @@ export function reader(log, effort, take = null) {
             if (read != null) n.peakRead = Math.max(n.peakRead, (s.readRate = read));
             if (wrote != null) n.peakWrite = Math.max(n.peakWrite, (n.lastWrite = wrote));
             if (read != null || wrote != null) n.speeds = [...n.speeds, { r: read, w: wrote, read: +m[3], wrote: +m[5], ctx: +m[1], id: line.slice(0, line.indexOf(":")) }].slice(-60);
-            const end = { length: ", cut at its limit", gone: ", interrupted" }[m[8]] ?? "";
-            Object.assign(s, { state: "Idle", now: "", speed: `${m[7]} tok/s`, used: +m[1] + +m[5], wrote: +m[5], rate: +m[7], last: `wrote ${num(m[5])} at ${m[7]} tok/s, read ${num(m[3])} at ${rate(m[3], m[4])} tok/s${end}` });
+            // Gone while the prompt was read, the context keeps what was read of it (engine/src/server/generate.rs), and with
+            // no token written there is no reply's speed to say: the last reply's figures stay.
+            const end = { length: ", cut at its limit", gone: ", interrupted" }[m[8] ?? "gone"] ?? "", keeps = /the context keeps its first (\d+) tokens/.exec(line);
+            Object.assign(s, { state: "Idle", now: "", speed: +m[5] ? `${m[7]} tok/s` : "", used: keeps ? +keeps[1] : +m[1] + +m[5],
+                last: `${+m[5] ? `wrote ${num(m[5])} at ${m[7]} tok/s, ` : ""}read ${num(m[3])} at ${rate(m[3], m[4])} tok/s${end}` });
+            if (+m[5]) Object.assign(s, { wrote: +m[5], rate: +m[7] });
         }],
         // The writing by kind (thinking, answers, calls), the engine's line after a request's line of record: each kind's
         // tokens and the seconds of the passes that wrote them. A kind counts in a request's figures from 16 tokens on, as
         // the writing does; the session's figure is all of a kind's tokens over all their seconds.
-        [/^\s+(msg_\d+): written by kind: thinking (\d+) in ([\d.]+) s, answers (\d+) in ([\d.]+) s, calls (\d+) in ([\d.]+) s/, m => {
+        [rx`^\s+(${ID}): written by kind: thinking (\d+) in ([\d.]+) s, answers (\d+) in ([\d.]+) s, calls (\d+) in ([\d.]+) s`, m => {
             const rates = [0, 1, 2].map(k => {
                 const tokens = +m[2 + 2 * k], seconds = +m[3 + 2 * k];
                 n.kinds[k] = [n.kinds[k][0] + tokens, n.kinds[k][1] + seconds];
