@@ -11,7 +11,7 @@
   conversation is also parked on the CPU pool's threads, and `KEYHOLE_POOL_PIN=1` takes Linux's numbering of a core's
   two threads.
 
-### Linux ([docs/linux-app.md](docs/linux-app.md))
+### Linux, a preview ([docs/linux-app.md](docs/linux-app.md))
 
 Contributed by Sharkjpg and edfriedman1996 (pull request #16).
 

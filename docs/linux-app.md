@@ -1,5 +1,10 @@
 # Keyhole's app on Linux
 
+**A preview.** It is in the repository and no release has it yet. Every change is built for Linux by
+[the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml), and the newest run's
+`Keyhole-linux-x64` is the folder a release will be, for anyone signed in to GitHub. What was run and what was not is
+under [Known limits](#known-limits); a report of a run on another PC is welcome as an issue.
+
 The app's own window (`Keyhole`, built from `app/native`) runs on Linux as `Keyhole.exe` does on Windows: the same
 page, the same host (`app/main.mjs`), the same engine. Its window is WebKitGTK instead of WebView2. Nothing in the
 engine or the page differs.
