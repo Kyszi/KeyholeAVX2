@@ -4,10 +4,14 @@
 //! token 11, before the checkpoint at the system text's end, were read from zero 14 times: 433 s of its
 //! 585 s of prompt reading (results/park.md).
 //!
-//! Before a request's read (`switch`): where a parked conversation holds LEAST tokens of the prompt more
-//! than the context does, the context is parked and that one taken back (qwen4/park.rs: the same bytes
+//! Before a request's read (`switch`): where the prompt would go on from a parked conversation LEAST tokens
+//! further than from the context, the context is parked and that one taken back (qwen4/park.rs: the same bytes
 //! into the same places, so exact); else, where the prompt would throw away LEAST tokens of the context
 //! or more, the context is parked as it goes back, the oldest parked one leaving where all N are taken.
+//! Further is by where each can go on from (`Parked::goes_on_from`: its end, or a checkpoint), not by the tokens
+//! it shares with the prompt. A conversation parked for a prompt that kept a part of it has no checkpoint in that
+//! part: of two side requests of VS Code's that shared 4,139 tokens with the next one, the one parked so was
+//! taken back for being the first, and the 6,299 tokens were read whole where the other went on from 4,109.
 //! What the context shares with the prompt stays where it is either way. The model's own turns of a
 //! parked conversation render its requests as they do the context's (`own`).
 //!
@@ -96,12 +100,12 @@ pub(super) fn common(held: &[u32], prompt: &[u32]) -> usize {
     held.iter().zip(prompt).take_while(|(a, b)| a == b).count()
 }
 
-/// Which parked conversation to take back for a prompt, if any (`switch`): the one that holds most of it,
-/// where that is LEAST tokens more than the context keeps (`kept`). `upto`: where the prompt's first
-/// picture begins (a parked conversation holds none), or its last token, which is always run.
-pub(super) fn best(parked: &[(usize, &[u32])], prompt: &[u32], kept: usize, upto: usize) -> Option<usize> {
-    let (i, n) = parked.iter().map(|&(i, held)| (i, common(held, prompt).min(upto))).max_by_key(|&(i, n)| (n, std::cmp::Reverse(i)))?;
-    (n >= kept + LEAST).then_some(i)
+/// Which parked conversation to take back for a prompt, if any (`switch`), of `parked`, each one's index and where the
+/// prompt would go on from with it: the furthest, where that is LEAST tokens further than with the context (`live`); of
+/// equals the first.
+pub(super) fn best(parked: &[(usize, usize)], live: usize) -> Option<usize> {
+    let &(i, from) = parked.iter().max_by_key(|&&(i, from)| (from, std::cmp::Reverse(i)))?;
+    (from >= live + LEAST).then_some(i)
 }
 
 /// Why parking is off for a whole server, or None: no slots asked for (`slots`), --shed (its edge is of
@@ -127,14 +131,13 @@ pub(super) struct Plan {
     pub(super) not_parked: Option<&'static str>,
 }
 
-/// The switch before the read of `prompt` (the module's documentation), from the context's `held` tokens, the
-/// `kept` of them the prompt shares, and `live`: why the context itself cannot be parked (it holds pictures,
-/// or the engine is not where its tokens end), or None. `parked`: each parked conversation's index and tokens;
-/// `upto`: where the prompt's first picture begins, or its last token.
-pub(super) fn plan(parked: &[(usize, &[u32])], prompt: &[u32], held: usize, kept: usize, upto: usize, live: Option<&'static str>) -> Plan {
-    let back = best(parked, prompt, kept, upto);
+/// The switch before a prompt's read (the module's documentation), from the context's `held` tokens, the `kept` of
+/// them the prompt shares and where it would go on from with them (`live`), and each parked conversation's index and
+/// where the prompt would go on from with that one (`parked`). `why`: why the context itself cannot be parked (it holds
+/// pictures, or the engine is not where its tokens end), or None.
+pub(super) fn plan(parked: &[(usize, usize)], held: usize, kept: usize, live: usize, why: Option<&'static str>) -> Plan {
     let away = held >= LEAST && held - kept.min(held) >= LEAST;
-    Plan { back, park: away && live.is_none(), not_parked: live.filter(|_| away) }
+    Plan { back: best(parked, live), park: away && why.is_none(), not_parked: why.filter(|_| away) }
 }
 
 impl Server {
@@ -161,16 +164,17 @@ impl Server {
             return Ok(Some(format!("parking is off from here on ({why}): the parked conversations' {gone} tokens are let go")));
         }
         let kept = self.kept(prompt, marks);
+        // A parked conversation holds no picture, so it shares the prompt up to the first one; and the last token is always run.
         let upto = marks.first().map_or(prompt.len() - 1, |m| m.0).min(prompt.len() - 1);
-        let live = if !self.pictured.is_empty() {
+        let why = if !self.pictured.is_empty() {
             Some("the context holds pictures")
         } else if self.m.pos != self.held.len() {
             Some("the engine is not where the context's tokens end")
         } else {
             None
         };
-        let listed: Vec<(usize, &[u32])> = self.parked.iter().enumerate().map(|(i, s)| (i, s.held.as_slice())).collect();
-        let Plan { back, park, not_parked } = plan(&listed, prompt, self.held.len(), kept, upto, live);
+        let listed: Vec<(usize, usize)> = self.parked.iter().enumerate().map(|(i, s)| (i, s.parked.goes_on_from(common(&s.held, prompt).min(upto)))).collect();
+        let Plan { back, park, not_parked } = plan(&listed, self.held.len(), kept, self.m.goes_on_from(kept), why);
         let mut said = vec![];
         if let Some(why) = not_parked {
             said.push(format!("the context's {} tokens are not parked ({why}) and the prompt goes on from token {kept}", self.held.len()));
@@ -269,40 +273,31 @@ mod tests {
 
     #[test]
     fn a_context_that_holds_pictures_is_never_parked() {
-        let a: Vec<u32> = (0..5000).collect();
-        let other: Vec<u32> = (0..3000).map(|t| t + 100_000).collect();
-        // The prompt throws the context away: parked where it can be,
-        assert_eq!(plan(&[], &other, a.len(), 0, other.len() - 1, None), Plan { back: None, park: true, not_parked: None });
+        // The prompt throws the context's 5,000 tokens away: parked where they can be,
+        assert_eq!(plan(&[], 5000, 0, 0, None), Plan { back: None, park: true, not_parked: None });
         // and not where it holds pictures, which is said: the context is overwritten as without parking.
-        let p = plan(&[], &other, a.len(), 0, other.len() - 1, Some("the context holds pictures"));
+        let p = plan(&[], 5000, 0, 0, Some("the context holds pictures"));
         assert_eq!(p, Plan { back: None, park: false, not_parked: Some("the context holds pictures") });
         // A short context, or one the prompt keeps, is neither parked nor said.
-        assert_eq!(plan(&[], &other, LEAST - 1, 0, other.len() - 1, Some("x")), Plan { back: None, park: false, not_parked: None });
-        assert_eq!(plan(&[], &a, a.len(), a.len() - 1, a.len() - 1, None), Plan { back: None, park: false, not_parked: None });
-        // A parked one is taken back with the context parked; not past the prompt's first picture.
-        let prompt_a: Vec<u32> = a.iter().copied().chain([7]).collect();
-        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, prompt_a.len() - 1, None), Plan { back: Some(0), park: true, not_parked: None });
-        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, 100, None).back, None);
+        assert_eq!(plan(&[], LEAST - 1, 0, 0, Some("x")), Plan { back: None, park: false, not_parked: None });
+        assert_eq!(plan(&[], 5000, 4999, 4096, None), Plan { back: None, park: false, not_parked: None });
+        // A parked one is taken back with the context parked; not where it goes no further than the context.
+        assert_eq!(plan(&[(0, 5000)], 3000, 0, 0, None), Plan { back: Some(0), park: true, not_parked: None });
+        assert_eq!(plan(&[(0, 100)], 3000, 0, 0, None).back, None);
     }
 
     #[test]
-    fn a_parked_conversation_is_taken_back_where_it_holds_least_more() {
+    fn a_parked_conversation_is_taken_back_where_the_prompt_goes_on_further_from_it() {
         let a: Vec<u32> = (0..5000).collect();
         let mut b = a.clone();
         b[11] = 99_999; // another conversation from token 11, as Claude Code's side requests are
         let prompt_a: Vec<u32> = a.iter().copied().chain([7, 7, 7]).collect();
-        assert_eq!(common(&a, &prompt_a), 5000);
-        // The context holds b: 11 tokens of a's next prompt; the parked a holds all 5,000.
-        assert_eq!(best(&[(0, &a)], &prompt_a, common(&b, &prompt_a), prompt_a.len() - 1), Some(0));
-        // Not for fewer than LEAST more than the context keeps.
-        assert_eq!(best(&[(0, &a)], &prompt_a, 5000 - LEAST + 1, prompt_a.len() - 1), None);
-        // Up to the prompt's first picture only.
-        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 500), None);
-        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 11 + LEAST), Some(0));
-        // Of two, the one that holds more; of equals, the first.
-        let short: Vec<u32> = a[..2000].to_vec();
-        assert_eq!(best(&[(0, &short), (1, &a)], &prompt_a, 0, prompt_a.len() - 1), Some(1));
-        assert_eq!(best(&[(0, &a), (1, &a)], &prompt_a, 0, prompt_a.len() - 1), Some(0));
-        assert_eq!(best(&[], &prompt_a, 0, prompt_a.len() - 1), None);
+        assert_eq!((common(&a, &prompt_a), common(&b, &prompt_a)), (5000, 11));
+        // The parked a goes on from its end, the context, which shares 11 tokens, from none: not for fewer than LEAST more.
+        assert_eq!((best(&[(0, 5000)], 0), best(&[(0, 5000)], 5000 - LEAST), best(&[(0, 5000)], 5000 - LEAST + 1)), (Some(0), Some(0), None));
+        // Of two, the one it goes on from further; of equals, the first; of none, none.
+        assert_eq!((best(&[(0, 2000), (1, 5000)], 0), best(&[(0, 5000), (1, 5000)], 0), best(&[], 0)), (Some(1), Some(0), None));
+        // Two side requests that share 4,139 tokens each with the prompt, the first without its checkpoints there.
+        assert_eq!(best(&[(0, 0), (1, 4109)], 0), Some(1));
     }
 }

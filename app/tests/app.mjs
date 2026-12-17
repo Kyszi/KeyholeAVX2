@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { shellEnv } from "../app.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
+import { take } from "../engine/rig.mjs";
 import { fit, ramMost } from "../fit.mjs";
 import { FILES, STARTS } from "../models/catalog.mjs";
 import { start } from "../host/start.mjs";
@@ -292,6 +293,17 @@ try {
     await until(s => s.app.phase === "idle", "the end of the wait");
     await sleep(300);
     assert.deepStrictEqual([fs.readdirSync(path.join(repo, "results", "cache", "rig.queue")), fs.existsSync(path.join(lock, "who")), starts().length], [[], true, 5]);
+    fs.rmSync(lock, { recursive: true });
+    // A holder ended with all it had started, or with the PC, frees nothing. Its line names its process: one that has been
+    // gone for a while (10 s, 0.3 s here) loses its lock to the next waiter, and one that runs keeps it.
+    const held = pid => { fs.mkdirSync(lock, { recursive: true }); fs.writeFileSync(path.join(lock, "who"), `owner, since 12:00:00: serve (process ${pid})\n`); };
+    held(spawnSync(process.execPath, ["-e", ""]).pid);
+    const asked7 = Date.now(), rig = await take(repo, { gone: 300 });
+    assert.ok(Date.now() - asked7 >= 300 && rig.line.endsWith(`: serve (process ${process.pid})`), rig.line);
+    rig.release();
+    assert.strictEqual(fs.existsSync(lock), false);
+    held(process.pid);
+    assert.deepStrictEqual([await take(repo, { gone: 300, signal: AbortSignal.timeout(1500) }), fs.existsSync(path.join(lock, "who"))], [null, true]);
     fs.rmSync(lock, { recursive: true });
 
     // 7b. Settings. A further switch is a KEYHOLE_ variable the scripts or the engine know, with a value of plain

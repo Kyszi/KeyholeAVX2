@@ -297,7 +297,7 @@ Files: `qwen4/keep.rs` (`keep`, `rewind`, `restart`), `room.rs` (`leaves`), `qwe
 
 With `--vision` the server reads the vision part when the first picture comes that it has not seen, and keeps it from
 then on: 834 MB of RAM and 224 MB of VRAM for Flash-Next's (`docs/qwen4-vision.md`; `server/pictures.rs`, `Eyes`),
-0.11 to 0.90 s to encode a picture (`results/client.md`, "A picture reaches the model"). A picture is at most 1,024
+0.06 to 0.47 s to encode a picture of 64 to 1,008 tokens ([qwen4-vision.md](qwen4-vision.md), section 16). A picture is at most 1,024
 tokens (`--picture-tokens`), its rows kept by the hash of its bytes while the conversation sends it again; the text
 model reads them where `<|image_pad|>` stands, turned by M-RoPE positions (`qwen4/picture.rs`). Qwen4-35B-A3B's vision
 part is the same encoder with F16 matrices and rows of 2,048; the server refuses at its start one whose rows are not the

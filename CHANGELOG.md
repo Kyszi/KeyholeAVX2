@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.17 (2026-12-17)
 
 ### The engine (`engine/`)
 
@@ -10,6 +10,17 @@
   answers, the slowest after 2.2 ms. `/health` says 503 and `{"status":"loading"}` while the model loads, then 200 and
   `{"status":"ok","busy":false}` (`true` while a request is with the model). A request whose client went away while it
   waited is dropped: before, one that did not stream took the context from the conversation that held it.
+- **Side requests in twos go on from what they share.** Where a program sends two requests of side conversations in a row
+  between its main one's (VS Code's Copilot does), the next side request was read whole: the conversation put back for it
+  was the one that had nothing to go on from at that place. The one the prompt goes on from the furthest is put back now:
+  2.2 s for 5.3 a request of 6,100 tokens on the reference PC, the same replies
+  ([results/park.md](results/park.md)).
+- **A picture is encoded in six tenths of the time.** A screenshot (1,008 tokens) takes 0.48 s for 0.81 on the reference
+  PC, one at no cap (2,040 tokens) 1.32 s for 2.18, a small one (64 tokens) 0.06 s for 0.07, and the rows are the same
+  bytes. The vision encoder's products waited for memory twelve times a block where twice does; its attention made every
+  thread load the same key from workgroup memory, and reads it once a wave now; the resize before it runs on several
+  threads ([docs/qwen4-vision.md](docs/qwen4-vision.md#16-the-encoders-kernels-a-second-pass-2026-12-17)).
+  `KEYHOLE_VISION_TILES=1` gives the attention as it was, to compare on another card.
 
 ### The app (`app/`)
 
@@ -17,6 +28,9 @@
   for a program), `keyhole-cli pull NAME` downloads one with its drafting head and vision file, and `keyhole-cli serve NAME`
   serves it to other programs with the app's settings, for a terminal or a program that starts the engine itself. It needs
   no Git ([docs/other-tools.md](docs/other-tools.md)).
+- **A start no longer waits up to 12 minutes for a holder that is gone.** After a crash of the PC, or an app ended together
+  with everything it had started, the lock that keeps one engine running at a time stayed. It names its process now, and
+  the next start clears it once that process has been gone for 10 s.
 - **The Engine page counts every request, whatever program sent it.** The engine's log names a request through
   OpenAI's API (VS Code, OpenCode and most other programs) `chatcmpl-N`, and the app looked for Anthropic's `msg_N`
   alone: with such a program the session's writing and reading speeds, each request's graph and the context held stayed
@@ -27,6 +41,9 @@
 - **Other PCs** ([docs/benchmarks.md](docs/benchmarks.md)): the first, an RX 9070 XT with a Ryzen 7 9800X3D, measured
   with Measure this PC on 0.1.16 (issue #14): UD-IQ4_XS's code reply written at 309.3 tok/s where the reference PC
   writes 252.61, the code prompt read at 1,312.0 tok/s (951.2), a tool's result at 1,026.9 (832.06).
+- **What a longer context costs, filled or not** ([docs/modes.md](docs/modes.md), "Context: how much it holds, and what
+  that costs"): a recorded coding session on UD-IQ4_XS, from 80,000 tokens on, wrote 189 tok/s with a context of 524,288
+  and 200 with 262,144. The shortest context that holds the work is the fastest one.
 
 ## 0.1.16 (2026-12-16)
 

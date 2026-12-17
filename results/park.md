@@ -61,6 +61,30 @@ context of 262,144 (16-bit keys, the cache):
   freed it (`Gpu::host`'s memory is never freed): 128 MB of RAM at every switch, kept until the engine ended. The
   two are now made once, at the first switch (`Qwen4::stage`).
 
+**Two side requests in a row, since 2026-12-17.** Copilot also sends side requests two in a row, each a conversation of
+its own that starts as the others do. The second goes on from what the two share, so the first is parked without its
+checkpoints there: they stay with the context. The next side request shares as many tokens with the one as with the
+other, and the server took back the first, which had nothing to go on from at that place: in a served session (issue #13)
+6,299 and 6,665 tokens were read whole, in 3.2 and 3.5 s, where the side requests beside them kept 4,109. The server now
+takes back the conversation the prompt goes on from the furthest (`Parked::goes_on_from`: its end, or its latest
+checkpoint at or before the place where the two part), not the one that shares the most tokens with it. Conversations of
+that kind (`lab/interleave.py`, `twos`: the long one, and two side requests of some 6,100 tokens after each of its six)
+on the reference PC, UD-IQ4_XS, one run a build:
+
+```
+KEYHOLE_SAMPLING=request node app/cli.mjs serve qwen4-35b-iq4xs --port PORT --ctx 65536 --ram-gb 16
+python -I lab/interleave.py PORT OUT.json twos
+```
+
+| | Before | Since |
+|---|---|---|
+| the eighteen requests, at the client | 63.97 s | 46.85 s |
+| the first side request of the second two and after | 5.07 to 5.53 s each, 0 kept | 2.15 to 2.30 s each, 4,109 kept |
+| the second of them | 1.80 to 2.12 s each, 4,109 kept | 1.69 to 2.05 s each, 4,109 kept |
+| the long conversation's requests after its first | 1.37 to 1.62 s each | 1.19 to 1.36 s each |
+
+The eighteen replies are the same in both, word for word.
+
 The record below is of 2026-12-13.
 
 A served context holds one conversation. A client that interleaves two of them has each switch read the other's whole
@@ -182,6 +206,9 @@ change), parked and taken back again: 63 of 63 and KL 0.00e0, plain and with the
 
 ## Not checked
 
+- Three side requests or more in a row, each with 1,024 tokens of its own or more: with `KEYHOLE_PARK=2` the third parks
+  the second, and the long conversation, by then the one parked the longest, leaves and is read whole at its next
+  request. The two sessions of Copilot's at hand have one or two in a row.
 - A real Claude Code session with it (the session above is scripted), on either PC; more than two conversations, or
   `KEYHOLE_PARK=2`.
 - A switch that takes a context back and parks the live one counts the RAM before the one taken back is let go, so both

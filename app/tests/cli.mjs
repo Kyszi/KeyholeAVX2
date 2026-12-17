@@ -115,6 +115,8 @@ try {
     if (process.platform === "win32") {
         const typed = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "list", "--json", "--models", folder], { env, encoding: "utf8", windowsHide: true });
         assert.deepEqual([typed.status, JSON.parse(typed.stdout).folder], [0, folder], typed.stderr);
+        const wrong = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "serve", "nothing"], { env, encoding: "utf8", windowsHide: true });
+        assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr.trim()], [1, "", "there is no model nothing: keyhole-cli list names them"]);
     }
     console.log("ok: the list, names, a start's choices, a serve stopped, its caller ended, its engine's own end, a pull");
 } finally {

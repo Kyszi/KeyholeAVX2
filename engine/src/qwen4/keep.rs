@@ -78,7 +78,22 @@ pub(super) fn head_ring() -> bool {
     *ON.get_or_init(|| std::env::var_os("KEYHOLE_HEAD_RING").is_none_or(|v| v != "0"))
 }
 
+/// Where a sequence of `end` positions goes on from for a prompt that shares its first `shared` tokens, as `rewind` finds
+/// it: from its end where the prompt goes on there, else from the latest of its checkpoints (`at`, in order) at or before
+/// the place where the two part; 0 with none there: the prompt is read whole.
+pub(super) fn goes_on_from(mut at: impl DoubleEndedIterator<Item = usize>, end: usize, shared: usize) -> usize {
+    if shared >= end {
+        return end;
+    }
+    at.rfind(|&pos| pos <= shared).unwrap_or(0)
+}
+
 impl Qwen4 {
+    /// Where the context would go on from for a prompt that shares its first `shared` tokens: what `rewind` would return.
+    pub fn goes_on_from(&self, shared: usize) -> usize {
+        goes_on_from(self.checkpoints.iter().map(|c| c.pos), if self.broken { usize::MAX } else { self.pos }, shared)
+    }
+
     /// Forgets the context: the next token is at position 0, and the state is zero.
     pub fn reset(&mut self) {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());

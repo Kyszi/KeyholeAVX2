@@ -79,13 +79,15 @@ enum Kind {
 }
 
 impl Kind {
-    fn load(self) -> &'static str {
-        match self {
-            Kind::Q8 => LOAD_Q8,
-            Kind::Bf16 => LOAD_BF16,
-            Kind::F16 => LOAD_F16,
-            Kind::F32 => LOAD_F32,
-        }
+    /// TILED for weights of this kind: how it declares them (WORDS) and brings a block's in (LOAD).
+    fn tiled(self) -> String {
+        let (words, load) = match self {
+            Kind::Q8 => ("array<u32>", LOAD_Q8),
+            Kind::Bf16 => ("array<vec4<u32>>", LOAD_BF16),
+            Kind::F16 => ("array<vec4<u32>>", LOAD_F16),
+            Kind::F32 => ("array<vec4<u32>>", LOAD_F32),
+        };
+        [k::POS, &TILED.replace("WORDS", words).replace("LOAD", load)].concat()
     }
 }
 
@@ -259,13 +261,18 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 /// walks the blocks: each block's 64 x 32 inputs and 64 x 32 weights (decoded to f32) go through
 /// workgroup memory, laid out [k][4 positions or rows] so that a thread reads a vec4 of each per
 /// k for 16 multiply-adds. (qwen4_kernels' products, which read both from memory for each tile of
-/// 8 x 8, took 2.2 s of a screenshot's 3.8.) Dispatch (ceil(count / 64), ceil(ROWS / 64)).
+/// 8 x 8, took 2.2 s of a screenshot's 3.8.) A thread brings in 8 of a position's 32 inputs and 8
+/// of a row's 32 weights (LOAD) with three loads asked for one after another and waited for
+/// together. (Until 0.1.16 it asked for one value at a time in a loop whose turns the driver could
+/// not count, twelve a block, and waited for each before the next: 389 ms of a screenshot for 246,
+/// where the multiply-adds alone take 189.) The sums are as they were, so the rows keep their
+/// bytes. Dispatch (ceil(count / 64), ceil(ROWS / 64)).
 const TILED: &str = r#"
 override ROWS: u32;
 override BLOCKS: u32;
 @group(0) @binding(0) var<uniform> pp: Pos;
-@group(0) @binding(1) var<storage, read> w: array<u32>;
-@group(0) @binding(2) var<storage, read> x: array<f32>;          // [position][BLOCKS * 32]
+@group(0) @binding(1) var<storage, read> w: WORDS;
+@group(0) @binding(2) var<storage, read> x: array<vec4<f32>>;    // [position][BLOCKS * 32]
 @group(0) @binding(3) var<storage, read_write> y: array<f32>;    // [position][ROWS]
 
 var<workgroup> xs: array<vec4<f32>, 512>; // [k][position / 4]
@@ -279,18 +286,26 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let tx = lane % 16u; // rows r0 + 4 tx ..
     let ty = lane / 16u; // positions t0 + 4 ty ..
     let cols = BLOCKS * 32u;
+    // What a thread brings in of each block: of position t0 + own and of row r0 + own, the eight k from k0.
+    let own = lane / 4u;
+    let k0 = (lane % 4u) * 8u;
+    let slot = own / 4u;
+    let el = own % 4u;
+    let xrow = (min(t0 + own, n - 1u) * cols + k0) / 4u;
+    let wrow = min(r0 + own, ROWS - 1u);
     var acc0 = vec4<f32>(0.0);
     var acc1 = vec4<f32>(0.0);
     var acc2 = vec4<f32>(0.0);
     var acc3 = vec4<f32>(0.0);
     for (var b = 0u; b < BLOCKS; b++) {
         workgroupBarrier();
-        for (var e = lane; e < 2048u; e += 256u) {
-            let p = e / 32u;
-            let kk = e % 32u;
-            xs[kk * 16u + p / 4u][p % 4u] = x[min(t0 + p, n - 1u) * cols + b * 32u + kk];
-        }
+        let xa = x[xrow + b * 8u];
+        let xb = x[xrow + b * 8u + 1u];
         LOAD
+        for (var i = 0u; i < 4u; i++) {
+            xs[(k0 + i) * 16u + slot][el] = xa[i];
+            xs[(k0 + 4u + i) * 16u + slot][el] = xb[i];
+        }
         workgroupBarrier();
         for (var kk = 0u; kk < 32u; kk++) {
             let a = xs[kk * 16u + ty];
@@ -315,50 +330,50 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 "#;
 
 /// TILED's weights in Q8_0, split by kernels::split: block (r, b)'s 32 codes are words
-/// (r * BLOCKS + b) * 8 .., its fp16 scale after all the codes. A thread decodes 4 weights at a time.
+/// (r * BLOCKS + b) * 8 .., its fp16 scale after all the codes. A thread: the 8 weights of its row
+/// from k0, two words of codes, and the block's scale.
 const LOAD_Q8: &str = r#"
-        for (var e = lane; e < 512u; e += 256u) {
-            let row = e / 8u;
-            let word = e % 8u;
-            let id = min(r0 + row, ROWS - 1u) * BLOCKS + b;
-            let scale = unpack2x16float(w[ROWS * BLOCKS * 8u + id / 2u])[id % 2u];
-            let q = vec4<f32>(unpack4xI8(w[id * 8u + word]));
-            for (var c = 0u; c < 4u; c++) {
-                ws[(word * 4u + c) * 16u + row / 4u][row % 4u] = scale * q[c];
-            }
+        let id = wrow * BLOCKS + b;
+        let wh = w[ROWS * BLOCKS * 8u + id / 2u];
+        let wa = w[id * 8u + k0 / 4u];
+        let wb = w[id * 8u + k0 / 4u + 1u];
+        let scale = unpack2x16float(wh)[id % 2u];
+        let qa = vec4<f32>(unpack4xI8(wa));
+        let qb = vec4<f32>(unpack4xI8(wb));
+        for (var i = 0u; i < 4u; i++) {
+            ws[(k0 + i) * 16u + slot][el] = scale * qa[i];
+            ws[(k0 + 4u + i) * 16u + slot][el] = scale * qb[i];
         }
 "#;
 
 /// TILED's weights in BF16, rows of BLOCKS * 32, two to a word (the first in its low half): a
-/// weight's f32 is its 16 bits followed by 16 zero bits.
+/// weight's f32 is its 16 bits followed by 16 zero bits. A thread: the 8 of its row from k0, four words.
 const LOAD_BF16: &str = r#"
-        for (var e = lane; e < 1024u; e += 256u) {
-            let row = e / 16u;
-            let pair = e % 16u;
-            let word = w[(min(r0 + row, ROWS - 1u) * cols + b * 32u) / 2u + pair];
-            ws[(2u * pair) * 16u + row / 4u][row % 4u] = bitcast<f32>(word << 16u);
-            ws[(2u * pair + 1u) * 16u + row / 4u][row % 4u] = bitcast<f32>(word & 0xffff0000u);
+        let ww = w[(wrow * cols + b * 32u + k0) / 8u];
+        for (var i = 0u; i < 4u; i++) {
+            ws[(k0 + 2u * i) * 16u + slot][el] = bitcast<f32>(ww[i] << 16u);
+            ws[(k0 + 2u * i + 1u) * 16u + slot][el] = bitcast<f32>(ww[i] & 0xffff0000u);
         }
 "#;
 
 /// TILED's weights in F16, rows of BLOCKS * 32, two to a word (the first in its low half): each
-/// weight's f32 is unpack2x16float's, its exact value.
+/// weight's f32 is unpack2x16float's, its exact value. A thread: the 8 of its row from k0, four words.
 const LOAD_F16: &str = r#"
-        for (var e = lane; e < 1024u; e += 256u) {
-            let row = e / 16u;
-            let pair = e % 16u;
-            let two = unpack2x16float(w[(min(r0 + row, ROWS - 1u) * cols + b * 32u) / 2u + pair]);
-            ws[(2u * pair) * 16u + row / 4u][row % 4u] = two.x;
-            ws[(2u * pair + 1u) * 16u + row / 4u][row % 4u] = two.y;
+        let ww = w[(wrow * cols + b * 32u + k0) / 8u];
+        for (var i = 0u; i < 4u; i++) {
+            let two = unpack2x16float(ww[i]);
+            ws[(k0 + 2u * i) * 16u + slot][el] = two.x;
+            ws[(k0 + 2u * i + 1u) * 16u + slot][el] = two.y;
         }
 "#;
 
-/// TILED's weights in f32, rows of BLOCKS * 32.
+/// TILED's weights in f32, rows of BLOCKS * 32. A thread: the 8 of its row from k0.
 const LOAD_F32: &str = r#"
-        for (var e = lane; e < 2048u; e += 256u) {
-            let row = e / 32u;
-            let kk = e % 32u;
-            ws[kk * 16u + row / 4u][row % 4u] = bitcast<f32>(w[min(r0 + row, ROWS - 1u) * cols + b * 32u + kk]);
+        let wa = w[(wrow * cols + b * 32u + k0) / 4u];
+        let wb = w[(wrow * cols + b * 32u + k0) / 4u + 1u];
+        for (var i = 0u; i < 4u; i++) {
+            ws[(k0 + i) * 16u + slot][el] = bitcast<f32>(wa[i]);
+            ws[(k0 + 4u + i) * 16u + slot][el] = bitcast<f32>(wb[i]);
         }
 "#;
 
@@ -453,10 +468,102 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 "#;
 
 /// Attention with no mask over all positions, per head of 72: o = softmax(q k / sqrt 72) v. A
-/// thread per query, 64 to a workgroup, which walks the keys and values in tiles of TILE through
-/// workgroup memory and takes them one at a time with a running maximum and sum (never a row of
-/// scores, which would not stay in registers). A head is 18 vec4. Dispatch (ceil(count / 64), 16).
+/// thread per query, 64 to a workgroup, which walks the keys four at a time and takes each with a
+/// running maximum and sum (never a row of scores, which would not stay in registers). Every
+/// thread of a workgroup reads the same keys and values, at addresses that depend on nothing of
+/// the thread: this card's driver then loads them once a wave into scalar registers and multiplies
+/// from there, with no workgroup memory and no barrier (ATTEND_TILES brought them in through
+/// workgroup memory, where each of 64 threads loaded the same 16 bytes: 316 ms of a screenshot
+/// for 152). A score is its 72 products summed in one order, the order the driver gave
+/// ATTEND_TILES (dims 0 1 2 3, then 5 4 6 7, 9 8 10 11, ...), so the rows keep their bytes; four
+/// keys' sums go side by side because a sum alone waits for each of its additions. Where none of
+/// the four scores is a new maximum, what was summed is not scaled, which multiplied it by 1.
+/// The patches are a multiple of four (both sides of the grid are even). Dispatch
+/// (ceil(count / 64), 16).
 const ATTEND: &str = r#"
+const D4 = 18u;     // a head's 72 dims, four at a time
+const ROW4 = 864u;  // a position's q, k and v
+override SCALE: f32;
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> qkv: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> o: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
+    let n = pp.count;
+    let head = group.y;
+    let qi = group.x * 64u + lane;
+    let qa = min(qi, n - 1u) * ROW4 + head * D4;
+    var q: array<vec4<f32>, 18>;
+    var acc: array<vec4<f32>, 18>;
+    for (var d = 0u; d < D4; d++) {
+        q[d] = qkv[qa + d];
+        acc[d] = vec4<f32>(0.0);
+    }
+    let one = f32(min(n, 1u)); // 1, which the driver cannot know
+    var m = -3.0e38;
+    var l = 0.0;
+    for (var j = 0u; j < n; j += 4u) {
+        let b0 = j * ROW4 + head * D4;
+        let b1 = b0 + ROW4;
+        let b2 = b1 + ROW4;
+        let b3 = b2 + ROW4;
+        let k0 = qkv[b0 + 288u];
+        let k1 = qkv[b1 + 288u];
+        let k2 = qkv[b2 + 288u];
+        let k3 = qkv[b3 + 288u];
+        var s4 = vec4<f32>(q[0].x) * vec4<f32>(k0.x, k1.x, k2.x, k3.x);
+        s4 = fma(vec4<f32>(q[0].y), vec4<f32>(k0.y, k1.y, k2.y, k3.y), s4);
+        s4 = fma(vec4<f32>(q[0].z), vec4<f32>(k0.z, k1.z, k2.z, k3.z), s4);
+        s4 = fma(vec4<f32>(q[0].w), vec4<f32>(k0.w, k1.w, k2.w, k3.w), s4);
+        for (var d = 1u; d < D4; d++) {
+            let a0 = qkv[b0 + 288u + d];
+            let a1 = qkv[b1 + 288u + d];
+            let a2 = qkv[b2 + 288u + d];
+            let a3 = qkv[b3 + 288u + d];
+            s4 = fma(vec4<f32>(q[d].y), vec4<f32>(a0.y, a1.y, a2.y, a3.y), s4);
+            s4 = fma(vec4<f32>(q[d].x), vec4<f32>(a0.x, a1.x, a2.x, a3.x), s4);
+            s4 = fma(vec4<f32>(q[d].z), vec4<f32>(a0.z, a1.z, a2.z, a3.z), s4);
+            s4 = fma(vec4<f32>(q[d].w), vec4<f32>(a0.w, a1.w, a2.w, a3.w), s4);
+        }
+        let sc4 = s4 * SCALE;
+        if (any(sc4 > vec4<f32>(m))) {
+            for (var c = 0u; c < 4u; c++) {
+                let top = max(m, sc4[c]);
+                let fix = exp(m - top);
+                let p = exp(fma(SCALE, s4[c], -top));
+                l = fma(fix, l, p);
+                let v0 = b0 + c * ROW4 + 576u;
+                for (var d = 0u; d < D4; d++) {
+                    acc[d] = fma(vec4<f32>(p), qkv[v0 + d], acc[d] * fix);
+                }
+                m = top;
+            }
+        } else {
+            let p4 = exp(fma(vec4<f32>(SCALE), s4, vec4<f32>(-m)));
+            for (var c = 0u; c < 4u; c++) {
+                let p = p4[c];
+                l = fma(p, one, l);
+                let v0 = b0 + c * ROW4 + 576u;
+                for (var d = 0u; d < D4; d++) {
+                    acc[d] = fma(vec4<f32>(p), qkv[v0 + d], acc[d]);
+                }
+            }
+        }
+    }
+    if (qi < n) {
+        let at = qi * 288u + head * D4;
+        for (var d = 0u; d < D4; d++) {
+            o[at + d] = acc[d] / l;
+        }
+    }
+}
+"#;
+
+/// The attention as it was until 0.1.16, kept for a comparison (KEYHOLE_VISION_TILES=1) and for a
+/// driver that loads ATTEND's keys once a thread: the same sums in the same order, a key at a
+/// time, the keys and values in tiles of TILE through workgroup memory. Same dispatch.
+const ATTEND_TILES: &str = r#"
 const D4 = 18u;     // a head's 72 dims, four at a time
 const ROW4 = 864u;  // a position's q, k and v
 const TILE = 32u;
@@ -579,9 +686,24 @@ pub fn target_size(w: usize, h: usize, min: usize, max: usize) -> (usize, usize)
     }
 }
 
+/// Fills `out`, rows of `row` bytes, by `make(its number, the row)`, the rows shared out among up to
+/// eight threads: for rows that depend on nothing of one another (`resize`'s, whose sums are of
+/// integers and so the same whichever thread makes them).
+fn rows_beside(out: &mut [u8], row: usize, make: impl Fn(usize, &mut [u8]) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let each = (out.len() / row).div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        for (part, rows) in out.chunks_mut(each * row).enumerate() {
+            let make = &make;
+            s.spawn(move || rows.chunks_exact_mut(row).enumerate().for_each(|(i, r)| make(part * each + i, r)));
+        }
+    });
+}
+
 /// llama.cpp's resize (mtmd-image.cpp resize_pillow, a copy of Pillow's): bicubic with a = -0.5,
 /// widened by the ratio when shrinking, weights rounded to 22 fractional bits, a horizontal pass
-/// to 8 bits and then a vertical one. RGB [y][x][3] of w x h to w2 x h2.
+/// to 8 bits and then a vertical one. RGB [y][x][3] of w x h to w2 x h2. Each pass's rows are made
+/// beside one another (`rows_beside`): a screenshot of 1920 x 1080 took 25 ms on one thread.
 pub fn resize(rgb: &[u8], w: usize, h: usize, w2: usize, h2: usize) -> Vec<u8> {
     fn cubic(x: f64) -> f64 {
         let (x, a) = (x.abs(), -0.5);
@@ -619,23 +741,24 @@ pub fn resize(rgb: &[u8], w: usize, h: usize, w2: usize, h2: usize) -> Vec<u8> {
     if w2 != w {
         let ws = weights(w, w2);
         let mut out = vec![0; w2 * ch * 3];
-        for y in 0..ch {
+        rows_beside(&mut out, w2 * 3, |y, row| {
             for (x, (lo, k)) in ws.iter().enumerate() {
                 for c in 0..3 {
-                    out[(y * w2 + x) * 3 + c] = clip(k.iter().enumerate().map(|(i, &wt)| img[(y * cw + lo + i) * 3 + c] as i64 * wt).sum());
+                    row[x * 3 + c] = clip(k.iter().enumerate().map(|(i, &wt)| img[(y * cw + lo + i) * 3 + c] as i64 * wt).sum());
                 }
             }
-        }
+        });
         (img, cw) = (out, w2);
     }
     if h2 != h {
         let ws = weights(h, h2);
         let mut out = vec![0; cw * h2 * 3];
-        for (y, (lo, k)) in ws.iter().enumerate() {
-            for x in 0..cw * 3 {
-                out[y * cw * 3 + x] = clip(k.iter().enumerate().map(|(i, &wt)| img[(lo + i) * cw * 3 + x] as i64 * wt).sum());
+        rows_beside(&mut out, cw * 3, |y, row| {
+            let (lo, k) = &ws[y];
+            for (x, to) in row.iter_mut().enumerate() {
+                *to = clip(k.iter().enumerate().map(|(i, &wt)| img[(lo + i) * cw * 3 + x] as i64 * wt).sum());
             }
-        }
+        });
         img = out;
     }
     img
@@ -765,11 +888,13 @@ impl Vision {
         let ((k0, mm0), (k2, mm2)) = (matrix(&g, &mut file, "mm.0.weight", MERGED, MERGED)?, matrix(&g, &mut file, "mm.2.weight", width, MERGED)?);
 
         let f = |v: usize| v as f64;
-        let product = |kind: Kind, rows: usize, cols: usize| gpu.kernel(&[k::POS, &TILED.replace("LOAD", kind.load())].concat(), &[("ROWS", f(rows)), ("BLOCKS", f(cols / 32))]);
+        let product = |kind: Kind, rows: usize, cols: usize| gpu.kernel(&kind.tiled(), &[("ROWS", f(rows)), ("BLOCKS", f(cols / 32))]);
         let ln = |w: usize, b: usize| gpu.kernel(&[k::POS, REDUCE, LN].concat(), &[("C", f(C)), ("WOFF", f(w)), ("BOFF", f(b)), ("EPS", eps)]);
         let bias = |cols: usize, at: usize, mode: usize| gpu.kernel(&[k::POS, INDEX, BIAS].concat(), &[("COLS", f(cols)), ("BOFF", f(at)), ("MODE", f(mode))]);
         let add = |cols: usize, at: usize| gpu.kernel(&[k::POS, INDEX, ADD].concat(), &[("COLS", f(cols)), ("BOFF", f(at))]);
         let [kq, ko, ku, kd] = kinds.expect("27 blocks");
+        // KEYHOLE_VISION_TILES=1: the attention as it was until 0.1.16 (ATTEND_TILES), for a comparison.
+        let tiles = std::env::var_os("KEYHOLE_VISION_TILES").is_some_and(|v| v == "1");
         let pipes = Pipes {
             patch: product(Kind::F32, C, 3 * PATCH * PATCH),
             qkv: product(kq, QKV, C),
@@ -789,7 +914,7 @@ impl Vision {
             down_add: add(C, DOWNB),
             patch_add: add(C, PATCHB),
             rope: gpu.kernel(&[k::POS, INDEX, ROPE].concat(), &[]),
-            attend: gpu.kernel(&[k::POS, ATTEND].concat(), &[("SCALE", (1.0 / ((C / HEADS) as f64).sqrt()) as f32 as f64)]),
+            attend: gpu.kernel(&[k::POS, if tiles { ATTEND_TILES } else { ATTEND }].concat(), &[("SCALE", (1.0 / ((C / HEADS) as f64).sqrt()) as f32 as f64)]),
         };
         // Its VRAM, all of it now (`Work`): the rows given back fit in `y`.
         assert!(width <= 4 * C, "rows of {width} do not fit the encoder's working buffers");
@@ -831,21 +956,28 @@ impl Vision {
         let start = Instant::now();
         assert!(w2 % 32 == 0 && h2 % 32 == 0 && rgb.len() == w2 * h2 * 3, "a picture of {w2} x {h2} is not of a size the encoder takes");
         let (gh, gw) = (h2 / PATCH, w2 / PATCH);
-        let (n, tokens) = (gh * gw, gh * gw / 4);
+        let (n, tokens) = (gh * gw, gh * gw / 4); // four patches a token: the attention takes the keys in fours
         let order = merge_order(gh, gw);
-        // Each patch's 768 values in the order (channel, y, x), scaled to [-1, 1] as llama.cpp scales them.
+        // Each patch's 768 values in the order (channel, y, x), scaled to [-1, 1] as llama.cpp scales them
+        // (a byte's value from a table of the 256: the division a pixel was a third of this part's time).
+        // The patches, the position rows and the rotations are made beside one another.
+        let scaled: [f32; 256] = std::array::from_fn(|v| (v as f32 / 255.0 - 0.5) / 0.5);
         let mut patches = vec![0f32; n * 3 * PATCH * PATCH];
-        for (p, &(r, c)) in order.iter().enumerate() {
-            for ch in 0..3 {
-                for ky in 0..PATCH {
-                    for kx in 0..PATCH {
-                        let v = rgb[((r * PATCH + ky) * w2 + c * PATCH + kx) * 3 + ch] as f32;
-                        patches[p * 768 + ch * 256 + ky * PATCH + kx] = (v / 255.0 - 0.5) / 0.5;
+        let (pos, rot) = std::thread::scope(|s| {
+            let pos = s.spawn(|| positions(&self.table, &order, gh, gw));
+            let rot = s.spawn(|| rotations(&order));
+            for (patch, &(r, c)) in patches.chunks_exact_mut(768).zip(&order) {
+                for ch in 0..3 {
+                    for ky in 0..PATCH {
+                        let row = &rgb[((r * PATCH + ky) * w2 + c * PATCH) * 3..][..PATCH * 3];
+                        for (to, pixel) in patch[ch * 256 + ky * PATCH..][..PATCH].iter_mut().zip(row.chunks_exact(3)) {
+                            *to = scaled[pixel[ch] as usize];
+                        }
                     }
                 }
             }
-        }
-        let (pos, rot) = (positions(&self.table, &order, gh, gw), rotations(&order));
+            (pos.join().expect("the position rows"), rot.join().expect("the rotations"))
+        });
         let cpu_s = start.elapsed().as_secs_f64();
 
         let start = Instant::now();
@@ -1253,7 +1385,7 @@ pub(crate) mod tests {
     /// rows that are no multiple of a workgroup's 64 and positions fewer than its 64.
     /// TILED's product of `count` positions of `x` with a matrix of `rows` rows of `cols`, its weights as `kind` holds them.
     fn tiled(gpu: &Gpu, kind: Kind, weights: &[u8], x: &[f32], rows: usize, cols: usize, count: usize) -> Vec<f32> {
-        let pipe = gpu.kernel(&[k::POS, &TILED.replace("LOAD", kind.load())].concat(), &[("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)]);
+        let pipe = gpu.kernel(&kind.tiled(), &[("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)]);
         let uni = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         gpu.queue.write_buffer(&uni, 0, &k::pos(0, count));
         let (wb, xb, yb) = (gpu.weights(weights), gpu.weights(gpu::bytes(x)), gpu.storage((count * rows * 4) as u64));

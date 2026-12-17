@@ -397,10 +397,12 @@ python -I lab/logparts.py results/cache/code.log   # the session's speed by cont
 
 **The app waits for the rig, or a terminal stays at `waiting for the rig ...`.** Another start (the app, `chat.sh`,
 `serve.sh`, `code.sh` or a job of `rig.sh`) holds the lock, or one that ended abnormally left it behind. The scripts and
-`rig.sh` clear a lock nobody has touched for 12 minutes; a running start keeps its own fresh. See who holds it:
+`rig.sh` clear a lock nobody has touched for 12 minutes; a running start keeps its own fresh. The lock of a start from the
+app or `keyhole-cli` names its process, and the next of their starts clears it once that process has been gone for 10 s
+(this PC was switched off under it, or it was ended with everything it had started). See who holds it:
 
 ```
-cat .git/rig.lock/who        # owner, since HH:MM:SS: serve
+cat .git/rig.lock/who        # owner, since HH:MM:SS: serve (process N)
 ```
 
 If nothing is running, remove it with `rm -rf .git/rig.lock`.

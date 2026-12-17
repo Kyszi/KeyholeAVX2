@@ -15,7 +15,7 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 | Anthropic's API, the base URL | `http://127.0.0.1:PORT` |
 | The model | the id `GET /v1/models` gives: the model file's name without `.gguf` and a split's `-00001-of-00002`, such as `Qwen4-35B-A3B-UD-IQ4_XS` (`serve --name` for another); the engine serves one model, whatever name a request gives |
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
-| Whether it is up | `GET /health` (releases after 0.1.16): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
+| Whether it is up | `GET /health` (since 0.1.17): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
 | The API key | none; where a program asks for one, any text |
 | Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
@@ -172,7 +172,7 @@ claude --model keyhole
 
 ## A program that starts the engine itself
 
-`keyhole-cli`, in Keyhole's folder in releases after 0.1.16 (typed `.\keyhole-cli` in PowerShell), does without the window
+`keyhole-cli`, in Keyhole's folder since 0.1.17 (typed `.\keyhole-cli` in PowerShell), does without the window
 what the app does with it: for a terminal, and for a program that keeps several engines and starts the one it needs. It
 is `app/cli.mjs` on a release's own Node.js; such a program does best to start `runtime\node.exe app\cli.mjs` itself (in a clone `node
 app/cli.mjs`), so that the process it holds is the one that serves.
@@ -213,5 +213,5 @@ prompts and tools is not measured.
 
 `keyhole-cli serve` was run on the reference PC with UD-IQ4_XS at a context of 32,768. While the engine read a prompt of
 12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
-after 2.2 ms. The release before has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
+after 2.2 ms. Release 0.1.16 has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
 scripted engine; no program that keeps several engines was run with them.

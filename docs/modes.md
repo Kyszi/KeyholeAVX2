@@ -247,10 +247,13 @@ The choices are 32,768 tokens (the scripts' default), 49,152, 65,536, 98,304 and
 words 262,144, and for its exact words of the files in 4 to 6 bits 524,288: past 262,144 the old positions' keys and
 values go to RAM (9.06 GB of the RAM for experts at 524,288 in 16 bits; [results/kv-ram.md](../results/kv-ram.md),
 "Past 262,144 in the engine"), so that RAM holds fewer experts; the 8-bit files and the never-waiting mode do not offer
-it. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
-fit in 45% of the card, and Qwen4-35B-A3B's within what the driver's budget leaves beside its other parts (49,152 on
-an 8 GB card), never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
-may ask for is a quarter of the context.
+it. A longer context also takes VRAM from the experts whether or not it fills: UD-IQ4_XS 85,000 tokens deep wrote
+248 tok/s with a context of 524,288 and 277 with 262,144 ([results/qwen4-35b.md](../results/qwen4-35b.md), "A longer
+context deep in a conversation"), and a recorded coding session's replies from 80,000 tokens on 189 and 200 (the
+section after it), so the shortest context that holds the work is the fastest one. In the app the context is "auto"
+unless chosen: the longest whose keys and values, full and in 32 bits, fit in 45% of the card, and Qwen4-35B-A3B's
+within what the driver's budget leaves beside its other parts (49,152 on an 8 GB card), never past 131,072
+([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code may ask for is a quarter of the context.
 
 **A context costs VRAM only as it fills.** A position's keys take their room from the experts in VRAM only once the
 context reaches it, so a load holds as many experts at any size ([architecture.md](architecture.md), "The context").

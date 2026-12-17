@@ -55,7 +55,7 @@ export function launch({ root, program, args, env, log = null, rig, first = "" }
     const stop = () => (stopping ??= (async () => {
         if (child.exitCode !== null || child.signalCode !== null) return ended;
         fs.writeFileSync(stopFile, "");
-        const gone = await Promise.race([ended.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 3000))]);
+        const gone = await Promise.race([ended.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 3000).unref())]); // a process with nothing else to do ends with the engine
         if (!gone) child.kill();
         return ended;
     })());

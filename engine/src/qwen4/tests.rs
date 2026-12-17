@@ -576,6 +576,17 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     assert_eq!(lengths(700, 650), [650, 50]);
 }
 
+/// Where a prompt goes on from a sequence that shares its start: the sequence's end, or the latest checkpoint where the
+/// two part, or nowhere. The places are a served session's (VS Code's side requests, results/park.md).
+#[test]
+fn a_prompt_goes_on_from_the_end_or_a_checkpoint() {
+    use super::keep::goes_on_from;
+    let from = |shared| goes_on_from([13, 2061, 4109, 6028].into_iter(), 6079, shared);
+    assert_eq!([7000, 6079, 6078, 4139, 4109, 4102, 12].map(from), [6079, 6079, 6028, 4109, 4109, 2061, 0]);
+    // Parked for a prompt that kept 4,496 of its tokens, it has the checkpoints after them alone.
+    assert_eq!([6079, 6078, 4496, 4139].map(|shared| goes_on_from([6028].into_iter(), 6079, shared)), [6079, 6028, 0, 0]);
+}
+
 /// Parking refuses every engine state it cannot copy whole (`park::refused`): KEYHOLE_KVRAM, a picture
 /// seen, never waiting; and only those.
 #[test]
