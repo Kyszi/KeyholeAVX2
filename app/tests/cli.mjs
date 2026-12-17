@@ -96,6 +96,13 @@ try {
     assert.deepEqual([await r.ended, alive(first.pid)], [0, false]);
     assert.ok(r.out.includes("serving ") && r.err.includes("the engine stops as asked"), r.out + r.err);
     assert.ok(r.err.includes(`the drafting head is not here, so replies come slower: keyhole-cli pull ${IQ4} brings it`) && r.err.includes("the vision file is not here, so the model does not see pictures"), r.err);
+    // A real SIGTERM is also handled: the serving process ends cleanly and its engine is gone.
+    r = run(["serve", IQ4]);
+    await until(answers, "the SIGTERM test engine's answer");
+    const termPid = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).pid;
+    r.child.kill("SIGTERM");
+    assert.deepEqual([await r.ended, alive(termPid)], [0, false]);
+    assert.equal(await answers(), false, "the server's port is released");
     // Its caller ends it hard, as a program that starts engines may: the engine's watcher stops the engine.
     r = run(["serve", IQ4]);
     await until(answers, "the second engine's answer");
