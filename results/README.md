@@ -149,6 +149,10 @@ KEYHOLE_KQ_FIXTURE=$CQ/q4km/fixture.bin cargo test --release --offline --manifes
 $PYCPU -I lab/qwen4.py selfcheck                                                                       # no rig
 ```
 
+The hashes below are those of the reference PC's driver until 2026-12-17 (AMD's 32.0.32029.2010), which the records name.
+Under the next one, 32.0.32031.5009, Flash-Next's file and Qwen4-35B-A3B's 8-bit file print others, with the same picks and
+KL; [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates", has both.
+
 | gate | holds | what it proves |
 |---|---|---|
 | `verify ... --vram-gb 9 --still` | all 2,208 picks the same as the lab's f32 reference, KL about 1e-9, the hash `f6619eb5c28cdb77`, one token at a time, in runs of 2 to 8 (`--batch 2` to `8`) and as a batch (`--batch 46`) | the whole model is the lab's model, experts in three tiers; a batch and a step add every product in the same order, to the bit |
