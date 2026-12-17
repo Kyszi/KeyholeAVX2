@@ -1,17 +1,21 @@
 // A newer release of Keyhole. Once at each launch of the app, while the setting "Check for updates" is on (or once it is
 // turned on, if it was off at the launch), the host asks GitHub's API for the latest release of Keyhole's repository and
-// compares its tag with this app's version (version.mjs); never again while the app stays open. The request carries
+// compares its tag with this app's version (version.mjs); never again while the app stays open. Linux is a preview, whose
+// releases are marked as pre-releases, which GitHub's latest release never is: there the host asks for the newest
+// releases and takes the latest that has a file for Linux. On Windows a pre-release is never shown. The request carries
 // nothing about the person: the address, and the headers User-Agent: Keyhole and Accept: application/vnd.github+json.
 // A failure (no network, GitHub's limit on requests) says nothing on the page, and the next launch asks again. A release
 // the person dismissed is not shown again; a later one is. What the answer says is data: the release's notes go to the
 // page as text, which draws them as it draws a reply (never as HTML), and only addresses of the repository's own
-// releases are kept. The answer is also all that the update in one click trusts (update-install.mjs): the zip's address,
-// size and SHA-256 come from it, and nothing is signed.
+// releases are kept. The answer is also all that the update in one click trusts (update-install.mjs): the address, size
+// and SHA-256 of the release's file for this system come from it, and nothing is signed.
 import fs from "node:fs";
 import path from "node:path";
+import { WINDOWS } from "../common.mjs";
 import { VERSION } from "../version.mjs";
 
-export const LATEST = "https://api.github.com/repos/iTroy0/Keyhole/releases/latest";
+/** What the host asks: the latest release, or on Linux the ten newest. */
+export const LATEST = "https://api.github.com/repos/iTroy0/Keyhole/releases" + (WINDOWS ? "/latest" : "?per_page=10");
 const PAGES = "https://github.com/iTroy0/Keyhole/releases/", FILES = PAGES + "download/";
 const NOTES = 20000;
 const refuse = (status, words) => Object.assign(new Error(words), { status });
@@ -26,18 +30,24 @@ export function later(a, b) {
     return false;
 }
 
-/** GitHub's answer about a release, read: its version, its notes (Markdown, as text), its page, and its zip for Windows
- *  (`Keyhole-X.Y.Z-windows-x64.zip`: its name, address, size and SHA-256, which GitHub gives as the asset's digest), or
- *  no zip where the release has none of that name. Null where the answer is not a release of this repository. */
+/** What GitHub says of a release, read: its version, its notes (Markdown, as text), its page, and its archive for this
+ *  system (`Keyhole-X.Y.Z-windows-x64.zip` or `Keyhole-X.Y.Z-linux-x64.tar.gz`: its name, address, size and SHA-256, which
+ *  GitHub gives as the asset's digest), or no archive where the release has none of that name. Null where it is not a
+ *  release of this repository, or on Windows a pre-release. */
 export function release(r) {
     const n = numbers(r?.tag_name), page = String(r?.html_url ?? "");
-    if (!n || !page.startsWith(PAGES) || r.draft || r.prerelease) return null;
-    const version = n.join("."), name = `Keyhole-${version}-windows-x64.zip`;
+    if (!n || !page.startsWith(PAGES) || r.draft || (WINDOWS && r.prerelease)) return null;
+    const version = n.join("."), name = `Keyhole-${version}-${WINDOWS ? "windows-x64.zip" : "linux-x64.tar.gz"}`;
     const asset = (Array.isArray(r.assets) ? r.assets : []).find(a => a?.name === name);
     const url = String(asset?.browser_download_url ?? ""), sha = /^sha256:([0-9a-f]{64})$/.exec(String(asset?.digest ?? ""))?.[1] ?? "";
-    const zip = asset && url.startsWith(FILES) && Number.isSafeInteger(asset.size) && asset.size > 0 ? { name, url, size: asset.size, sha } : null;
-    return { version, notes: String(r.body ?? "").slice(0, NOTES), page, zip };
+    const archive = asset && url.startsWith(FILES) && Number.isSafeInteger(asset.size) && asset.size > 0 ? { name, url, size: asset.size, sha } : null;
+    return { version, notes: String(r.body ?? "").slice(0, NOTES), page, archive };
 }
+
+/** The release that GitHub's answer has for this app: the one it is about, or of a list the latest with an archive for
+ *  this system; null for none. */
+export const offered = answer => (!Array.isArray(answer) ? release(answer)
+    : answer.map(release).filter(r => r?.archive).reduce((best, r) => (best && later(best.version, r.version) ? best : r), null));
 
 /** The checks of the host: `file` keeps the version the person dismissed; `fetch` asks (none: never asked, as in the app's
  *  checks, which give a fake one when they want an answer); `on`: whether the setting is on; `tell`: the page is told
@@ -58,8 +68,8 @@ export function updateChecker({ file, version = VERSION, fetch, on = () => true,
             try {
                 const res = await fetch(LATEST, { headers: { "user-agent": "Keyhole", accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(20000) });
                 if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-                const found = release(await res.json());
-                if (!found) throw new Error("the answer was not a release of Keyhole's");
+                const found = offered(await res.json());
+                if (!found) throw new Error("the answer has no release of Keyhole's for this system");
                 const was = JSON.stringify(latest);
                 latest = found;
                 if (JSON.stringify(latest) !== was) tell();
@@ -79,11 +89,11 @@ export function updateChecker({ file, version = VERSION, fetch, on = () => true,
         /** The settings changed: turned on when this launch has not asked yet, it asks now; the page is told either way. */
         changed() { check(); tell(); },
         latest: shown,
-        /** What the page is told: the release's version, notes and page, whether it has a zip, whether this app can update
-         *  itself to it, and how its update stands; null for none. */
+        /** What the page is told: the release's version, notes and page, whether this app can update itself to it, and how
+         *  its update stands; null for none. */
         view() {
             const r = shown();
-            return r && { version: r.version, notes: r.notes, page: r.page, zip: !!r.zip, can: !!install?.can(r), progress: install?.view() ?? { phase: "idle" } };
+            return r && { version: r.version, notes: r.notes, page: r.page, can: !!install?.can(r), progress: install?.view() ?? { phase: "idle" } };
         },
         /** The update to the release shown: downloaded, checked and unpacked beside this folder (host/update-install.mjs). */
         install() {

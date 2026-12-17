@@ -8,8 +8,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
+import { LATEST } from "../host/updates.mjs";
 import { store } from "../settings.mjs";
 import { gitBash } from "../tools/run.mjs";
 import { open } from "./browser.mjs";
@@ -57,8 +59,10 @@ const answered = new Promise(resolve => (github.answer = resolve));
 const fetch = async (url, init) => {
     github.asked.push([url, init?.headers]);
     await answered;
-    return new Response(JSON.stringify({ tag_name: "v9.9.9", draft: false, prerelease: false, html_url: "https://github.com/iTroy0/Keyhole/releases/tag/v9.9.9",
-        body: "## Faster replies\n\n- **Writing** is quicker.\n- See [the notes](https://github.com/iTroy0/Keyhole). <img src=x onerror=\"document.title='owned'\">\n\n```bash\nnpm test\n```", assets: [] }), { status: 200 });
+    const r = { tag_name: "v9.9.9", draft: false, prerelease: false, html_url: "https://github.com/iTroy0/Keyhole/releases/tag/v9.9.9",
+        body: "## Faster replies\n\n- **Writing** is quicker.\n- See [the notes](https://github.com/iTroy0/Keyhole). <img src=x onerror=\"document.title='owned'\">\n\n```bash\nnpm test\n```",
+        assets: [{ name: "Keyhole-9.9.9-linux-x64.tar.gz", browser_download_url: "https://github.com/iTroy0/Keyhole/releases/download/v9.9.9/Keyhole-9.9.9-linux-x64.tar.gz", size: 10 }] };
+    return new Response(JSON.stringify(WINDOWS ? r : [r]), { status: 200 });
 };
 const host = await start({ engine: `http://127.0.0.1:${box.port}`, ctx: 0, effort: "medium", log: box.log, bash: gitBash(), chats: path.join(box.home, "chats"), quiet: true, window: true,
     claudeConfig: path.join(box.home, "claude.json"), app: { repo: box.repo, bash: gitBash(), settings: store(box.settings), engine: box.engine, fetch } }); // no Claude Code configuration: no MCP server to choose
@@ -490,7 +494,7 @@ try {
     // page and a sign in the top bar that leads to it; What's new draws the release's notes as a reply is, as text;
     // Download is the release's page, opened as every link away from the app is; dismissed, the notice goes, also for later.
     assert.deepStrictEqual([github.asked.length >= 1, github.asked[0][0], github.asked[0][1], await page.run(`[!!document.querySelector(".notice.update"), document.querySelector(".update-pill").hidden]`)],
-        [true, "https://api.github.com/repos/iTroy0/Keyhole/releases/latest", { "user-agent": "Keyhole", accept: "application/vnd.github+json" }, [false, true]]);
+        [true, LATEST, { "user-agent": "Keyhole", accept: "application/vnd.github+json" }, [false, true]]);
     github.answer();
     await page.until(`document.querySelector(".notice.update")`, "the notice of a newer release");
     await page.run(`document.querySelector(".place").click()`); // to the chat: the top bar's sign leads back to the notice

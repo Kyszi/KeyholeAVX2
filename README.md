@@ -10,11 +10,12 @@
 [![License](https://img.shields.io/github/license/iTroy0/Keyhole?style=flat-square)](LICENSE)
 <br>
 ![Windows 11](https://img.shields.io/badge/Windows_11-0078D4?style=flat-square&logo=windows11&logoColor=white)
+![Linux, a preview](https://img.shields.io/badge/Linux-preview-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Vulkan](https://img.shields.io/badge/Vulkan-AC162C?style=flat-square&logo=vulkan&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)
 [![Buy me a coffee](https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/itroy0)
 
-[**Download**](https://github.com/iTroy0/Keyhole/releases/latest) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
+[**Download**](https://github.com/iTroy0/Keyhole/releases/latest) · [Linux preview](#linux-a-preview) · [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [How it works](#how-it-works) · [Docs](docs/README.md)
 
 </div>
 
@@ -90,6 +91,17 @@ timings, shown by the app over a scripted conversation ([assets/screenshots/src]
 setups may well work but are not verified (Limits, below). Building from
 source: [docs/setup.md](docs/setup.md). The app's guide: [docs/app.md](docs/app.md).
 
+### Linux, a preview
+
+1. Download `Keyhole-X.Y.Z-linux-x64.tar.gz` (about 59 MB) from the newest [release](https://github.com/iTroy0/Keyhole/releases)
+   that has one, marked **Pre-release**, and unpack it in your home folder.
+2. Run `./Keyhole` in it, then go on from step 3 above. `./keyhole-cli serve qwen4-35b-iq4xs` serves a model to other
+   programs without the window.
+
+It needs a Vulkan driver and WebKitGTK 4.1, on Ubuntu 24.04, Fedora 40, Debian 13 or newer, and updates itself in one
+click as on Windows. What else the PC needs and what was not checked: [docs/linux-app.md](docs/linux-app.md). Please say how
+it runs on yours in [issue #17](https://github.com/iTroy0/Keyhole/issues/17).
+
 ## Models
 
 | Model | Files |
@@ -156,7 +168,7 @@ stands in for those rather than wait.
   ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"). Cards with less VRAM, NVIDIA and Intel cards and less RAM may
   work but are not verified.
 - **Linux is a preview** ([docs/linux-app.md](docs/linux-app.md)): the engine and the app run there, on an RX 9070 XT and a
-  Radeon 890M so far, and no release has it yet.
+  Radeon 890M so far.
 - One request at a time.
 - A long context costs speed as it fills, and past 131,072 tokens Qwen4-35B-A3B holds its keys in 16 bits, which
   moves its output a little.

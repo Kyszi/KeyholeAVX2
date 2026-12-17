@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "./pc32.mjs";
 import { shellEnv } from "../app.mjs";
+import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { take } from "../engine/rig.mjs";
@@ -65,6 +66,15 @@ const until = async (test, what, tries = 600) => {
     throw new Error(`waited in vain for ${what}: ${JSON.stringify({ app: { ...state.app, modes: undefined, settings: undefined }, status: state.status.state })}`);
 };
 try {
+    // The stream itself: on Linux a blank line follows what the page is told, a moment later (host/tell.mjs: its window
+    // holds an event's end back until more comes), and web/state.js passes over it; on Windows there are events alone.
+    const told = await new Promise((done, failed) => http.get(host.url + "/api/events", { headers: { authorization: `Bearer ${host.token}` } }, res => {
+        let said = "";
+        res.setEncoding("utf8").on("data", piece => (said += piece));
+        setTimeout(() => { res.destroy(); done(said.split("\n").slice(0, -1)); }, 300);
+    }).on("error", failed));
+    assert.deepStrictEqual([JSON.parse(told[0]).type, told.includes("")], ["state", !WINDOWS]);
+
     // 0. A load's lines as engine/load.mjs reads them, the app's and the page's alike: Qwen4-35B-A3B's at a context of
     // 262,144 as the engine wrote them (16-bit keys, 3,020 of VRAM's experts leaving as the context fills, RAM locked
     // late), and none before "loaded in".

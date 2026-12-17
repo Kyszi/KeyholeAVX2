@@ -1,9 +1,11 @@
 # Keyhole's app on Linux
 
-**A preview.** It is in the repository and no release has it yet. Every change is built for Linux by
-[the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml), and the newest run's
-`Keyhole-linux-x64` is the folder a release will be, for anyone signed in to GitHub. What was run and what was not is
-under [Known limits](#known-limits); a report of a run on another PC is welcome as an issue.
+**A preview.** Download `Keyhole-X.Y.Z-linux-x64.tar.gz` from the newest
+[release](https://github.com/iTroy0/Keyhole/releases) that has one; it is marked as a pre-release. What was run and what
+was not is under [Known limits](#known-limits); please say how it runs on your PC in
+[issue #17](https://github.com/iTroy0/Keyhole/issues/17). Every change is built for Linux by
+[the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml), whose newest run keeps the same file
+for 14 days, for anyone signed in to GitHub.
 
 The app's own window (`Keyhole`, built from `app/native`) runs on Linux as `Keyhole.exe` does on Windows: the same
 page, the same host (`app/main.mjs`), the same engine. Its window is WebKitGTK instead of WebView2. Nothing in the
@@ -11,6 +13,8 @@ engine or the page differs.
 
 ## What the PC needs
 
+- **glibc 2.39 or newer** for the window, which Ubuntu 24.04, Fedora 40, Debian 13 and newer ones have. The engine and
+  `keyhole-cli` alone need 2.35 (Ubuntu 22.04, Debian 12).
 - **WebKitGTK 4.1 and GTK 3** (the window):
   - Debian, Ubuntu: `sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0`
   - Fedora: `sudo dnf install webkit2gtk4.1 gtk3`
@@ -38,8 +42,14 @@ cd Keyhole-VERSION
 ./install-desktop.sh      # optional: Keyhole in the desktop's menu
 ```
 
-It carries its own Node.js (`runtime/bin/node`) and the engine (`bin/keyhole-engine`). The one-click update is
-Windows-only: on Linux, unpack the newer release beside the old one and move `models/` over.
+It carries its own Node.js (`runtime/bin/node`) and the engine (`bin/keyhole-engine`). It updates itself as on Windows
+([app.md](app.md#updates)): the Start page says when a later release is out, a preview too, **Update** downloads and
+checks it, and **Restart to update** puts it in place in the same folder. `models/` is left as it is, and may be a link to
+another drive.
+
+A program that fetches the release (an installer, a package) has it at
+`https://github.com/iTroy0/Keyhole/releases/download/vX.Y.Z/Keyhole-X.Y.Z-linux-x64.tar.gz`, with no login; it holds one
+folder, `Keyhole-X.Y.Z`.
 
 ## From a clone
 
@@ -104,7 +114,7 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
 - **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends
   every picture as a PNG, so it sees what Windows' would; a JPEG sent straight to the API may come out a few pixel values
   apart from Windows' WIC, and the model's words about it with them.
-- **No one-click update**; `kbench` and `vramtake` do not build for Linux.
+- `kbench` and `vramtake` do not build for Linux.
 - **The GPU's figures** need the amdgpu driver; other drivers show none.
 - **Locked RAM** needs RLIMIT_MEMLOCK raised (above); without it the load says "(NOT locked)".
 - **Untested:** Open in Claude Code's terminal, the folder chooser, Show in folder and Open in browser.

@@ -1,7 +1,11 @@
 // What the page is told. Every open stream of the page gets every event, as one line of JSON: the conversation's
 // items as they come and change, the engine's status, the turn's line, the list of conversations, and a snapshot
 // of it all when a page connects or the conversation changes as a whole.
+import { WINDOWS } from "../common.mjs";
 import { VERSION } from "../version.mjs";
+
+/** How long after an event the blank line follows it that a page in Linux's window needs (`soon`), in ms. */
+const AFTER = 15;
 
 /** Sets the fields of `patch` on `item`; a field that is null or undefined is deleted. */
 export const change = (item, patch) => {
@@ -10,7 +14,15 @@ export const change = (item, patch) => {
 
 /** The page's events for the host's state `h` (start.mjs). */
 export function tell(h) {
-    const emit = event => { const line = JSON.stringify(event) + "\n"; for (const res of h.pages) res.write(line); };
+    const write = line => { for (const res of h.pages) res.write(line); };
+    const emit = event => { write(JSON.stringify(event) + "\n"); soon(); };
+    // Linux's window (WebKitGTK 2.52) gives the page the first piece of what has come, and the rest only once more has
+    // come: an event's end waited for the next event, and for good where none followed (an update stayed at "Unpacking").
+    // So a blank line, which the page passes over (web/state.js), goes out a moment after the events there, and with each
+    // look at the log (start.mjs, `tick`) for a page that was busy at that moment. WebView2 and Chromium hold nothing back.
+    let after = null;
+    const nudge = () => { if (!WINDOWS) write("\n"); };
+    const soon = () => { if (!WINDOWS) after ??= setTimeout(() => { after = null; nudge(); }, AFTER); };
     const add = item => { h.chat.items.push(item); emit({ type: "item", n: h.chat.items.length - 1, item }); return h.chat.items.length - 1; };
     const patch = (n, fields) => { change(h.chat.items[n], fields); emit({ type: "patch", n, patch: fields }); };
     const more = (n, key, piece) => { h.chat.items[n][key] += piece; emit({ type: "delta", n, key, text: piece }); };
@@ -51,5 +63,5 @@ export function tell(h) {
     const snapshot = () => ({ type: "state", chat: { id: h.chat.id, title: h.chat.title, folder: h.chat.folder, items: h.chat.items }, busy: h.busy,
         allow: h.allowed.all, folder: h.root, wide: h.allowed.wide, effort: h.opts.effort, status: view(), turn: turnView(), chats: h.chats, files: h.files?.() ?? null, preview: h.preview?.base ?? "", network: h.previewNetwork === true, version: VERSION, ...(h.app && { app: h.app.view() }) });
 
-    return { emit, add, patch, more, note, view, status, working, turnView, told, listed, snapshot };
+    return { emit, nudge, soon, add, patch, more, note, view, status, working, turnView, told, listed, snapshot };
 }

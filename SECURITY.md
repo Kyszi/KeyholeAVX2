@@ -176,11 +176,11 @@ The app's own requests:
   Keyhole's own code, so a file changed on Hugging Face is refused (`docs/app.md`, "Models").
 - **The check for a newer release** (`app/host/updates.mjs`): while the setting **Check for updates**
   is on, which it is unless you turn it off, the host asks GitHub's API once a launch for the latest
-  release of `iTroy0/Keyhole`. The request is the address and the headers `User-Agent: Keyhole` and
+  release of `iTroy0/Keyhole`, on Linux for its ten newest. The request is the address and the headers `User-Agent: Keyhole` and
   `Accept: application/vnd.github+json`. A release's notes are shown as text, and only addresses
   under the repository's own releases are kept.
 - **The update in one click** (`app/host/update-install.mjs`), in a release's folder only, when you
-  click **Update**. What it trusts is GitHub's answer over HTTPS: the zip's address, its size and its
+  click **Update**. What it trusts is GitHub's answer over HTTPS: the zip's (on Linux the `.tar.gz`'s) address, its size and its
   SHA-256 all come from that one answer (the SHA-256 is the digest GitHub reckons for the file that
   was uploaded). The check of the size and the SHA-256 catches a download cut short or damaged, and
   bytes other than the ones GitHub recorded. It does not catch a zip replaced on GitHub by someone

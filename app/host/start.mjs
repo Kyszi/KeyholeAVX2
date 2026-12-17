@@ -212,6 +212,7 @@ export async function start(opts) {
         }
         tell.status();
         tell.told(); // the log's count of the reply being written, or of the prompt being read
+        tell.nudge();
     };
     await tick();
     const ticking = setInterval(tick, 500);

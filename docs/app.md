@@ -627,7 +627,9 @@ window is closed while the terminal is open, the engine stays until the terminal
 
 While **Check for updates** is on, the host asks GitHub's API for the latest release
 (`https://api.github.com/repos/iTroy0/Keyhole/releases/latest`) once at each launch, or once it is turned on, and never
-again while the app stays open (`app/host/updates.mjs`). The request's headers of its own are `User-Agent: Keyhole` and
+again while the app stays open (`app/host/updates.mjs`). On Linux, a preview whose releases are marked as pre-releases,
+it asks for the ten newest (`.../releases?per_page=10`) and takes the latest that has a file for Linux; on Windows a
+pre-release is never shown. The request's headers of its own are `User-Agent: Keyhole` and
 `Accept: application/vnd.github+json`. A failure says nothing and is asked again at the next launch.
 
 Where the release is later than the app (`app/version.mjs`), the Start page and the Engine screen show **Keyhole X.Y.Z
@@ -635,19 +637,22 @@ is out**, and the top bar a sign that leads there. **What's new** opens the rele
 **Download** opens the release's page in your browser; the cross dismisses the notice for that version.
 
 **Update** is offered in a release's folder only (it holds `Keyhole.exe` and `runtime\node.exe` and no `.git`; a clone
-is updated by git) and for a release whose zip has a SHA-256 on GitHub (`app/host/update-install.mjs`):
+is updated by git) and for a release whose zip has a SHA-256 on GitHub (`app/host/update-install.mjs`). On Linux it is
+the same with `Keyhole-X.Y.Z-linux-x64.tar.gz` for the zip, `Keyhole` for `Keyhole.exe` and `runtime/bin/node`:
 
-1. It downloads `Keyhole-X.Y.Z-windows-x64.zip` into the temporary folder, with its progress shown, where that folder's
-   drive has room for the zip and Keyhole's folder's drive for three times the zip, and checks its size and SHA-256
+1. It downloads `Keyhole-X.Y.Z-windows-x64.zip` into the temporary folder (on Linux into Keyhole's own `.update`, since
+   the temporary folder there is every user's and often held in RAM), with its progress shown, where there is room for
+   it and, on Keyhole's folder's drive, for three times the zip (four on Linux, the download with it), and checks its size and SHA-256
    against the ones GitHub gives for it. A zip that differs is deleted. A download that gets no byte for 60 s, or more
    bytes than the zip has, is given up, and **Try again** starts it anew.
-2. It unpacks it with Windows' own `tar.exe` into the folder's `.update\Keyhole-X.Y.Z`, through `.update\part`. Every
-   name in the zip must be inside its one top folder. The engine keeps running.
+2. It unpacks it with `tar` (Windows' own `tar.exe`) into the folder's `.update\Keyhole-X.Y.Z`, through `.update\part`.
+   Every name in the zip must be inside its one top folder. The engine keeps running.
 3. **Restart to update** puts the new version in place in this same folder; where an edit of a file in the pane is not
    saved, it asks first (save it, drop it, or keep editing, which restarts nothing). Each file of the new release, and
    each file of the old release's list (`files.txt`, in every release from 0.1.7) that the new one no longer has, is
    first moved aside into `.update\old`, then the new file is moved in (Windows lets a running program's file be moved,
-   though not deleted). Nothing else in the folder is touched: the models, the logs, anything you keep there. If a
+   though not deleted). Nothing else in the folder is touched: the models' folder, which may be a link to another drive,
+   the logs, anything you keep there. If a
    move fails, every move made is undone and the old version runs on; where a move cannot be undone either, the next
    start of Keyhole finishes the update, and **Update** waits for it.
 4. The app stops the engine and ends. The new `Keyhole.exe` at the same path is started as the window closes and waits
@@ -783,7 +788,7 @@ node app/tests/app-page.mjs      # the app's screens the same way: Start, Settin
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends
-node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a zip made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
+node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a release made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
 node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]   # pictures of every screen in both looks at 1240 by 860, 760 by 860 and 480 by 560, and at a zoom of 125%; flags text under 4.5:1, a cut with no sign, a control past the window's edge
 node app/tests/measure-app.mjs [--native app/native/target/release/Keyhole.exe]   # what the window and the host take of memory and the GPU
 node app/mcp.mjs count NAME      # an MCP server of ~/.claude.json: its tools, their definitions' characters, what the model is offered

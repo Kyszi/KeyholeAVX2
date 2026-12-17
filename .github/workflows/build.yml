@@ -5,7 +5,7 @@
 name: Build
 on:
   push:
-    branches: [main, linux]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -59,10 +59,12 @@ jobs:
         run: |
           export RUSTFLAGS="--remap-path-prefix=$HOME=~"
           cargo build --release --locked --manifest-path app/native/Cargo.toml --target-dir "$TARGET"
-      - name: The app's tests that need no browser
+      # `updates` drives the page in the Chrome or Edge these machines have; the others need no browser.
+      - name: The app's tests
         run: |
           mkdir -p engine/target/release && cp "$TARGET"/release/keyhole-engine* engine/target/release/
-          for test in own cli bench models opencode shell side skills app; do echo "== $test"; node "app/tests/$test.mjs" || exit 1; done
+          mkdir -p app/native/target/release && cp "$TARGET"/release/Keyhole* app/native/target/release/
+          for test in own cli bench models opencode shell side skills app updates; do echo "== $test"; node "app/tests/$test.mjs" || exit 1; done
       - name: The documents' links
         run: node docs/check-links.mjs
       - name: The Linux release's folder

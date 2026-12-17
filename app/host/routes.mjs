@@ -28,6 +28,7 @@ export function routes(h, { tell, chats, turns, changes }) {
             res.writeHead(200, { ...HEADERS, "content-type": "application/x-ndjson" });
             res.write(JSON.stringify(tell.snapshot()) + "\n");
             h.pages.add(res);
+            tell.soon();
             clearTimeout(h.leaving);
             // The window is gone when its page's stream has been gone for some seconds (a reload comes back sooner).
             req.on("close", () => { h.pages.delete(res); if (!h.pages.size && h.opts.window) h.leaving = setTimeout(h.quit, 5000); });

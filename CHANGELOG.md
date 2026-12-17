@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.1.18 (not yet released)
+## 0.1.18 (2026-12-17, a preview for Linux)
+
+A pre-release with a file for Linux alone. On Windows 0.1.17 stays the latest; the changes below that are Windows' too
+come with its next release.
 
 ### The engine (`engine/`)
 
@@ -11,9 +14,14 @@
   conversation is also parked on the CPU pool's threads, and `KEYHOLE_POOL_PIN=1` takes Linux's numbering of a core's
   two threads.
 
+### The app (`app/`)
+
+- **An update leaves the models' folder as it is**, the release's note in it too. The folder may be a link to another
+  drive, where no file can be moved to: the update failed there and was undone.
+
 ### Linux, a preview ([docs/linux-app.md](docs/linux-app.md))
 
-Contributed by Sharkjpg and edfriedman1996 (pull request #16).
+The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
 
 - **The engine on Linux**, with its server and `keyhole-cli`. The store's memory is mmap and mlock there, its reads are
   O_DIRECT where the file system takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C asks, and a CPU adapter
@@ -25,8 +33,15 @@ Contributed by Sharkjpg and edfriedman1996 (pull request #16).
 - **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only parts
   given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by zenity or
   kdialog; the terminal for Claude Code), settings and conversations under `$XDG_DATA_HOME`, and a release as a `.tar.gz`
-  folder with its own Node.js (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). No
-  one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
+  folder with its own Node.js (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Its
+  limits: `docs/linux-app.md`, "Known limits".
+- **The update in one click on Linux too**: a later release is offered on the Start page, downloaded, checked by its
+  SHA-256 and put in place in the same folder at the restart, as on Windows. The app there asks for the newest
+  releases, pre-releases too, and takes the latest that has a file for Linux ([docs/app.md](docs/app.md#updates)).
+- **The window shows what the app says at once.** WebKitGTK 2.52 gave the page the end of an event only once the next one
+  came, and not at all where none followed: an update stayed at "Unpacking" after it was ready. Of an event of 1,000
+  bytes the first 123 came at once and the others 0.4 s later, with the next. The host sends a blank line 15 ms after
+  its events there, and the page has each event whole within 20 ms.
 
 ## 0.1.17 (2026-12-17)
 

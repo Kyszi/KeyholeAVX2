@@ -58,7 +58,7 @@ of this page.
   pictures are decoded by Windows' own decoder (`engine/src/qwen4_vision.rs`). The launchers are bash scripts for Git
   for Windows. On Linux the engine, pictures (the `image` crate: no TIFF, and a JPEG sent to the API may come out a few
   pixel values from Windows') and the app's window (WebKitGTK, `docs/linux-app.md`) run, checked on an AMD integrated
-  GPU and an RX 9070 XT only (`docs/setup.md`, "Linux"; `results/linux.md`). There, the one-click update, `kbench` and
+  GPU and an RX 9070 XT only (`docs/setup.md`, "Linux"; `results/linux.md`). There, `kbench` and
   `vramtake` do not run; the GPU's figures need the amdgpu driver; RAM is locked only where RLIMIT_MEMLOCK allows; and
   on the RX 9070 XT under RADV a step and a prompt's batch round differently (every pick the same, the hashes not:
   `results/linux.md`). macOS was never tried.

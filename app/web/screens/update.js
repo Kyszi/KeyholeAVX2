@@ -1,7 +1,7 @@
 // The notice of a newer release of Keyhole (app/host/updates.mjs), at the top of the Start page and of the Engine screen:
 // its version; What's new, the release's notes drawn as a reply is (as text, never as HTML); Download, the release's page
 // in the default browser, as every link that leads away from the app opens; and a button that dismisses it for that
-// version. In a release's folder, Update too (app/host/update-install.mjs): the zip downloaded with its progress,
+// version. In a release's folder, Update too (app/host/update-install.mjs): its archive downloaded with its progress,
 // checked and unpacked to wait in this folder's .update; then "Restart to update" puts it in place in this same folder.
 // The top bar has a sign of it that leads here (ui/top.js).
 import { prose } from "../ui/blocks.js";

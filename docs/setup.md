@@ -455,7 +455,7 @@ to Gen4 in the BIOS.
 
 The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
 engine/Cargo.toml`), and so does the app in its own window, from a release or a clone
-([linux-app.md](linux-app.md)); the benchmarks (`kbench`, `vramtake`) and the one-click update do not.
+([linux-app.md](linux-app.md)); the benchmarks (`kbench`, `vramtake`) do not.
 Pictures are decoded there by the `image` crate instead of Windows' WIC: PNG, JPEG, GIF, WebP and BMP,
 not TIFF. PNG, GIF, BMP and lossless WebP give the same pixels as on Windows; a JPEG's (and a lossy
 WebP's) decoder rounds its own way, so a photo may come out a few values apart from Windows' and the

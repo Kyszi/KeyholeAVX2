@@ -1,12 +1,13 @@
 // Keyhole's update in one click, in a release only: the folder the app runs from holds Keyhole.exe and runtime\node.exe
-// and no .git (a git checkout is updated by git, never here). The release's zip (host/updates.mjs found it) is downloaded
-// with its progress told, checked against the SHA-256 GitHub gives for it, and unpacked by Windows' own tar.exe (Git
-// Bash's tar reads no zip) into this folder's .update\Keyhole-X.Y.Z, first into .update\part until it is whole.
-// At the person's word the new version takes the old one's place in this same folder (`swap`): each file of the new
-// release, and each file the old release listed (LIST) that the new one has not, is first moved aside into .update\old
-// (Windows lets a running program's file be moved, though not deleted), then the new file is moved in. Nothing else in
-// the folder is touched: the models, the logs, whatever the person keeps there; the settings and conversations are in
-// %LOCALAPPDATA%\Keyhole. A move that fails undoes every move made, and this version runs on as it was; where a move
+// (on Linux Keyhole and runtime/bin/node) and no .git (a git checkout is updated by git, never here). The release's
+// archive (host/updates.mjs found it: a zip, on Linux a .tar.gz) is downloaded with its progress told, checked against
+// the SHA-256 GitHub gives for it, and unpacked by tar (Windows' own tar.exe: Git Bash's reads no zip) into this folder's
+// .update\Keyhole-X.Y.Z, first into .update\part until it is whole. At the person's word the new version takes the old
+// one's place in this same folder (`swap`): each file of the new release, and each file the old release listed (LIST)
+// that the new one has not, is first moved aside into .update\old (Windows lets a running program's file be moved,
+// though not deleted), then the new file is moved in. Nothing else in the folder is touched: the models' folder, the
+// logs, whatever the person keeps there; the settings and conversations are in the app's data folder (common.mjs, DATA).
+// A move that fails undoes every move made, and this version runs on as it was; where a move
 // back fails too, the plan stays for the next start, which finishes it, and Update waits for that start. The plan is
 // written to .update\journal.json and flushed to the drive before the first move, and marked done after the last, so
 // that a start that finds it unfinished (the PC went off midway) finishes it, and a start that finds it done deletes
@@ -21,10 +22,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { WINDOWS, fold } from "../common.mjs";
 import { VERSION } from "../version.mjs";
 import { later, numbers } from "./updates.mjs";
 
-const TAR = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+const TAR = WINDOWS ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+/** A release's folder on this system (release/pack.mjs, pack-linux.mjs): its window's program and its Node.js; and what
+ *  its archive is called in what the page and the log say. */
+const PROGRAM = WINDOWS ? "Keyhole.exe" : "Keyhole", NODE = WINDOWS ? "runtime\\node.exe" : "runtime/bin/node", ARCHIVE = WINDOWS ? "zip" : ".tar.gz";
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const run = (exe, args) => new Promise(resolve => execFile(exe, args, { windowsHide: true, maxBuffer: 64 << 20 }, (e, out, err) => resolve({ ok: !e, out: String(out), err: String(err || e?.message || "") })));
 
@@ -36,10 +41,14 @@ const DIR = ".update";
 /** How long the download may go without a byte before it is given up (the page then offers Try again). */
 const STALL = 60_000;
 
-/** Whether `home` is a release's folder, which can update itself: Keyhole.exe and runtime\node.exe in it, and no .git. */
-export const releaseHome = home => fs.existsSync(path.join(home, "Keyhole.exe")) && fs.existsSync(path.join(home, "runtime", "node.exe")) && !fs.existsSync(path.join(home, ".git"));
-/** Whether a folder holds Keyhole whole: its window's program and its host. */
-const whole = dir => fs.existsSync(path.join(dir, "Keyhole.exe")) && fs.existsSync(path.join(dir, "app", "main.mjs"));
+/** Whether `home` is a release's folder, which can update itself: the window's program and Node.js in it, and no .git. */
+export const releaseHome = home => fs.existsSync(path.join(home, PROGRAM)) && fs.existsSync(path.join(home, NODE)) && !fs.existsSync(path.join(home, ".git"));
+/** Whether a folder holds Keyhole whole: its window's program, which this user may run (on Linux the file's mode says
+ *  so), and its host. */
+const whole = dir => {
+    try { fs.accessSync(path.join(dir, PROGRAM), fs.constants.X_OK); } catch { return false; }
+    return fs.existsSync(path.join(dir, "app", "main.mjs"));
+};
 
 /** Every file under `dir`, as paths with / from it. */
 const walk = (dir, at = "") => fs.readdirSync(path.join(dir, at), { withFileTypes: true }).flatMap(e => {
@@ -54,7 +63,7 @@ function listed(dir) {
     try { text = fs.readFileSync(path.join(dir, LIST), "utf8"); } catch { return []; }
     return text.split(/\r?\n/).map(l => l.trim()).filter(inside);
 }
-/** The update's places in `home` for `version`: its folder, where the zip is unpacked, where that version waits, where
+/** The update's places in `home` for `version`: its folder, where the archive is unpacked, where that version waits, where
  *  the old files go, and the plan of the moves. */
 function places(home, version) {
     const dir = path.join(home, DIR);
@@ -84,15 +93,17 @@ function journal(dir) {
     return false;
 }
 /** What the log and the page say of a plan that cannot be read. */
-const UNREADABLE = `${DIR}\\journal.json, the plan of the last update, cannot be read, so whether an update was cut short is not known: nothing in ${DIR} is deleted. Download the release's zip from its page, put the files of its folder over this folder's, then delete ${DIR}`;
+const UNREADABLE = `${path.join(DIR, "journal.json")}, the plan of the last update, cannot be read, so whether an update was cut short is not known: nothing in ${DIR} is deleted. Download the release's ${ARCHIVE} from its page, put the files of its folder over this folder's, then delete ${DIR}`;
 
 /** The moves that put the release waiting in `staged` in place in `home`: its files, then those of the old release's
- *  list that it has not (`gone`). Refused where `staged` does not hold Keyhole whole: a plan made on a folder that a
- *  swap has already emptied would place nothing and move every file of the new release's list aside as "gone". */
+ *  list that it has not (`gone`). The models' folder is left as it is, with the release's note in it: it is the person's,
+ *  and may be a link to another drive, where no file can be moved to from here. Refused where `staged` does not hold
+ *  Keyhole whole: a plan made on a folder that a swap has already emptied would place nothing and move every file of
+ *  the new release's list aside as "gone". */
 function plan(home, staged) {
-    if (!whole(staged)) throw new Error(`the new version waiting in ${DIR}\\${path.basename(staged)} is not whole`);
-    const files = walk(staged), have = new Set(files.map(f => f.toLowerCase()));
-    return { files, gone: listed(home).filter(f => !have.has(f.toLowerCase())) };
+    if (!whole(staged)) throw new Error(`the new version waiting in ${path.join(DIR, path.basename(staged))} is not whole`);
+    const ours = f => !f.startsWith("models/"), files = walk(staged).filter(ours), have = new Set(files.map(fold));
+    return { files, gone: listed(home).filter(f => ours(f) && !have.has(fold(f))) };
 }
 
 /** The release waiting in `staged` put in place in `home`, by `plan`'s moves, each old file first moved into `old`. A
@@ -167,20 +178,21 @@ export function tidy(home, { version = VERSION, say = () => {}, rename = fs.rena
         try {
             fs.rmSync(path.join(dir, name), { recursive: true, force: true });
         } catch {
-            say(`update: ${DIR}\\${name} is still in use; a later start deletes it`);
+            say(`update: ${path.join(DIR, name)} is still in use; a later start deletes it`);
         }
     }
     try { fs.rmdirSync(dir); } catch {} // where nothing is left in it
 }
 
-/** The update of the release in `home`: `fetch` downloads, `scratch` takes the zip while it is checked, `tell` tells the
- *  page, `say` writes a line of the host's log, and `restart(exe)` starts the new version and quits this one. `rename`
- *  moves a file (the checks give one that fails); `stall` is how long the download may go without a byte. */
-export function installer({ home, fetch, scratch = os.tmpdir(), tar = TAR, tell = () => {}, say = () => {}, restart, rename = fs.renameSync, stall = STALL }) {
+/** The update of the release in `home`: `fetch` downloads, `scratch` takes the archive while it is checked (on Linux this
+ *  folder's .update: the temporary folder is every user's there, and often held in RAM), `tell` tells the page, `say`
+ *  writes a line of the host's log, and `restart(exe)` starts the new version and quits this one. `rename` moves a file
+ *  (the checks give one that fails); `stall` is how long the download may go without a byte. */
+export function installer({ home, fetch, scratch = WINDOWS ? os.tmpdir() : path.join(home, DIR), tar = TAR, tell = () => {}, say = () => {}, restart, rename = fs.renameSync, stall = STALL }) {
     let now = { phase: "idle" }; // idle, downloading, checking, unpacking, ready, restarting, failed
     const set = fields => { now = fields; tell(); };
-    /** Whether the release `r` can be installed here: a release's folder, and a zip with its SHA-256. */
-    const can = r => !!(r?.zip?.sha && fetch && releaseHome(home));
+    /** Whether the release `r` can be installed here: a release's folder, and an archive with its SHA-256. */
+    const can = r => !!(r?.archive?.sha && fetch && releaseHome(home));
     return {
         can,
         /** Where it stands: its phase; while it downloads, the bytes got of all; why it failed. */
@@ -193,7 +205,7 @@ export function installer({ home, fetch, scratch = os.tmpdir(), tar = TAR, tell 
         /** Downloads, checks and unpacks the release `r` into .update, where it waits for the restart. Answers at once;
          *  the page follows the progress. */
         install(r) {
-            if (!can(r)) throw refuse(409, releaseHome(home) ? "this release has no zip with a checksum to install from: download it from its page" : "only a release's folder updates itself; a git checkout is updated by git");
+            if (!can(r)) throw refuse(409, releaseHome(home) ? `this release has no ${ARCHIVE} with a checksum to install from: download it from its page` : "only a release's folder updates itself; a git checkout is updated by git");
             if (["downloading", "checking", "unpacking", "restarting"].includes(now.phase)) throw refuse(409, "the update is under way already");
             // An update whose moves were cut short, or could not all be undone, is finished by the next start, from the
             // files in .update: nothing there is deleted or downloaded anew before that.
@@ -246,23 +258,23 @@ export function installer({ home, fetch, scratch = os.tmpdir(), tar = TAR, tell 
             // Where the plan cannot be marked done, the next start finds every move made already and marks it.
             try { keep(at.journal, { v: 1, version, state: "done", ...moves }); } catch {}
             say(`update: ${version} put in place, ${moves.files.length} files${moves.gone.length ? `, ${moves.gone.length} of the old version's moved away` : ""}; restarting`);
-            restart(path.join(home, "Keyhole.exe"));
+            restart(path.join(home, PROGRAM));
         },
     };
 
     async function go(r, at) {
-        const zip = path.join(scratch, `keyhole-update-${r.version}.zip`), top = r.zip.name.replace(/-windows-x64\.zip$/, "");
+        const { url, size, sha: given } = r.archive, top = `Keyhole-${r.version}`, file = path.join(scratch, `keyhole-update-${r.version}${WINDOWS ? ".zip" : ".tar.gz"}`);
         fs.mkdirSync(scratch, { recursive: true });
         try {
-            // Room for the zip where it is downloaded (the temporary folder, which may be on another drive), and for three
-            // times the zip on this folder's drive, which takes the version unpacked.
-            for (const [dir, need, which] of [[scratch, r.zip.size, "the temporary folder"], [home, 3 * r.zip.size, "this folder"]]) {
+            // Room on this folder's drive for the version unpacked, under three times the archive, and the archive with it on
+            // Linux; and for the archive where it is downloaded (Windows' temporary folder may be on another drive).
+            for (const [dir, need, which] of [[home, (WINDOWS ? 3 : 4) * size, "this folder"], [scratch, size, "the temporary folder"]]) {
                 const free = fs.statfsSync?.(dir);
                 if (free && free.bavail * free.bsize < need) throw new Error(`the drive ${which} is on has less room than the update needs (${Math.ceil(need / 1e6)} MB)`);
             }
             // The download, its SHA-256 reckoned as it comes. It is given up where no byte comes for `stall`, and where
-            // more bytes come than the release's zip has, before they are written.
-            set({ phase: "downloading", version: r.version, got: 0, of: r.zip.size });
+            // more bytes come than the release's archive has, before they are written.
+            set({ phase: "downloading", version: r.version, got: 0, of: size });
             const stop = new AbortController();
             let idle;
             const wake = () => { clearTimeout(idle); idle = setTimeout(() => stop.abort(new Error(`no byte of the download came for ${stall / 1000} s`)), stall); };
@@ -270,17 +282,17 @@ export function installer({ home, fetch, scratch = os.tmpdir(), tar = TAR, tell 
             const hash = crypto.createHash("sha256");
             let got = 0, told = 0;
             try {
-                const res = await fetch(r.zip.url, { headers: { "user-agent": "Keyhole" }, redirect: "follow", signal: stop.signal });
+                const res = await fetch(url, { headers: { "user-agent": "Keyhole" }, redirect: "follow", signal: stop.signal });
                 if (!res.ok || !res.body) throw new Error(`the download was answered ${res.status}`);
-                const out = fs.openSync(zip, "w");
+                const out = fs.openSync(file, "w");
                 try {
                     for await (const chunk of res.body) {
                         wake();
-                        if (got + chunk.length > r.zip.size) throw new Error(`the download is longer than the release's zip (${r.zip.size} bytes): nothing was unpacked`);
+                        if (got + chunk.length > size) throw new Error(`the download is longer than the release's ${ARCHIVE} (${size} bytes): nothing was unpacked`);
                         hash.update(chunk);
                         fs.writeSync(out, chunk);
                         got += chunk.length;
-                        if (Date.now() - told > 250) { told = Date.now(); set({ phase: "downloading", version: r.version, got, of: r.zip.size }); }
+                        if (Date.now() - told > 250) { told = Date.now(); set({ phase: "downloading", version: r.version, got, of: size }); }
                     }
                 } finally {
                     fs.closeSync(out);
@@ -289,25 +301,27 @@ export function installer({ home, fetch, scratch = os.tmpdir(), tar = TAR, tell 
                 clearTimeout(idle);
                 stop.abort(); // a body given up is closed
             }
-            set({ phase: "checking", version: r.version, got, of: r.zip.size });
+            set({ phase: "checking", version: r.version, got, of: size });
             const sha = hash.digest("hex");
-            if (got !== r.zip.size || sha !== r.zip.sha) throw new Error(`the download is not the release's zip (its SHA-256 ${sha.slice(0, 12)}…, ${got} bytes; the release's ${r.zip.sha.slice(0, 12)}…, ${r.zip.size}): nothing was unpacked`);
-            // Every name in the zip under its one top folder, and none that climbs out of it.
-            const listing = await run(tar, ["-t", "-f", zip]);
+            if (got !== size || sha !== given) throw new Error(`the download is not the release's ${ARCHIVE} (its SHA-256 ${sha.slice(0, 12)}…, ${got} bytes; the release's ${given.slice(0, 12)}…, ${size}): nothing was unpacked`);
+            // Every name in the archive under its one top folder, and none that climbs out of it.
+            const listing = await run(tar, ["-t", "-f", file]);
+            if (!listing.ok) throw new Error(`tar could not read the ${ARCHIVE}: ${listing.err.trim().split("\n")[0]}`);
             const names = listing.out.split(/\r?\n/).filter(Boolean);
-            if (!listing.ok || !names.length || names.some(n => !(n === top + "/" || n.startsWith(top + "/")) || n.split(/[\\/]/).includes("..") || n.includes(":"))) throw new Error(`the zip does not hold one folder ${top} alone`);
+            if (!names.length || names.some(n => !(n === top + "/" || n.startsWith(top + "/")) || n.split(/[\\/]/).includes("..") || n.includes(":"))) throw new Error(`the ${ARCHIVE} does not hold one folder ${top} alone`);
             set({ phase: "unpacking", version: r.version });
             fs.rmSync(at.part, { recursive: true, force: true }); // what an earlier try left
             fs.mkdirSync(at.part, { recursive: true });
-            const unpacked = await run(tar, ["-x", "-f", zip, "-C", at.part]);
-            if (!unpacked.ok) throw new Error(`tar could not unpack the zip: ${unpacked.err.trim().split("\n")[0]}`);
-            if (!whole(path.join(at.part, top))) throw new Error("the zip does not hold Keyhole: no Keyhole.exe or app\\main.mjs in it");
+            const unpacked = await run(tar, ["-x", "-f", file, "-C", at.part]);
+            if (!unpacked.ok) throw new Error(`tar could not unpack the ${ARCHIVE}: ${unpacked.err.trim().split("\n")[0]}`);
+            if (!whole(path.join(at.part, top))) throw new Error(`the ${ARCHIVE} does not hold Keyhole: no ${PROGRAM} to run or no ${path.join("app", "main.mjs")} in it`);
             fs.rmSync(at.staged, { recursive: true, force: true }); // a copy of that version that was not whole
             fs.renameSync(path.join(at.part, top), at.staged);
             set({ phase: "ready", version: r.version });
         } finally {
-            fs.rmSync(zip, { force: true });
+            fs.rmSync(file, { force: true });
             fs.rmSync(at.part, { recursive: true, force: true });
+            try { fs.rmdirSync(at.dir); } catch {} // where nothing is left in it
         }
     }
 }

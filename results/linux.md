@@ -97,3 +97,34 @@ The app's tests, `node app/tests/NAME.mjs`: `app`, `models`, `shell`, `skills`, 
 `claude-tools` passed; `host` failed where it runs `npm`, which this PC has not; `pane` failed on its
 Windows paths (`C:\...` and drive letters, a test of Windows' paths); `page` and `app-page` need Edge or
 Chrome, which this PC has not. The vision change touches no file under `app/`.
+
+## The update in one click, and what the window hears
+
+On 2026-12-17, on Ubuntu 26.04 under WSL2 on the reference PC: WebKitGTK 2.52.6, the window on a screen of Xvfb's. Vulkan
+finds no GPU there, so no model was run.
+
+**The update**, by clicks in a release's window: the folder of `node app/release/pack-linux.mjs` (0.1.18), its `models/` a
+link to a folder of another file system, against a GitHub made for the test (a module in `NODE_OPTIONS` that answers for
+`fetch`) with a pre-release 0.1.19 for Linux, which was the same release with one file more and one less. The Start page
+offered 0.1.19. **Update** had it downloaded, checked and unpacked while the version that ran stayed as it was. **Restart
+to update** put 152 files in place and moved the dropped one away; the old window's program had ended 1.75 s after the
+click, and the new one, started from the same path, said 0.1.19. Nothing was left in `.update`, and the file behind the
+link and a note in the folder were as before. `node app/tests/updates.mjs --exe PATH` passes there too, with what is
+refused, what is undone, and an update cut short that `Keyhole` finishes at its next start.
+
+**What the window hears.** A page in the window (`./Keyhole --url ADDRESS`) read a stream with `fetch`, as the app's page
+does, and said back each piece it was given; the server wrote 0.4 s apart:
+
+| Written at once | The page had it |
+|---|---|
+| 60 bytes | whole within 11 ms |
+| 1,000 bytes | 123 bytes at once, the others with the next piece, 0.4 s later |
+| 8,193 bytes | 122 at once, the others with the next piece |
+| 20,000 and 47,886 bytes | 8,314 at once, the others with the next piece |
+| each of these, and a blank line 15 ms after it | whole within 17 ms |
+
+So the end of the app's last event waited for another, and the update above stayed at "Unpacking" when it was ready. The
+host sends that blank line on Linux now (`app/host/tell.mjs`), and the update was then shown as it went.
+
+**Not checked:** an update from GitHub itself, which needs a second release for Linux; the same on another distribution, on
+a desktop's own window manager, or with another version of WebKitGTK.
