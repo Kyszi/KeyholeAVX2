@@ -230,6 +230,49 @@ pub fn shapes(count: usize, rounds: usize, flash: bool) {
     println!("the piece's products, ms: {}; each matrix in its fastest {:.1}", parts.join("; "), fastest_piece / 1e3);
 }
 
+/// kbench qshort [ROUNDS]: the same products for a step and for runs of 2, 4 and 8 positions, by R rows
+/// (PRODUCT's, PERIOD apart, each input read once for all of them) and T positions a workgroup: us a
+/// matrix at the median of ROUNDS rounds in alternation over copies of it that fill 256 MB, each checked
+/// for the step kernel's bits at every position; then the layers' products in ms.
+pub fn short(rounds: usize) {
+    let gpu = Gpu::new().expect("a GPU");
+    let stamps = gpu.stamps(2);
+    println!("a step's and short runs' products by rows x positions a workgroup: us a matrix at the median of {rounds} rounds in alternation, read cold");
+    for (count, shapes) in [(1usize, vec![(1usize, 1usize), (2, 1), (4, 1), (8, 1), (16, 1)]), (2, vec![(1, 2), (2, 2), (4, 2), (8, 2)]), (4, vec![(1, 4), (2, 4), (4, 4), (8, 4)]), (8, vec![(1, 4), (2, 4), (4, 4), (8, 4), (1, 8), (2, 8), (4, 8)])] {
+        let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+        gpu.queue.write_buffer(&params, 0, &k::pos(0, count));
+        let (mut all, mut fastest) = (vec![0f64; shapes.len()], 0.0);
+        println!("a run of {count}: {}", shapes.iter().map(|(r, t)| format!("{r}x{t}")).collect::<Vec<_>>().join(", "));
+        for (seed, &(name, format, rows, cols, runs)) in PRODUCTS_35B.iter().enumerate() {
+            let size = format.bytes(rows, cols).next_multiple_of(4) as u64;
+            let copies = (256u64 << 20).div_ceil(size) as usize;
+            let one = filled(&gpu, size as usize, if format == Format::Bf16 { Fill::Bf16 } else { Fill::Quant }, 700 + seed as u64);
+            let ws: Vec<Buffer> = (0..copies.min(64)).map(|_| gpu.storage(size)).collect();
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            ws.iter().for_each(|w| enc.copy_buffer_to_buffer(&one, 0, w, 0, size));
+            gpu.queue.submit([enc.finish()]);
+            let x = filled(&gpu, count * cols * 4, Fill::Floats(-1.0, 1.0), 800 + seed as u64);
+            let y = gpu.storage((count * rows * 4) as u64);
+            let period = format.period(cols);
+            let constants = [("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)];
+            let step = gpu.kernel(&format.source(1, 1), &constants[..2]);
+            let want = read_back(&gpu, &[(&step, &gpu.bind(&step, &[&params, &one, &x, &y]), (count as u32, 256, rows.div_ceil(256) as u32))], &y, count * rows);
+            let kernels: Vec<ComputePipeline> = shapes.iter().map(|&(r, t)| gpu.kernel(&format.source(r, t), &constants)).collect();
+            let binds: Vec<Vec<BindGroup>> = kernels.iter().map(|kernel| ws.iter().map(|w| gpu.bind(kernel, &[&params, w, &x, &y])).collect()).collect();
+            let grids: Vec<(u32, u32, u32)> = shapes.iter().map(|&(r, t)| (count.div_ceil(t) as u32, 256, (period * rows.div_ceil(period).div_ceil(r)).div_ceil(256) as u32)).collect();
+            let same: Vec<bool> = (0..shapes.len()).map(|i| read_back(&gpu, &[(&kernels[i], &binds[i][0], grids[i])], &y, count * rows) == want).collect();
+            let run = |i: usize| binds[i].iter().map(|b| (&kernels[i], b, grids[i])).collect::<Vec<_>>();
+            let t = alternation(&gpu, stamps, rounds, shapes.len(), |enc, i| pass(enc, &run(i)), |enc, i| pass(enc, &run(i)));
+            let us: Vec<f64> = t.iter().map(|(m, _)| m * 1e6 / ws.len() as f64).collect();
+            let best = (0..shapes.len()).filter(|&i| same[i]).min_by(|&a, &b| us[a].total_cmp(&us[b])).unwrap_or(0);
+            println!("  {:<38} {:>6.2} MB, {runs:>2} a run: {}", format!("{name}, {rows} x {cols}"), size as f64 / 1e6, us.iter().zip(&same).map(|(u, s)| format!("{u:>7.1}{}", if *s { "" } else { " NOT THE BITS" })).collect::<Vec<_>>().join(" "));
+            (0..shapes.len()).for_each(|i| all[i] += runs as f64 * us[i]);
+            fastest += runs as f64 * us[best];
+        }
+        println!("  the layers' products, ms: {}; each matrix in its fastest {:.2}", shapes.iter().zip(&all).map(|((r, t), u)| format!("{r}x{t} {:.2}", u / 1e3)).collect::<Vec<_>>().join("; "), fastest / 1e3);
+    }
+}
+
 /// kbench qforms [COUNT] [ROUNDS]: Qwen4-35B-A3B's dense Q8_0 products of a piece of COUNT
 /// positions, the batch's kernel by its form (`qwen4_kernels::batch_form`): as built, with its
 /// halving by pairs of threads (`trade`), and with it where a row has 512 weights or fewer

@@ -27,17 +27,22 @@ pub(super) struct Ahead {
     pub(super) past: bool, // with KEYHOLE_KVRAM's cache in use, whose layers' jobs are others (kvram.rs `rest`)
 }
 
-/// Runs jobs for `count` positions inside a compute pass: for more than one, a product's
+/// A job's kernel for `count` positions, with its bindings and its grid: for more than one, a product's
 /// kernel for a short run (up to SHORT positions) or for a batch.
+pub(super) fn chosen(j: &Job, count: usize) -> (usize, &wgpu::BindGroup, [u32; 3]) {
+    match &j.batch {
+        Some(many) if count > 1 => {
+            let (_, kernel, bind, [t, y, z]) = many.iter().find(|m| count <= m.0).expect("a product's kernel for every length of run");
+            (*kernel, bind, [count.div_ceil(*t as usize) as u32, *y, *z])
+        }
+        _ => (j.kernel, &j.bind, j.groups(count)),
+    }
+}
+
+/// Runs jobs for `count` positions inside a compute pass, each by its `chosen` kernel.
 pub(super) fn dispatch(pass: &mut wgpu::ComputePass, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
     for j in jobs {
-        let (kernel, bind, [x, y, z]) = match &j.batch {
-            Some(many) if count > 1 => {
-                let (_, kernel, bind, [t, y, z]) = many.iter().find(|m| count <= m.0).expect("a product's kernel for every length of run");
-                (*kernel, bind, [count.div_ceil(*t as usize) as u32, *y, *z])
-            }
-            _ => (j.kernel, &j.bind, j.groups(count)),
-        };
+        let (kernel, bind, [x, y, z]) = chosen(j, count);
         if x == 0 || y == 0 || z == 0 {
             continue; // Per::Short: not for a run of this length
         }
@@ -172,6 +177,7 @@ pub(super) struct Enc<'a> {
     pub(super) vocab: usize,
     pub(super) kvram: Option<&'a super::kvram::KvRam>, // KEYHOLE_KVRAM's caches (kvram.rs `rest`)
     pub(super) pos: usize,                              // the context's next position
+    pub(super) jobs: Option<(vk::QueryPool, &'a (ComputePipeline, BindGroup))>, // KEYHOLE_JOBS' clock and its probe (jobs.rs)
 }
 
 /// `Enc` of a model (`$m`, a `Qwen4` or `self`), each field borrowed on its own.
@@ -181,6 +187,7 @@ macro_rules! enc {
             recorded: $m.recorded(),
             kvram: $m.kvram.as_ref(),
             pos: $m.pos,
+            jobs: $m.jobs.as_ref().map(|j| (j.pool, &j.clock)),
             gpu: &$m.gpu,
             pipes: &$m.pipes,
             layer: &$m.layer,
@@ -291,7 +298,7 @@ impl Enc<'_> {
 
     /// With KEYHOLE_TIMES (`clock`: the pool and its places), the GPU's clock into place `index`
     /// once all before it is done; the first place empties the pool first.
-    fn stamp(&self, enc: &mut wgpu::CommandEncoder, clock: Option<(vk::QueryPool, u32)>, index: usize) {
+    pub(super) fn stamp(&self, enc: &mut wgpu::CommandEncoder, clock: Option<(vk::QueryPool, u32)>, index: usize) {
         if let Some((pool, stamps)) = clock {
             self.gpu.stamp(enc, pool, index as u32, (index == 0).then_some(stamps));
         }
@@ -323,6 +330,13 @@ impl Enc<'_> {
     pub(super) fn encode_layer(&self, enc: &mut wgpu::CommandEncoder, l: usize, count: usize, checked: bool, clock: Option<(vk::QueryPool, u32)>) {
         let (d, rows, recorded) = (self.d, (count * self.d * 4) as u64, self.recorded);
         let (rest, hand) = (&self.layer[l].rest, self.layer[l].hand.as_ref().filter(|_| !self.whole));
+        if let Some(pool) = self.by_job(l) {
+            self.encode_by_job(enc, l, count, checked, clock, pool);
+            if let Some(w) = self.warm_up {
+                w.encode(enc, l);
+            }
+            return;
+        }
         match hand {
             // With the picks' hand-off and nothing copied between the mixer and the rest, both in
             // one compute pass (`one_pass`).

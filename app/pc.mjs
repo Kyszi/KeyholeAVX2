@@ -27,7 +27,8 @@ function output(program, args) {
 const fields = line => line.match(/"([^"]*)"/g)?.map(f => f.slice(1, -1)) ?? [];
 
 /** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU with the most memory, the one the engine
- *  takes (its name, bytes and driver's version; null where the registry does not say). */
+ *  takes (its name, bytes and driver's version; null where the registry does not say; on Linux `integrated` where its
+ *  memory is the PC's RAM). */
 export async function parts() {
     const cpus = os.cpus(), cpu = { name: (cpus[0]?.model ?? "").replace(/\s+/g, " ").trim(), threads: cpus.length };
     let gpu = null;
@@ -46,7 +47,7 @@ export async function parts() {
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
         const version = byKey(versions, /^\s+DriverVersion\s+REG_SZ\s+(.+?)\s*$/);
         gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
-    } else if (process.platform === "linux") gpu = linux.gpu(); // the kernel's DRM files (pc-linux.mjs)
+    } else if (process.platform === "linux") gpu = await linux.gpu(); // as the engine says it, else the kernel's files (pc-linux.mjs)
     return { cpu, gpu, ram: os.totalmem() };
 }
 

@@ -83,7 +83,7 @@ const platformLine = () => {
     return process.platform === "linux" ? `Linux ${os.release()}` : `${os.platform()} ${os.release()}`;
 };
 /** This PC in one line of the report: the GPU, its memory and driver, the CPU, RAM and operating system. */
-export const pcLine = pc => [pc?.gpu ? `${pc.gpu.name}, ${gb(pc.gpu.bytes)} GB${pc.gpu.driver ? `, driver ${pc.gpu.driver}` : ""}` : "GPU not read",
+export const pcLine = pc => [pc?.gpu ? `${pc.gpu.name}, ${pc.gpu.integrated ? "integrated, up to " : ""}${gb(pc.gpu.bytes)} GB${pc.gpu.integrated ? " of the RAM" : ""}${pc.gpu.driver ? `, driver ${pc.gpu.driver}` : ""}` : "GPU not read",
     pc?.cpu ? `${pc.cpu.name} (${pc.cpu.threads} threads)` : "CPU not read", pc?.ram ? `${gb(pc.ram)} GB of RAM` : "RAM not read", platformLine()].join("; ");
 
 /** The report of a measurement `got` ({ writing, pass, prompt, vram, tool }) of the start `word` on this PC `pc`, with

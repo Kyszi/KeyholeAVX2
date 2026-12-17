@@ -4,6 +4,7 @@
 use keyhole_engine::tiers::{bulk, plan, Trace, Worth, LEAD};
 use keyhole_engine::tokenizer::Tokenizer;
 use keyhole_engine::gguf;
+use keyhole_engine::json::{object, Json};
 use std::hint::black_box;
 use std::io;
 use std::path::Path;
@@ -198,5 +199,15 @@ pub fn tokens(model: &Path, text: &str, out: Option<&Path>) -> io::Result<()> {
     if let Some(out) = out {
         std::fs::write(out, ids.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<u8>>())?;
     }
+    Ok(())
+}
+
+/// The GPU the engine runs on, for the app on Linux, whose kernel says neither every card's name nor what an integrated
+/// GPU may use: one JSON object with its `name`, the `bytes` of the heap its VRAM comes from, the `budget` the driver
+/// grants of them now, and whether it is `integrated`, its memory the machine's RAM.
+pub fn gpu() -> io::Result<()> {
+    let gpu = keyhole_engine::gpu::Gpu::new().map_err(io::Error::other)?;
+    let budget = gpu.vram().map_or(Json::Null, |(budget, _)| (budget as usize).into());
+    println!("{}", object([("name", gpu.name.as_str().into()), ("bytes", (gpu.vram_size() as usize).into()), ("budget", budget), ("integrated", Json::Bool(gpu.integrated))]).to_string());
     Ok(())
 }

@@ -166,6 +166,7 @@ pub mod op {
     pub const GROUP_NON_UNIFORM_ARITHMETIC: u32 = 63;
     pub const GROUP_NON_UNIFORM_CLUSTERED: u32 = 67;
     pub const COOPERATIVE_MATRIX: u32 = 6022;
+    pub const VULKAN_MEMORY_MODEL: u32 = 5345;
 
     // Storage classes.
     pub const INPUT: u32 = 1;
@@ -213,6 +214,7 @@ pub struct Spv {
     inputs: Vec<u32>,
     main: u32,
     size: [u32; 3],
+    vulkan: bool, // Vulkan's memory model in place of GLSL's (`vulkan_memory`)
 }
 
 fn put(out: &mut Vec<u32>, op: u32, args: &[u32]) {
@@ -232,7 +234,7 @@ fn text(s: &str) -> Vec<u32> {
 impl Spv {
     /// A kernel of `size` threads a workgroup, with the capabilities `caps` beyond Shader.
     pub fn new(size: [u32; 3], caps: &[u32], extensions: &[&str]) -> Spv {
-        let mut s = Spv { bound: 1, caps: vec![], exts: vec![], imports: vec![], notes: vec![], globals: vec![], locals: vec![], body: vec![], made: HashMap::new(), inputs: vec![], main: 0, size };
+        let mut s = Spv { bound: 1, caps: vec![], exts: vec![], imports: vec![], notes: vec![], globals: vec![], locals: vec![], body: vec![], made: HashMap::new(), inputs: vec![], main: 0, size, vulkan: false };
         for &c in [op::SHADER].iter().chain(caps) {
             put(&mut s.caps, op::CAPABILITY, &[c]);
         }
@@ -241,6 +243,13 @@ impl Spv {
         }
         s.main = s.id();
         s
+    }
+
+    /// The module in Vulkan's memory model, which the shader compilers give a kernel with cooperative matrices.
+    pub fn vulkan_memory(&mut self) {
+        put(&mut self.caps, op::CAPABILITY, &[op::VULKAN_MEMORY_MODEL]);
+        put(&mut self.exts, op::EXTENSION, &text("SPV_KHR_vulkan_memory_model"));
+        self.vulkan = true;
     }
 
     pub fn id(&mut self) -> u32 {
@@ -316,8 +325,13 @@ impl Spv {
     /// The 16 x 16 cooperative matrix of `component` for `usage` (op::USE_A, USE_B, USE_ACC), at a
     /// subgroup's scope.
     pub fn mat(&mut self, component: u32, usage: u32) -> u32 {
-        let (scope, n, u) = (self.cu(3), self.cu(16), self.cu(usage));
-        self.ty(op::TYPE_COOPERATIVE_MATRIX, &[component, scope, n, n, u])
+        self.mat_of(component, 16, 16, usage)
+    }
+
+    /// `mat` of `rows` by `cols`.
+    pub fn mat_of(&mut self, component: u32, rows: u32, cols: u32, usage: u32) -> u32 {
+        let (scope, r, c, u) = (self.cu(3), self.cu(rows), self.cu(cols), self.cu(usage));
+        self.ty(op::TYPE_COOPERATIVE_MATRIX, &[component, scope, r, c, u])
     }
 
     /// A matrix of type `mat` with every component `value` (a constant of its component type).
@@ -619,7 +633,7 @@ impl Spv {
         w.extend(&self.caps);
         w.extend(&self.exts);
         w.extend(&self.imports);
-        put(&mut w, op::MEMORY_MODEL, &[0, 1]); // Logical, GLSL450
+        put(&mut w, op::MEMORY_MODEL, &[0, if self.vulkan { 3 } else { 1 }]); // Logical, GLSL450 (or Vulkan)
         put(&mut w, op::ENTRY_POINT, &[&[5, self.main][..], &text("main"), &self.inputs].concat()); // GLCompute
         put(&mut w, op::EXECUTION_MODE, &[self.main, 17, self.size[0], self.size[1], self.size[2]]); // LocalSize
         w.extend(&self.notes);
@@ -2128,6 +2142,60 @@ pub fn rate(rounds: u32, chains: u32, half: bool) -> Vec<u32> {
     for &c in &accs {
         let m = s.load(mc, c);
         let e = s.op(op::COMPOSITE_EXTRACT, acc_t, &[m, 0]);
+        let e = s.bitcast(u, e);
+        total = s.iadd(total, e);
+    }
+    let po = s.at(op::STORAGE_BUFFER, u, out, tid);
+    s.store(po, total);
+    s.finish()
+}
+
+/// kbench's measure of units that multiply int8 at an inner size of their own (`kbench mma wide`): `rate`'s
+/// kernel with A of 16 x `inner`, B of `inner` x 16 and the int32 sums of 16 x 16, on a device of kbench's
+/// own, in Vulkan's memory model. Every word it writes is `rounds` x `chains` x `inner`, as A and B are ones.
+pub fn rate_int8(rounds: u32, chains: u32, inner: u32) -> Vec<u32> {
+    const NON_PRIVATE: u32 = 0x20; // a memory operand: other threads of the workgroup read or wrote it
+    let mut s = Spv::new([256, 1, 1], &[op::INT8, op::COOPERATIVE_MATRIX], &["SPV_KHR_cooperative_matrix"]);
+    s.vulkan_memory();
+    let (u, i, i8t) = (s.u32t(), s.i32t(), s.i8t());
+    let out = s.storage(0, u, 4);
+    let tid = s.builtin(u, op::LOCAL_INVOCATION_INDEX);
+    let table = s.shared(i8t, 1024); // A in its first half, B in its second
+    let (ma, mb, mc) = (s.mat_of(i8t, 16, inner, op::USE_A), s.mat_of(i8t, inner, 16, op::USE_B), s.mat_of(i, 16, 16, op::USE_ACC));
+    let zero = s.ci(0);
+    let zc = s.fill(mc, zero);
+    let accs: Vec<u32> = (0..chains).map(|_| s.local(mc)).collect();
+    let (c0, c1) = (s.cu(0), s.cu(1));
+    let one = s.konst(op::CONSTANT, i8t, &[1]);
+    for part in 0..4 {
+        let from = s.cu(256 * part);
+        let at = s.iadd(tid, from);
+        let p = s.at(op::WORKGROUP, i8t, table, at);
+        s.act(op::STORE, &[p, one, NON_PRIVATE]);
+    }
+    // AcquireRelease | WorkgroupMemory | MakeAvailable | MakeVisible
+    let (wg, sem) = (s.cu(2), s.cu(0x6108));
+    s.act(op::CONTROL_BARRIER, &[wg, wg, sem]);
+    let (rows, columns, stride, half) = (s.cu(op::ROW_MAJOR), s.cu(op::COLUMN_MAJOR), s.cu(inner), s.cu(512));
+    let pa = s.at(op::WORKGROUP, i8t, table, c0);
+    let a = s.op(op::COOPERATIVE_MATRIX_LOAD, ma, &[pa, rows, stride, NON_PRIVATE]);
+    let pb = s.at(op::WORKGROUP, i8t, table, half);
+    let b = s.op(op::COOPERATIVE_MATRIX_LOAD, mb, &[pb, columns, stride, NON_PRIVATE]);
+    for &c in &accs {
+        s.store(c, zc);
+    }
+    let n = s.cu(rounds);
+    s.range(c0, n, c1, |s, _| {
+        for &c in &accs {
+            let before = s.load(mc, c);
+            let after = s.mma(mc, a, b, before, op::ALL_SIGNED);
+            s.store(c, after);
+        }
+    });
+    let mut total = c0;
+    for &c in &accs {
+        let m = s.load(mc, c);
+        let e = s.op(op::COMPOSITE_EXTRACT, i, &[m, 0]);
         let e = s.bitcast(u, e);
         total = s.iadd(total, e);
     }

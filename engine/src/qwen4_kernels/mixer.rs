@@ -120,7 +120,7 @@ pub fn after_mixer() -> String {
 /// and adds the first's to it, then the others in order; where it runs twice (10, Flash-Next),
 /// in order from the first. Each add is the one fused multiply-add `fma(v, v, sum)`. None for
 /// other widths, which keep those kernels.
-fn squares_order(d: usize) -> Option<Vec<usize>> {
+pub(super) fn squares_order(d: usize) -> Option<Vec<usize>> {
     match (d % 256, d / 256) {
         (0, e @ 5..=9) => Some([1, 0].into_iter().chain(2..e).collect()),
         (0, 10) => Some((0..10).collect()),

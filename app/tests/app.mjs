@@ -153,6 +153,10 @@ try {
     const pcOf = gib => ({ ram: 32e9, gpu: gib ? { bytes: gib * 2 ** 30 } : null }), auto = (id, gib) => fit(FILES.find(f => f.id === id), pcOf(gib)).context;
     assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 131072]);
     assert.deepStrictEqual([8, 16].map(gib => auto("Qwen4-35B-A3B-UD-Q5_K_M", gib)).concat(auto("Qwen3.8-Flash-Next-IQ4_NL", 16)), [49152, 131072, 131072]);
+    // An integrated GPU's memory is the PC's RAM: with every expert in it the least RAM is locked, not all that is free (a
+    // Radeon 890M in a PC of 96 GB, which the kernel gives 1 GB of VRAM); and what it takes is no longer there to lock.
+    const iq4 = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ4_XS"), own = (ram, bytes, integrated = true) => { const f = fit(iq4, { ram, gpu: { bytes, integrated } }); return [f.ram, f.context, f.fits]; };
+    assert.deepStrictEqual([own(99.9e9, 54e9), own(99.9e9, 2 ** 30, false), own(33e9, 11.5e9)], [[8, 131072, true], [19, 32768, true], [10, 98304, false]]);
     const at = new URL(host.url).port;
     const raw = (route, headers, body = "{}") => new Promise(resolve => { const req = http.request({ host: "127.0.0.1", port: at, method: "POST", path: route, headers: { host: `127.0.0.1:${at}`, "content-type": "application/json", ...headers } }, res => { res.resume(); res.on("end", () => resolve(res.statusCode)); }); req.end(body); });
     for (const route of ["/api/app/start", "/api/app/stop", "/api/app/restart", "/api/app/pick", "/api/app/folder", "/api/app/settings"]) {

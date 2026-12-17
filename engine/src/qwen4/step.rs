@@ -477,7 +477,8 @@ impl Qwen4 {
                             let pass_step = self.pass_step;
                             let (chain, parts) = match self.head.as_mut() {
                                 Some(draft::Head { chain, jobs, x, saved, last, guessing, params, fan, .. }) => {
-                                    let step = guessing.as_ref().map(|g| draft::StepParts { jobs, params, fan, given: &g.given, row: &g.row, last_row: &g.last_row, events: g.events });
+                                    let clock = chain.as_ref().and_then(|c| c.clock);
+                                    let step = guessing.as_ref().map(|g| draft::StepParts { jobs, params, fan, given: &g.given, row: &g.row, last_row: &g.last_row, events: g.events, clock });
                                     let best = guessing.as_ref().map(|g| (&g.jobs, g.events[0]));
                                     (chain.as_mut().filter(|_| chain_by_maker() && steps > 1).map(ChainMaking), Some(draft::BehindParts { jobs, x, saved, last, best, step }).filter(|_| behind_ahead()))
                                 }
@@ -884,6 +885,9 @@ impl Qwen4 {
             if let Some(w) = self.warm_up.as_ref().filter(|_| self.warm_now && !warm_state.is_empty()) {
                 t.warm.iter_mut().zip(w.tally(&warm_state)).for_each(|(sum, got)| *sum += got);
             }
+        }
+        if split.is_none() {
+            self.jobs_taken(count, checked);
         }
         self.traced(|m| format!("T {} logits {:016x}", m.pos, fnv_f(&m.logits)));
         let (vram, cpu) = (self.stats.from_vram - picks_before[0], self.stats.from_ram + self.stats.from_ssd - picks_before[1]);

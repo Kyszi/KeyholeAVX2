@@ -352,8 +352,9 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
-`KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
-[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+`KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
+two shapes as `32x4/gather+16x2` with each input read once for several rows; unless it is set the load chooses by card and
+packing, [results/kernels-kq.md](../results/kernels-kq.md), "By card and packing"), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
@@ -365,6 +366,13 @@ program could take 1.07 GB before the engine's memory was moved out and its writ
 seconds with a video page took 1.2 GB ([results/qwen-vram.md](../results/qwen-vram.md), sections 1 and 2). Each GB
 more is fewer experts in VRAM: 0.6 GB held 5,161 experts of Qwen4-35B-A3B's 4-bit-experts file where 1.2 held 4,821
 (section 7). Close a program that needs much GPU memory before a start, or give it more room in the app's setting.
+
+**On an NVIDIA card the engine counts what other programs hold itself.** Windows' driver there tells each program a budget that
+leaves out about half of what the others hold. On an RTX 3090 beside 2.1 GB of other programs' the load filled the card by 1.1 GB
+too much, Windows moved as much of it into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with
+room left. The engine now takes the smaller of the driver's budget and the card's memory less 0.5 GB less what Windows' counters
+say all other programs hold, and keeps 0.3 GB more free, which that driver takes once the work begins (`KEYHOLE_VRAM_HELD=0`: the driver's
+budget alone; `=1`: so on every card).
 
 **How an engine is stopped.** The app and the scripts make the file `KEYHOLE_STOP` names; the engine then leaves its
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same
@@ -465,7 +473,12 @@ node, usually by the `render` group (`/dev/dri/renderD*`); a CPU adapter is neve
 The expert RAM is locked only where RLIMIT_MEMLOCK allows it (8 MiB unless raised, by `ulimit -l`
 or `LimitMEMLOCK` in a systemd unit); otherwise the load says "(NOT locked)" and goes on. An
 integrated GPU's memory is the machine's RAM, so `--ram-gb` and the driver's VRAM budget are one
-pool there, and the load says so where the two are more than the RAM free.
+pool there, and the load says so where the two are more than the RAM free. Linux's kernel names only the part of
+it the BIOS set aside (often 1 GB), so the app asks the engine, which has the GPU's real budget from the driver
+(`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, and whether it is integrated), and takes what the
+engine will use of it out of the RAM there is to lock. For a Radeon 890M in a PC with 96 GB (50.47 GB of them the
+GPU's budget) Automatic then means 8 GB for experts in RAM and a context of 131,072 tokens, where it meant 19 GB
+and 32,768.
 
 Checked on one machine only: an AMD Ryzen AI 7 PRO 360 with a Radeon 890M (RADV), 60 GiB of RAM
 and ext4, Qwen3.8-Flash-Next at `--ram-gb 12 --vram-gb 12`. It served a night at a context of

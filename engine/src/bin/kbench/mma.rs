@@ -5,6 +5,7 @@
 //!                        16 x 16 f16 matrices into f32 and one of int8 into int32, a component-wise
 //!                        product with matrices loaded with a stride of 0, and which components a
 //!                        thread holds, each against the CPU
+//!   kbench mma wide      the units' rate of int8 products at an inner size of 32, where they offer it
 
 use crate::kq::read_back;
 use keyhole_engine::gpu::Gpu;
@@ -450,5 +451,130 @@ pub fn isa(shape: Option<&str>, way: Option<&str>, codes: Option<&str>) {
         let s = amd.get_shader_info_statistics(pipeline, vk::ShaderStageFlags::COMPUTE).expect("the statistics");
         let r = s.resource_usage;
         eprintln!("{sh:?}: {} VGPRs, {} SGPRs, {} bytes of workgroup memory, {} of scratch a thread", r.num_used_vgprs, r.num_used_sgprs, r.lds_usage_size_in_bytes, r.scratch_mem_usage_in_bytes);
+    }
+}
+
+/// kbench mma wide: how fast the card's matrix units multiply int8 into int32 at the size they offer, an inner
+/// size of 32 (or of 16), which the engine's own kernels do not use: T multiply-adds a second. In a process of its
+/// own, so that a driver that cannot take the kernel ends that one and not this, which says so.
+pub fn wide() {
+    let child = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(["mma", "wide-alone"]).output());
+    match child {
+        Err(e) => println!("int8 on the matrix units: not measured, the probe did not start: {e}"),
+        Ok(out) => {
+            print!("{}", String::from_utf8_lossy(&out.stdout));
+            if !out.status.success() {
+                let said = String::from_utf8_lossy(&out.stderr);
+                println!("int8 on the matrix units: not measured, the probe ended with {}{}", out.status, said.lines().next().map_or(String::new(), |l| format!(": {l}")));
+            }
+        }
+    }
+}
+
+/// `wide`'s probe, in this process.
+pub fn wide_alone() {
+    if let Err(why) = int8_rate() {
+        println!("int8 on the matrix units: not measured: {why}");
+    }
+}
+
+fn int8_rate() -> Result<(), String> {
+    use ash::vk;
+    const GROUPS: u32 = 1024;
+    const CHAINS: u32 = 8;
+    let failed = |what: &'static str| move |e: vk::Result| format!("{what}: {e}");
+    // Safety: plain Vulkan calls on objects made here and used in order; nothing is freed while in use, and the
+    // process ends after them.
+    unsafe {
+        let entry = ash::Entry::load().map_err(|e| e.to_string())?;
+        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+        let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).map_err(failed("an instance"))?;
+        let physical = instance.enumerate_physical_devices().map_err(failed("the devices"))?.into_iter().find(|&p| instance.get_physical_device_properties(p).device_type == vk::PhysicalDeviceType::DISCRETE_GPU).ok_or("no discrete GPU")?;
+        let names = instance.enumerate_device_extension_properties(physical).map_err(failed("the extensions"))?;
+        if !names.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::cooperative_matrix::NAME)) {
+            return Err("the driver has no VK_KHR_cooperative_matrix".into());
+        }
+        let units = ash::khr::cooperative_matrix::Instance::new(&entry, &instance);
+        let offered = units.get_physical_device_cooperative_matrix_properties(physical).map_err(failed("the units' sizes"))?;
+        let takes = |inner: u32| {
+            offered.iter().any(|p| {
+                (p.m_size, p.n_size, p.k_size) == (16, 16, inner)
+                    && (p.a_type, p.b_type) == (vk::ComponentTypeKHR::SINT8, vk::ComponentTypeKHR::SINT8)
+                    && (p.c_type, p.result_type) == (vk::ComponentTypeKHR::SINT32, vk::ComponentTypeKHR::SINT32)
+                    && p.scope == vk::ScopeKHR::SUBGROUP
+            })
+        };
+        let inner = [32, 16].into_iter().find(|&k| takes(k)).ok_or("the units offer no int8 product of 16 x 16 x 32 or 16 x 16 x 16 into int32")?;
+        let (mut matrices, mut v12) = (vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default(), vk::PhysicalDeviceVulkan12Features::default());
+        instance.get_physical_device_features2(physical, &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut matrices).push_next(&mut v12));
+        if matrices.cooperative_matrix == 0 || v12.shader_int8 == 0 || v12.vulkan_memory_model == 0 {
+            return Err("the driver leaves out cooperative matrices, 8-bit integers in kernels or Vulkan's memory model".into());
+        }
+        let mut threads = vk::PhysicalDeviceSubgroupProperties::default();
+        instance.get_physical_device_properties2(physical, &mut vk::PhysicalDeviceProperties2::default().push_next(&mut threads));
+        let subgroups = 256 / threads.subgroup_size;
+        let family = instance.get_physical_device_queue_family_properties(physical).iter().position(|f| f.queue_flags.contains(vk::QueueFlags::COMPUTE) && f.timestamp_valid_bits > 0).ok_or("no queue that computes and tells the time")? as u32;
+        let priorities = [1.0f32];
+        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+        let extensions = [ash::khr::cooperative_matrix::NAME.as_ptr()];
+        let mut matrices = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
+        let mut v12 = vk::PhysicalDeviceVulkan12Features::default().shader_int8(true).vulkan_memory_model(true);
+        let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push_next(&mut matrices).push_next(&mut v12), None).map_err(failed("a device with the units"))?;
+        let queue = device.get_device_queue(family, 0);
+        // A buffer in RAM for the 256 words it writes.
+        let buffer = device.create_buffer(&vk::BufferCreateInfo::default().size(1024).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None).map_err(failed("a buffer"))?;
+        let needs = device.get_buffer_memory_requirements(buffer);
+        let kinds = instance.get_physical_device_memory_properties(physical);
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let kind = (0..kinds.memory_type_count).find(|&t| needs.memory_type_bits & (1 << t) != 0 && kinds.memory_types[t as usize].property_flags.contains(wanted)).ok_or("no memory both sides see")?;
+        let memory = device.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(needs.size).memory_type_index(kind), None).map_err(failed("its memory"))?;
+        device.bind_buffer_memory(buffer, memory, 0).map_err(failed("its memory"))?;
+        let words = device.map_memory(memory, 0, 1024, vk::MemoryMapFlags::empty()).map_err(failed("its memory"))? as *const u32;
+        let binding = [vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE)];
+        let sets = [device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binding), None).map_err(failed("a set's layout"))?];
+        let layout = device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sets), None).map_err(failed("a pipeline's layout"))?;
+        let sizes = [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1)];
+        let pool = device.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes), None).map_err(failed("a set"))?;
+        let set = device.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&sets)).map_err(failed("a set"))?[0];
+        let whole = [vk::DescriptorBufferInfo::default().buffer(buffer).range(vk::WHOLE_SIZE)];
+        device.update_descriptor_sets(&[vk::WriteDescriptorSet::default().dst_set(set).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&whole)], &[]);
+        let commands = device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family), None).map_err(failed("commands"))?;
+        let stamps = device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2), None).map_err(failed("the clock"))?;
+        let period = instance.get_physical_device_properties(physical).limits.timestamp_period as f64;
+        let run = |rounds: u32| -> Result<f64, String> {
+            let module = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&mma::rate_int8(rounds, CHAINS, inner)), None).map_err(failed("the kernel's module"))?;
+            let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(module).name(c"main");
+            let pipeline = device.create_compute_pipelines(vk::PipelineCache::null(), &[vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout)], None).map_err(|e| format!("the kernel: {}", e.1))?[0];
+            let one = device.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(commands).command_buffer_count(1)).map_err(failed("commands"))?[0];
+            device.begin_command_buffer(one, &vk::CommandBufferBeginInfo::default()).map_err(failed("commands"))?;
+            device.cmd_reset_query_pool(one, stamps, 0, 2);
+            device.cmd_bind_pipeline(one, vk::PipelineBindPoint::COMPUTE, pipeline);
+            device.cmd_bind_descriptor_sets(one, vk::PipelineBindPoint::COMPUTE, layout, 0, &[set], &[]);
+            device.cmd_write_timestamp(one, vk::PipelineStageFlags::BOTTOM_OF_PIPE, stamps, 0);
+            device.cmd_dispatch(one, GROUPS, 1, 1);
+            device.cmd_write_timestamp(one, vk::PipelineStageFlags::BOTTOM_OF_PIPE, stamps, 1);
+            device.end_command_buffer(one).map_err(failed("commands"))?;
+            let done = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(failed("a fence"))?;
+            device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[one])], done).map_err(failed("the run"))?;
+            device.wait_for_fences(&[done], true, 10_000_000_000).map_err(failed("the run's end"))?;
+            let mut at = [0u64; 2];
+            device.get_query_pool_results(stamps, 0, &mut at, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT).map_err(failed("the clock"))?;
+            let want = rounds * CHAINS * inner;
+            let wrong = (0..256).filter(|&i| words.add(i).read_volatile() != want).count();
+            if wrong > 0 {
+                return Err(format!("{wrong} of 256 sums are wrong: {} for {want}", (0..256).map(|i| words.add(i).read_volatile()).find(|&w| w != want).expect("one")));
+            }
+            Ok((at[1] - at[0]) as f64 * period / 1e9)
+        };
+        // As many rounds as some 50 ms take, found by a short run, then the best of five.
+        let short = run(100)?;
+        let rounds = (100.0 * 0.05 / short.max(1e-6)).clamp(100.0, 50_000.0) as u32;
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            best = best.min(run(rounds)?);
+        }
+        let products = GROUPS as f64 * subgroups as f64 * rounds as f64 * CHAINS as f64;
+        println!("int8 x int8 into int32 on the matrix units, 16 x 16 x {inner}, subgroups of {}: {:.1} T multiply-adds a second ({:.1} ms, every sum right)", threads.subgroup_size, products * (256 * inner) as f64 / best / 1e12, best * 1e3);
+        Ok(())
     }
 }

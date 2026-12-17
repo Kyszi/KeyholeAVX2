@@ -11,12 +11,34 @@
 - **A streamed reply of OpenAI's API says that it is alive** every few seconds while a long prompt is read (a comment,
   which clients skip), as Anthropic's did already: a proxy or forwarder between ended connections that said nothing for a
   minute.
+- **Writing is faster with unsloth's files, the text the same.** The kernels of the experts in VRAM now come in the shape a card
+  computes fastest for each packing: on the RX 7900 GRE UD-IQ4_XS writes 228.6 tokens a second for 224.0, UD-Q5_K_M 202.0 for
+  197.2 and UD-Q4_K_M 253.9 for 250.2 ([results/kernels-kq.md](results/kernels-kq.md), "By card and packing"). On an RTX 3090
+  gate and up of a layer's eight experts take 18.4 µs for 27.0, and down 12.0 for 16.4.
+- **An NVIDIA card is no longer filled past what it holds.** Windows' driver there gives each program a budget that leaves out
+  about half of what the others hold: on an RTX 3090 the engine asked for 1.1 GB too much, and reads fell to 189 tokens a second
+  for 451. The engine counts the other programs' memory itself now ([docs/setup.md](docs/setup.md)).
+- **Writing is faster again on AMD's cards, the text the same.** A written token's own kernels (the fixed products, the mixers'
+  up step, the shared expert, the attention) take the shapes measured fastest on the RX 7900 GRE over unsloth's six files: 1,500
+  tokens of UD-IQ4_XS at 236.1 tokens a second for 221.9, UD-Q4_K_M at 275.1 for 254.2 ([results/kernels-kq.md](results/kernels-kq.md),
+  "A written token's kernels in shapes of their own"). `KEYHOLE_STEP_SHAPES=0`: as built.
+- **Short reads are faster on AMD's cards.** A read's products and its experts by expert compute several rows from each fetch of
+  their input: after a reply, a tool's result of 180 tokens was read in 218 ms for 284, one of 330 in 350 for 431; longer ones as
+  before ([results/kernels-kq.md](results/kernels-kq.md), "A read's kernels with several rows from each fetch"). `KEYHOLE_READ_SHAPES=0`:
+  as built.
+- **A card's own shapes, measured on it.** `kbench writes MODEL HEAD` and `kbench reads MODEL` time every shape of those kernels
+  on the model's own matrices, each checked for the bits as built, and print the set that is fastest on that card, for
+  `KEYHOLE_STEP_SHAPES` and `KEYHOLE_READ_SHAPES`. `kbench watch` says, twice a second beside a run, how much of the card's memory
+  the engine and all other programs hold, and how busy they keep it.
 
 ### The app (`app/`)
 
 - The setting **Other devices on the network** (off) makes the key; the Engine screen's "Use it from other programs" then has
   each program's settings for another device, with this PC's address and the key. `keyhole-cli serve NAME --lan` does the
   same without the window.
+- **Linux: an integrated GPU's memory is read right.** The kernel names only the part of RAM the BIOS set aside for it, so a
+  Radeon 890M in a PC with 96 GB counted as a card with 1 GB: too much RAM was locked and the context stayed at 32,768. The app asks
+  the engine now, and Automatic means 8 GB and 131,072 tokens there.
 
 ## 0.1.18 (2026-12-17, a preview for Linux)
 

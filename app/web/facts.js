@@ -60,7 +60,7 @@ export const hardware = state => (state.app?.hw?.gpu?.length ? state.app.hw : nu
  *  drive gave this load (below 4 GB/s the model's file has aged: docs/setup.md, step 4). */
 export function pcParts(state) {
     const pc = state.app?.pc, load = state.status?.load ?? state.app?.load, rows = [];
-    if (pc?.gpu) rows.push({ name: "GPU", text: `${pc.gpu.name}, ${Math.round(pc.gpu.bytes / GIB)} GB` });
+    if (pc?.gpu) rows.push({ name: "GPU", text: `${pc.gpu.name}, ${pc.gpu.integrated ? "up to " : ""}${Math.round(pc.gpu.bytes / GIB)} GB${pc.gpu.integrated ? " of the RAM" : ""}` });
     // The CPU's name without the maker's marks and core count: "AMD Ryzen 7 7800X3D 8-Core Processor" is "AMD Ryzen 7 7800X3D".
     if (pc?.cpu?.name) rows.push({ name: "CPU", text: `${pc.cpu.name.replace(/\((R|TM)\)/gi, "").replace(/\s+\d+-Core Processor$|\s+CPU\b.*$|\s+Processor$/i, "").replace(/\s+/g, " ").trim()}, ${pc.cpu.threads} threads` });
     if (pc?.ram) rows.push({ name: "RAM", text: `${(pc.ram / GIB).toFixed(1)} GB` });

@@ -452,6 +452,52 @@ same: UD-IQ4_XS `ccedd55e2892fec9` a token at a time, in runs of 4 and as a batc
 NVIDIA card with the shapes, the other packings' gate and up timed on one, and Ada (the RTX 4070 of
 [rtx4070.md](rtx4070.md)).
 
+### By card and packing: each input read once for several rows (2026-12-17)
+
+In the kernels above every row's threads read the row's input for themselves. `engine/src/kquant_wide.rs` has the same sums
+with each input read once for `ROWS` rows that a thread computes side by side (of gate and as many of up at once); a shape is
+`THREADSxROWS`, with `gN` threads a workgroup where that is not 64, and `/gather` where one thread adds up a row's 32 sums after
+one barrier, not all of them by halves. `kbench kqwide MODEL [ROUNDS]` times 46
+shapes beside the kernels as built and ends with the fastest pair as `KEYHOLE_KQ_SHAPE`. Gate and up, and down, of a
+layer's 8 picks, read cold, µs a layer at the median of 7 rounds, UD-IQ4_XS:
+
+| | RTX 3090, 1 position | 8 positions |
+|---|---:|---:|
+| gate and up, as built | 41.6 | 328.7 |
+| gate and up, fewer threads (the section above) | 27.0 | 173.3 |
+| gate and up, 32x4/gather | 18.4 | 100.4 |
+| down, as built | 23.2 | 134.9 |
+| down, fewer threads | 16.4 | 97.5 |
+| down, 16x2 | 12.0 | 64.4 |
+
+On the RX 7900 GRE the best shape differs by packing. 9 rounds on each of unsloth's files; gate and up as built, then in
+32x1g32 (one read for a row of gate and the same row of up, 32 threads a workgroup):
+
+| gate and up, µs a layer | 1 position | 8 positions |
+|---|---:|---:|
+| IQ4_XS | 29.1 to 21.0 | 159 to 148 |
+| Q5_K | 25.8 to 26.0 | 240 to 194 |
+| Q4_K | 21.6 to 22.3 | 152 to 160 |
+| Q6_K | 29.2 to 30.1 | not faster |
+
+Down in 16x2 is faster than as built or level with it in every packing there. So the load chooses by card and packing
+(`kquant_wide::shape`): NVIDIA's cards take 32x4/gather and 16x2; AMD's take 32x1g32 for gate and up in IQ4_XS and Q5_K, the
+kernel as built for them in Q4_K and Q6_K, and 16x2 for down; other cards keep the kernels as built. `KEYHOLE_KQ_SHAPE=0` keeps
+those everywhere, `=1` takes the fewer threads of the section above, and two shapes (`32x4/gather+16x2`) name others. The load
+says which it took.
+
+A reply of 1,500 tokens written on the RX 7900 GRE (the code prompt, 32,768 positions, 14 GB for experts in RAM), the kernels
+as built and the load's choice in the order A, B, B, A, the same tokens each time; tokens a second, the mean of two runs:
+
+| File | as built | the load's choice |
+|---|---:|---:|
+| UD-IQ4_XS | 224.0 | 228.6 |
+| UD-Q5_K_M | 197.2 | 202.0 |
+| UD-Q4_K_M | 250.2 | 253.9 |
+
+The gates of all six of unsloth's files print their hashes with the load's choice on this card and with NVIDIA's
+(`KEYHOLE_KQ_SHAPE=32x4/gather+16x2`), a token at a time and in runs of 4, all 1,840 picks the same.
+
 ## A step's dense products
 
 `$K kqstep $MORN35 11` (`step5.txt`): each matrix of the file's in copies filling 256 MB, a run over
@@ -570,6 +616,138 @@ in the engine's order. A layer, ms, and T multiply-adds a second:
 The same positions' sums in every order (`experts_for_a_run_alone_and_by_expert` holds the kernel,
 the grid's order and blocks cut by the grid's edges to a run's bits). The engine does not compute a
 35B piece's experts by expert yet.
+
+## A read's kernels with several rows from each fetch (2026-12-17)
+
+`engine/src/kquant_reads.rs`, off unless `KEYHOLE_READ_SHAPES` names shapes. An RTX 3090 (another PC's, `kbench card`)
+fetches 468 G vec4 of input a second where the 32 threads of a subgroup fetch the same one, 437 where eight neighbours
+share one, and 60 where each fetches 128 bytes from the next, as the 32 threads of a row do in this page's products: its
+K-quants' product took 0.40, 0.76 and 1.50 T multiply-adds a second at 1, 2 and 4 rows a thread (`kbench kqmany`). A shape
+is `THREADSxROWSxPOSITIONS`: threads a row, rows a thread computes from each fetch, positions (or pairs) it computes with
+each weight; with `gGROUP` threads a workgroup (64), `/apart` (a row's threads beside each other; else the threads that
+fetch the same), `/staged` (the input in workgroup memory first), `/ahead` (the next weights fetched early) and `/exp`
+(codes made floats by an exponent).
+
+`kbench reads MODEL [ROUNDS]` times some 25 to 35 shapes of each kind on the model's own tensors for pieces of 150, 512 and
+1,024 positions, then the two fastest with their options, checks each for the bits of the kernel as built, and prints the
+fastest set as `KEYHOLE_READ_SHAPES`. On the RX 7900 GRE with UD-IQ4_XS (4 rounds, 10 s, every shape the same bits), T
+multiply-adds a second by length of piece:
+
+| Kind | As built | Fastest | Its shape |
+|---|---|---|---|
+| Q5_K, rows of 2,048 | 4.84, 4.97, 4.90 | 4.90, 6.00, 6.10 | 1x1x16g128/ahead |
+| Q6_K, rows of 256 | 1.17, 1.21, 1.20 | 6.90, 8.26, 8.35 | 1x2x16g128 |
+| Q8_0, rows of 512 | 4.52, 5.02, 4.96 | 4.43, 5.19, 5.19 | 8x4x8 |
+| Q8_0, rows of 2,048 | 4.74, 4.78, 4.89 | 5.56, 5.72, 5.74 | 16x4x8g128 |
+| Q8_0, rows of 4,096 | 4.21, 4.19, 4.12 | 5.73, 6.08, 6.10 | 32x4x8g128/exp |
+| Q8_0, rows of 8,192 | 3.53, 4.03, 4.13 | as built | |
+| gate and up by expert, IQ4_XS | 1.54, 3.58, 4.29 | 2.78, 4.94, 5.40 | 8x4x4 |
+| down by expert, Q4_K | 1.16, 3.39, 5.14 | 2.80, 5.69, 6.11 | 8x4x8/exp |
+
+In the engine, with that value (tokens a second; the matrix units keep the dense products of pieces of 512 and more):
+
+| Read | Without | With |
+|---|---|---|
+| 1,200 tokens in pieces of 300, without, with, with, without | 780.42, 753.13 | 963.21, 975.95 |
+| 8,192 tokens, the same order | 1,392.47, 1,445.23 | 1,497.27, 1,424.81 |
+| 1,354 tokens, `KEYHOLE_MMA=0`, one run each | 794.97 | 907.18 |
+| 8,192 tokens, `KEYHOLE_MMA=0`, one run each | 1,153.76 | 1,404.28 |
+
+The reads of 8,192 tokens with the units are inside their own spread; a pair by expert took 0.60 and 0.61 us there for 0.56
+and 0.57, in pieces of 2,048.
+
+**The bits.** UD-IQ4_XS's gate (`verify ... --vram-gb 9 --still --batch 46`) prints `ccedd55e2892fec9` without the switch,
+with the value above (on the units and with `KEYHOLE_MMA=0`) and with two other sets of shapes, staged, apart and ahead among
+them; the 200 tokens after reads of 1,354 and 8,192 tokens are the same without it (twice), with two sets, and with and
+without the units.
+
+**Not checked.** No shape here has run on an NVIDIA card. Shapes of more than 32 KB of workgroup memory do not run on the
+RX 7900 GRE (the benchmark leaves them out, the engine refuses them with a message). Only UD-IQ4_XS's file was read with them.
+`kbench mma wide`, the rate of int8 on matrix units of an inner size of 32, ran here at 16 alone: 47.8 T multiply-adds a
+second, for 47.5 by `kbench mma rate`.
+
+## A written token's kernels in shapes of their own (2026-12-18)
+
+`engine/src/step_shapes.rs`, `engine/src/qwen4_kernels/shaped.rs` and `kquant_wide::product_for` and `mixer_up_for`: the
+kernels of a step and of a short run (up to 8 positions) with their shape as a parameter, every shape the same bits as the
+kernel it stands in for. A card takes its maker's set (`step_shapes::of_card`; AMD's below, none yet for another maker);
+`KEYHOLE_STEP_SHAPES=0` keeps every kernel as built, and any other value is the set itself. What the shapes are:
+
+- the Q8_0, Q4_0 and bf16 products: rows and positions a workgroup, and the steps of a thread's walk asked for before the
+  first is used (`4x2a8`), or sixteen threads a row each with four words in one fetch (`4x2a2/16g128`);
+- the K-quant products: kquant_wide's threads a row and rows a thread, with positions a workgroup (`16x2t4`) and the input
+  in workgroup memory (`/local`);
+- the mixers' up product in a K-quant with its low-rank step and its output in one kernel (`up-q6k`), and the shared
+  expert's activation with its down product in one (`glu8`, `glu4`): a kernel and a barrier a mixer fewer;
+- the attention's scores with several query heads a thread, each key read once for them, and its sums with several heads a
+  workgroup (`scores`, `class`); the write-backs with four elements a thread (`back`); the delta rule's relay with 2 or 8
+  threads a column (`delta`).
+
+`kbench writes MODEL HEAD [ROUNDS] [only=NAMES] [all]` times each kernel as built and in some 15 to 60 shapes for runs of
+1, 2, 4, 6 and 8 positions on the model's own matrices, read cold (copies that fill 160 MB), each shape checked for the
+bits of the kernel as built; a fastest within 3% of the line of taking is timed again. It takes a shape where it is at least
+3% faster than as built, one shape for several lengths where it is within 2% of each one's fastest, and one shape for every
+length of the kernels named for no matrix. It ran on all six of unsloth's UD files and the 8-bit file, each with its head
+(the Q4_0 copy, and the 8-bit file's own), 3 rounds, 42 to 48 s a file, 1,856 to 2,001 kernels, not one shape with other
+bits; the set is the same rule on the times summed over the files that have each matrix (60 entries). On the RX 7900 GRE,
+us a matrix as built and in the set (one file's, or the mean of those that have it):
+
+| Kernel | Positions: as built, in the set |
+|---|---|
+| Q8_0, 260 x 8,192 (the mixers' down, 80 a pass) | 2: 6.9, 5.8; 4: 8.7, 7.7; 6: 9.7, 7.8; 8: 10.1, 9.6 |
+| Q8_0, 2,048 x 4,096 | 2: 21.3, 18.6; 6: 25.8, 21.6; 8: 28.0, 22.9 |
+| Q8_0, 9,216 x 2,048 | 2: 41.5, 39.4; 6: 58.4, 42.7; 8: 58.1, 44.7 |
+| Q8_0, 12,352 x 2,048 (five files) | 6: 75.7, 55.9; 8: 80.1, 58.4 |
+| Q5_K, 12,288 x 2,048 | 4: 50.3, 46.3; 6: 57.5, 51.6 |
+| Q6_K, 12,288 x 2,048 | 2: 48.5, 44.0; 4: 59.1, 53.1; 6: 66.7, 55.9 |
+| the output, Q6_K | 2: 853, 790; 6: 1,141, 943 |
+| the output, Q8_0 (five files) | 2: 1,042, 993; 6: 1,321, 1,044; 8: 1,583, 1,099 |
+| the router, bf16 257 x 2,048 | 1: 6.6, 3.4; 4: 6.8, 3.8; 8: 8.1, 4.2 |
+| the indexer's product, bf16 640 x 2,048 | 1: 14.4, 6.0; 4: 14.6, 7.0; 8: 16.8, 8.0 |
+| the n-gram product, bf16 10,240 x 2,048 | 1: 151.5, 76.5; 4: 145.6, 80.8; 8: 121.1, 86.0 |
+| a mixer's up step, Q6_K (three kernels, one) | 1: 6.7, 5.6; 4: 9.6, 7.1; 8: 13.7, 9.7 |
+| the shared expert's activation and down | 1: 4.5, 3.3; 4: 4.9, 4.5; 6: 6.3, 5.7 |
+| the attention's scores, at position 2,036 | 1: 20.5, 18.7; 4: 52.4, 28.9; 8: 79.1, 50.2 |
+| its sums | 1: 28.8, 22.9; 4: 31.2, 24.0; 8: 61.1, 43.0 |
+| the head's 2,048 x 4,096, Q4_0 | 1: 12.3, 9.7 |
+| the head's eh_proj, streams' half, Q4_0 | 4: 16.1, 8.9 |
+
+A pass's matrices of these kinds, ms by its positions as built and in the set (UD-IQ4_XS's run): 1: 5.91 and 5.42; 2:
+6.62 and 5.70; 4: 7.57 and 6.57; 8: 9.60 and 8.13. A draft step's: 189 and 163 us.
+
+In the engine, 1,500 tokens of the code reply (`run ... --tokens 1500 --ctx 32768 --head ... --draft 8` with the app's
+settings), as built (`KEYHOLE_STEP_SHAPES=0`), the set, the set, as built:
+
+| File | As built | The set | Text |
+|---|---|---|---|
+| UD-IQ4_XS | 226.22, 225.75 | 240.57, 240.61 | the same in all four |
+| UD-Q4_K_M | 254.59, 256.00 | 271.93, 272.12 | the same |
+| UD-Q5_K_M, `--ram-gb 17` | 203.60, 203.77 | 211.30, 210.62 | the same |
+
+The set takes 219 kernels of the load where as built takes 199: of the kernels as built, one that no length of run takes is
+no longer made, nor one asked for twice (before this change the load made 244). An earlier set of the same kernels wrote the same
+text at 262,144 positions with `KEYHOLE_KV16=1 KEYHOLE_KVRAM=1` and the experts in VRAM held at one count (`--vram-gb 9.8`):
+229.88, 230.61 tok/s as built, 244.50, 243.83 with it; left to the budget, the kernels' room moved one or two experts out
+of VRAM, and the text followed which the CPU computed, as it does for any build.
+
+**What was slower, and left out.** The write-backs with four elements a thread: 43% slower summed over the lengths (3.2 us
+for 1.7 after the MoE). The delta rule's relay with 8 threads a column 6% slower, with 2 no faster. Most Q8_0 products of
+one position and of four were within 3%, as were Q5_K's of one and two and the output's of one, four and eight. A chain's
+draft steps recorded past wgpu (`chain=raw`, calls.rs): a dispatch 1.02 us for 1.85 through wgpu in `kbench writes`, but
+on top of the set 240.00 and 237.92 tok/s for 240.60 and 236.30, 0.2%, under the 1% it would need; it stays a switch.
+
+**The bits.** Every UD file's gate (`verify ... --vram-gb 9 --still`) prints its hash with no flag and with `--batch 1`, 2,
+4, 6, 8 and 46 (`ccedd55e2892fec9`, `60a33d67c58763ac`, `bca5f6ec7b18dfa3`, `381635b3faf68f69`, `5cf04e8ebdc5db2d`,
+`0327825f23a1ce3d`); the 8-bit file's prints `e93550f604997915` with the set and with `KEYHOLE_STEP_SHAPES=0`, with no flag
+and with `--batch 46` and 4; UD-IQ4_XS's with `KEYHOLE_UNROLL=1` (the loops written out, as on a card whose driver needs
+them) with no flag and with `--batch 4` and 46. Flash-Next's gate prints `16771c64595339a2` with the set and without, with
+no flag and with `--batch 46` and 4: its matrices have other sizes and its attention other heads, so no entry fits it.
+
+**Not checked.** No other AMD card ran the set: an RX 9070 XT, an integrated Radeon or an older card takes it as measured on
+the RX 7900 GRE, and a card with less workgroup memory or fewer threads a workgroup than a shape asks for takes none of it.
+No reply longer than 1,500 tokens, and no read, was run with the set (a read's pieces past 8 positions do not use these
+kernels). The sets were measured in one sitting each; the attention's times hold the keys and values of 40 copies of a
+layer, at one position.
 
 ## The 122B's shapes
 

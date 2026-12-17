@@ -1,0 +1,318 @@
+//! The shapes of the kernels of a step and a short run (up to 8 positions), by card: the same bits in every shape.
+//!
+//! Which shape of a kernel is fastest differs by card, by matrix and packing, and by length of run. AMD's cards take the
+//! set `kbench writes MODEL HEAD` found on an RX 7900 GRE over unsloth's six files of Qwen4-35B-A3B and the 8-bit one
+//! (`of_card`; results/kernels-kq.md, "A written token's kernels in shapes of their own"); every other card has the
+//! kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
+//! own is left out: a list by commas of KERNEL=SHAPE, or KERNEL@LENGTHS=SHAPE for the runs of some lengths alone, of
+//! `LENGTHS`, with a + between two: 1, 2, 4 (for 3 and 4), 6 (for 5 and 6) and 8 (for 7 and 8). A kernel the list does
+//! not name is as built, at the lengths it does not name too:
+//!
+//! - `q8:ROWSxCOLS`, `q4:ROWSxCOLS`, `bf:ROWSxCOLS`: a product over Q8_0, Q4_0 or bf16 (qwen4_kernels `Tile`: "4x2a8",
+//!   "4x2a2/16g128");
+//! - `q4k:ROWSxCOLS`, `q5k:`, `q6k:`, `iq4xs:`: a product over that packing (kquant_wide `Dense`: "32x2t4/local");
+//!   `kq:ROWSxCOLS`: over any of the four that the list does not name itself;
+//! - `up-q4k:ROWSxCOLS`, `up-q5k:`, `up-q6k:`, `up-iq4xs:`, and `up:` for any of them: a mixer's up product with its
+//!   low-rank step and its output in one kernel (kquant_wide::mixer_up_for), where the three are kernels of their own
+//!   otherwise;
+//! - `glu8:ROWSxCOLS`, `glu4:ROWSxCOLS`: the shared expert's activation and its down product in one kernel, over Q8_0 or
+//!   Q4_0 (glu_as, a `Tile`), where they are two otherwise;
+//! - `back=4`: the write-backs with four elements a thread (qwen4_kernels::after_moe_four, after_mixer_four);
+//! - `scores:HEADSxKV=N`: the attention's scores for so many query and key heads, N query heads a thread
+//!   (attend_scores_by); `scores=N`: for any;
+//! - `class:HEADSxKV=NaM`: the attention's sums, N query heads a workgroup, M values ahead (attend_class_by); `class=`;
+//! - `delta=N`: the delta rule's relay, N threads a column (delta_relay_once);
+//! - `chain=raw`: a chain's draft steps past wgpu's checks of an indirect dispatch (calls.rs).
+
+use crate::kquant_wide::Dense;
+use crate::kquants::Kq;
+use crate::qwen4_kernels::Tile;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+/// The longest runs of the lengths a shape is chosen for.
+pub const LENGTHS: [usize; 5] = [1, 2, 4, 6, 8];
+
+/// The shapes an AMD card takes.
+const AMD: &str = concat!(
+    "q8:256x8192@2=1x1a4,q8:256x8192@4=1x2a8,q8:256x8192@6=1x3a2,q8:256x8192@8=1x4a8,",
+    "q8:260x8192@2=1x1a4,q8:260x8192@4=1x2a8,q8:260x8192@6=1x3a2,q8:260x8192@8=1x4a8,",
+    "q8:1024x2048@2+4=2x2a2,q8:1024x2048@6=1x3a2,q8:1024x2048@8=2x8a2,",
+    "q8:2048x4096@2=2x2a2,q8:2048x4096@6=2x3a1/16,q8:2048x4096@8=2x8a2,",
+    "q8:9216x2048@2=1x1a4,q8:9216x2048@6=4x6a2,q8:9216x2048@8=2x8a4,",
+    "q5k:12288x2048@4=16x2t4,q5k:12288x2048@6=16x2t6,",
+    "q6k:248320x2048@2=32x2g128/local,q6k:248320x2048@6=32x2t6,",
+    "bf:257x2048@1+2=1x1a8,bf:257x2048@4=1x2a8,bf:257x2048@6=1x3a8,bf:257x2048@8=1x4a8,",
+    "bf:640x2048@4+8=1x4a8,bf:640x2048@1+2=1x1a8,bf:640x2048@6=1x3a8,",
+    "bf:10240x2048@2+4=2x2a8,bf:10240x2048@1=1x1a8,bf:10240x2048@6=2x3a8,bf:10240x2048@8=2x4a8,",
+    "glu8:2048x512@2=1x2a2,glu8:2048x512@1=1x1a2,glu8:2048x512@4=4x4a2,glu8:2048x512@6=4x6a2,",
+    "up-q6k:8192x256@1+2=8x1g32,up-q6k:8192x256@4=8x1t2/gather,up-q6k:8192x256@6=8x1t3/gather,up-q6k:8192x256@8=8x1t4,",
+    "scores:16x2=4,",
+    "class:16x2=1a16,",
+    "q4:256x8192@1=1x1a4,",
+    "q4:260x8192@1=1x1a4,",
+    "q4:2048x4096@1=2x1a2,",
+    "q4:9216x2048@1=2x1a4,",
+    "q4:2048x2048@1=2x1a4,q4:2048x2048@4=2x4a4,",
+    "q8:12352x2048@2=1x1a4,q8:12352x2048@6=4x6a2,q8:12352x2048@8=2x8a2,",
+    "q8:248320x2048@2=1x1a4,q8:248320x2048@6=8x3a2,q8:248320x2048@8=4x4a2,",
+    "q6k:12288x2048@2=32x2g128/local,q6k:12288x2048@4=16x2t4,q6k:12288x2048@6=16x2t6,",
+    "q8:10240x2048@2=2x2a4,q8:10240x2048@6=4x6a2,q8:10240x2048@8=2x8a4,",
+);
+
+/// A card's own set, by its maker.
+fn of_card(vendor: u32) -> &'static str {
+    match vendor {
+        0x1002 => AMD,
+        _ => "",
+    }
+}
+
+/// An entry of a set: the kernel, the lengths it is for, the shape as written; and whether the load has used it.
+#[derive(Debug)]
+struct Entry {
+    kernel: String,
+    lengths: Vec<usize>,
+    shape: String,
+    used: AtomicBool,
+}
+
+/// A set of shapes, as the variable has it.
+#[derive(Debug, Default)]
+pub struct Shapes(Vec<Entry>);
+
+impl std::str::FromStr for Shapes {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Shapes, String> {
+        let entry = |e: &str| {
+            let (what, shape) = e.split_once('=').ok_or_else(|| format!("{e}: KERNEL=SHAPE or KERNEL@LENGTHS=SHAPE"))?;
+            let (kernel, lengths) = match what.split_once('@') {
+                None => (what, LENGTHS.to_vec()),
+                Some((kernel, lengths)) => (kernel, lengths.split('+').map(|l| l.parse().ok().filter(|n| LENGTHS.contains(n)).ok_or_else(|| format!("{e}: lengths of {LENGTHS:?}"))).collect::<Result<_, _>>()?),
+            };
+            let entry = Entry { kernel: kernel.to_string(), lengths, shape: shape.to_string(), used: AtomicBool::new(false) };
+            entry.read().map_err(|why| format!("{e}: {why}"))?;
+            Ok(entry)
+        };
+        s.split(',').filter(|e| !e.is_empty()).map(entry).collect::<Result<_, String>>().map(Shapes)
+    }
+}
+
+/// What an entry's shape is, by its kernel.
+enum Shape {
+    Tile(Tile),
+    Dense(Dense, usize, bool), // the matrix's columns; a mixer's fused up product
+    Other,
+}
+
+impl Entry {
+    /// The shape as what its kernel takes, or why it is none.
+    fn read(&self) -> Result<Shape, String> {
+        let (kind, of) = self.kernel.split_once(':').unwrap_or((&self.kernel, ""));
+        let pair = || of.split_once('x').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)));
+        let one = |of: &[usize]| self.shape.parse::<usize>().ok().filter(|n| of.contains(n)).map(|_| Shape::Other).ok_or_else(|| format!("one of {of:?}"));
+        let step = |positions: usize| if positions > 1 && self.lengths.contains(&1) { Err("a step has one position".to_string()) } else { Ok(()) };
+        let shape = match kind {
+            "q8" | "q4" | "bf" | "glu8" | "glu4" => {
+                let tile: Tile = self.shape.parse()?;
+                step(tile.positions)?;
+                Shape::Tile(tile)
+            }
+            "kq" | "q4k" | "q5k" | "q6k" | "iq4xs" | "up" | "up-q4k" | "up-q5k" | "up-q6k" | "up-iq4xs" => {
+                let dense: Dense = self.shape.parse()?;
+                step(dense.positions)?;
+                Shape::Dense(dense, pair().ok_or("ROWSxCOLS")?.1, kind.starts_with("up"))
+            }
+            "back" => one(&[4])?,
+            "scores" => one(&[1, 2, 4, 8])?,
+            "delta" => one(&[2, 4, 8])?,
+            "class" => heads_ahead(&self.shape).map(|_| Shape::Other).ok_or("1, 2 or 4 heads and 8, 16 or 32 values, such as 2a16")?,
+            "chain" if self.shape == "raw" => Shape::Other,
+            "chain" => return Err("raw".into()),
+            _ => return Err("no kernel has such a name".into()),
+        };
+        match kind {
+            "back" | "delta" | "chain" if !of.is_empty() => Err("it has one shape for every matrix".into()),
+            "scores" | "class" if of.is_empty() => Ok(shape),
+            "back" | "delta" | "chain" => Ok(shape),
+            _ if pair().is_none() => Err("two numbers behind its name, such as 260x8192".into()),
+            _ => Ok(shape),
+        }
+    }
+}
+
+/// A `class` shape: query heads a workgroup and values asked for at once.
+fn heads_ahead(shape: &str) -> Option<(usize, usize)> {
+    let (own, ahead) = shape.split_once('a')?;
+    Some((own.parse().ok().filter(|n| [1, 2, 4].contains(n))?, ahead.parse().ok().filter(|n| [8, 16, 32].contains(n))?))
+}
+
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.kernel)?;
+        if self.lengths != LENGTHS {
+            write!(f, "@{}", self.lengths.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("+"))?;
+        }
+        write!(f, "={}", self.shape)
+    }
+}
+
+impl Shapes {
+    /// The entry of `kernel` for runs of `length`: of that name, else of the name that stands for any like it.
+    fn entry(&self, kernel: &str, length: usize) -> Option<&Entry> {
+        let find = |kernel: &str| self.0.iter().find(|e| e.kernel == kernel && e.lengths.contains(&length));
+        let (kind, of) = kernel.split_once(':').unwrap_or((kernel, ""));
+        find(kernel).or_else(|| match kind {
+            "q4k" | "q5k" | "q6k" | "iq4xs" => find(&format!("kq:{of}")),
+            "scores" | "class" => find(kind),
+            _ if kind.starts_with("up-") => find(&format!("up:{of}")),
+            _ => None,
+        })
+    }
+
+    /// The shape of `kernel` for runs of `length`, as written.
+    pub fn of(&self, kernel: &str, length: usize) -> Option<&str> {
+        self.entry(kernel, length).map(|e| {
+            e.used.store(true, Ordering::Relaxed);
+            e.shape.as_str()
+        })
+    }
+
+    /// What keeps a device of `limits` from running these, if anything does: more threads a workgroup or more workgroup
+    /// memory than it has, or without `subgroups` values passed between a subgroup's threads. A kernel of such a shape
+    /// may end the device.
+    pub fn too_large(&self, limits: &wgpu::Limits, subgroups: bool) -> Option<String> {
+        let (threads, room) = (limits.max_compute_invocations_per_workgroup as usize, limits.max_compute_workgroup_storage_size as usize);
+        self.0.iter().find_map(|e| {
+            let (group, memory, passes) = match e.read().ok()? {
+                Shape::Tile(t) => (t.four.unwrap_or(64), t.rows * t.positions * t.four.unwrap_or(16) * 16, false),
+                Shape::Dense(d, cols, up) => (d.wide.group, d.memory(cols, up), d.wide.passes()),
+                Shape::Other if e.kernel == "delta" => (128 * e.shape.parse::<usize>().ok()?, 0, false),
+                Shape::Other => return None,
+            };
+            match passes && !subgroups {
+                true => Some(format!("{e} needs the card's subgroup operations (KEYHOLE_SUBGROUPS=1)")),
+                false => (group > threads || memory > room).then(|| format!("{e} takes {group} threads a workgroup and {memory} bytes of workgroup memory, more than this card has")),
+            }
+        })
+    }
+
+    /// The entries the load has used, or with `false` those it has not.
+    fn listed(&self, used: bool) -> String {
+        self.0.iter().filter(|e| e.used.load(Ordering::Relaxed) == used).map(|e| e.to_string()).collect::<Vec<_>>().join(",")
+    }
+}
+
+static CHOSEN: OnceLock<Shapes> = OnceLock::new();
+
+/// The shapes of this process's model, from here on: KEYHOLE_STEP_SHAPES' where it is set, else the card's own
+/// (`of_card`), if it can run them all. A load calls it before it makes its first kernel. An error where the variable is
+/// no such list, or names a shape the card cannot run.
+pub fn choose(vendor: u32, limits: &wgpu::Limits, subgroups: bool) -> Result<(), String> {
+    let chosen: Shapes = match std::env::var("KEYHOLE_STEP_SHAPES") {
+        Ok(v) if v.is_empty() || v == "0" => Shapes::default(),
+        Ok(v) => {
+            let asked: Shapes = v.parse()?;
+            if let Some(why) = asked.too_large(limits, subgroups) {
+                return Err(why);
+            }
+            asked
+        }
+        Err(_) => Some(of_card(vendor).parse::<Shapes>().expect("a card's own shapes")).filter(|s| s.too_large(limits, subgroups).is_none()).unwrap_or_default(),
+    };
+    CHOSEN.get_or_init(|| chosen);
+    Ok(())
+}
+
+/// What `choose` chose; nothing, every kernel as built, where it was not called (a test, a benchmark).
+fn asked() -> Option<&'static Shapes> {
+    CHOSEN.get()
+}
+
+/// What the load took of the shapes, for its one line; None where it has every kernel as built. And of a list the
+/// variable gave, what fits no kernel of this model.
+pub fn taken() -> Option<String> {
+    let shapes = asked()?;
+    let (used, unused) = (shapes.listed(true), shapes.listed(false));
+    let told = std::env::var_os("KEYHOLE_STEP_SHAPES").is_some() && !unused.is_empty();
+    (!used.is_empty() || told).then(|| used + &if told { format!("; of no kernel of this model: {unused}") } else { String::new() })
+}
+
+/// The shape chosen for `kernel` for runs of `length`.
+pub fn of<T: std::str::FromStr<Err = String>>(kernel: &str, length: usize) -> Option<T> {
+    asked()?.of(kernel, length).map(|s| s.parse().unwrap_or_else(|e| panic!("KEYHOLE_STEP_SHAPES: {kernel}: {e}")))
+}
+
+/// The name of a product over `kind` of `rows` rows by `cols`, or with `up` of a mixer's fused one.
+pub fn name_of(kind: Kq, rows: usize, cols: usize, up: bool) -> String {
+    format!("{}{}:{rows}x{cols}", if up { "up-" } else { "" }, crate::kquant_reads::name_of(kind))
+}
+
+/// The kernels that do in one what several do otherwise (`up`, `glu8`, `glu4`), for runs of each of `LENGTHS`: what
+/// `make` makes of a length's shape, its kernel and its grid, the same kernel for lengths of the same shape. A length
+/// with no shape has a grid of no workgroups: its runs keep the several. None where no length has one.
+pub fn fused<T: std::str::FromStr<Err = String> + Copy + PartialEq>(kernel: &str, mut make: impl FnMut(T) -> (usize, [u32; 3])) -> Option<Vec<(usize, usize, [u32; 3])>> {
+    let shapes: [Option<T>; 5] = LENGTHS.map(|length| of(kernel, length));
+    let mut made: Vec<(T, (usize, [u32; 3]))> = vec![];
+    for shape in shapes.into_iter().flatten() {
+        if !made.iter().any(|m| m.0 == shape) {
+            made.push((shape, make(shape)));
+        }
+    }
+    let some = made.first()?.1 .0;
+    Some(LENGTHS.iter().zip(shapes).map(|(&length, shape)| match shape.and_then(|s| made.iter().find(|m| m.0 == s)) {
+        Some((_, (kernel, grid))) => (length, *kernel, *grid),
+        None => (length, some, [1, 0, 0]),
+    }).collect())
+}
+
+/// The number chosen for `kernel` (`back`, `scores`, `delta`).
+pub fn number(kernel: &str) -> Option<usize> {
+    asked()?.of(kernel, LENGTHS[0]).and_then(|s| s.parse().ok())
+}
+
+/// The attention's sums for `heads` query and `kv` key heads (`class`): query heads a workgroup and values asked for at once.
+pub fn class(heads: usize, kv: usize) -> Option<(usize, usize)> {
+    asked()?.of(&format!("class:{heads}x{kv}"), LENGTHS[0]).and_then(heads_ahead)
+}
+
+/// Whether a chain's draft steps go past wgpu (calls.rs).
+pub fn raw_chain() -> bool {
+    asked().is_some_and(|s| s.of("chain", LENGTHS[0]).is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_is_read_as_it_is_written() {
+        let text = "q8:260x8192@1+2=1x1a4,q8:260x8192@4=1x4a16,kq:12288x2048=32x2,q6k:12288x2048@4=32x2t4/local,up:8192x256=8x1,up-q5k:8192x256@1=8x2,scores:16x2=4,class=2a16,back=4,chain=raw";
+        let s: Shapes = text.parse().unwrap();
+        for (kernel, length, want) in [
+            ("q8:260x8192", 2, Some("1x1a4")), ("q8:260x8192", 4, Some("1x4a16")), ("q8:260x8192", 8, None),
+            ("q6k:12288x2048", 4, Some("32x2t4/local")), ("q6k:12288x2048", 1, Some("32x2")), ("q5k:12288x2048", 4, Some("32x2")), ("q5k:8x256", 1, None),
+            ("up-q5k:8192x256", 1, Some("8x2")), ("up-q6k:8192x256", 1, Some("8x1")), ("scores:16x2", 1, Some("4")), ("scores:24x2", 1, None), ("class:24x2", 1, Some("2a16")),
+        ] {
+            assert_eq!(s.of(kernel, length), want, "{kernel} at {length}");
+        }
+        assert_eq!((s.listed(false).as_str(), "".parse::<Shapes>().unwrap().0.len()), ("back=4,chain=raw", 0));
+        assert!(format!("{},{}", s.listed(true), s.listed(false)) == text);
+        for s in ["q8:260x8192@3=1x1a4", "other=1", "back", "back=2", "q8=1x1a4", "q8:260x8192=1x2a4", "q8:260x8192@2+1=1x2a4", "kq:260x8192=1x2a4", "chain=on", "class=3a8", "back:2x2=4", "delta=3"] {
+            assert!(s.parse::<Shapes>().is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_card_is_not_asked_for_more_than_it_has() {
+        let limits = |threads: u32, memory: u32| wgpu::Limits { max_compute_invocations_per_workgroup: threads, max_compute_workgroup_storage_size: memory, ..Default::default() };
+        let large = |s: &str, l: &wgpu::Limits| s.parse::<Shapes>().unwrap().too_large(l, false).is_some();
+        assert!(large("kq:12288x2048@4=32x2t4/local", &limits(1024, 32768)) && !large("kq:12288x2048@4=32x2t4/local", &limits(1024, 49152)));
+        assert!(large("up:8192x256=8x1/pass", &limits(1024, 32768)) && large("delta=8", &limits(256, 32768)) && large("q8:2x2048=1x1a1/16g256", &limits(128, 32768)));
+        // A card's own set is read, and fits what every card has that runs the engine's other kernels.
+        for vendor in [0x1002, 0x10DE, 0x8086] {
+            assert!(of_card(vendor).parse::<Shapes>().unwrap().too_large(&limits(1024, 32768), false).is_none());
+        }
+        assert!(of_card(0x10DE).is_empty() && of_card(0x8086).is_empty());
+    }
+}

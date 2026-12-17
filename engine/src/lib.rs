@@ -7,6 +7,8 @@
 //! - `store`: experts in RAM, backed by the model file on the SSD
 //! - `cpu`: the CPU's share of a layer
 //! - `gpu`: the Vulkan device
+//! - `calls`: kernels recorded past wgpu, for a chain's draft steps
+//! - `step_shapes`: with KEYHOLE_STEP_SHAPES, other shapes for a step's and a short run's kernels
 //! - `mma`: kernels on the card's matrix units, written as SPIR-V by the engine itself, for a long piece's products
 //! - `kernels`: the GPU kernels of the experts in VRAM, and the layout of packed weights in VRAM
 //! - `sampling`: the next token from the logits, from a seeded generator
@@ -23,18 +25,23 @@
 #[cfg(all(unix, not(target_os = "linux")))]
 compile_error!("the engine runs on Windows and Linux; other Unix systems have no port yet (the memory and file calls in store.rs are Linux's)");
 
+pub mod calls;
 pub mod cpu;
 pub mod gguf;
 pub mod gpu;
 pub mod json;
 pub mod kernels;
 pub mod kquant_kernels;
+pub mod kquant_reads;
 pub mod kquant_rows;
+pub mod kquant_wide;
 pub mod kquants;
 pub mod lora;
 pub mod make;
 pub mod mma;
 pub mod mxfp4;
+#[cfg(windows)]
+pub mod pdh;
 pub mod qwen;
 pub mod qwen4;
 pub mod qwen4_kernels;
@@ -44,6 +51,7 @@ pub mod scores;
 pub mod server;
 pub mod simd;
 pub mod sources;
+pub mod step_shapes;
 pub mod store;
 pub mod tokenizer;
 pub mod tiers;

@@ -10,6 +10,8 @@
 
 use super::*;
 use crate::kquant_kernels as kk;
+use crate::kquant_reads as reads;
+use crate::kquant_wide as kw;
 use crate::kquants::Kq;
 
 /// What the time of a product of `kind` is filed under (`time_gpu`).
@@ -28,14 +30,15 @@ fn products_of(kind: Kq) -> &'static str {
 /// product_groups); and for runs of more than one position, each with the most positions it serves
 /// and its grid, x the positions a workgroup takes: runs of up to 2, 4, 5, 6 and SHORT positions in the
 /// shapes kquant_kernels::run_shape gives the matrix, then a batch's in the shape and blocks
-/// kquant_kernels::batch_shape gives it. Each gives a row and a position the step's bits
+/// kquant_kernels::batch_shape gives it, or in kquant_reads' shape, where that begins at longer
+/// pieces (`Reads::from`) with the former's before it (else 0 positions, for none). Each gives a row and a position the step's bits
 /// (kquant_kernels.rs, the test `dense_products_of_a_step_and_of_a_batch`), so a batch gives a
 /// step's numbers here as with the other packings.
 #[derive(Clone, Copy)]
 pub(super) struct KProduct {
     pub(super) step: usize,
     pub(super) grid: [u32; 2],
-    pub(super) runs: [(usize, usize, [u32; 3]); 6],
+    pub(super) runs: [(usize, usize, [u32; 3]); 7],
     /// A long piece's kernel on the card's matrix units (crate::mma) for runs of mma::from()
     /// positions or more, with its grid as `runs` give theirs: where the device has the units,
     /// for every packing.
@@ -44,19 +47,64 @@ pub(super) struct KProduct {
 
 /// The kernels of a product of `rows` rows of `cols` weights in `kind`, writing its rows from
 /// element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
-pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool) -> KProduct {
+pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {
     let name = products_of(kind);
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)];
     let placed = |source: String| if row == rows { source } else { k::into(source, row, at) };
     // Rows of fewer than 32 units (kquant_kernels::narrow_rows): a step and a short run (up to SHORT
     // positions) by `step_as`, 8 threads a row, a position a workgroup.
     let narrow = (row == rows && kk::narrow_rows(cols)).then_some(kk::Shape { threads: 8, rows: 1 });
-    let step = make(name, (placed(narrow.map_or_else(|| kk::product(kind, 1, 1), |shape| kk::step_as(kind, cols, shape))), constants.clone()));
     let (_, y, z) = narrow.map_or_else(|| kk::product_groups(rows, 1, 1, 1), |shape| kk::groups_of(rows, 1, kk::rows_a_group(shape)));
     // Runs of 5 and 6 in shapes of their own (kquant_kernels::run_shape; KEYHOLE_FIVE_SIX=0: SHORT's, as before).
     let five_six = std::env::var_os("KEYHOLE_FIVE_SIX").is_none_or(|v| v != "0");
-    let runs = [2, 4, 5, 6, SHORT, usize::MAX].map(|most| {
-        if let (Some(_), true) = (narrow, most <= SHORT) {
+    // A batch's kernel in KEYHOLE_READ_SHAPES' shape for these rows, if it names one (kquant_reads), where the matrix
+    // units do not take the piece; but not the output matrix's, which a read computes for its last position alone.
+    let read = reads::product_shape(reads::name_of(kind), cols).filter(|_| rows < 100_000);
+    let before = read.filter(|s| s.from > SHORT + 1).map_or(0, |s| s.from - 1);
+    // A step's and the short runs' in the shapes chosen for the card (step_shapes.rs), by length of run; `others`: the
+    // runs that take other kernels altogether (`kmixer_up`), whose jobs of these have no workgroups (`Job::but`).
+    let mut made: Vec<(kw::Dense, usize)> = vec![];
+    let shaped = crate::step_shapes::LENGTHS.map(|length| {
+        let shape: kw::Dense = crate::step_shapes::of(&crate::step_shapes::name_of(kind, rows, cols, false), length)?;
+        let kernel = made.iter().find(|m| m.0 == shape).map(|m| m.1).unwrap_or_else(|| {
+            let source = kw::product_for(kind, cols, shape);
+            make(name, (if row == rows { source } else { kw::into(source, row, at) }, constants.clone()))
+        });
+        made.push((shape, kernel));
+        Some((kernel, shape.grid(rows)))
+    });
+    let bucket = |most: usize| crate::step_shapes::LENGTHS.iter().position(|&l| most <= l);
+    let other = |most: usize| others.is_some_and(|o| o.iter().find(|f| most <= f.0).is_some_and(|f| f.2[1] > 0));
+    // The batch's kernel first: it stands in for those that no run takes.
+    let batch = match read {
+        Some(shape) => {
+            let (t, y, z) = reads::grid(shape, rows, 1);
+            (make(name, (reads::product(kind, cols, shape, row, at), constants.clone())), [t * shape.positions as u32, y, z])
+        }
+        None => {
+            let (r, t, br, bp) = kk::batch_shape(cols);
+            let (_, y, z) = kk::product_groups(rows, 1, r, t);
+            (make(name, (placed(kk::product_blocked(kind, r, t, br, bp)), constants.clone())), [t as u32, y, z])
+        }
+    };
+    let own = |most: usize| most <= SHORT && !other(most) && bucket(most).is_some_and(|b| shaped[b].is_none());
+    let step = match shaped[0] {
+        Some((kernel, _)) if !other(1) => kernel,
+        _ if own(1) || (narrow.is_some() && [2, 4, 5, 6, SHORT].into_iter().any(own)) => make(name, (placed(narrow.map_or_else(|| kk::product(kind, 1, 1), |shape| kk::step_as(kind, cols, shape))), constants.clone())),
+        _ => batch.0,
+    };
+    let grid = shaped[0].map_or([y, z], |(_, [_, y, z])| [y, z]);
+    let runs = [2, 4, 5, 6, SHORT, before, usize::MAX].map(|most| {
+        if most == usize::MAX {
+            return (most, batch.0, batch.1);
+        }
+        if let Some((kernel, grid)) = bucket(most).filter(|_| most > 0 && most <= SHORT).and_then(|b| shaped[b]) {
+            return (most, kernel, grid);
+        }
+        if most == 0 || (most <= SHORT && other(most)) {
+            return (most, batch.0, [1, y, z]);
+        }
+        if narrow.is_some() && most <= SHORT {
             return (most, step, [1, y, z]);
         }
         let ((r, t), source) = match most > SHORT {
@@ -78,7 +126,14 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
         let tiles = rows.div_ceil(SHAPE.rt as usize);
         (make(name, (crate::mma::marker(codes, rows, cols, row, at), vec![])), [SHAPE.pt, 256, tiles.div_ceil(256) as u32])
     });
-    KProduct { step, grid: [y, z], runs, mma }
+    KProduct { step, grid, runs, mma }
+}
+
+/// The kernels of a mixer's low-rank step, its up product in `kind` and its output in one (kquant_wide::mixer_up_for),
+/// for the runs with a shape of it (step_shapes.rs `fused`).
+pub(super) fn kmixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: Kq, d: usize, low: usize, inject: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
+    let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 256) as f64), ("D", d as f64), ("CROW", (low + inject) as f64), ("INJECT", inject as f64)];
+    crate::step_shapes::fused(&crate::step_shapes::name_of(kind, 4 * d, low, true), |shape: kw::Dense| (make(products_of(kind), (kw::mixer_up_for(kind, low, shape), constants.clone())), shape.elements(d)))
 }
 
 /// The packing of a tensor of the model's file, if it is one of these. Such a tensor loads as
@@ -102,31 +157,48 @@ pub(super) struct KExperts {
     pub(super) run: Vec<[(usize, [u32; 3]); 2]>,
     pub(super) many: Vec<[usize; 3]>,
     pub(super) tiles: [[u32; 2]; 2],
+    pub(super) tiles_built: [[u32; 2]; 2], // the same of the kernels as built
+    /// The most pairs a column of workgroups takes: of gate and up, of down.
+    pub(super) column: [usize; 2],
+    pub(super) column_built: usize, // and of the kernels as built
+    /// Where `many` are in shapes of kquant_reads that a long piece does not take (`Asked::built`): the kernels as built,
+    /// as sources and constants, each for the bind groups of the one in its place.
+    pub(super) built: Vec<[Option<(String, Vec<(&'static str, f64)>)>; 3]>,
 }
 
-pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], few: bool) -> KExperts {
+pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], few: bool, vendor: u32) -> KExperts {
     let (d, ff, used) = (store.cols, store.ff, store.per_token);
     assert!(ones.iter().all(|&one| one % 16 == 0), "an expert's slot is not a whole number of vec4");
     let mut made: Vec<(([Kq; 3], usize), [(usize, [u32; 3]); 2], [usize; 3])> = vec![];
     let (mut run, mut many) = (vec![], vec![]);
     let thread_a_row = by_rows(store);
+    let shapes = reads::expert_shapes(d, ff);
+    let as_built = |kind: Kq, cols: usize| if thread_a_row { crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS) } else { kk::experts_many(kind) };
+    let of_part = |part: usize, kind: Kq, rows: usize, cols: usize, at: usize| ((kind, cols), shapes[part / 2], vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64), ("AT", at as f64)]);
+    let parts_of = |kinds: &[Kq; 3], gate: usize| [of_part(0, kinds[0], ff, d, 0), of_part(1, kinds[1], ff, d, gate), of_part(2, kinds[2], d, ff, 2 * gate)];
     for (kinds, &one) in store.kinds.iter().zip(ones) {
         if !made.iter().any(|m| m.0 == (*kinds, one)) {
             let layout = kk::Layout::new(d, ff, *kinds);
             let constants = vec![("COLS", d as f64), ("FF", ff as f64), ("GATE", layout.gate as f64), ("EXPERT", (one / 16) as f64)];
             // A short run's positions next to each other in the grid (qwen4_kernels::positions_together).
             let together = crate::qwen4_kernels::positions_together();
-            // In this card's shape (kquant_kernels::fewer_threads, `few`): the same bits.
-            let (gate_up, rows_in) = kk::experts_in_sized(kinds[0], d, ff, few);
-            let experts_in = make("VRAM experts", (if together { kk::together(&gate_up) } else { gate_up }, constants.clone()));
-            let in_grid = if together { [used as u32, 1, (ff / rows_in) as u32] } else { [(ff / rows_in) as u32, used as u32, 1] };
-            let (out, rows_out) = kk::experts_out_sized(kinds[2], ff, few);
-            let experts_out = make("VRAM experts", (out, constants));
-            let mut by = |kind: Kq, rows: usize, cols: usize, at: usize| {
-                let source = if thread_a_row { crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS) } else { kk::experts_many(kind) };
-                make("experts by expert", (source, vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64), ("AT", at as f64)]))
+            // As built, with fewer threads a row (`few`), or in the card's own shape (kquant_wide): the same bits.
+            let (gate_up, rows_in) = match kw::shape(vendor, kinds[0], false) {
+                Some(w) => (kw::experts_in(kinds[0], d, w, together), w.rows_a_group()),
+                None => {
+                    let (gate_up, rows_in) = kk::experts_in_sized(kinds[0], d, ff, few);
+                    (if together { kk::together(&gate_up) } else { gate_up }, rows_in)
+                }
             };
-            let parts = [by(kinds[0], ff, d, 0), by(kinds[1], ff, d, layout.gate), by(kinds[2], d, ff, 2 * layout.gate)];
+            let experts_in = make("VRAM experts", (gate_up, constants.clone()));
+            let in_grid = if together { [used as u32, 1, (ff / rows_in) as u32] } else { [(ff / rows_in) as u32, used as u32, 1] };
+            let (out, rows_out) = match kw::shape(vendor, kinds[2], true) {
+                Some(w) => (kw::experts_out(kinds[2], ff, w), w.rows),
+                None => kk::experts_out_sized(kinds[2], ff, few),
+            };
+            assert!(ff % rows_in == 0 && d % rows_out == 0, "KEYHOLE_KQ_SHAPE: {ff} rows of gate and up and {d} of down are no whole number of such workgroups");
+            let experts_out = make("VRAM experts", (out, constants));
+            let parts = parts_of(kinds, layout.gate).map(|((kind, cols), shape, constants)| make("experts by expert", (shape.map_or_else(|| as_built(kind, cols), |s| reads::by_expert(kind, cols, s)), constants)));
             made.push(((*kinds, one), [(experts_in, in_grid), (experts_out, [(d / rows_out) as u32, 1, 1])], parts));
         }
         let m = made.iter().find(|m| m.0 == (*kinds, one)).expect("made above");
@@ -139,7 +211,14 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             [y, z]
         }
     };
-    KExperts { run, many, tiles: [tiles(ff), tiles(d)] }
+    let built = match reads::asked().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some())) {
+        Some(_) => store.kinds.iter().map(|kinds| parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate).map(|((kind, cols), shape, constants)| shape.map(|_| (as_built(kind, cols), constants)))).collect(),
+        None => vec![],
+    };
+    let column_built = if thread_a_row { crate::kquant_rows::ROW_PAIRS } else { kk::te() };
+    let column = shapes.map(|s| s.map_or(column_built, |s| s.positions));
+    let in_shape = |part: usize, rows: usize| shapes[part].map_or_else(|| tiles(rows), |s| reads::tiles(s, rows));
+    KExperts { run, many, tiles: [in_shape(0, ff), in_shape(1, d)], tiles_built: [tiles(ff), tiles(d)], column, column_built, built }
 }
 
 /// Whether a long piece's experts by expert take kquant_rows::experts_rows_for, a thread a row,

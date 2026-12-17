@@ -691,6 +691,11 @@ pub fn with_decode(kq: Kq, text: &str) -> String {
     shared([POS, DOT4, decode(kq), text].concat())
 }
 
+/// `with_decode` with IQ4_XS's levels in the constant array, for a kernel that finds them another way (kquant_wide.rs).
+pub(crate) fn with_constant_levels(kq: Kq, text: &str) -> String {
+    [POS, DOT4, decode(kq), text].concat()
+}
+
 fn product_of(kq: Kq, rows: usize, positions: usize, parts: [&str; 3]) -> String {
     assert!(rows * positions <= 32, "a half of a workgroup writes its sums with one thread each");
     let text = swap(&swap(PRODUCT, "ROWS_PER", &rows.to_string()), "POSITIONS_PER", &positions.to_string());
@@ -886,17 +891,15 @@ pub fn experts_in_sized(kq: Kq, cols: usize, ff: usize, few: bool) -> (String, u
     }
 }
 
-/// Whether the VRAM experts' kernels take fewer threads a row (`experts_in_sized`,
-/// `experts_out_sized`): on NVIDIA's cards. On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
+/// Whether the VRAM experts' kernels take fewer threads a row (`experts_in_sized`, `experts_out_sized`): with
+/// KEYHOLE_KQ_SHAPE=1, to compare. NVIDIA's cards had them from release 0.1.14 to 0.1.18 and have kernels that read each
+/// input once for several rows since (`kquant_wide::chosen`). On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
 /// and up IQ4_XS, down Q4_K), us a layer's 8 picks at the median of 21 rounds in alternation, the
 /// same bits in every shape (kbench kqstep, results/kernels-kq.md): gate and up 88.0 as built and
 /// 47.9 with 4 threads a row, down 41.4 and 30.3 with 16, both 131.9 and 79.7. On the RX 7900 GRE
-/// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4), so AMD's cards keep them as built.
-/// KEYHOLE_KQ_SHAPE=0: as built on every card; =1: fewer threads on every card (to compare).
-pub fn fewer_threads(vendor: u32) -> bool {
-    static SET: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let set = *SET.get_or_init(|| std::env::var("KEYHOLE_KQ_SHAPE").ok().map(|v| v != "0"));
-    set.unwrap_or(vendor == 0x10de)
+/// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4).
+pub fn fewer_threads() -> bool {
+    std::env::var("KEYHOLE_KQ_SHAPE").is_ok_and(|v| v == "1")
 }
 
 /// Whether a row of `units` can be laid on `threads` threads (`partials`).
@@ -932,7 +935,7 @@ pub struct Shape {
 /// sum k + threads s, whose units are k + threads s, k + threads s + 32, ..., in that order.
 /// Rows of a multiple of 32 units, or of fewer units than 32 that `threads` divides: then the
 /// sums past the units have none, and are 0.0.
-fn partials(units: usize, threads: usize) -> Vec<Vec<usize>> {
+pub(crate) fn partials(units: usize, threads: usize) -> Vec<Vec<usize>> {
     assert!(threads.is_power_of_two() && threads <= 32 && (units % 32 == 0 || (units < 32 && units % threads == 0)), "{units} units a row on {threads} threads");
     (0..32 / threads).map(|s| (0..).map(|m| threads * s + 32 * m).take_while(|&o| o < units).collect()).collect()
 }
@@ -2082,7 +2085,7 @@ mod tests {
             let (act, mix) = (gpu.storage((count * 12 * ff * 4) as u64), gpu.storage((count * cols * 4) as u64));
             let mix_run = run(&gpu, &[(&k_in, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / ROWS_IN) as u32)), (&k_out, &[&routeds, &hot, &act, &mix], ((cols / rows_out) as u32, count as u32, 1))], &mix, count * cols);
             let act_run = run(&gpu, &[], &act, count * 12 * ff);
-            // The same with fewer threads a row, as the load takes them on NVIDIA's cards (`fewer_threads`): the same bits.
+            // The same with fewer threads a row, as the load takes them with KEYHOLE_KQ_SHAPE=1 (`fewer_threads`): the same bits.
             let ((gate_up, rows_in), (out_few, rows_few)) = (experts_in_sized(gk, cols, ff, true), experts_out_sized(down, ff, true));
             let (k_in_few, k_out_few) = (gpu.kernel(&together(&gate_up), &constants), gpu.kernel(&out_few, &constants));
             let mix_few = run(&gpu, &[(&k_in_few, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / rows_in) as u32)), (&k_out_few, &[&routeds, &hot, &act, &mix], ((cols / rows_few) as u32, count as u32, 1))], &mix, count * cols);

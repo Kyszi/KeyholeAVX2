@@ -194,7 +194,9 @@ The full list: [docs/limits.md](docs/limits.md). What was tried and did not pay,
 
 ## Contributors
 
-<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards (#1), less of the CPU's time behind a token (#2)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
+<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
+<a href="https://github.com/edfriedman1996" title="edfriedman1996: the Linux port (#16)"><img src="https://github.com/edfriedman1996.png?size=96" width="48" height="48" alt="edfriedman1996"></a>
+<a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
 
 Thanks to everyone who has made Keyhole better: each one's changes are in [CHANGELOG.md](CHANGELOG.md), and all of
 them on [GitHub](https://github.com/iTroy0/Keyhole/graphs/contributors). New hardware, fixes and measurements are

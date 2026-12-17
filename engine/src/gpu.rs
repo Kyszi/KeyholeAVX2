@@ -106,6 +106,9 @@ pub struct Gpu {
     /// where `loops_as_written` finds the driver computing an array that a loop indexes wrong, or
     /// with KEYHOLE_UNROLL=1; never with KEYHOLE_UNROLL=0.
     pub unrolled: bool,
+    /// The threads of a subgroup, where the device has them one size and its subgroup operations on
+    /// (KEYHOLE_SUBGROUPS=1): what a kernel that passes values among them is written for; else 0.
+    pub wave: u32,
     /// `storage` gives a buffer of 1 to 32 MiB memory of its own (`own`). Qwen4 sets it while it
     /// loads, for the buffers that live as long as the model, and clears it again.
     pub own: bool,
@@ -118,7 +121,51 @@ pub struct Gpu {
     /// more since the last it printed, with the place that submitted (`watch`). 0: off.
     watch_mb: f64,
     watched: std::sync::Mutex<u64>, // the use `watch` printed last, in bytes
+    /// What every program together holds of the card, where the driver's budget leaves the others out (`vram`).
+    held: Option<Held>,
+    first: bool, // VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1, `take`)
 }
+
+/// What every program together holds of a card's VRAM now, as Windows counts it.
+struct Held {
+    #[cfg(windows)]
+    counter: std::sync::Mutex<crate::pdh::Query>,
+    #[cfg(windows)]
+    card: String, // how the card's counters begin: its LUID, as Windows writes it there
+}
+
+impl Held {
+    /// Of the card `physical`; None on another system, or where Windows does not count it.
+    #[cfg(windows)]
+    fn new(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<Held> {
+        let mut id = vk::PhysicalDeviceIDProperties::default();
+        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
+        unsafe { instance.get_physical_device_properties2(physical, &mut props) };
+        let half = |at: usize| u32::from_le_bytes(id.device_luid[at..at + 4].try_into().unwrap());
+        let counter = crate::pdh::Query::new(&["\\GPU Adapter Memory(*)\\Dedicated Usage"]).filter(|_| id.device_luid_valid == vk::TRUE)?;
+        let held = Held { counter: counter.into(), card: format!("luid_0x{:08x}_0x{:08x}", half(4), half(0)) };
+        held.bytes().is_some().then_some(held)
+    }
+    #[cfg(not(windows))]
+    fn new(_: &ash::Instance, _: vk::PhysicalDevice) -> Option<Held> {
+        None
+    }
+
+    #[cfg(windows)]
+    fn bytes(&self) -> Option<u64> {
+        let counter = self.counter.lock().unwrap();
+        let of: Vec<i64> = counter.collect().then(|| counter.read(0)).unwrap_or_default().into_iter().filter(|(name, _)| name.to_ascii_lowercase().starts_with(&self.card)).map(|(_, bytes)| bytes).collect();
+        (!of.is_empty()).then(|| of.iter().sum::<i64>().max(0) as u64)
+    }
+    #[cfg(not(windows))]
+    fn bytes(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// What Windows keeps of a card's VRAM for itself, in bytes: programs together never held more than the heap less this
+/// (25.01 of an RTX 3090's 25.51 GB; on an RX 7900 GRE the driver's budget, what others hold and this make the heap).
+const WINDOWS_KEEPS: u64 = 500_000_000;
 
 /// How the process ends without leaving the GPU waiting on it. A submission of the engine's waits,
 /// in the middle, for events the CPU sets (`wait_for_cpu`); a process ended there (a script's
@@ -329,9 +376,13 @@ impl Gpu {
         // The matrix units (crate::mma) need kernels written as SPIR-V by the engine itself, which
         // wgpu takes only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks for nothing of them.
         let passthrough = mma::wanted() && adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
+        // Subgroup operations for the kernels that pass values among a subgroup's threads
+        // (kquant_wide.rs). Asked for with KEYHOLE_SUBGROUPS=1 alone: with the feature on, wgpu leaves every
+        // kernel's subgroup size to the driver, which may then choose another than it does without.
+        let subgroups = std::env::var_os("KEYHOLE_SUBGROUPS").is_some_and(|v| v == "1") && adapter.features().contains(wgpu::Features::SUBGROUP);
         let descriptor = wgpu::DeviceDescriptor {
             label: None,
-            required_features: if passthrough { wgpu::Features::SPIRV_SHADER_PASSTHROUGH } else { wgpu::Features::empty() },
+            required_features: if passthrough { wgpu::Features::SPIRV_SHADER_PASSTHROUGH } else { wgpu::Features::empty() } | if subgroups { wgpu::Features::SUBGROUP } else { wgpu::Features::empty() },
             required_limits: adapter.limits(), // the defaults stop at 128 MiB per binding; the output matrix is 587 MiB
             memory_hints: wgpu::MemoryHints::Performance,
         };
@@ -358,6 +409,13 @@ impl Gpu {
                 if mma {
                     extensions.push(ash::khr::cooperative_matrix::NAME);
                 }
+                // KEYHOLE_PRIORITY=1: VRAM at the highest priority (`take`), so that where the card is full Windows moves
+                // other programs' out before the engine's, if the driver has both extensions.
+                let orders = [ash::ext::memory_priority::NAME, ash::ext::pageable_device_local_memory::NAME];
+                let first = std::env::var_os("KEYHOLE_PRIORITY").is_some_and(|v| v == "1") && orders.iter().all(|e| a.physical_device_capabilities().supports_extension(e));
+                if first {
+                    extensions.extend(orders);
+                }
                 let mut features = a.physical_device_features(&extensions, descriptor.required_features);
                 // A queue of the family that only copies, if there is one, beside wgpu's: the copy engine (`Dma`).
                 let kinds = a.shared_instance().raw_instance().get_physical_device_queue_family_properties(a.raw_physical_device());
@@ -370,6 +428,7 @@ impl Gpu {
                 let mut on = vk::PhysicalDeviceCoherentMemoryFeaturesAMD::default().device_coherent_memory(true);
                 let mut matrices = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
                 let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true).shader_int8(true);
+                let (mut ranked, mut pageable) = (vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default().memory_priority(true), vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default().pageable_device_local_memory(true));
                 let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&families).enabled_extension_names(&names);
                 if uncached {
                     info = info.push_next(&mut on);
@@ -377,20 +436,42 @@ impl Gpu {
                 if mma {
                     info = info.push_next(&mut matrices).push_next(&mut halves);
                 }
-                let info = features.add_to_device_create(info);
+                if first {
+                    info = info.push_next(&mut ranked).push_next(&mut pageable);
+                }
+                let mut info = features.add_to_device_create(info);
+                // KEYHOLE_ROBUST=0: without Vulkan's checks of every access to a buffer against its end
+                // (robustBufferAccess and VK_EXT_robustness2's, which wgpu turns on where the device has
+                // them), to measure what they cost a card. Only for runs whose kernels stay inside their
+                // buffers: an access past one may then end the device.
+                let core;
+                if std::env::var_os("KEYHOLE_ROBUST").is_some_and(|v| v == "0") && !info.p_enabled_features.is_null() {
+                    core = (*info.p_enabled_features).robust_buffer_access(false);
+                    info = info.enabled_features(&core);
+                    let mut next = info.p_next as *mut vk::BaseOutStructure;
+                    while !next.is_null() {
+                        if (*next).s_type == vk::StructureType::PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT {
+                            (*(next as *mut vk::PhysicalDeviceRobustness2FeaturesEXT)).robust_buffer_access2 = vk::FALSE;
+                        }
+                        next = (*next).p_next;
+                    }
+                }
                 let raw = a.shared_instance().raw_instance().create_device(a.raw_physical_device(), &info, None).ok()?;
                 let open = a.device_from_raw(raw, None, &extensions, descriptor.required_features, &descriptor.memory_hints, 0, 0).ok()?;
-                Some((open, uncached, copier, imports, mma))
+                Some((open, uncached, copier, imports, mma, first))
             })
         };
-        let ((device, queue), uncached, copier, imports, mma) = match opened {
-            Some((open, uncached, copier, imports, mma)) => (unsafe { adapter.create_device_from_hal(open, &descriptor, None) }.map_err(|e| e.to_string())?, uncached, copier, imports, mma),
+        let ((device, queue), uncached, copier, imports, mma, first) = match opened {
+            Some((open, uncached, copier, imports, mma, first)) => (unsafe { adapter.create_device_from_hal(open, &descriptor, None) }.map_err(|e| e.to_string())?, uncached, copier, imports, mma, first),
             None => {
                 // Said at the load, as the app shows it (app/host/status.mjs): each of these is a measured gain lost.
                 eprintln!("the GPU is opened as wgpu opens it, not as the engine asks for it: no copy engine, no RAM the GPU reads in place, no memory it does not cache, no matrix units");
-                (pollster::block_on(adapter.request_device(&descriptor, None)).map_err(|e| e.to_string())?, false, None, false, false)
+                (pollster::block_on(adapter.request_device(&descriptor, None)).map_err(|e| e.to_string())?, false, None, false, false, false)
             }
         };
+        if first {
+            eprintln!("VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1)");
+        }
         let (raw, memory, instance, physical) = unsafe {
             device.as_hal::<Vulkan, _, _>(|d| {
                 d.map(|d| {
@@ -414,7 +495,16 @@ impl Gpu {
         });
         let period = unsafe { instance.get_physical_device_properties(physical) }.limits.timestamp_period as f64;
         let watch_mb = std::env::var("KEYHOLE_VRAM_WATCH").ok().and_then(|v| v.parse::<f64>().ok()).filter(|mb| mb.is_finite() && *mb > 0.0).unwrap_or(0.0);
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor: adapter.get_info().vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default() };
+        let limits = adapter.limits();
+        let wave = if subgroups && limits.min_subgroup_size == limits.max_subgroup_size { limits.min_subgroup_size } else { 0 };
+        let vendor = adapter.get_info().vendor;
+        let held = match std::env::var("KEYHOLE_VRAM_HELD").ok().as_deref() {
+            Some("0") => false,
+            Some("1") => true,
+            _ => vendor == 0x10DE,
+        };
+        let held = held.then(|| Held::new(&instance, physical)).flatten();
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
         // The matrix units' kernels are written for this card's subgroups (crate::mma::WAVE threads,
         // each holding HELD components of a 16 x 16 matrix) and write NaN on others: where the
         // probe finds other subgroups (another vendor's GPU or driver), the engine keeps its own.
@@ -607,7 +697,20 @@ impl Gpu {
     /// memory in RAM (slow, and silent), and how much of it the process uses now, in bytes:
     /// the budget and usage of the heap VRAM's buffers come from (`vram_heap`; VK_EXT_memory_budget). None if
     /// the driver does not report them.
+    ///
+    /// NVIDIA's driver leaves most of what other programs hold out of its budget on Windows, so there the budget is at
+    /// most what this process holds and what is free by Windows' own count (`Held`; KEYHOLE_VRAM_HELD=0: the driver's
+    /// alone, =1: so on every card). On an RTX 3090 beside 2.1 GB of other programs' the budget read 24.70 GB, then
+    /// 24.05: a load that filled it but for 0.6 GB asked the card for 1.1 GB more than it can hold, Windows moved as much
+    /// into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with room left.
     pub fn vram(&self) -> Option<(u64, u64)> {
+        let (budget, used) = self.vram_by_driver()?;
+        let free = self.held.as_ref().and_then(Held::bytes).map(|held| self.vram_size().saturating_sub(WINDOWS_KEEPS + held));
+        Some((free.map_or(budget, |free| budget.min(used + free)), used))
+    }
+
+    /// `vram` as the driver tells it.
+    pub fn vram_by_driver(&self) -> Option<(u64, u64)> {
         if !self.budget {
             return None;
         }
@@ -807,7 +910,7 @@ impl Gpu {
     // shortcut: an `own` buffer's memory is not freed when the buffer is dropped. Whoever sets `own` sets it only around buffers that are never dropped, and makes with `buffer` what it drops and makes again meanwhile.
     #[track_caller]
     pub fn storage(&self, bytes: u64) -> wgpu::Buffer {
-        if self.own && bytes % 4 == 0 && (1 << 20..32 << 20).contains(&bytes) {
+        if self.own && bytes % 4 == 0 && (1 << 20..if self.first { u64::MAX } else { 32 << 20 }).contains(&bytes) {
             return self.own(bytes);
         }
         self.buffer(bytes, U::STORAGE | U::COPY_DST | U::COPY_SRC)
@@ -890,6 +993,13 @@ impl Gpu {
         self.vram_on(bytes, true).map(|(buffer, raw, memory, at)| (buffer, raw, memory, at.expect("mapped VRAM")))
     }
 
+    /// Memory of `bytes` of the type `index`, one of VRAM's: at the highest priority with KEYHOLE_PRIORITY=1.
+    unsafe fn take(&self, bytes: u64, index: usize) -> ash::prelude::VkResult<vk::DeviceMemory> {
+        let mut ranked = vk::MemoryPriorityAllocateInfoEXT::default().priority(1.0);
+        let info = vk::MemoryAllocateInfo::default().allocation_size(bytes).memory_type_index(index as u32);
+        unsafe { self.raw.allocate_memory(&if self.first { info.push_next(&mut ranked) } else { info }, None) }
+    }
+
     /// `vram_raw`, or with `mapped` `vram_mapped`.
     fn vram_on(&self, bytes: u64, mapped: bool) -> Option<(wgpu::Buffer, vk::Buffer, vk::DeviceMemory, Option<*mut u8>)> {
         use vk::MemoryPropertyFlags as M;
@@ -907,8 +1017,7 @@ impl Gpu {
                 self.raw.destroy_buffer(buffer, None);
                 return None;
             };
-            let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(index as u32);
-            let Ok(memory) = self.raw.allocate_memory(&info, None) else {
+            let Ok(memory) = self.take(need.size, index) else {
                 self.raw.destroy_buffer(buffer, None);
                 return None;
             };
@@ -991,8 +1100,7 @@ impl Gpu {
             let index = (0..types.len())
                 .find(|&i| need.memory_type_bits & 1 << i != 0 && types[i].property_flags.contains(M::DEVICE_LOCAL) && !types[i].property_flags.contains(M::HOST_VISIBLE))
                 .expect("no memory type in VRAM alone");
-            let info = vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(index as u32);
-            let memory = self.room(need.size, || match self.raw.allocate_memory(&info, None) {
+            let memory = self.room(need.size, || match self.take(need.size, index) {
                 Ok(memory) => Some(memory),
                 Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY) => None,
                 Err(e) => panic!("allocating a buffer of its own: {e}"),
@@ -1023,8 +1131,7 @@ impl Gpu {
             let index = (0..types.len())
                 .find(|&i| need.memory_type_bits & 1 << i != 0 && types[i].property_flags.contains(M::DEVICE_LOCAL) && !types[i].property_flags.contains(M::HOST_VISIBLE))
                 .expect("no memory type in VRAM alone");
-            let info = vk::MemoryAllocateInfo::default().allocation_size(need.size.max(bytes)).memory_type_index(index as u32);
-            self.room(bytes, || match self.raw.allocate_memory(&info, None) {
+            self.room(bytes, || match self.take(need.size.max(bytes), index) {
                 Ok(memory) => Some(memory),
                 Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY) => None,
                 Err(e) => panic!("allocating a block of VRAM: {e}"),
@@ -1237,6 +1344,18 @@ impl Gpu {
         ticks.iter().map(|&t| (t as f64 * self.period) as u64).collect()
     }
 
+    /// `count` places of `pool` from `first` on in nanoseconds, all of them written by work that is done.
+    pub fn stamped_from(&self, pool: vk::QueryPool, first: u32, count: u32) -> Vec<u64> {
+        let mut ticks = vec![0u64; count as usize];
+        unsafe { self.raw.get_query_pool_results(pool, first, &mut ticks, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT) }.expect("reading timestamps");
+        ticks.iter().map(|&t| (t as f64 * self.period) as u64).collect()
+    }
+
+    /// At this point of `encoder` the `count` places of `pool` from `first` on are emptied, for stamps after it.
+    pub fn clear_stamps(&self, encoder: &mut wgpu::CommandEncoder, pool: vk::QueryPool, first: u32, count: u32) {
+        self.record(encoder, |raw, commands| unsafe { raw.cmd_reset_query_pool(commands, pool, first, count) });
+    }
+
     /// `stamps`, with room in RAM for its `count` places, which `copy_stamps` fills on the GPU and
     /// `stamped_in_ram` reads. Reading a run's 123 places from the driver (`stamped`) took the CPU
     /// some 0.34 ms after each run of Qwen4-35B-A3B, between its logits and its picks.
@@ -1298,6 +1417,28 @@ impl Gpu {
     /// Compiles one compute kernel. `constants` fill the shader's `override` declarations.
     #[track_caller]
     pub fn kernel(&self, source: &str, constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
+        self.kernel_as(source, constants, Gpu::clears())
+    }
+
+    /// Whether `kernel` has a kernel's workgroup memory zeroed first. KEYHOLE_CLEAR=0: no kernel's, to measure what it
+    /// costs a card.
+    pub fn clears() -> bool {
+        static CLEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *CLEAR.get_or_init(|| std::env::var_os("KEYHOLE_CLEAR").is_none_or(|v| v != "0"))
+    }
+
+    /// `kernel`, and whether the device zeroes a workgroup's memory before its threads start
+    /// (`clear`, as wgpu has it unless told otherwise). Without, a kernel must write every word of
+    /// it before it reads it: for one that does, the same bits.
+    #[track_caller]
+    pub fn kernel_as(&self, source: &str, constants: &[(&str, f64)], clear: bool) -> wgpu::ComputePipeline {
+        self.kernel_like(source, constants, clear, None)
+    }
+
+    /// `kernel_as`, with `like` on the bindings of another kernel, of the same kinds in the same order: that kernel's bind
+    /// groups serve this one.
+    #[track_caller]
+    pub fn kernel_like(&self, source: &str, constants: &[(&str, f64)], clear: bool, like: Option<&wgpu::ComputePipeline>) -> wgpu::ComputePipeline {
         // KEYHOLE_KERNELS_DIR=DIR: each kernel's source into DIR/N.wgsl and a line of its constants and
         // of the place that made it into DIR/list.txt, for `kbench isascan DIR`: the registers each
         // uses and those it puts aside (results/qwen-vram.md, "The VRAM a session takes after the load").
@@ -1320,12 +1461,13 @@ impl Gpu {
         // buffer access keeps inside the buffer where the device has it (wgpu asks for it).
         let module = unsafe { self.device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) };
         let constants: HashMap<String, f64> = constants.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        let layout = like.map(|like| self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&like.get_bind_group_layout(0)], push_constant_ranges: &[] }));
         self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None,
-            layout: None,
+            layout: layout.as_ref(),
             module: &module,
             entry_point: Some("main"),
-            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
+            compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, zero_initialize_workgroup_memory: clear },
             cache: None,
         })
     }

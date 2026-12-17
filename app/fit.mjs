@@ -41,7 +41,7 @@ const CACHE = 81920, KV16 = 20480; // positions; bytes a position takes of the t
 const BESIDE = 5248;
 
 /** This PC's defaults for `file` (a catalog file) at a context of `ctx` positions (0 or none: `context`, the auto one),
- *  given `pc` ({ ram, gpu: { bytes } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`), `need` the GB that
+ *  given `pc` ({ ram, gpu: { bytes, integrated } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`), `need` the GB that
  *  hold every expert VRAM does not once the context is full, `room` what this PC leaves the engine, `fits` (every expert
  *  in VRAM or RAM), `drive` the GB of experts held nowhere, read from the drive when a token picks them (exact mode waits
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
@@ -53,13 +53,16 @@ const BESIDE = 5248;
 export function fit(file, pc, ctx = 0) {
     const f = file?.fit, total = pc?.ram, card = pc?.gpu?.bytes;
     if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null };
-    const free = Math.floor((total - reserve(total)) / GB), room = Math.max(8, Math.min(ramMost(total), free));
     const flash = file.kind.startsWith("flash"), kv = flash ? KV.flash : KV.q35, can = (card ?? CARD) * KV_SHARE;
     const keyRoom = (card ?? CARD) * BUDGET - Q35_BESIDE; // Qwen4-35B-A3B's (Q35_BESIDE)
     const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can && (flash || n * kv <= keyRoom)).at(-1) ?? 32768;
     // Past 131,072 a start holds the 35B's keys in 16 bits, the cache's in VRAM and the rest in RAM (CACHE, BESIDE).
     const full = ctx || context, pooled = !flash && full > 131072;
     const keys = pooled ? Math.min(full, CACHE) * KV16 + Math.max(0, full - 262144) * BESIDE : full * kv, pool = pooled ? Math.max(full - CACHE, CACHE) * KV16 : 0;
+    // An integrated GPU's memory is the PC's RAM: what the engine takes of it (every expert, the keys, and what the records'
+    // card held beside its experts) is no longer there to lock.
+    const taken = pc.gpu?.integrated ? Math.min(card * BUDGET, f.experts * f.slot + keys + CARD - f.vram * f.slot) : 0;
+    const free = Math.floor((total - reserve(total) - taken) / GB), room = Math.max(8, Math.min(ramMost(total), free));
     const loaded = Math.max(0, Math.round(f.vram + (card ? (card - CARD) / f.slot : 0)));
     const inVram = Math.max(0, loaded - Math.ceil(keys / f.slot)), left = Math.max(0, f.experts - inVram) * f.slot + pool;
     const need = Math.ceil(left / GB + 1); // and 1 GB more: the slots' pages, and a few experts more than a load's count

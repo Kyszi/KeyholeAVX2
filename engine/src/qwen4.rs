@@ -509,13 +509,14 @@ mod park; // a conversation's context parked in RAM and taken back
 mod replay; // a refused draft's kept positions walked again in the recurrent layers
 mod picture; // pictures and their places
 mod times; // where the time goes
+mod jobs; // every kernel of a written pass on the GPU's clock (KEYHOLE_JOBS)
 mod commands; // the engine's commands
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
 
 use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
-use encode::{enc, Ahead, Enc, Made, dispatch};
+use encode::{chosen, enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
 pub use draft::{head_choice, head_flags};
@@ -728,6 +729,9 @@ enum Per {
     /// As None, for runs of more than the first so many positions and up to the second
     /// (`k::delta_runs` where `k::delta_chunks` takes the longer runs).
     Between(usize, usize),
+    /// In y, for runs of some lengths alone: of n positions where bit n is set, of more than SHORT where bit 0 is
+    /// (`Job::but`).
+    Of(u16),
     /// In y, for runs of more than the first so many positions alone: the run's positions over the
     /// second, rounded up, and the third more (k::delta_chunk_prep's chunks, k::delta_chunk_norm's
     /// positions).
@@ -767,33 +771,97 @@ struct Product {
     short: usize,
     batch: usize,
     rows: usize,
+    lines: usize, // the workgroups for all the rows of a step's and a short run's kernels (`run_rows`)
     tiles: usize, // the batch's workgroups for all the rows
+    wide: usize,  // the positions a workgroup of the batch's takes
     /// A long piece's kernel on the card's matrix units (crate::mma), for runs of mma::from()
     /// positions or more: Q8_0 products, where the device has the units.
     mma: Option<usize>,
+    /// Its kernels for runs of up to 1, 2, 4, 6 and SHORT positions in the shapes chosen for the card, each with the
+    /// positions a workgroup takes and the grid of its rows (step_shapes.rs); None: as built. Of the kernels as built
+    /// one that no run takes is not made, and its place holds NONE.
+    shapes: [Option<(usize, [u32; 3])>; 5],
+}
+
+/// The shapes chosen for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
+/// (`Product::shapes`).
+fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, format: &str, rows: usize, cols: usize) -> [Option<(usize, [u32; 3])>; 5] {
+    let (source, period): (fn(k::Tile) -> String, usize) = match format {
+        "q8" => (k::q8_as, k::period(cols / 4)),
+        "q4" => (k::q4_as, k::period(cols / 8)),
+        _ => (k::bf16_as, 1),
+    };
+    let mut made: Vec<(k::Tile, usize)> = vec![];
+    crate::step_shapes::LENGTHS.map(|length| {
+        let tile: k::Tile = crate::step_shapes::of(&format!("{format}:{rows}x{cols}"), length)?;
+        let kernel = match made.iter().find(|m| m.0 == tile) {
+            Some(m) => m.1,
+            None => {
+                let kernel = make(kind, (source(tile), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+                made.push((tile, kernel));
+                kernel
+            }
+        };
+        Some((kernel, tile.grid(rows, period)))
+    })
 }
 
 /// Makes the kernels of a product of `rows` rows by `cols` in the format of `source`, whose
-/// rows' walks start at the same word every `period` rows.
-fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize) -> Product {
+/// rows' walks start at the same word every `period` rows, with the `shapes` chosen for it.
+fn product_in(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize, shapes: [Option<(usize, [u32; 3])>; 5]) -> Product {
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)];
-    let step = make(kind, (source(1, 1), constants.clone()));
-    let pair = make(kind, (source(1, 2), constants.clone()));
-    let quad = source(1, 4);
-    let quad = match rows <= AHEAD_ROWS && quad_ahead() {
+    let apart = [constants.clone(), vec![("PERIOD", period as f64)]].concat();
+    let r = run_rows();
+    let of_run = if r == 1 { &constants } else { &apart };
+    // Which lengths of run take which of them: open.rs `prod_on`.
+    let (few, left) = (rows < 100_000, shapes.map(|s| s.is_none()));
+    let mut some = |wanted: bool, source: String| if wanted { make(kind, (source, of_run.clone())) } else { NONE as usize };
+    let step = some(left[0], source(r, 1));
+    let pair = some(left[1] || few && left[3], source(r, 2));
+    let quad = source(r, 4);
+    let quad = match r == 1 && rows <= AHEAD_ROWS && quad_ahead() {
         true => k::ahead(&quad, 4).unwrap_or(quad),
         false => quad,
     };
-    let quad = make(kind, (quad, constants.clone()));
-    let short = make(kind, (source(1, k::TB), constants.clone()));
-    let batch = make(kind, (k::batch(source(k::RB, k::TB), rows, cols), [constants, vec![("PERIOD", period as f64)]].concat()));
-    Product { step, pair, quad, short, batch, rows, tiles: k::tiles(rows, period), mma: None }
+    let quad = some(left[2] || few && left[4], quad);
+    let short = some(!few && (left[3] || left[4]), source(r, k::TB));
+    let batch = make(kind, (k::batch(source(k::RB, k::TB), rows, cols), apart));
+    Product { step, pair, quad, short, batch, rows, lines: if r == 1 { rows } else { period * rows.div_ceil(period).div_ceil(r) }, tiles: k::tiles(rows, period), wide: k::TB, mma: None, shapes }
+}
+
+/// `product_in` with every kernel as built.
+fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize) -> Product {
+    product_in(make, kind, source, rows, cols, period, [None; 5])
+}
+
+/// The shared expert's activation and down product of `rows` rows by `cols` in one kernel (k::glu_as), for the runs
+/// with a shape of it (step_shapes.rs `fused`).
+fn glu(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, q8: bool, rows: usize, cols: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
+    let period = k::period(cols / if q8 { 4 } else { 8 });
+    crate::step_shapes::fused(&format!("glu{}:{rows}x{cols}", if q8 { 8 } else { 4 }), |tile: k::Tile| {
+        (make(kind, (k::glu_as(q8, tile), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)])), tile.grid(rows, period))
+    })
+}
+
+/// Rows a workgroup of a step's and a short run's products takes, each input read once for all of them
+/// (k::q8's R): 1, as built, unless KEYHOLE_RUN_ROWS gives another. The same bits.
+fn run_rows() -> usize {
+    static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ROWS.get_or_init(|| std::env::var("KEYHOLE_RUN_ROWS").ok().map_or(1, |v| v.parse().ok().filter(|r| [1, 2, 4, 8].contains(r)).unwrap_or_else(|| panic!("KEYHOLE_RUN_ROWS is {v}: 1, 2, 4 or 8"))))
 }
 
 /// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel on the
-/// card's matrix units (crate::mma) as well.
+/// card's matrix units (crate::mma) as well; with a shape for such rows in KEYHOLE_READ_SHAPES the
+/// batch's in that shape, where the units do not take the piece: the same bits (crate::kquant_reads).
 fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, units: bool, rows: usize, cols: usize) -> Product {
-    let p = product(make, "Q8_0 products", k::q8, rows, cols, k::period(cols / 4));
+    use crate::kquant_reads as reads;
+    let period = k::period(cols / 4);
+    let shapes = product_shapes(make, "Q8_0 products", "q8", rows, cols);
+    let mut p = product_in(make, "Q8_0 products", k::q8, rows, cols, period, shapes);
+    if let Some(shape) = reads::product_shape("q8", cols) {
+        let batch = make("Q8_0 products", (reads::product_q8(cols, shape), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+        p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
+    }
     Product { mma: units.then(|| make("Q8_0 products", (crate::mma::marker(crate::mma::Codes::Q8, rows, cols, rows, 0), vec![]))), ..p }
 }
 
@@ -865,9 +933,31 @@ impl Job {
             Per::Upto(most) => g[1] = if count <= most { g[1] } else { 0 },
             Per::Past(most) => g[1] = if count > most { g[1] } else { 0 },
             Per::Between(least, most) => g[1] = if count > least && count <= most { g[1] } else { 0 },
+            Per::Of(lengths) => g[1] = if lengths >> if count > SHORT { 0 } else { count } & 1 == 1 { count as u32 } else { 0 },
             Per::PastBy(most, by, more) => g[1] = if count > most { (count.div_ceil(by) + more) as u32 } else { 0 },
         }
         g
+    }
+
+    /// The job for the runs that `fused` (step_shapes.rs) has no kernel for: a batch's pieces, and the steps and short
+    /// runs of the lengths whose grids there have no workgroups. `long` where it has one for every length.
+    fn but(mut self, fused: &[(usize, usize, [u32; 3])]) -> Job {
+        let has = |count: usize| fused.iter().find(|f| count <= f.0).is_some_and(|f| f.2[1] > 0);
+        match &mut self.batch {
+            Some(many) => {
+                if has(1) {
+                    self.grid[1] = 0;
+                }
+                for m in many.iter_mut().filter(|m| m.0 <= SHORT && has(m.0)) {
+                    m.3[1] = 0;
+                }
+            }
+            None => {
+                assert!(matches!(self.per, Per::Y), "a job for some runs alone takes its positions in y");
+                self.per = Per::Of((1..=SHORT).filter(|&count| !has(count)).fold(1, |bits, count| bits | 1 << count));
+            }
+        }
+        self
     }
 
     /// The job for a batch's pieces alone (more than SHORT positions): not run for a step or a
@@ -1203,6 +1293,7 @@ pub struct Qwen4 {
     sums_written: [Vec<f32>; 2],
     stale: Vec<String>,
     times: Option<Times>, // with KEYHOLE_TIMES: where a step's time goes
+    jobs: Option<jobs::Jobs>, // with KEYHOLE_JOBS: what every kernel of a written pass takes (jobs.rs)
     scores: Option<crate::scores::Scores>, // with KEYHOLE_SCORES: the router's best experts, written (scores.rs)
     watch: Option<Watch>, // with KEYHOLE_BUDGET: a line a second of VRAM and of the tokens written
     kvram: Option<kvram::KvRam>, // with KEYHOLE_KVRAM: old positions' keys and values in RAM (kvram.rs)

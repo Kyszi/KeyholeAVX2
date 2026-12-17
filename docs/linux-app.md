@@ -108,9 +108,9 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
 
 - **Hardware tested.** The Radeon 890M ran the engine; the RX 9070 XT ran the engine, pictures and native window. No
   NVIDIA or Intel GPU, no other desktop than KDE for the window, and no other distribution than CachyOS for the app.
-- **APU defaults.** The recorded Radeon 890M engine run used explicit `--ram-gb 12 --vram-gb 12`; the app's automatic
-  context/RAM estimates and GPU budget on a unified-memory APU have not been validated. Set those values manually and
-  check the engine's load report.
+- **Integrated GPUs.** The app's automatic context and RAM there count with what the engine says of the GPU
+  ([setup.md](setup.md#linux)). That was tried with a Radeon 890M's numbers, not yet on such a PC: check the engine's load
+  report, and set the two by hand if it says that the PC is short of RAM.
 - **Bits.** Every pick of the gates is the lab's, but on the RX 9070 XT a step and a prompt's batch of 9 or more round
   differently (two hashes where the reference PC prints one). Whether Windows on that card does the same is not known.
 - **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends

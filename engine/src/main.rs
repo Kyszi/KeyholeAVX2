@@ -74,6 +74,10 @@
 //!       The Keyhole app's tools run their programs in Windows jobs, so that what they leave running ends
 //!       with the app (cli/job.rs).
 //!
+//!   engine gpu
+//!       The GPU the engine runs on, as one JSON object: its name, its memory, what the driver grants of it now, and
+//!       whether it is an integrated one (cli/tools.rs; the app on Linux asks, app/pc-linux.mjs).
+//!
 //!   engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
 //!       What a start of MODEL would find, from the files' headers alone (no GPU, nothing loaded): its architecture and
 //!       packings, its n-gram table (in the file, from --ple, or missing), the tensors the load would repack in Q8_0,
@@ -96,7 +100,7 @@ use cli::inspect::inspect;
 use cli::checks::{check, kernel_checks, servecheck, tokcheck};
 use cli::job::job;
 use cli::serve::serve;
-use cli::tools::{keep, tokens};
+use cli::tools::{gpu, keep, tokens};
 use std::io;
 use std::path::Path;
 
@@ -146,6 +150,7 @@ fn run() -> io::Result<()> {
         Some("vision") => keyhole_engine::qwen4_vision::command(&args),
         Some("make") => keyhole_engine::make::command(&args),
         Some("job") => job(&args),
+        Some("gpu") if args.len() == 1 => gpu(),
         Some("servecheck") if args.len() == 4 => servecheck(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         Some("serve") if args.len() >= 3 => serve(
             Path::new(&args[1]),

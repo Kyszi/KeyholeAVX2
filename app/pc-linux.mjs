@@ -1,11 +1,12 @@
 // This PC as Linux tells it, for the same panels as pc.mjs reads Windows for: the GPU (its name and memory, from the
-// kernel's DRM files), what the engine's process holds of RAM and VRAM (/proc), and the loads of the GPU, the CPU and
-// the drives each second. Counts only, read from files: no program is started. A figure that cannot be had is null, as
-// on Windows. The VRAM a process holds and its GPU time are what the kernel's driver writes in the process's fdinfo
+// engine, `engine gpu`, else from the kernel's DRM files), what the engine's process holds of RAM and VRAM (/proc), and the loads of the GPU, the CPU and
+// the drives each second. Counts only; but for the GPU's name they are read from files, no program is started. A figure
+// that cannot be had is null, as on Windows. The VRAM a process holds and its GPU time are what the kernel's driver writes in the process's fdinfo
 // (amdgpu, i915/xe, nouveau and others: drm-memory-vram, drm-engine-*), which the engine's own process may read.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { engineExe } from "./common.mjs";
 
 const DRM = "/sys/class/drm";
 const read = file => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
@@ -17,7 +18,7 @@ function cards() {
     try { names = fs.readdirSync(DRM).filter(n => /^card\d+$/.test(n)); } catch {}
     return names.map(n => {
         const device = path.join(DRM, n, "device"), bytes = +read(path.join(device, "mem_info_vram_total")).trim() || 0;
-        return { device, bytes, used: path.join(device, "mem_info_vram_used"), busy: path.join(device, "gpu_busy_percent") };
+        return { device, bytes, used: path.join(device, "mem_info_vram_used"), shared: path.join(device, "mem_info_gtt_used"), busy: path.join(device, "gpu_busy_percent") };
     });
 }
 
@@ -32,8 +33,17 @@ function nameOf(device) {
     return `${VENDORS[read(path.join(device, "vendor")).trim()] ?? ""} GPU`.trim();
 }
 
-/** The GPU with the most memory, the one the engine takes: { name, bytes }, or null where none says its memory. */
-export function gpu() {
+let shares = false; // the GPU is an integrated one: its memory is the PC's RAM, in the kernel's words GTT beside a little VRAM
+
+/** The GPU the engine takes, as the engine says it: { name, bytes, integrated }. The kernel knows no NVIDIA card's memory,
+ *  and of an integrated GPU's only the part the BIOS set aside (1 GB of the 50 that a Radeon 890M may use in a PC of
+ *  96). Where the engine cannot be asked, the card with the most memory by the kernel's files, or null. */
+export async function gpu(engine = engineExe()) {
+    const said = await new Promise(resolve => execFile(engine, ["gpu"], { timeout: 10000 }, (e, out) => { try { resolve(e ? null : JSON.parse(out)); } catch { resolve(null); } }));
+    if (said?.bytes > 0) {
+        shares = said.integrated === true;
+        return { name: String(said.name).replace(/ \(RADV [^)]*\)$/, ""), bytes: said.bytes, ...(shares && { integrated: true }) };
+    }
     const best = cards().filter(c => c.bytes > 0).sort((a, b) => b.bytes - a.bytes)[0];
     return best ? { name: nameOf(best.device), bytes: best.bytes } : null;
 }
@@ -56,18 +66,18 @@ function clients(pid) {
 const bytesOf = (value, unit) => +value * ({ KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3 }[unit] ?? 1);
 
 /** What process `pid` holds now: `ram`, its resident bytes (the experts it locked among them); `vram`, its VRAM on the
- *  GPU; `card`, the busiest card's VRAM in use by all programs. */
+ *  GPU; `card`, the busiest card's VRAM in use by all programs. An integrated GPU's is what it has of the RAM too. */
 export function usage(pid) {
     let ram = null, vram = null, card = null;
     if (pid) {
         const rss = /^VmRSS:\s+(\d+)\s+kB/m.exec(read(`/proc/${pid}/status`));
         if (rss) ram = +rss[1] * 1024;
         for (const text of clients(pid)) {
-            for (const [, value, unit] of text.matchAll(/^drm-(?:memory|resident)-vram:\s+(\d+)(?:\s+(\w+))?/gm)) vram = (vram ?? 0) + bytesOf(value, unit);
+            for (const [, where, value, unit] of text.matchAll(/^drm-(?:memory|resident)-(vram|gtt):\s+(\d+)(?:\s+(\w+))?/gm)) if (where === "vram" || shares) vram = (vram ?? 0) + bytesOf(value, unit);
         }
     }
     for (const c of cards()) {
-        const used = +read(c.used).trim();
+        const used = +read(c.used).trim() + (shares ? +read(c.shared).trim() : 0);
         if (Number.isFinite(used) && read(c.used).trim()) card = Math.max(card ?? 0, used);
     }
     return { ram, vram, card };

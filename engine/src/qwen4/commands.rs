@@ -915,6 +915,9 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
             if m.chained.iter().sum::<usize>() > 0 {
                 let [read, own] = m.chained;
                 println!("    the further draft steps run behind the first on the GPU (KEYHOLE_CHAIN): {read} of them a pass's own; {own} run by a pass itself where the chain had not gone on");
+                if let Some(said) = m.head.as_ref().and_then(|head| head.chain.as_ref()).and_then(|chain| chain.took.said()) {
+                    println!("      {said}");
+                }
             }
             if let Some(few) = m.few.as_ref().filter(|few| few.counted[0] + few.counted[2] > 0) {
                 let [sparse, pairs, whole, most] = few.counted;
@@ -933,6 +936,9 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         }
         if let Some(times) = &m.times {
             times.report(m.layers);
+            if let Some(jobs) = &m.jobs {
+                jobs.report();
+            }
         }
     }
     if let Some(line) = after_prompt {

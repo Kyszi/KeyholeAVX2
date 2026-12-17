@@ -144,20 +144,20 @@ export const SWITCHES = [
     { name: "KEYHOLE_KVRAM", only: ONLY.q35, says: "0: every position's keys and values in VRAM; 1: past a cache of 81,920 positions the old ones in RAM, exact (Qwen4-35B-A3B's exact modes have it past a context of 131,072)" },
     { name: "KEYHOLE_HEAD_ROOM", only: ONLY.q35, says: "1: the drafting head's keys and values share their buffers with a few layers' experts, which leave as the context fills them: some 180 more experts in VRAM early in a context, none at a full one; exact" },
     { name: "KEYHOLE_HEAD_SEEN", only: ONLY.q35, says: "0: the drafting head's list as before, the vocabulary's first 65,536 tokens alone; N: its first 32,768 and up to N tokens the context holds (the exact starts of the files in 4 to 6 bits have 4096 unless set); the same text" },
-    { name: "KEYHOLE_KQ_SHAPE", only: ONLY.q35, says: "0: the VRAM experts' kernels of unsloth's files as built, on every card; 1: with fewer threads a row, on every card (NVIDIA's cards have them unless 0): to compare the two" },
+    { name: "KEYHOLE_KQ_SHAPE", only: ONLY.q35, says: "the VRAM experts' kernels of unsloth's files, to compare them: 0: as built; 1: with fewer threads a row; two shapes, as 32x4/gather+16x2: with each input read once for several rows; unless this is set the engine chooses by card and file; the same text" },
     { name: "KEYHOLE_WRITTEN", only: ONLY.served, says: "0: a prompt's batch trades experts between RAM and VRAM by its own counts alone, as the engine did before" },
     { name: "KEYHOLE_SHED_PIN", only: ONLY.served, says: "0: a shed keeps no checkpoint at its edge (for measuring what the checkpoint saves)" },
     { name: "KEYHOLE_PARK", only: ONLY.served, says: "0: no conversation parked; N: up to N other conversations kept in RAM while one is served (the exact modes have 2 where they can park), each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not with pictures, never waiting, or with a shed (results/park.md)" },
     { name: "KEYHOLE_SAMPLING", only: ONLY.served, says: "model (set by the app): every request is drawn at the model's own temperature, top_p and top_k, whatever the program that sends it asks; request: as it asks. VS Code's Copilot asks for nearly the most likely token at every step, which makes the model repeat itself without end (docs/other-tools.md)" },
     { name: "KEYHOLE_SSD_LOG", says: "a file: every expert read from the SSD is written to it, for ssdprobe/ssdlog.py" },
 ];
-const PLAINLY = /^[A-Za-z0-9._:\\/-]{1,200}$/;
+const PLAINLY = /^[A-Za-z0-9._:+\\/-]{1,200}$/;
 function switches(v) {
     if (!Array.isArray(v) || v.length > SWITCHES.length) throw refuse("further switches are a list of names and values");
     return v.map(sw => {
         const name = String(sw?.name ?? ""), value = String(sw?.value ?? "");
         if (!SWITCHES.some(known => known.name === name)) throw refuse(`${name.slice(0, 40) || "a switch"} is not one the scripts or the engine know: ${SWITCHES.map(known => known.name).join(", ")}`);
-        if (!PLAINLY.test(value)) throw refuse(`the value of ${name} is letters, digits and . _ : / \\ - only, up to 200`);
+        if (!PLAINLY.test(value)) throw refuse(`the value of ${name} is letters, digits and . _ : + / \\ - only, up to 200`);
         return { name, value };
     }).filter((sw, i, all) => all.findIndex(other => other.name === sw.name) === i);
 }

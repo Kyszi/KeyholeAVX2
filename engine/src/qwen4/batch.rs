@@ -51,6 +51,16 @@ fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
     unsafe { std::ptr::copy_nonoverlapping(back.as_ptr(), to.as_mut_ptr() as *mut u8, 4 * to.len()) }
 }
 
+/// Gate, up and down by expert for pieces of `from` positions and more, where they take other kernels than shorter ones, on
+/// the same bind groups: the card's matrix units' (crate::mma), or those as built where the shorter pieces' are in shapes
+/// that a long one's full columns are slower in (kquant_reads `Asked::built`).
+pub(super) struct LongParts {
+    pub(super) from: usize,
+    pub(super) parts: Vec<[usize; 3]>, // [layer]
+    pub(super) column: usize,          // most pairs a column of workgroups takes
+    pub(super) tiles: [[u32; 2]; 2],
+}
+
 /// What a long batch's experts on the GPU need (`grouped`): the kernels (k::experts_many for
 /// gate, up and down, many_act, many_sum), their runs on a layer's VRAM experts and on the
 /// scratch, their tables, and how much fits. The scratch and the pairs' results are in buffers
@@ -72,15 +82,15 @@ pub(super) struct Grouped {
     pub(super) act: BindGroup,
     pub(super) sum: BindGroup,
     pub(super) columns: Buffer,      // [column of workgroups]: its expert's first word (or vec4, `unit`), its first pair, its pairs, 0
+    /// Down's columns, where they take another number of pairs than gate's and up's (`column`); else the same buffer.
+    pub(super) columns_down: Buffer,
     pub(super) xrow: Buffer,         // [pair]: its position
     pub(super) take: Buffer,         // [position][used]: the pair of that pick, or NONE
     pub(super) tiles: [[u32; 2]; 2], // a product's workgroups for all the rows in y and z: of gate and up, of down
     pub(super) unit: u32,            // a slot's first word (IQ4_NL, Q8_0) or vec4 (K-quants, kquant_kernels::experts_many) in the scratch
     pub(super) units_of: Vec<u32>,   // [layer]: the same in its VRAM buffer, whose slots are its own (`Qwen4::ones`)
-    pub(super) column: usize,        // most pairs a column of workgroups takes
-    /// [layer]: gate, up and down on the card's matrix units (crate::mma), for runs of mma::from()
-    /// positions or more, on the bind groups of `parts`' kernels: columns of mma::MANY.pt pairs.
-    pub(super) units: Option<Vec<[usize; 3]>>,
+    pub(super) column: [usize; 2],   // most pairs a column of workgroups takes: of gate and up, of down
+    pub(super) long: Option<LongParts>,
     /// A round of pairs holds every pair of its positions, so that a position's experts are
     /// added in the order of its picks in one run of the sum, as a step adds them (K-quants'
     /// kernels); otherwise rounds of `room` pairs by expert, whatever their positions (qwen4exp's).
@@ -1254,6 +1264,18 @@ impl Qwen4 {
                 let [up, before, experts, after] = parts.map(|s| 1e3 * s / (layers - 1) as f64);
                 println!("  on the GPU's clock, ms from a layer's start to the next's: up to the picks {up:.2}, until the shared and VRAM experts {before:.2}, those {experts:.2}, until the next layer {after:.2}: {:.2}", up + before + experts + after);
             }
+            // KEYHOLE_TIMES=2: each layer's, to see where in a read the GPU gets slower, with the PC's time.
+            if let (Some(piece), true) = (t.piece_pool, std::env::var("KEYHOLE_TIMES").is_ok_and(|v| v == "2")) {
+                let s = self.gpu.stamped(piece, 4 * layers as u32);
+                let of = |us: Vec<f64>| us.iter().map(|us| format!("{us:.0}")).collect::<Vec<_>>().join(" ");
+                let up = of(s.chunks_exact(4).map(|s| s[1].saturating_sub(s[0]) as f64 / 1e3).collect());
+                let by_expert = t.pool.filter(|_| pairs > 0.0).map(|pool| of(self.gpu.stamped(pool, 2 * layers as u32).chunks_exact(2).map(|s| s[1].saturating_sub(s[0]) as f64 / 1e3).collect()));
+                #[cfg(windows)]
+                let at = format!("ended {}; ", crate::pdh::now());
+                #[cfg(not(windows))]
+                let at = "";
+                println!("  each layer, us: {at}up to the picks {up}; the VRAM experts by expert {}", by_expert.unwrap_or("none".into()));
+            }
             // KEYHOLE_TIMELINE: the layer's moments on the CPU's clock from the first, and its
             // stamps on the GPU's from its start.
             if let (Some(at), Some(piece)) = (timeline().filter(|&at| at + 1 < layers), t.piece_pool) {
@@ -1868,26 +1890,30 @@ impl Qwen4 {
             (_, Some(pair)) => ([&pair.hot[l], &pair.scratch[l], &pair.scratch_big[l]], &pair.sum),
         };
         let binds = binds[on as usize];
-        // The matrix units' kernels for a long run (crate::mma), their columns of their own size.
-        let units = g.units.as_ref().filter(|_| count >= crate::mma::from()).map(|u| u[l]);
-        let (column, parts, tiles) = match units {
-            Some(kernels) => {
-                let rt = crate::mma::MANY.rt as usize;
-                (crate::mma::MANY.pt as usize, kernels, [[self.store.ff.div_ceil(rt) as u32, 1], [self.d.div_ceil(rt) as u32, 1]])
-            }
+        let (column, parts, tiles) = match g.long.as_ref().filter(|long| count >= long.from) {
+            Some(long) => ([long.column; 2], long.parts[l], long.tiles),
             None => (g.column, g.parts[l], g.tiles),
         };
         for chunk in &rounds {
-            let (mut columns, mut take, mut first) = (vec![], vec![NONE; count * used], 0);
-            for expert in chunk.chunk_by(|a, b| a.0 == b.0) {
-                for start in (0..expert.len()).step_by(column) {
-                    columns.extend([expert[0].0 * if scratch { g.unit } else { g.units_of[l] }, (first + start) as u32, (expert.len() - start).min(column) as u32, 0]);
+            let mut take = vec![NONE; count * used];
+            let of_up_to = |column: usize| {
+                let (mut columns, mut first) = (vec![], 0);
+                for expert in chunk.chunk_by(|a, b| a.0 == b.0) {
+                    for start in (0..expert.len()).step_by(column) {
+                        columns.extend([expert[0].0 * if scratch { g.unit } else { g.units_of[l] }, (first + start) as u32, (expert.len() - start).min(column) as u32, 0]);
+                    }
+                    first += expert.len();
                 }
-                first += expert.len();
-            }
+                columns
+            };
+            let columns = of_up_to(column[0]);
+            let columns_down = (g.column[0] != g.column[1]).then(|| of_up_to(column[1])); // a buffer of their own then
             chunk.iter().enumerate().for_each(|(pair, &(_, t, j))| take[t * used + j] = pair as u32);
             let xrow: Vec<u32> = chunk.iter().map(|pair| pair.1 as u32).collect();
             self.gpu.queue.write_buffer(&g.columns, 0, &slot_bytes(&columns));
+            if let Some(down) = &columns_down {
+                self.gpu.queue.write_buffer(&g.columns_down, 0, &slot_bytes(down));
+            }
             self.gpu.queue.write_buffer(&g.xrow, 0, &slot_bytes(&xrow));
             self.gpu.queue.write_buffer(&g.take, 0, &slot_bytes(&take));
             let mut enc = self.gpu.device.create_command_encoder(&Default::default());
@@ -1898,11 +1924,12 @@ impl Qwen4 {
                     pass.set_bind_group(0, bind, &[]);
                     pass.dispatch_workgroups(x as u32, y, z);
                 };
+                let down = columns_down.as_ref().unwrap_or(&columns).len() / 4;
                 let columns = columns.len() / 4;
                 run(parts[0], &binds[0], columns, tiles[0]);
                 run(parts[1], &binds[1], columns, tiles[0]);
                 run(g.kernels[3], &g.act, self.store.ff / 64, [chunk.len() as u32, 1]);
-                run(parts[2], &binds[2], columns, tiles[1]);
+                run(parts[2], &binds[2], down, tiles[1]);
                 run(g.kernels[4], sum, self.d / 64, [count as u32, 1]);
             }
             self.gpu.submit([enc.finish()]);

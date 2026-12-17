@@ -95,10 +95,14 @@ engine: [limits.md](limits.md).
 |---|---|---:|---:|---:|---:|---:|---|
 | The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.15, UD-IQ4_XS | 252.61 | 4.20 | 951.2 | 832.06 | 6,306 | above |
 | RX 9070 XT 16 GB (driver 32.0.32029.2010), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.16, UD-IQ4_XS | **309.3** | 4.21 | **1,312.0** | **1,026.9** | 5,795 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14) |
+| Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600, Linux | 0.1.18, UD-IQ4_XS | **34.2** | 4.21 | **174.4** | **101.6** | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7818575888) |
 
 The same tokens a pass, so the RX 9070 XT's passes took about 18% less time. Where is not measured: by the makers'
 ratings it moves 640 GB/s to the RX 7900 GRE's 576 at a higher clock, and the Ryzen 7 9800X3D (Zen 5) runs AVX-512 at
 full width where the 7800X3D (Zen 4) takes it in two halves.
+
+The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in the PC's RAM, which moves at most 89.6 GB/s by its
+rating to the RX 7900 GRE's 576. So its passes take 7.4 times as long.
 
 ## Qwen3.8-Flash-Next
 

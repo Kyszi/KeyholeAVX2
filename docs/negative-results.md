@@ -1985,6 +1985,19 @@ kernel's text given to the engine in the kernel's place, three runs, millisecond
   them: the driver asked for them a third of the way through. The four products 236 to 241 ms for 245 to 247 in
   the same sitting, 2 to 4%, which is 1% of the encode, for a second way of loading each kind of weights. Not kept.
 
+## A written token's kernels in other shapes
+
+Measured with `kbench writes` on unsloth's six UD files and the 8-bit file (results/kernels-kq.md, "A written token's
+kernels in shapes of their own"); each of these gives the same bits, and none was taken for the RX 7900 GRE.
+
+- **The write-backs with four elements a thread** (`back=4`), a quarter of the threads and of their reads: 3.2 us for 1.7
+  after the MoE, 1.9 for 1.6 after the mixer, at every length of run.
+- **The delta rule's relay with 8 or 2 threads a column**, for 4: 6% slower over the lengths with 8, no faster with 2.
+- **A chain's draft steps recorded past wgpu** (`chain=raw`), which leaves out wgpu's check of every indirect dispatch: a
+  dispatch 1.02 us for 1.85, but on top of the other shapes UD-IQ4_XS wrote 240.00 and 237.92 tok/s for 240.60 and 236.30.
+- **The Q8_0 products with sixteen threads a row and four words a fetch**: no faster than one word a thread on this card,
+  whose reads are limited by their bytes; kept as shapes for cards whose reads are limited by their number.
+
 ## On an RX 9070 XT and a Ryzen 9 5900X
 
 Measured on a second PC (RDNA4, Zen 3 with no AVX-512, DDR4), UD-IQ4_XS with the qwen4-35b-iq4xs word's

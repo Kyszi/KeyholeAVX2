@@ -28,6 +28,7 @@ mod experts; // the routed experts in VRAM, the shared one's activation
 mod ple; // the n-gram update
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM, a cache of blocks in VRAM
+mod shaped; // a step's and a short run's kernels with their shape as a parameter
 
 pub use products::{q8, ahead, iq4, q4_0, q4, mixer_up, levels_shared};
 use products::{F32_WALK, BF16_WALK, product};
@@ -40,6 +41,7 @@ pub use long_scores::{LONG_WG, LONG_PER, idx_scores_long};
 pub use router::{pick, pick_host, pick_size, rule};
 pub use experts::{gate_up, experts_in, experts_in_by_expert, SHORT_PAIRS, experts_in_plain, positions_together, together, experts_in_q8, experts_out, experts_out_plain, experts_out_q8, experts_many, experts_many_q8, experts_many_of, many_tiles, MANY_ROWS, many_act, many_sum, swiglu};
 pub use ple::{ple_c, ple_x, ple_hist};
+pub use shaped::{q8_as, q4_as, bf16_as, glu_as, Tile, after_moe_four, after_mixer_four, attend_scores_by, attend_scores_fit, attend_scores_groups, attend_class_by};
 pub use few::{few_prep, few_max, few_hist, few_threshold, few_pick, few_out, FEW_STATE, FEW_MOST, FEW_DENSE, FEW_GROUPS};
 pub use kvram::{resolve, resolve_words, gather, clear, stage, unstage, kvram_prep, kvram_attend, GATHER_GROUPS};
 

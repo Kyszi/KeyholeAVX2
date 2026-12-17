@@ -40,7 +40,7 @@ use std::path::Path;
 use std::time::Instant;
 use wgpu::{BufferUsages, ComputePipeline};
 
-const USED: usize = 8;
+pub const USED: usize = 8;
 const PAGE: usize = 4096;
 const SKEW: [usize; 3] = [1568, 2976, 352]; // where gate, up and down start in their regions, as kbench's IQ4_NL RAM has them
 
@@ -56,19 +56,19 @@ extern "system" {
 /// The file's experts as far as the benchmarks take them: their shape, and for each packing of
 /// gate, up and down the layers whose experts have it (Ornith-1.5's Q4_K gate and up with a down of
 /// Q4_K or Q6_K; unsloth's files of Qwen4-35B-A3B, docs/quants.md, the packings by layer).
-struct Model {
-    g: Gguf,
+pub struct Model {
+    pub g: Gguf,
     file: File,
-    cols: usize,
-    ff: usize,
-    experts: usize,
-    groups: Vec<([Kq; 3], Vec<usize>)>,
+    pub cols: usize,
+    pub ff: usize,
+    pub experts: usize,
+    pub groups: Vec<([Kq; 3], Vec<usize>)>,
 }
 
 const PARTS: [&str; 3] = ["gate", "up", "down"];
 
 impl Model {
-    fn open(path: &Path) -> Model {
+    pub fn open(path: &Path) -> Model {
         let g = gguf::read(path).expect("the model file's header");
         let file = File::open(path).expect("the model file");
         let gate = &g.tensors["blk.0.ffn_gate_exps.weight"];
@@ -88,16 +88,38 @@ impl Model {
         Model { g, file, cols, ff, experts, groups }
     }
 
-    fn matrix_bytes(&self, kinds: [Kq; 3], part: usize) -> usize {
+    pub fn matrix_bytes(&self, kinds: [Kq; 3], part: usize) -> usize {
         let kq = kinds[part];
         if part == 2 { kq.row_bytes(self.ff) * self.cols } else { kq.row_bytes(self.cols) * self.ff }
     }
 
     /// Matrix `part` of expert `e` of layer `l`, as the file stores it, into `out`.
-    fn read(&mut self, l: usize, e: usize, part: usize, out: &mut [u8]) {
+    pub fn read(&mut self, l: usize, e: usize, part: usize, out: &mut [u8]) {
         let t = &self.g.tensors[&format!("blk.{l}.ffn_{}_exps.weight", PARTS[part])];
         self.file.seek(SeekFrom::Start(t.offset + (e * out.len()) as u64)).expect("a seek in the model file");
         self.file.read_exact(out).expect("a read of the model file");
+    }
+
+    /// A whole matrix as VRAM holds it: a K-quant or IQ4_XS as kquant_kernels::pack lays it out, Q8_0 as kernels::split does.
+    pub fn packed(&mut self, name: &str) -> Vec<u8> {
+        let t = &self.g.tensors[name];
+        let (kq, cols, rows) = (Kq::of(t.typ), t.dims[0] as usize, t.dims[1] as usize);
+        match kq {
+            Some(kq) => {
+                let file = self.rows(name, rows, kq.row_bytes(cols));
+                let mut packed = vec![0u8; kk::vram_bytes(kq, rows, cols)];
+                kk::pack(kq, &file, &mut packed);
+                packed
+            }
+            None => {
+                assert!(t.typ == gguf::Q8_0, "{name}: a K-quant, IQ4_XS or Q8_0");
+                let file = self.rows(name, rows, cols / 32 * 34);
+                let mut packed = vec![0u8; file.len()];
+                keyhole_engine::mxfp4::split(&file, &mut packed, 2, 32);
+                packed.resize(packed.len().next_multiple_of(4), 0);
+                packed
+            }
+        }
     }
 
     /// The bytes of a tensor's first `rows` rows of `row` bytes each.
@@ -158,7 +180,7 @@ impl Drop for Ram {
     }
 }
 
-fn shuffled(n: usize, seed: u64) -> Vec<usize> {
+pub fn shuffled(n: usize, seed: u64) -> Vec<usize> {
     let mut r = Rng::new(seed);
     let mut v: Vec<usize> = (0..n).collect();
     for i in (1..n).rev() {
@@ -431,7 +453,7 @@ pub fn runs(path: &Path, trace: &Path, layer: usize, rounds: usize) {
         })
         .collect();
     let constants = layout.constants(cols, ff);
-    let (out_src, rows_out) = kk::experts_out_sized(kinds[2], ff, kk::fewer_threads(gpu.vendor));
+    let (out_src, rows_out) = kk::experts_out_sized(kinds[2], ff, kk::fewer_threads());
     let (k_in, k_out) = (gpu.kernel(&kk::experts_in(kinds[0]), &constants), gpu.kernel(&out_src, &constants));
     let t_in = gpu.kernel(&kk::experts_in_together(kinds[0]), &constants);
     // With the positions together, KBENCH_DOWN=THREADSxROWS: down in that shape
@@ -727,7 +749,7 @@ pub fn narrow(path: &Path, rounds: usize) {
 }
 
 /// kernels::routed for these picks, weights 1/8 each.
-fn routed(picks: &[u32]) -> [u8; 112] {
+pub fn routed(picks: &[u32]) -> [u8; 112] {
     keyhole_engine::kernels::routed(picks, &vec![1.0 / USED as f32; picks.len()])
 }
 
@@ -1148,7 +1170,7 @@ fn products(path: &Path, rounds: usize, counts: &[usize], candidates: &[Candidat
 }
 
 /// The card's own pace of fused multiply-adds: eight chains a thread in registers, 32,768 a thread.
-const PEAK: &str = r#"
+pub const PEAK: &str = r#"
 @group(0) @binding(0) var<storage, read_write> out: array<f32>;
 
 @compute @workgroup_size(256)
@@ -1288,7 +1310,7 @@ const STEP_SHAPES: [(usize, usize); 7] = [(32, 1), (32, 2), (16, 1), (16, 2), (8
 /// picks of 8: a run computes the first 16 untimed, then the last 16 timed (226 to 261 MB, four
 /// times the card's cache), so that what it times comes from memory, as a step's experts do.
 /// `kqstep MODEL ROUNDS experts` leaves out the dense products.
-pub fn step(path: &Path, rounds: usize, dense: bool) {
+pub fn step(path: &Path, rounds: usize, dense: bool, with_experts: bool) {
     let gpu = Gpu::new().expect("a GPU");
     let stamps = gpu.stamps(2);
     let mut model = Model::open(path);
@@ -1298,7 +1320,7 @@ pub fn step(path: &Path, rounds: usize, dense: bool) {
     let (warm, timed_w) = (0..windows / 2, windows / 2..windows);
     let per = timed_w.len() as f64;
     println!("the step's kernels, {rounds} rounds in alternation, each the best of 3 runs; us a layer ({} layers a run, after {} untimed) at the median of the rounds, and the best; floor: the bytes at 540 GB/s", timed_w.len(), warm.len());
-    for (kinds, layers) in model.groups.clone() {
+    for (kinds, layers) in model.groups.clone().into_iter().filter(|_| with_experts) {
         let down = kinds[2];
         let layout = kk::Layout::new(cols, ff, kinds);
         let mut layer = vec![0u8; experts * layout.bytes()];
@@ -1344,13 +1366,12 @@ pub fn step(path: &Path, rounds: usize, dense: bool) {
         );
         assert!(early_in != built_in && late_out != built_out, "the kernels' text no longer has what is moved");
         ins.push(("as built, its slot read early".into(), gpu.kernel(&early_in, &constants), (ff / kk::ROWS_IN) as u32));
-        // What the load takes on this card (kquant_kernels::fewer_threads).
-        let few = kk::fewer_threads(gpu.vendor);
-        let (loads_in, rows_in) = kk::experts_in_sized(kinds[0], cols, ff, few);
-        ins.push(("the load's (experts_in_sized)".into(), gpu.kernel(&loads_in, &constants), (ff / rows_in) as u32));
+        // With fewer threads a row (kquant_kernels::fewer_threads).
+        let (fewer_in, rows_in) = kk::experts_in_sized(kinds[0], cols, ff, true);
+        ins.push(("fewer threads a row (experts_in_sized)".into(), gpu.kernel(&fewer_in, &constants), (ff / rows_in) as u32));
         outs.insert(0, ("as it was, its slots read in turn".into(), gpu.kernel(&late_out, &constants), (cols / kk::ROWS_OUT) as u32));
-        let (sized, rows) = kk::experts_out_sized(down, ff, few);
-        outs.push(("the load's (experts_out_sized)".into(), gpu.kernel(&sized, &constants), (cols / rows) as u32));
+        let (sized, rows) = kk::experts_out_sized(down, ff, true);
+        outs.push(("fewer threads a row (experts_out_sized)".into(), gpu.kernel(&sized, &constants), (cols / rows) as u32));
         // The bits: each gate and up's act on window 0 against the kernel as built's, each down's mix on that act.
         let bind_in = |k: &ComputePipeline, r: &wgpu::Buffer| gpu.bind(k, &[r, &hot, &xin, &act]);
         let bind_out = |k: &ComputePipeline, r: &wgpu::Buffer| gpu.bind(k, &[r, &hot, &act, &mix]);
@@ -1427,6 +1448,12 @@ pub fn step(path: &Path, rounds: usize, dense: bool) {
         for (threads, r) in STEP_SHAPES.iter().copied().filter(|&(t, _)| kk::fits(c / 32, t)) {
             let shape = kk::Shape { threads, rows: r };
             all.push((format!("{threads}x{r}"), gpu.kernel(&kk::step_as(kq, c, shape), &constants), kk::groups_of(rows, 1, kk::rows_a_group(shape))));
+        }
+        // Each input read once for several rows (kquant_wide.rs), workgroup memory as it was.
+        for w in ["32x1", "32x2", "32x4", "32x8", "16x2", "16x4", "8x2", "8x4", "32x4/gather", "8x4/gather"].map(|s| s.parse::<keyhole_engine::kquant_wide::Wide>().expect("a shape")) {
+            if kk::fits(c / 32, w.threads) {
+                all.push((format!("once {w}"), gpu.kernel_as(&keyhole_engine::kquant_wide::product(kq, c, w), &constants, false), kk::groups_of(rows, 1, w.rows_a_group())));
+            }
         }
         let binds: Vec<Vec<wgpu::BindGroup>> = all
             .iter()
