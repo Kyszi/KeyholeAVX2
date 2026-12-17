@@ -1466,7 +1466,7 @@ pub(crate) mod tests {
     /// held until 2026-12-04), subnormal weights included.
     #[test]
     fn f16_weights_give_the_bits_of_their_values() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, cols, count) = (70usize, 96usize, 5usize);
         let bits: Vec<u16> = (0..rows * cols).map(|i| (i.wrapping_mul(2654435761) % 0x3c00) as u16 | if i % 2 == 0 { 0x8000 } else { 0 }).collect();
         let w: Vec<f32> = bits.iter().map(|&b| half(b)).collect();
@@ -1478,7 +1478,7 @@ pub(crate) mod tests {
 
     #[test]
     fn bf16_weights_give_the_products_of_their_values() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, cols, count) = (70usize, 96usize, 5usize);
         // Weights that bf16 holds exactly: f32 values whose low 16 bits are zero.
         let w: Vec<f32> = (0..rows * cols).map(|i| f32::from_bits(((i as f32 * 0.731).sin() * 0.5).to_bits() & 0xffff_0000)).collect();

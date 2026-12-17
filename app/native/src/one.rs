@@ -112,11 +112,11 @@ mod linux {
     /// The lock, held open for as long as this process runs: its lock goes with the process, as Windows' mutex does.
     static HELD: OnceLock<File> = OnceLock::new();
 
-    /// The folder the app's own data is under (its window's WebKit data), as the host has it (app/main.mjs):
-    /// %LOCALAPPDATA% if it is set, else ~/.local/share.
+    /// The folder the app's own data is under (its window's WebKit data), as the host has it (app/common.mjs, `DATA`):
+    /// $XDG_DATA_HOME where that is a whole path, else ~/.local/share.
     pub fn data() -> PathBuf {
-        if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()) {
-            return PathBuf::from(dir);
+        if let Some(dir) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|d| d.is_absolute()) {
+            return dir;
         }
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local").join("share")
     }

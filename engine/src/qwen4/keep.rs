@@ -330,7 +330,7 @@ mod tests {
     /// Reset at once, the copy engine's set after it would say that the next call's copies are there.
     #[test]
     fn backs_event_is_reset_after_the_copies_before_have_set_it() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let Some(dma) = gpu.dma.as_ref() else { return }; // no copy engine: the copies out run on wgpu's queue, in order
         let bytes = 256 << 20;
         let (Some((a, from, a_memory)), Some((b, to, b_memory))) = (gpu.vram_raw(bytes), gpu.vram_raw(bytes)) else { return };

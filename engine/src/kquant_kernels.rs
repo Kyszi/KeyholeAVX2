@@ -1814,7 +1814,7 @@ mod tests {
 
     #[test]
     fn every_kernel_compiles() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         for kq in Kq::ALL {
             let layout = Layout::new(3072, 1024, [kq, kq, kq]);
             let (rows, cols) = (3072.0, 12.0);
@@ -1886,7 +1886,7 @@ mod tests {
     /// of 2, 3, 4, 8 and 11.
     #[test]
     fn dense_products_of_a_step_and_of_a_batch() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, count) = (37usize, 11usize);
         for (kq, cols) in [(Q4k, 1024usize), (Q6k, 1024), (Q4k, 512), (Q6k, 768), (Q5k, 1024), (Q5k, 512), (Iq4xs, 1024), (Iq4xs, 768)] {
             let file = random_blocks(kq, rows * cols / 256, 30);
@@ -1924,7 +1924,7 @@ mod tests {
     /// layout takes where the slot is that of a larger expert (EXPERT, `Layout::constants`).
     #[test]
     fn experts_for_a_run_alone_and_by_expert() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (cols, ff, count) = (1024usize, 512usize, 3usize);
         let picks: [&[u32]; 3] = [&[2, 0, 1], &[1, 2], &[0]];
         let weights: [&[f32]; 3] = [&[0.5, 0.3, 0.2], &[0.7, 0.3], &[1.0]];
@@ -2053,7 +2053,7 @@ mod tests {
     /// same bits, which a short piece by expert keeps (qwen4/batch.rs `by_expert`).
     #[test]
     fn experts_by_expert_at_the_models_shapes() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (cols, ff, count, used, n_experts) = (2048usize, 512usize, 6usize, 8usize, 12u32);
         let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 80 + t)).collect();
         let mut picks: Vec<Vec<u32>> = vec![];
@@ -2171,7 +2171,7 @@ mod tests {
             println!("real_blocks_on_the_gpu: KEYHOLE_KQ_FIXTURE is not set; nothing checked");
             return;
         };
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let data = std::fs::read(&path).expect("the fixture");
         let (fixture, mut at) = (crate::kquants::tests::Fixture(&data), 0);
         let count = fixture.word(&mut at);

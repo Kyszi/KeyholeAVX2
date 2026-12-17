@@ -10,6 +10,8 @@ engine or the page differs.
   - Debian, Ubuntu: `sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0`
   - Fedora: `sudo dnf install webkit2gtk4.1 gtk3`
   - Arch: `sudo pacman -S webkit2gtk-4.1 gtk3`
+- **Vulkan**, which the engine computes with: its loader and the card's driver (`libvulkan1` and `mesa-vulkan-drivers` on
+  Debian and Ubuntu; a desktop has them).
 - **The GPU's render node** for the engine: your user in the `render` group (`ls -l /dev/dri/renderD*`;
   `sudo usermod -aG render $USER`, then log out and in). AMD on Mesa's RADV is what the engine was checked on.
 - **Locked RAM for the experts**: raise RLIMIT_MEMLOCK above the RAM you give the engine, or the load says
@@ -36,31 +38,24 @@ Windows-only: on Linux, unpack the newer release beside the old one and move `mo
 
 ## From a clone
 
-```
-sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev build-essential   # the build's headers
+The build needs Rust 1.94 or newer, Node.js 18.17 or newer, and the window's development packages. A distribution's own
+Rust may be older (Ubuntu 26.04 has 1.93, with which the engine builds and the window does not): take it from
+[rustup](https://rustup.rs), then `rustup default stable`.
+
+```sh
+# Debian, Ubuntu (built on Ubuntu 26.04)
+sudo apt install build-essential pkg-config nodejs libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+# Fedora
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config nodejs webkit2gtk4.1-devel gtk3-devel librsvg2-devel
+# Arch
+sudo pacman -S base-devel pkgconf nodejs webkit2gtk-4.1 gtk3 librsvg
+
 cargo build --release --manifest-path engine/Cargo.toml
 cargo build --release --manifest-path app/native/Cargo.toml
-app/native/target/release/Keyhole       # needs Node.js 18.17 or newer on the PATH
+app/native/target/release/Keyhole
 ```
 
 `node app/release/pack-linux.mjs` makes the release from those builds (see its first lines).
-
-## Build prerequisites
-
-Install the stable Rust toolchain, Node.js 18.17 or newer, and the native GTK/WebKit development packages. For example:
-
-```sh
-# Debian or Ubuntu
-sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
-
-# Fedora
-sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel librsvg2-devel
-
-# Arch Linux
-sudo pacman -S base-devel pkgconf webkit2gtk-4.1 gtk3 librsvg
-```
-
-Then build and run the engine and native window as above. The UI is a native WebKitGTK window; it is not a supported browser-hosted UI. The engine's client API is HTTP on loopback.
 
 ## CLI and HTTP API
 
@@ -98,7 +93,7 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
   NVIDIA or Intel GPU, no other desktop than KDE for the window, and no other distribution than CachyOS for the app.
 - **APU defaults.** The recorded Radeon 890M engine run used explicit `--ram-gb 12 --vram-gb 12`; the app's automatic
   context/RAM estimates and GPU budget on a unified-memory APU have not been validated. Set those values manually and
-  check the engine's load report. The AMD Ryzen AI 9 HX PRO 370 in Lemonade Server is untested.
+  check the engine's load report.
 - **Bits.** Every pick of the gates is the lab's, but on the RX 9070 XT a step and a prompt's batch of 9 or more round
   differently (two hashes where the reference PC prints one). Whether Windows on that card does the same is not known.
 - **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends
@@ -108,6 +103,5 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
 - **The GPU's figures** need the amdgpu driver; other drivers show none.
 - **Locked RAM** needs RLIMIT_MEMLOCK raised (above); without it the load says "(NOT locked)".
 - **Untested:** Open in Claude Code's terminal, the folder chooser, Show in folder and Open in browser.
-- **The app's tests:** `host` needs `npm`; `pane` checks Windows' paths and fails on Linux; `page` and `app-page` need
-  Edge or Chrome.
+- **The app's tests:** `host` needs `npm`; `page`, `app-page` and `pane` need Chrome, Chromium or Edge.
 - Some of the page's words still name Windows (above).

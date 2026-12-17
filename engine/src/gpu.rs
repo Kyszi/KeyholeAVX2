@@ -292,6 +292,17 @@ pub mod stop {
 }
 
 impl Gpu {
+    /// The GPU of a unit test. None, and the test ends there, where KEYHOLE_NO_GPU=1 says that this machine has none, as
+    /// the machines that build every change on GitHub; anywhere else a GPU that cannot be had fails the test.
+    #[cfg(test)]
+    pub(crate) fn of_a_test() -> Option<Gpu> {
+        if std::env::var_os("KEYHOLE_NO_GPU").is_some_and(|v| v == "1") {
+            eprintln!("not run: no GPU here (KEYHOLE_NO_GPU)");
+            return None;
+        }
+        Some(Gpu::new().unwrap())
+    }
+
     pub fn new() -> Result<Gpu, String> {
         // The driver now and then lists no adapter for a moment (seen once in three runs of the unit tests, whose sixteen
         // threads ask at once): it is asked again for two seconds before the engine says that there is none.

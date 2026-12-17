@@ -150,13 +150,11 @@ stands in for those rather than wait.
 
 ## Limits
 
-- Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. Two others have run the engine: a contributor's
-  RX 9070 XT (RDNA4) with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels
-  compiled another way, now chosen at start; and an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 309.3 tok/s in the
-  app's Measure this PC ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"). On Linux, a Radeon 890M integrated GPU
-  ran the engine, and an RX 9070 XT ran the engine, pictures and native app window (`docs/setup.md`, "Linux";
-  [docs/linux-app.md](docs/linux-app.md); [results/linux.md](results/linux.md)). Lemonade integration on an AMD Ryzen AI 9 HX PRO 370
-  is not recorded; NVIDIA and Intel GPUs and other Linux distros remain unverified.
+- Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. Others have run the engine: an RX 9070 XT (RDNA4)
+  with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels compiled another way, now
+  chosen at start; an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 309.3 tok/s in the app's Measure this PC
+  ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"); and on Linux ([docs/linux-app.md](docs/linux-app.md)) an
+  RX 9070 XT and a Radeon 890M. Cards with less VRAM, NVIDIA and Intel cards and less RAM may work but are not verified.
 - One request at a time.
 - A long context costs speed as it fills, and past 131,072 tokens Qwen4-35B-A3B holds its keys in 16 bits, which
   moves its output a little.

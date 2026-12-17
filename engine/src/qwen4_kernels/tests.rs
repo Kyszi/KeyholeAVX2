@@ -38,7 +38,7 @@ fn uniform(gpu: &Gpu, at: usize, count: usize) -> Buffer {
 
 #[test]
 fn every_kernel_compiles() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let sources: [(String, &[(&str, f64)]); 50] = [
         (batch(q8(RB, TB), 16480, 2560), &[("ROWS", 16480.0), ("BLOCKS", 80.0), ("PERIOD", 10.0)]),
         (batch(iq4(RB, TB), 10240, 320), &[("ROWS", 10240.0), ("BLOCKS", 10.0), ("PERIOD", 5.0)]),
@@ -106,7 +106,7 @@ fn every_kernel_compiles() {
 #[test]
 fn vram_experts_compute_what_the_cpu_computes() {
     use crate::mxfp4::Format;
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (count, used) = (2usize, 3usize);
     let weights = [0.5f32, 0.3, 0.2];
     // Small matrices of both packings, and Qwen4-35B-A3B's experts' shape in its packing (2,048 by 512, Q8_0).
@@ -157,7 +157,7 @@ fn vram_experts_compute_what_the_cpu_computes() {
 /// must be the lowest such blocks (its other way, by runs of blocks).
 #[test]
 fn indexer_keeps_the_best_blocks() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     for (count, nb, budget, zeros) in [(2, 37, 5, 0), (2, 37, 5, 34), (2, 1000, 300, 0), (2, 1000, 300, 997)] {
         let iq = numbers(count * 4 * 128, 5);
         let mut pooled = numbers(nb * 128, 6);
@@ -184,7 +184,7 @@ fn indexer_keeps_the_best_blocks() {
 /// the run (SPREAD as built, 1,024 blocks) or up to four (SPREAD 0).
 #[test]
 fn indexer_scores_the_same_in_any_run() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (nb, budget, count) = (1000usize, 300usize, 9usize);
     let iq = numbers(count * 4 * 128, 7);
     let pooled = gpu.weights(bytes(&numbers((nb + 3) * 128, 8)));
@@ -216,7 +216,7 @@ fn indexer_scores_the_same_in_any_run() {
 /// the bit.
 #[test]
 fn raw_keys_in_a_ring_pool_the_same() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let positions = 40;
     let (qnorm, knorm, rope) = (gpu.weights(bytes(&numbers(128, 21))), gpu.weights(bytes(&numbers(128, 22))), gpu.weights(bytes(&numbers(positions * 128, 23))));
     let keys = numbers(positions * 5 * 128, 24); // [position][4 query heads, the key][DIM]
@@ -245,7 +245,7 @@ fn raw_keys_in_a_ring_pool_the_same() {
 #[test]
 fn keys_and_values_in_16_bits() {
     use crate::mxfp4::half;
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (heads, kv, budget, count, at) = (24usize, 2usize, 512usize, 2usize, 37usize);
     let constants = [("HEADS", heads as f64), ("KV", kv as f64), ("BUDGET", budget as f64)];
     let short = [constants[0], constants[1], constants[2], ("SHORT", 8.0)];
@@ -301,7 +301,7 @@ fn keys_and_values_in_16_bits() {
 /// one as the CPU computes it (mxfp4.rs), the Q4_0 one as the rows cpu::q4_row decodes give it.
 #[test]
 fn products_give_each_position_the_same() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (rows, cols, count) = (301, 640, 11);
     let blocks = rows * cols / 32;
     let (codes, scales) = (numbers(blocks * 32, 1), numbers(blocks, 2));
@@ -412,7 +412,7 @@ fn products_give_each_position_the_same() {
 /// steps on the CPU in f64.
 #[test]
 fn delta_rule_as_written_down() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (keys, values, dk, eps) = (16, 48, 128, 1e-6);
     let (channels, row) = ((2 * keys + values) * dk, (2 * keys + 2 * values) * dk + 2 * values);
     let scale = 1.0 / (dk as f64).sqrt();
@@ -494,7 +494,7 @@ fn delta_rule_as_written_down() {
 /// and the same bits run again.
 #[test]
 fn delta_rule_by_chunks_as_written_down() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (keys, values, dk, eps, count, copies, slot) = (16usize, 32usize, 128usize, 1e-6, 75usize, 3usize, 1usize);
     let (channels, row) = ((2 * keys + values) * dk, (2 * keys + 2 * values) * dk + 2 * values);
     let scale = 1.0 / (dk as f64).sqrt();
@@ -590,7 +590,7 @@ fn delta_rule_by_chunks_as_written_down() {
 /// Each at the second position of a run of two.
 #[test]
 fn picks_the_ten_best() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let mut logits: Vec<f32> = (0..513).map(|e| ((e * 37) % 512) as f32 / 64.0).collect(); // every value once
     logits[100] = logits[(0..512).max_by(|&a, &b| logits[a].total_cmp(&logits[b])).unwrap()]; // a tie for the best
     let mut order: Vec<usize> = (0..512).collect();
@@ -647,7 +647,7 @@ fn picks_the_ten_best() {
 /// greatest is its last logit.
 #[test]
 fn best_is_the_most_likely() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (n, rows) = (248_320usize, 4usize);
     let (source, parts) = best();
     let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -684,7 +684,7 @@ fn best_is_the_most_likely() {
 /// and where it then falls below, no workgroups and the embedding left as it was.
 #[test]
 fn head_next_decodes_rows_as_the_cpu() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (d, places, place) = (2048usize, 5usize, 3usize);
     let words = |got: &[f32]| got.iter().map(|v| v.to_bits()).collect::<Vec<u32>>();
     let read = |buffer: &Buffer, len: usize| {
@@ -744,7 +744,7 @@ fn head_next_decodes_rows_as_the_cpu() {
 /// (many ties), zeros of both signs, infinities.
 #[test]
 fn top10_is_the_cpus() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (source, parts) = top10();
     for (round, n) in [65_569usize, 248_320, 20_011].into_iter().enumerate() {
         let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -783,7 +783,7 @@ fn top10_is_the_cpus() {
 /// the rows past its length (here the largest values of all), at two lengths of one kernel.
 #[test]
 fn top10_live_is_the_cpus_over_the_list() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (source, parts) = top10_live();
     let n = 24_609usize;
     let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -824,7 +824,7 @@ fn top10_live_is_the_cpus_over_the_list() {
 /// 12 experts at 6 positions, IQ4_NL and Q8_0: every activation the same bits.
 #[test]
 fn experts_in_by_expert_gives_a_steps_activations() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (d, ff, count, used, n_experts) = (2048usize, 512usize, 6usize, 8usize, 12usize);
     let x: Vec<f32> = numbers(count * d, 31);
     let picks: Vec<Vec<u32>> = (0..count as u32).map(|t| (0..used as u32).map(|j| (t * 5 + j * 7) % n_experts as u32).collect()).collect();
