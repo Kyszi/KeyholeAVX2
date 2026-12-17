@@ -45,6 +45,44 @@ app/native/target/release/Keyhole       # needs Node.js 18.17 or newer on the PA
 
 `node app/release/pack-linux.mjs` makes the release from those builds (see its first lines).
 
+## Build prerequisites
+
+Install the stable Rust toolchain, Node.js 18.17 or newer, and the native GTK/WebKit development packages. For example:
+
+```sh
+# Debian or Ubuntu
+sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+
+# Fedora
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel librsvg2-devel
+
+# Arch Linux
+sudo pacman -S base-devel pkgconf webkit2gtk-4.1 gtk3 librsvg
+```
+
+Then build and run the engine and native window as above. The UI is a native WebKitGTK window; it is not a supported browser-hosted UI. The engine's client API is HTTP on loopback.
+
+## CLI and HTTP API
+
+From a clone, `./keyhole-cli` uses system Node.js. A Linux release includes the same executable wrapper and prefers its bundled Node.js:
+
+```sh
+./keyhole-cli list --json | python -m json.tool
+./keyhole-cli pull Qwen4-35B-A3B-UD-IQ4_XS
+./keyhole-cli serve qwen4-35b-iq4xs --port 8099
+```
+
+`serve` stays in the foreground; Ctrl+C or SIGTERM asks it to stop the engine and release the rig. The engine API is at `http://127.0.0.1:8099` (default port 8080), not a browser UI:
+
+```sh
+curl -i http://127.0.0.1:8099/health
+curl -s http://127.0.0.1:8099/v1/models
+```
+
+`GET /health` returns `503 {"status":"loading"}` until the model loads, then `200 {"status":"ok","busy":false}`; `busy` becomes true while a request is being handled. The health route runs on its own connection/request threads, so it should remain responsive during streaming generation. Stop the foreground server with Ctrl+C when done.
+
+The app also has **Measure this PC** on its Engine screen: it benchmarks a downloaded Qwen4-35B-A3B file. The standalone equivalent is `node app/bench.mjs [WORD] [--models DIR]`; it writes a Markdown report to stdout. This uses real model inference and takes about a minute on the reference PC.
+
 ## What differs from Windows
 
 - The title bar and the window's frame are the desktop's own (GNOME, KDE…), not Windows'.
@@ -56,9 +94,10 @@ app/native/target/release/Keyhole       # needs Node.js 18.17 or newer on the PA
 
 ## Known limits
 
-- **Checked on two PCs only**, both AMD on Mesa's RADV: an integrated Radeon 890M (the engine) and an RX 9070 XT on
-  KDE Plasma (the engine, pictures and the app: [results/linux.md](../results/linux.md)). No NVIDIA or Intel GPU, no
-  other desktop than KDE for the window, no other distribution than CachyOS for the app.
+- **Checked on two AMD PCs only**: an integrated Radeon 890M (engine) and an RX 9070 XT (engine, pictures and native
+  window). The 890M/AI 9 HX PRO 370 in Lemonade Server has not been tested; unified-memory behavior is recorded for a
+  different AMD APU only ([setup.md](setup.md), "Linux"). No NVIDIA or Intel GPU, no other desktop than KDE for the
+  window, no other distribution than CachyOS for the app.
 - **Bits.** Every pick of the gates is the lab's, but on the RX 9070 XT a step and a prompt's batch of 9 or more round
   differently (two hashes where the reference PC prints one). Whether Windows on that card does the same is not known.
 - **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends
