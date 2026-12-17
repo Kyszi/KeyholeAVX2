@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### The engine (`engine/`)
+
+- **Other devices on the network, with a key.** With `KEYHOLE_LAN_KEY` set, `engine serve` also answers programs on the
+  network's other devices that send that key as their API key; the others get 401. Off unless set, and this PC's programs
+  need no key, as before ([docs/other-tools.md](docs/other-tools.md), "From another device on the network";
+  [SECURITY.md](SECURITY.md)).
+- **A streamed reply of OpenAI's API says that it is alive** every few seconds while a long prompt is read (a comment,
+  which clients skip), as Anthropic's did already: a proxy or forwarder between ended connections that said nothing for a
+  minute.
+
+### The app (`app/`)
+
+- The setting **Other devices on the network** (off) makes the key; the Engine screen's "Use it from other programs" then has
+  each program's settings for another device, with this PC's address and the key. `keyhole-cli serve NAME --lan` does the
+  same without the window.
+
 ## 0.1.18 (2026-12-17, a preview for Linux)
 
 A pre-release with a file for Linux alone. On Windows 0.1.17 stays the latest; the changes below that are Windows' too

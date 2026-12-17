@@ -1,4 +1,4 @@
-//! `engine serve`: OpenAI's chat-completions API over HTTP/1.1, on 127.0.0.1 only, one request at a time;
+//! `engine serve`: OpenAI's chat-completions API over HTTP/1.1, on 127.0.0.1 unless told, one request at a time;
 //! beside it Anthropic's Messages API, for Claude Code (`server/messages.rs`).
 //!
 //!   POST /v1/chat/completions   messages (roles system, developer, user, assistant with tool_calls, tool
@@ -18,14 +18,16 @@
 //! deltas, then `data: [DONE]`. The server runs no tools and reads no files but the model's own: it reports
 //! the model's calls, and the client runs them and sends the results back as messages.
 //!
-//! Programs on this PC only, never a web page. The listener is 127.0.0.1's, but a page open in a browser on
+//! Programs on this PC only unless told, never a web page. The listener is 127.0.0.1's, but a page open in a browser on
 //! this PC can send to that address too: answered, it could take the model and the kept context from the
 //! program that uses them, and under a name made to point at this PC (DNS rebinding) read the answers and,
 //! in `cached_tokens`, how far a guess agrees with the conversation the context holds. So a request with an
 //! `Origin` header (a browser sends one with every POST to another site) or with a `Host` that is not
 //! 127.0.0.1, localhost or [::1] is refused with 403 (`foreign`). Programs send no `Origin` and name the
 //! address they connect to. Both attacks and the check of `Host` are known from other local servers
-//! (docs/prior-art.md).
+//! (docs/prior-art.md). With `KEYHOLE_LAN_KEY` set (cli/serve.rs) the listener is every address's of this PC, and the
+//! programs of the network's other devices are answered if they send that key (`refused`), else with 401; this PC's
+//! need none, as before. The connection is plain HTTP: the key and the conversation cross the network as they are.
 //!
 //! The model's context keeps the tokens of the last request. A new request is rendered whole, and only
 //! what follows the longest start it shares with them is run (`Qwen4::rewind`), so a client that sends
@@ -322,6 +324,9 @@ impl Server {
         eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, door.at, self.m.ctx);
         // Where other programs reach it, and where the settings of some coding tools are written down.
         eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", door.at);
+        if door.lan {
+            eprintln!("  other devices of the network: the same under this PC's address there, port {}, with the key of KEYHOLE_LAN_KEY as the API key", door.at.port());
+        }
         self.park_said();
         door.loaded(self.models());
         while let Some(asked) = door.next() {

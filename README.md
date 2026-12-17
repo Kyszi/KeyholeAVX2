@@ -158,7 +158,8 @@ stands in for those rather than wait.
 - **Claude Code**: `bash code.sh qwen4-35b-iq4xs` in the folder to work in, or the app's "Open in Claude Code".
 - **Any OpenAI or Anthropic client**: `keyhole-cli serve qwen4-35b-iq4xs` (or `bash serve.sh qwen4-35b-iq4xs`) serves
   both APIs at `http://127.0.0.1:8080/v1`, with streaming, tool calls and pictures; `keyhole-cli list` names the models
-  (since 0.1.17: [docs/other-tools.md](docs/other-tools.md)).
+  (since 0.1.17: [docs/other-tools.md](docs/other-tools.md)). With `--lan`, or the app's setting, to your network's other
+  devices too, with a key (since 0.1.19).
 
 ## Limits
 

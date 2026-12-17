@@ -113,7 +113,8 @@ of this page.
   a write of a reply that waits 60 s for a client that does not read ends the reply as if the client had gone: it could
   otherwise hold every other one back. A request's head must come within 10 s of its connection and its body within 60 s
   after that (`engine/src/server/http.rs`, `WRITE_WAIT` and `WAITS`).
-- **No authentication.** It listens on 127.0.0.1 only, but any program on the PC can use it
+- **No authentication on the PC itself.** It listens on 127.0.0.1 unless told, but any program on the PC can use it.
+  Where other devices of the network are let in, their programs need a key, and nothing is encrypted on the way
   ([SECURITY.md](../SECURITY.md)).
 - **Programs only, no web pages.** A request with an `Origin` header gets 403, and the server sends no CORS headers,
   so a client that runs inside a browser cannot use it (`results/client.md`, "A web page cannot reach the server"). It

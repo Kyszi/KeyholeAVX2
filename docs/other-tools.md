@@ -17,11 +17,40 @@ written by Keyhole, at your word, and taken out again the same way (below); ever
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
 | Whether it is up | `GET /health` (since 0.1.17): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
-| The API key | none; where a program asks for one, any text |
+| The API key | none on this PC; where a program asks for one, any text. On another device, the key ("From another device on the network") |
 | Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
 
 Below, `PORT`, `MODEL`, `CONTEXT` and `REPLY` stand for those values (on port 8080 at a context of 262,144 with
 UD-IQ4_XS: `8080`, `Qwen4-35B-A3B-UD-IQ4_XS`, `262144`, `65536`).
+
+While a long prompt is read there is nothing to answer yet. A streamed request hears every few seconds that the engine
+works: a `ping` event in Anthropic's API, and since 0.1.19 a comment in OpenAI's (a line `: working`, which clients
+skip), so that a proxy or a forwarder in between does not end a connection that says nothing. A request that does not
+stream hears nothing until its reply is whole: such a forwarder needs a timeout as long as the longest reply.
+
+## From another device on the network
+
+Since 0.1.19 the programs of your network's other devices can use the model too. It is off unless you turn it on, and
+every one of their requests must carry a key.
+
+- **In the app**: on the Settings screen, "Other devices on the network", then start the engine. On the Engine screen,
+  "Use it from other programs" then has **On another device**: this PC's address in the network, the key, and the
+  settings of each program below with both filled in. "Make a new key" there shuts out whoever has the old one, from the
+  engine's next start on.
+- **Without the window**: `keyhole-cli serve NAME --lan` says the address and the key as it starts. The key is kept, so
+  the next start has the same one.
+- **From the launch scripts**: `KEYHOLE_LAN_KEY` with a key of your own, 16 characters or more ([setup.md](setup.md)).
+
+A program gives the key as its API key. It is taken as either API sends it (`Authorization: Bearer KEY` or
+`x-api-key: KEY`); without it the answer is 401. This PC's own programs need none, as before.
+
+- Windows asks once whether `keyhole-engine` may be reached through its firewall: allow it on private networks. If you
+  closed that question, allow the program in Windows Security, "Allow an app through firewall".
+- **Nothing is encrypted.** Whoever can read the network's traffic can read the key and the conversations, so use it in
+  a network you trust. From outside, go through a VPN or an SSH tunnel, which needs neither the switch nor a key: on the
+  other device `ssh -N -L 8080:127.0.0.1:8080 USER@PC`, then `http://127.0.0.1:8080` there (not tried here).
+- The engine still serves one request at a time: two devices at once wait for each other, as two programs do (below).
+- Web pages are refused there too, so a client that runs inside a browser's page cannot use it.
 
 ## One conversation at a time
 
@@ -181,7 +210,7 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 |---|---|
 | `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
 | `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error |
-| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N]` | serves a file as the app would start it, until Ctrl+C. `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
+| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
 
 A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
 that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
@@ -215,3 +244,8 @@ prompts and tools is not measured.
 12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
 after 2.2 ms. Release 0.1.16 has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
 scripted engine; no program that keeps several engines was run with them.
+
+`keyhole-cli serve --lan` was run there too, and asked at this PC's own address in the network, which the engine takes for
+another device's: 401 without the key and with a wrong one, on `/health` and `/v1/models` alike; with it, both APIs
+answered. A streamed prompt of 12,552 tokens was read and answered in 9.5 s, one line `: working` after 5 s. No second
+device was used.

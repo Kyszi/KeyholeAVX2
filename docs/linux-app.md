@@ -89,6 +89,8 @@ curl -i http://127.0.0.1:8099/health
 curl -s http://127.0.0.1:8099/v1/models
 ```
 
+With `--lan` the programs of the network's other devices reach it too, with a key that the command says as it starts ([other-tools.md](other-tools.md), "From another device on the network"); where the PC has a firewall, open the port in it.
+
 `GET /health` returns `503 {"status":"loading"}` until the model loads, then `200 {"status":"ok","busy":false}`; `busy` becomes true while a request is being handled. The health route runs on its own connection/request threads, so it should remain responsive during streaming generation. Stop the foreground server with Ctrl+C when done.
 
 The app also has **Measure this PC** on its Engine screen: it benchmarks a downloaded Qwen4-35B-A3B file. The standalone equivalent is `node app/bench.mjs [WORD] [--models DIR]`; it writes a Markdown report to stdout. This uses real model inference and takes about a minute on the reference PC.

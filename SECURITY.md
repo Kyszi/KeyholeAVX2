@@ -6,11 +6,20 @@ can do and how they ask.
 
 ## What listens where
 
-- **`engine serve` listens on 127.0.0.1 only**, port 8080 unless `--port` says another
-  (`engine/src/cli/serve.rs`, where the listener is bound; `engine/src/server.rs`). Nothing outside the PC
-  can reach it unless you forward the port yourself.
-- **It has no authentication.** Any API key is accepted, and any program running on the same PC can
-  send it requests. A request's body may be at most 512 MB (`engine/src/server/http.rs`, `MAX_BODY`).
+- **`engine serve` listens on 127.0.0.1 only**, port 8080 unless `--port` says another, unless you let
+  the network's other devices in (next but one; `engine/src/cli/serve.rs`, where the listener is bound;
+  `engine/src/server.rs`). Nothing outside the PC can reach it then unless you forward the port yourself.
+- **On the PC itself it has no authentication.** Any API key is accepted, and any program running on the same
+  PC can send it requests. A request's body may be at most 512 MB (`engine/src/server/http.rs`, `MAX_BODY`).
+- **Other devices need a key**, and reach it only where you turned that on: the app's setting "Other
+  devices on the network", `keyhole-cli serve --lan`, or `KEYHOLE_LAN_KEY`. The engine then listens on
+  every address of the PC, and a request that does not come from the PC itself gets 401 unless it
+  carries the key (`engine/src/server/http.rs`, `refused`); its body is read and dropped, not held. The
+  app and `keyhole-cli` make the key from 24 random bytes and keep it in the app's settings file, in
+  plain text; the engine takes none shorter than 16 characters, and its log never holds it. The
+  connection is plain HTTP: whoever can read the network's traffic can read the key and the
+  conversations. A key lets a device use the model, as any program on the PC can; the server runs no
+  tools and reads no files for it.
 - **It refuses web pages.** A page open in a browser on the same PC can send to 127.0.0.1 too.
   Before this was closed, such a page could make the model write (it could not read the reply, but
   it took the model and the kept context from the program using them), and under a name made to

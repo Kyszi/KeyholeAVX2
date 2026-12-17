@@ -2,7 +2,7 @@
 
 use crate::json::{object, Json};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The largest request body taken, in bytes. A conversation's pictures come with every request, whole: a session
@@ -21,6 +21,12 @@ pub(super) const WAITS: [Duration; 2] = [Duration::from_secs(10), Duration::from
 /// ends as one whose client has gone. A client that stops reading without closing its end filled the socket's
 /// buffers, and the write waited for good.
 pub(super) const WRITE_WAIT: Duration = Duration::from_secs(60);
+
+/// How long a stream may say nothing before a line that only says it is alive goes out, when the server has a moment:
+/// between the pieces of a prompt (Qwen's of up to 1,024 tokens take some 9 s each, so a prompt run whole is silent that
+/// long at most), and in a reply at each token that says nothing yet (a value or white space held back). Anthropic's API
+/// has an event for it (`ping`), OpenAI's none (`alive`).
+pub(super) const PING: Duration = Duration::from_secs(5);
 
 /// A connection as the server takes it: no delay for small writes (a stream's events), and `WRITE_WAIT`.
 pub(super) fn taken(s: &TcpStream) {
@@ -59,6 +65,7 @@ pub(super) fn reply(mut s: &TcpStream, status: u16, body: &str) -> io::Result<()
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         413 => "Payload Too Large",
@@ -72,6 +79,12 @@ pub(super) fn reply(mut s: &TcpStream, status: u16, body: &str) -> io::Result<()
 pub(super) fn event(mut s: &TcpStream, data: &str) -> io::Result<()> {
     let e = format!("data: {data}\n\n");
     s.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
+}
+
+/// A comment in a stream of events, which clients skip: what stands between this PC and the client (a proxy, a forwarder)
+/// often ends a connection that says nothing for a minute, and a long prompt takes longer to read.
+pub(super) fn alive(mut s: &TcpStream) -> io::Result<()> {
+    s.write_all(b"b\r\n: working\n\n\r\n")
 }
 
 /// Whether the client has closed its end or reset the connection (it sends nothing while it waits).
@@ -101,9 +114,26 @@ pub(super) fn foreign(host: Option<&str>, origin: Option<&str>) -> Option<&'stat
     (!matches!(name, "127.0.0.1" | "localhost" | "[::1]")).then_some("requests are answered under 127.0.0.1, localhost or [::1] only: this one's Host is another name")
 }
 
+/// Why a request that came `from` there is not answered, with the status that says so; `header` gives its headers as sent.
+/// A web page's never is (`foreign`). This PC's programs need nothing else. Another device's reach the server only where
+/// its start was given a `key` (`KEYHOLE_LAN_KEY`, cli/serve.rs), and must send it, as OpenAI's API takes one
+/// (`Authorization: Bearer KEY`) or as Anthropic's does (`x-api-key: KEY`). The name they call this PC by does not matter
+/// then: a page that made a name point here does not know the key.
+pub(super) fn refused<'a>(from: IpAddr, header: impl Fn(&str) -> Option<&'a str>, key: &str) -> Option<(u16, &'static str)> {
+    let (here, lower) = (from.is_loopback(), |name| header(name).map(str::to_ascii_lowercase));
+    if let Some(why) = foreign(lower("host").filter(|_| here).as_deref(), lower("origin").as_deref()) {
+        return Some((403, why));
+    }
+    let bearer = header("authorization").and_then(|v| v.split_once(' ')).filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map(|(_, given)| given.trim());
+    // Compared whole, so that how long it takes does not tell how much of a guess was right.
+    let same = |given: &str| !key.is_empty() && given.len() == key.len() && given.bytes().zip(key.bytes()).fold(0, |unlike, (a, b)| unlike | (a ^ b)) == 0;
+    let known = here || [bearer, header("x-api-key")].into_iter().flatten().any(same);
+    (!known).then_some((401, "another device's programs need the key this PC's Keyhole shows for them: as the API key, or in a header Authorization: Bearer KEY or x-api-key: KEY"))
+}
+
 /// The method, the path and the body of a request, its head within `waits[0]` and then its body within
-/// `waits[1]` (`WAITS`); or the status and the message to refuse it with.
-pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2]) -> Result<(String, String, Vec<u8>), (u16, String)> {
+/// `waits[1]` (`WAITS`); or the status and the message to refuse it with. `key`: what another device must send (`refused`).
+pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2], key: &str) -> Result<(String, String, Vec<u8>), (u16, String)> {
     let bad = |e: io::Error| (400, format!("the request could not be read: {e}"));
     let mut r = BufReader::new(Timed { s, until: Instant::now() + waits[0] });
     let mut lines: Vec<String> = vec![];
@@ -123,20 +153,20 @@ pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2]) -> Result<(Strin
     r.get_mut().until = Instant::now() + waits[1];
     let mut first = lines[0].split(' ');
     let (method, path) = (first.next().unwrap_or("").to_string(), first.next().unwrap_or("").to_string());
-    let header = |name: &str| lines[1..].iter().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_ascii_lowercase()));
-    if header("expect").as_deref() == Some("100-continue") {
+    let header = |name: &str| lines[1..].iter().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()));
+    if header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
         let _ = (&mut &*s).write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
     }
-    // A request from a web page is refused once its body is read, though nothing looks at it: a connection closed on
+    // A request from a web page, or from another device without the key, is refused once its body is read, though nothing looks at it: a connection closed on
     // unread bytes is reset, and the client would see that in place of the refusal. Its body is read and dropped, never
     // held: a page could otherwise have the server make room for 512 MB with every request it sends.
-    let refused = foreign(header("host").as_deref(), header("origin").as_deref());
+    let refused = refused(s.peer_addr().map_or(Ipv4Addr::UNSPECIFIED.into(), |a| a.ip()), header, key);
     // A body past MAX_BODY is read to its end and dropped before the refusal, for the same reason (the app said "The
     // engine does not answer").
     let mut over = false;
     let skip = |r: &mut BufReader<Timed>, n: usize| io::copy(&mut r.take(n as u64), &mut io::sink()).map_err(bad);
     let mut body = vec![];
-    if header("transfer-encoding").is_some_and(|v| v.contains("chunked")) {
+    if header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
         loop {
             let mut size = String::new();
             (&mut r).take(1024).read_line(&mut size).map_err(bad)?;
@@ -168,8 +198,8 @@ pub(super) fn read_request(s: &TcpStream, waits: [Duration; 2]) -> Result<(Strin
             r.read_exact(&mut body).map_err(bad)?;
         }
     }
-    if let Some(why) = refused {
-        return Err((403, why.into()));
+    if let Some((status, why)) = refused {
+        return Err((status, why.into()));
     }
     if over {
         return Err((413, format!("the request's body is larger than {MAX_BODY} bytes: a conversation's pictures are sent whole with every request")));

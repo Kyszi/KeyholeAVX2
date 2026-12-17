@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import "./pc32.mjs";
+import { address } from "../engine/lan.mjs";
 import { choices, models, startOf } from "../cli.mjs";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
 import { FILES } from "../models/catalog.mjs";
@@ -91,7 +92,7 @@ try {
             { encoding: "utf8", env: { ...env, HOME: top, XDG_DATA_HOME: xdg, LOCALAPPDATA: "" } });
         assert.equal(JSON.parse(data.stdout), path.join(xdg, "Keyhole"), "Linux app data follows XDG_DATA_HOME");
     }
-    for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
+    for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"], ["list", "--lan"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
     assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [1, "", "--ctx needs a value after it\n"]);
     assert.deepEqual(await whole(["serve", "qwen4-35b-q5km"]), [1, "", `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);
 
@@ -116,6 +117,20 @@ try {
         assert.deepEqual([await r.ended, alive(termPid)], [0, false]);
         assert.equal(await answers(), false, "the server's port is released");
     }
+    // To the network's other devices too: the engine is given a key, which the command says with this PC's address there;
+    // it is kept, so that the next start has the same, and the app's own setting stays off. A caller's own key goes first.
+    const file = path.join(top, "Keyhole", "settings.json"), lan = async more => {
+        r = run(["serve", IQ4, "--lan"], more);
+        await until(answers, "the engine's answer");
+        r.child.stdin.write("\n");
+        assert.equal(await r.ended, 0);
+        const key = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).env.KEYHOLE_LAN_KEY;
+        assert.ok(r.err.includes(`other devices on the network reach it at http://${await address()}:${port}/v1, with the API key ${key}\n`), r.err);
+        return key;
+    };
+    const key = await lan(), kept = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.match(key, /^[A-Za-z0-9_-]{32}$/);
+    assert.deepEqual([first.env.KEYHOLE_LAN_KEY, kept.lanKey, kept.lan, await lan(), await lan({ KEYHOLE_LAN_KEY: "a-key-of-the-callers" })], [undefined, key, false, key, "a-key-of-the-callers"]);
     // Its caller ends it hard, as a program that starts engines may: the engine's watcher stops the engine.
     r = run(["serve", IQ4]);
     await until(answers, "the second engine's answer");

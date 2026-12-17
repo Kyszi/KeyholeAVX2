@@ -12,6 +12,7 @@ import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
 import { LATEST } from "../host/updates.mjs";
+import { address } from "../engine/lan.mjs";
 import { store } from "../settings.mjs";
 import { gitBash } from "../tools/run.mjs";
 import { open } from "./browser.mjs";
@@ -204,6 +205,7 @@ try {
     await pick("mode", "qwen");
     await pick("context", 32768);
     await page.run(`${field("effort-low")}.click()`);
+    assert.strictEqual(await asHost("/api/app/settings", { set: { lan: true } }), 200); // the network's other devices let in (the card's two places, below)
     process.env.FAKE_DRIVE = "3.08"; // the load says the drive gave it 3.08 GB/s: the side's line of this PC and the look's line then say so
     await page.run(`${field("start")}.click()`);
     await page.until(`document.querySelector(".shelf.filling") && /^Loading the model: \\d+ s; about 25 s/.test(document.querySelector(".screen-head .lede")?.textContent ?? "")`, "the shelf to fill"); // no load kept yet: the records' time
@@ -281,6 +283,23 @@ try {
     assert.strictEqual(fs.existsSync(settings), false);
     if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = xdg;
+    // The same for a program on another device: this PC's address in the network, and the key in every program's settings;
+    // then this PC's again.
+    await page.run(`document.querySelector('[data-name="connect-there"]').click()`);
+    await page.until(`/apiKey/.test(document.querySelector('[data-name="connect"] figure.code code')?.textContent ?? "")`, "OpenCode's lines for another device");
+    const [, away, [theirs]] = await told(), key = away[4];
+    assert.deepStrictEqual([away[0], away[2], away[3], JSON.parse(theirs).provider.keyhole.options], [`${away[1]}/v1`, "scripted", dds[3], { baseURL: `${away[1]}/v1`, apiKey: key }]);
+    assert.deepStrictEqual([away[1], /^[A-Za-z0-9_-]{32}$/.test(key), await page.run(`!!document.querySelector('[data-name="opencode-set"]')`)], [`http://${await address()}:${box.port}`, true, false]);
+    for (const [name, has] of [["cline", `Base URL: ${away[1]}/v1\nAPI Key: ${key}\n`], ["continue", `    apiBase: ${away[1]}/v1\n    apiKey: ${key}\n`], ["aider", `$env:OPENAI_API_KEY = "${key}"`], ["claude", `$env:ANTHROPIC_API_KEY = "${key}"`]]) {
+        await page.run(`document.querySelector('[data-name="connect-${name}"]').click()`);
+        assert.ok((await told())[2][0].includes(has), name);
+    }
+    assert.deepStrictEqual(await page.run(contrast([".connect-card .segments button", ".connect-card .small", ".connect-card .fact dd"])), []);
+    await page.run(`document.querySelector('[data-name="connect"]').scrollIntoView()`);
+    await shot("6c-engine-other-device-dark");
+    await page.run(`document.querySelector('[data-name="connect-here"]').click()`);
+    await page.until(`document.querySelector('[data-name="connect-here"]').getAttribute("aria-pressed") === "true"`, "the card for this PC again");
+    assert.deepStrictEqual((await told())[1], dds);
     // Text selected on the Engine screen holds its drawing (ui/hold.js): the selection stays while the engine's figures
     // move, and the screen is drawn again once it is let go.
     await page.run(`(() => { const n = window.held = document.querySelector('[data-name="connect"] .fact dd span'), r = document.createRange();

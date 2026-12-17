@@ -113,6 +113,49 @@ fn a_web_page_is_not_answered() {
     }
 }
 
+/// Another device is answered with the key alone, sent as either API sends one; this PC's programs need none, also where
+/// there is one; and a web page is refused wherever it is.
+#[test]
+fn another_device_needs_the_key() {
+    use super::http::refused;
+    let key = "0123456789abcdefABCDEF";
+    let asked = |from: &str, headers: &[(&str, &'static str)], key: &str| {
+        refused(from.parse().unwrap(), |name| headers.iter().find(|(k, _)| *k == name).map(|(_, v)| *v), key).map(|(status, _)| status)
+    };
+    let at = ("host", "192.168.1.5:8080");
+    for sent in [("authorization", "Bearer 0123456789abcdefABCDEF"), ("authorization", "bearer  0123456789abcdefABCDEF"), ("x-api-key", "0123456789abcdefABCDEF")] {
+        assert_eq!(asked("192.168.1.20", &[at, sent], key), None, "{sent:?}");
+        assert_eq!(asked("192.168.1.20", &[at, ("origin", "http://192.168.1.5:3000"), sent], key), Some(403), "{sent:?}");
+        assert_eq!(asked("192.168.1.20", &[at, sent], ""), Some(401), "a server without a key, {sent:?}");
+    }
+    // Claude Code sends both headers where it holds two keys: one that is right is enough.
+    assert_eq!(asked("192.168.1.20", &[at, ("authorization", "Bearer another"), ("x-api-key", "0123456789abcdefABCDEF")], key), None);
+    for sent in [("accept", "*/*"), ("authorization", "Bearer 0123456789abcdefabcdef"), ("authorization", "Bearer 0123456789abcdefABCDE"), ("authorization", "Bearer "), ("authorization", "0123456789abcdefABCDEF"), ("x-api-key", "")] {
+        assert_eq!(asked("192.168.1.20", &[at, sent], key), Some(401), "{sent:?}");
+        assert_eq!(asked("192.168.1.20", &[at, sent], ""), Some(401), "a server without a key, {sent:?}");
+    }
+    // This PC's programs: as without a key, and no key lets a name that only points here in.
+    assert_eq!(asked("127.0.0.1", &[("host", "127.0.0.1:8080")], key), None);
+    assert_eq!(asked("127.0.0.1", &[("host", "evil.example:8080"), ("x-api-key", "0123456789abcdefABCDEF")], key), Some(403));
+    assert_eq!(asked("192.168.1.5", &[at], key), Some(401), "this PC by its address in the network is as another device");
+}
+
+/// What a stream says while it has nothing to say is a chunk that holds a comment alone, which a client skips.
+#[test]
+fn a_quiet_stream_says_that_it_is_alive() {
+    use super::http::{alive, event};
+    use std::io::Read;
+    let (s, client) = connection(|mut c| {
+        let mut said = String::new();
+        c.read_to_string(&mut said).unwrap();
+        assert_eq!(said, "b\r\n: working\n\n\r\n9\r\ndata: 1\n\n\r\n");
+    });
+    alive(&s).unwrap();
+    event(&s, "1").unwrap();
+    drop(s);
+    client.join().unwrap();
+}
+
 /// A connection to a listener of this PC, with what `client` does on the other end in a thread of its own: the
 /// server's end, and the thread.
 fn connection(client: impl FnOnce(std::net::TcpStream) + Send + 'static) -> (std::net::TcpStream, std::thread::JoinHandle<()>) {
@@ -130,12 +173,12 @@ fn a_web_pages_body_is_not_held() {
     use std::io::Write;
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 400000000\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS), Err((403, _))));
+    assert!(matches!(read_request(&s, WAITS, ""), Err((403, _))));
     client.join().unwrap();
     // The same request from a program is read as before, and its body cut off is a 400.
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 400\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS), Err((400, _))));
+    assert!(matches!(read_request(&s, WAITS, ""), Err((400, _))));
     client.join().unwrap();
 }
 
@@ -157,7 +200,7 @@ fn the_door_answers_while_the_model_loads_and_works() {
     use std::io::Write;
     use std::net::{TcpListener, TcpStream};
     let wait = || std::thread::sleep(std::time::Duration::from_millis(150));
-    let door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+    let door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), String::new()).unwrap();
     let at = door.at;
     let get = move |path: &str| ask(at, &format!("GET {path} HTTP/1.1\r\nHost: {at}\r\n\r\n"));
     let post = |path: &str| {
@@ -211,7 +254,7 @@ fn a_request_that_comes_slowly_is_refused_in_time() {
             }
         });
         let t = Instant::now();
-        let read = read_request(&s, [short, short]);
+        let read = read_request(&s, [short, short], "");
         assert!(matches!(read, Err((400, _))) && t.elapsed() < 4 * short, "{fast:?}: {read:?} in {:?}", t.elapsed());
         drop(s);
         client.join().unwrap();

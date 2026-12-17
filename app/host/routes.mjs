@@ -103,10 +103,12 @@ export function routes(h, { tell, chats, turns, changes }) {
         "POST /api/skills": () => ({ skills: skills(h.root).map(({ name, description }) => ({ name, description })) }),
         "POST /api/allow": b => { turns.allow(b.all === true); return {}; },
         // OpenCode set up for the running engine at the person's word, or that taken out again (opencode.mjs): each call
-        // answered with whether it is set up, for the card "Use it from other programs" (web/screens/connect.js).
+        // answered with whether it is set up, for the card "Use it from other programs" (web/screens/connect.js). `there`: the
+        // lines alone, for OpenCode on another device.
         "POST /api/opencode": b => {
             if (!h.ready || !h.served?.ctx) throw fail(409, "the engine is not running");
-            const served = { url: h.engine.origin, ...h.served, sees: h.env.sees === true };
+            const served = { url: h.engine.origin, ...h.served, sees: h.env.sees === true }, lan = h.app?.lan();
+            if (b.there === true && lan) return { text: opencodeState({ ...served, ...lan }).text };
             try {
                 if (b.do === "set") setUp(served);
                 else if (b.do === "undo") undo();

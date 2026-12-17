@@ -50,7 +50,7 @@
 
 use convert::{content, prompt, Blocks};
 use super::generate::Reply;
-use super::http::reply;
+use super::http::{reply, PING};
 use super::pictures::{look, too_many};
 use super::repeats::own;
 use super::request::{parse, Own};
@@ -59,17 +59,11 @@ use super::Server;
 use crate::json::{object, Json};
 use std::io::{self, Write};
 use std::net::TcpStream;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 mod convert;
 #[cfg(test)]
 mod tests;
-
-/// How long a stream may say nothing before a `ping` event goes out, as the API sends them, when the
-/// server has a moment: between the pieces of a prompt (Qwen's of up to 1,024 tokens take some 9 s
-/// each, so a prompt run whole is silent that long at most), and in a reply at each token that says
-/// nothing yet (a value or white space held back).
-const PING: Duration = Duration::from_secs(5);
 
 /// An error in the API's shape.
 fn refusal(message: &str) -> String {

@@ -8,8 +8,9 @@
 //   node app/cli.mjs list [--json]   the model files Keyhole runs: each one's name, its size, whether it is here
 //   node app/cli.mjs pull NAME       downloads a file with its drafting head and its vision file, and makes here what is
 //                                    made of them; stopped, the next pull goes on from there
-//   node app/cli.mjs serve NAME [--ctx TOKENS] [--port N] [--ram-gb N]
-//                                    serves it to other programs, on http://127.0.0.1:8080/v1, until Ctrl+C
+//   node app/cli.mjs serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
+//                                    serves it to other programs, on http://127.0.0.1:8080/v1, until Ctrl+C; with --lan to
+//                                    the network's other devices too, with the key it says (engine/lan.mjs)
 //
 // NAME is a name of the list, which is also the model's id on the server; or a start's word (chat.sh's, such as
 // qwen4-35b-iq4xs), which names the mode too, where a file's name alone is the first mode the app lists for it. With
@@ -22,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { DATA, KEYHOLE, engineExe, fold } from "./common.mjs";
 import { plan, served } from "./engine/modes.mjs";
 import { shared, take } from "./engine/rig.mjs";
+import { address } from "./engine/lan.mjs";
 import { launch as launchEngine } from "./engine/serve.mjs";
 import { fit } from "./fit.mjs";
 import { FILES, ITEMS, STARTS, bytes } from "./models/catalog.mjs";
@@ -34,8 +36,9 @@ import { VERSION } from "./version.mjs";
 const USAGE = `Keyhole ${VERSION}, without its window:
   keyhole-cli list [--json]     the model files it runs: name, size, whether it is here
   keyhole-cli pull NAME         downloads one, with its drafting head and its vision file
-  keyhole-cli serve NAME [--ctx TOKENS] [--port N] [--ram-gb N]
-                                serves it on http://127.0.0.1:8080/v1 until Ctrl+C
+  keyhole-cli serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
+                                serves it on http://127.0.0.1:8080/v1 until Ctrl+C;
+                                --lan: to your network's other devices too, with a key
   --models DIR                  with any of them: the folder of the models' files`;
 /** The flags, each the variable of the launch scripts that says the same. */
 const FLAGS = { "--ctx": "KEYHOLE_CTX", "--port": "KEYHOLE_PORT", "--ram-gb": "KEYHOLE_RAM_GB", "--models": "KEYHOLE_MODELS" };
@@ -139,12 +142,13 @@ export async function serve(name, given, { engine = [engineExe()] } = {}) {
     const made = plan(start.word, vars, KEYHOLE, flags);
     if (made.error) throw new Error(made.error);
     for (const x of [...made.without, ...made.faster].map(id => ITEMS.find(i => i.id === id))) say(`${x.what} is not here${x.lack ? `, so ${x.lack}` : ", which writes faster"}: keyhole-cli pull ${file.id} brings it`);
-    const end = new AbortController();
+    const end = new AbortController(), port = +(vars.KEYHOLE_PORT ?? 8080);
     let run = null;
     for (const sign of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sign, () => { end.abort(); run?.stop(); });
     const rig = await take(KEYHOLE, { signal: end.signal, told: who => who && say(`waiting for the rig: ${who}`) });
     if (!rig) return 0;
-    run = launchEngine({ root: KEYHOLE, program: engine, args: served(made.args, vars, +(vars.KEYHOLE_PORT ?? 8080)), env: { ...process.env, ...vars, ...made.env }, rig });
+    if (vars.KEYHOLE_LAN_KEY) say(`other devices on the network reach it at http://${await address()}:${port}/v1, with the API key ${vars.KEYHOLE_LAN_KEY}`);
+    run = launchEngine({ root: KEYHOLE, program: engine, args: served(made.args, vars, port), env: { ...process.env, ...vars, ...made.env }, rig });
     if (end.signal.aborted) run.stop(); // asked while the engine was being started
     const code = await run.ended;
     rig.release();
@@ -155,18 +159,21 @@ export async function serve(name, given, { engine = [engineExe()] } = {}) {
 /** One command; gives its exit status. `own`: the engine's program and the downloads' GET of a check (app/tests/cli.mjs). */
 export async function main(argv, own = {}) {
     const flags = {}, words = [];
-    let json = false;
+    let json = false, lan = false;
     for (let i = 0; i < argv.length; i++) {
         const name = FLAGS[argv[i]];
         if (name && argv[i + 1] === undefined) throw new Error(`${argv[i]} needs a value after it`);
         if (name) flags[name] = argv[i] === "--models" ? path.resolve(argv[++i]) : argv[++i];
         else if (argv[i] === "--json") json = true;
+        else if (argv[i] === "--lan") lan = true;
         else if (argv[i].startsWith("-")) { words.length = 0; break; } // --help, and a flag there is not
         else words.push(argv[i]);
     }
     const [command, name, more] = words, run = { pull, serve }[command];
-    if (more !== undefined || (command === "list" ? name !== undefined : !run || json)) { say(USAGE); return 2; }
-    const given = { flags, settings: store(path.join(DATA, "settings.json")).get(), pc: await parts() };
+    if (more !== undefined || (command === "list" ? name !== undefined : !run || json) || (lan && command !== "serve")) { say(USAGE); return 2; }
+    const kept = store(path.join(DATA, "settings.json"));
+    if (lan && !kept.get().lanKey) kept.set({ lanKey: null }); // one is made, and kept for the next start
+    const given = { flags, settings: { ...kept.get(), ...(lan && { lan }) }, pc: await parts() };
     if (run) return run(name, given, own);
     const list = models(given), wide = Math.max(...list.models.map(m => m.name.length));
     if (json) console.log(JSON.stringify(list, null, 2));

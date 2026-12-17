@@ -305,9 +305,11 @@ model's width (`docs/qwen4-35b.md`, "Pictures"). Files: `engine/src/qwen4_vision
 
 ## The server and its two APIs
 
-`engine serve` (`engine/src/server.rs`) listens on 127.0.0.1 only, port 8080 unless told, and gives the model one request
+`engine serve` (`engine/src/server.rs`) listens on 127.0.0.1, port 8080 unless told, and gives the model one request
 at a time. It answers programs, not web pages: a request with an `Origin` header, or under a `Host` that is not this PC's,
-gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the model's calls.
+gets 403. With `KEYHOLE_LAN_KEY` set it listens on the PC's other addresses too, and a request from another device gets 401
+unless it carries that key (`server/http.rs`, `refused`; [SECURITY.md](../SECURITY.md)). It runs no tools: the client runs
+the model's calls.
 
 - **The door** (`server/door.rs`) takes each connection and reads its request on a thread of its own, so that what needs
   no model is answered while a reply is written: `GET /health` (503 while the model loads, then 200 and whether a request

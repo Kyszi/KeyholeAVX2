@@ -3,11 +3,25 @@
 use super::chat::open_qwen;
 use keyhole_engine::server::{self, Door, Server};
 use std::io;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
 
-/// OpenAI's chat-completions API over HTTP on 127.0.0.1 (server.rs).
+/// OpenAI's chat-completions API over HTTP (server.rs): on 127.0.0.1, for this PC's programs; with KEYHOLE_LAN_KEY set, on
+/// this PC's other addresses too, for the programs of the network's other devices that send that key (server/http.rs,
+/// `refused`).
 pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ctx: usize) -> io::Result<()> {
-    let door = Door::open(std::net::TcpListener::bind(("127.0.0.1", port))?)?; // before the model loads: a port in use fails at once, and /health says that it loads
+    let key = std::env::var("KEYHOLE_LAN_KEY").unwrap_or_default();
+    if !key.is_empty() && (key.len() < 16 || !key.bytes().all(|b| b.is_ascii_graphic())) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "KEYHOLE_LAN_KEY, the key that other devices need, has 16 characters or more, letters, digits and signs, no space"));
+    }
+    // Before the model loads: a port in use fails at once, and /health says that it loads. 127.0.0.1 comes first in any
+    // case: Windows gives a program every address of a port that another one holds on 127.0.0.1.
+    let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    if !key.is_empty() {
+        drop(listener);
+        listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+    }
+    let door = Door::open(listener, key)?;
     let g = keyhole_engine::sources::read_model(model)?;
     keyhole_engine::sources::require_table(&g, model)?; // before the port's wait for a load that would stop
     let format = server::Format::of(&g).map_err(io::Error::other)?; // before the model loads too

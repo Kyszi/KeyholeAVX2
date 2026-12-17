@@ -24,6 +24,7 @@ import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
 import { fit, fits, fitsAt } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
+import { address } from "./engine/lan.mjs";
 import { loadOf } from "./engine/load.mjs";
 import { FAMILIES, WORDS, plan, served } from "./engine/modes.mjs";
 import { take } from "./engine/rig.mjs";
@@ -301,6 +302,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
         mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
+    let lan = null; // where the network's other devices reach the engine started last, and the key they need (engine/lan.mjs)
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
     // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings, and writing them
@@ -435,8 +437,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         settleDefaults();
         const given = launch(settings.get(), choice.mode);
         used = JSON.stringify(given);
-        const port = +(given.env.KEYHOLE_PORT ?? 8080);
+        const port = +(given.env.KEYHOLE_PORT ?? 8080), key = given.env.KEYHOLE_LAN_KEY;
         hooks.port(port);
+        lan = key ? { url: `http://${await address()}:${port}`, key } : null;
         const vars = { ...given.env, KEYHOLE_CTX: String(choice.context), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) };
         hooks.say(`app: a start for a context of ${choice.context}`);
         tell();
@@ -530,6 +533,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         answered() { if (phase === "loading") { phase = "ready"; tell(); } },
         /** Whether the host should look for the engine's answer. */
         looking: () => phase === "loading" || phase === "ready",
+        /** Where the network's other devices reach the engine, and their key; null where the start let none in. */
+        lan: () => lan,
         stop,
         /** Whether Claude Code holds the engine now: then the chat sends nothing. */
         claudeOpen: () => !!terminal,

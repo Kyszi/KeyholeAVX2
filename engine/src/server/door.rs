@@ -9,12 +9,13 @@
 //!   GET /v1/models   once the model is loaded, so that a program that waits for this answer waits for the load, as
 //!                    code.sh and the app do
 //!
-//! It also refuses what needs no model to refuse: a web page's request, one cut off or too large, an address there is not.
+//! It also refuses what needs no model to refuse: a web page's request, another device's without the key (`http::refused`),
+//! one cut off or too large, an address there is not.
 
 use super::http::{self, error, gone, read_request, reply};
 use crate::json::{object, Json};
 use std::io;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
@@ -44,25 +45,27 @@ struct Served {
 }
 
 pub struct Door {
-    pub(super) at: SocketAddr,
+    pub(super) at: SocketAddr, // where this PC's programs reach it
+    pub(super) lan: bool,      // other devices are answered too, with the key
     line: Receiver<Asked>,
     served: Arc<Served>,
 }
 
 impl Door {
-    /// Opens the door on `listener`. Opened before the model loads, it says meanwhile that it does.
-    pub fn open(listener: TcpListener) -> io::Result<Door> {
-        let (at, (send, line), served) = (listener.local_addr()?, channel(), Arc::new(Served::default()));
-        let says = served.clone();
+    /// Opens the door on `listener`; `key` is what another device's programs must send, "" where `listener` takes none of
+    /// theirs. Opened before the model loads, it says meanwhile that it does.
+    pub fn open(listener: TcpListener, key: String) -> io::Result<Door> {
+        let (at, (send, line), served) = (SocketAddr::from((Ipv4Addr::LOCALHOST, listener.local_addr()?.port())), channel(), Arc::new(Served::default()));
+        let (says, lan, key) = (served.clone(), !key.is_empty(), Arc::<str>::from(key));
         thread::Builder::new().name("door".into()).spawn(move || {
             for s in listener.incoming() {
                 let Ok(s) = s else { continue };
-                let (taken, send, says) = (Instant::now(), send.clone(), says.clone());
+                let (taken, send, says, key) = (Instant::now(), send.clone(), says.clone(), key.clone());
                 // A client that sends its request slowly, or nothing at all, holds up nobody but itself (`http::WAITS`).
-                let _ = thread::Builder::new().name("request".into()).spawn(move || answer(s, taken, &send, &says));
+                let _ = thread::Builder::new().name("request".into()).spawn(move || answer(s, taken, &key, &send, &says));
             }
         })?;
-        Ok(Door { at, line, served })
+        Ok(Door { at, lan, line, served })
     }
 
     /// The model is loaded, and `models` is the answer to GET /v1/models from now on.
@@ -89,15 +92,23 @@ impl Door {
 
 /// Reads the request of a connection and answers it, or puts it in the model's line. An answer that does not reach its
 /// client (a program that asks whether the server is there has often stopped waiting) is nobody's loss.
-fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Served) {
+fn answer(s: TcpStream, taken: Instant, key: &str, line: &Sender<Asked>, served: &Served) {
     http::taken(&s);
-    let (method, path, body) = match read_request(&s, http::WAITS) {
+    let (method, path, body) = match read_request(&s, http::WAITS, key) {
         Ok(request) => request,
         Err((status, message)) => {
-            if status == 403 {
-                eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
-            }
-            let _ = reply(&s, status, &error(&message, if status == 403 { "permission_error" } else { "invalid_request_error" }, None));
+            let kind = match status {
+                401 => {
+                    eprintln!("a request refused: it came from another device, without the key");
+                    "authentication_error"
+                }
+                403 => {
+                    eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
+                    "permission_error"
+                }
+                _ => "invalid_request_error",
+            };
+            let _ = reply(&s, status, &error(&message, kind, None));
             return;
         }
     };

@@ -1,7 +1,7 @@
 //! A reply written, for every API (`Server::generate`), and the chat-completions API's handler.
 
 use super::conversation::{Call, Event};
-use super::http::{error, event, gone, now, reply};
+use super::http::{alive, error, event, gone, now, reply, PING};
 use super::repeats::{markup, Repeats, Turn, LOOP_REPLY, LOOP_THINKING};
 use super::request::{closing, ending, feed, prompt, system_end, think_cap, Request};
 use super::shed::{mark, noted, Made, HELD, HELD_LINE};
@@ -445,8 +445,16 @@ impl Server {
                 return Ok(()); // the client has gone already
             }
         }
+        let mut sent = Instant::now(); // when anything last went out
         let Reply { answer, finish, kept: same, written } = self.generate(s, r, &id, &mut |piece, calls| {
-            let Some(piece) = piece else { return true }; // this API has no ping
+            let Some(piece) = piece else {
+                if !stream || sent.elapsed() < PING {
+                    return true;
+                }
+                sent = Instant::now();
+                return alive(s).is_ok(); // this API has no ping
+            };
+            sent = Instant::now();
             let k = calls.saturating_sub(1); // the call an Event::Call begins or Event::Arguments continues
             let delta = match piece {
                 Event::Reasoning(t) => object([("reasoning_content", t.as_str().into())]),

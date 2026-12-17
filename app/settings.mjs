@@ -4,6 +4,7 @@
 // argument or one variable of a process the app starts, never as text in a command line.
 import fs from "node:fs";
 import path from "node:path";
+import { newKey } from "./engine/lan.mjs";
 import { FAMILIES } from "./engine/modes.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { ramMost } from "./fit.mjs";
@@ -99,6 +100,9 @@ export const PLAIN = {
     asks: { default: true, check: yes("whether the model asks first") },
     // Whether the app asks GitHub for Keyhole's latest release, once at each launch (host/updates.mjs).
     updates: { default: true, check: yes("whether the app looks for a newer release") },
+    // The key that other devices' programs send (the setting `lan`): made the first time it is needed, and anew at a patch of
+    // null (`store`). Kept while `lan` is off, so that the devices set up with it work again once it is on.
+    lanKey: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{16,200}$/.test(v))) throw refuse("the key for other devices is 16 to 200 letters, digits, - and _"); return v; } },
     // The MCP server whose tools the model may call (app/mcp.mjs), by its name in Claude Code's configuration; "" for
     // none. Only the name's form is checked here: whether the entry is there and on stdio is said where it is chosen.
     mcp: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{1,64}$/.test(v))) throw refuse("an MCP server is named as in Claude Code's configuration: letters, digits, _ and - only"); return v; } },
@@ -192,7 +196,9 @@ export const ADVANCED = {
     waitShare: { group: "Never waiting", label: "Least weight waited for", only: ONLY.never, min: 0, max: 1, step: 0.01, default: 0, restart: true, check: between(0, 1, 0.01, "the least weight"),
         says: "Such an expert is waited for only if its weight among the ten picked is at least this (--wait-share)." },
     port: { group: "Files and port", label: "The engine's port", min: 1024, max: 65535, default: 8080, plain: true, restart: true, check: whole(1024, 65535, "the port"),
-        says: "Where the engine answers, on 127.0.0.1 only. Another program on the port stops a start." },
+        says: "Where the engine answers, on 127.0.0.1. Another program on the port stops a start." },
+    lan: { group: "Files and port", label: "Other devices on the network", kind: "bool", default: false, restart: true, check: yes("other devices on the network"),
+        says: "Programs on your network's other devices may use the model too, with a key: the Engine screen shows this PC's address there, the key and each program's settings, under \"Use it from other programs\" (KEYHOLE_LAN_KEY). Windows may ask once whether keyhole-engine may be reached: allow it on private networks. Nothing is encrypted on the way, so use it in a network you trust. Off: this PC's programs only." },
     models: { group: "Files and port", label: "Model files", kind: "folder", by: "models beside the scripts", restart: true, check: v => (v === "" ? v : folder(v)),
         says: "The folder that holds the model folders (Qwen3.8-Flash-Next-GGUF and the others)." },
     lora: { group: "Files and port", label: "LoRA adapter", kind: "file", by: "none", only: ONLY.flash, restart: true, check: v => (v === "" ? v : file(v)),
@@ -220,6 +226,7 @@ export function launch(set, word) {
     if (s.head === false || s.headNever === false) env.KEYHOLE_HEAD = "0";
     if (s.vision === false) env.KEYHOLE_VISION = "0";
     if (s.port != null) env.KEYHOLE_PORT = String(s.port);
+    if (s.lan && s.lanKey) env.KEYHOLE_LAN_KEY = s.lanKey;
     if (s.models) env.KEYHOLE_MODELS = s.models;
     if (s.lora) env.KEYHOLE_LORA = s.lora;
     if (s.lora35) env.KEYHOLE_LORA = s.lora35; // the two never reach one start (ONLY)
@@ -266,6 +273,7 @@ export function store(file) {
                 if (!ALL[key]) throw refuse(`there is no setting ${String(key).slice(0, 40)}`);
                 next[key] = value === null ? ALL[key].default : ALL[key].check(value, held[key]);
             }
+            if (!next.lanKey && (next.lan || "lanKey" in patch)) next.lanKey = newKey();
             if (next.folder) next.recent = [next.folder, ...held.recent.filter(dir => dir.toLowerCase() !== next.folder.toLowerCase())].slice(0, 6);
             held = next;
             save();

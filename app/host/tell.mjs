@@ -33,9 +33,10 @@ export function tell(h) {
         const v = h.status.view(), app = h.app;
         const state = app?.word() || (v.ended ? "The engine has stopped" : h.ready ? (/^(|Starting)$/.test(v.state) ? "Ready" : v.state)
             : v.state === "Starting" ? "Starting" : v.started ? "Loading the model" : "Waiting for the engine");
-        // `served`: where other programs reach the engine, its model's id and its whole context (web/screens/connect.js).
+        // `served`: where other programs reach the engine, its model's id and its whole context, and where another device's
+        // do, with the key they need (web/screens/connect.js).
         const ready = h.ready && !v.ended && (!app || app.looking());
-        return { ...v, state, ready, sees: h.env.sees, used: h.used || v.used, room: h.ctx, served: ready && h.served?.ctx ? { url: h.engine.origin, ...h.served } : null };
+        return { ...v, state, ready, sees: h.env.sees, used: h.used || v.used, room: h.ctx, served: ready && h.served?.ctx ? { url: h.engine.origin, ...h.served, lan: app?.lan() ?? null } : null };
     };
     /** The status, if it has changed since the page was last told. */
     const status = () => {
