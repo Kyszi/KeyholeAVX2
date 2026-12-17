@@ -29,6 +29,11 @@ pub(super) struct Answer {
 /// halfway through the call; a note further on is still never run (the call then goes out without its end).
 const HOLD: usize = 512;
 
+/// A read is cut for a checkpoint that stays only where that saves a later read more than the cut costs this one:
+/// a piece of 13 tokens took 0.15 s on an RX 9070 XT, as long as 150 to 200 tokens of a longer piece.
+const START_LEAST: usize = 256;
+const BRANCH_LEAST: usize = 512;
+
 /// How many times a reply is written on after a call the guard held back (`Server::generate`).
 const TRIES: usize = 2;
 
@@ -114,6 +119,8 @@ impl Server {
         } else {
             String::new()
         };
+        // Where the prompt leaves the conversations the server holds, the parked ones too (`Stay::Branch`, below).
+        let shared = self.shared(&prompt, &marks);
         // KEYHOLE_PARK (park.rs): a parked conversation that holds more of this prompt is taken back, or the context
         // is parked where the prompt throws much of it away.
         if let Some(line) = self.switch(&prompt, &marks)? {
@@ -152,13 +159,21 @@ impl Server {
         // Where the system text and the tools end, if what is read passes it: a piece ends there too, and the
         // place is kept for every later prompt that starts so (the module's documentation).
         let start = system_end(&prompt, &self.vocab, self.tok.special("<|im_start|>"));
+        let start = if start < START_LEAST { 0 } else { start };
         if start > same {
             eprintln!("{id}: the system text and the tools end at token {start}, where a checkpoint stays for the conversations that start so");
+        }
+        // Where this prompt leaves a conversation held, if the read begins well before: a program that sends one long
+        // head with many endings (a template's rules, then a case) has no checkpoint there, and read the head again
+        // with every request (198,876 of 688,510 tokens read in 70 minutes of one). One stays there for the next.
+        let branch = if shared >= same + BRANCH_LEAST && shared != start && shared != at { shared - same } else { 0 };
+        if branch > 0 {
+            eprintln!("{id}: a conversation held shares the first {shared} tokens, where a checkpoint stays for the next that does");
         }
         // A client that has gone while the prompt is read (a stop, or its end) ends the read after the piece that runs:
         // the next request waited for the rest before (a stopped conversation's 170,832 tokens held a new one's first
         // reply for 3 minutes), and a later request of the same conversation goes on from what the context keeps.
-        let (run, logits) = feed(&mut self.m, &prompt[same..], [(start.saturating_sub(same), Stay::Start), (edge, Stay::Edge)], &mut |done| {
+        let (run, logits) = feed(&mut self.m, &prompt[same..], [(start.saturating_sub(same), Stay::Start), (edge, Stay::Edge), (branch, Stay::Branch)], &mut |done| {
             eprintln!("now {id}: read {done} of {fresh} in {:.1} s", t0.elapsed().as_secs_f64());
             say(None, 0) && !gone(s)
         })?;
@@ -355,7 +370,7 @@ impl Server {
             // The model's turn ends where it ended it, the server's answer follows, and a new turn begins after it,
             // its thinking closed: the call the model meant is the next thing it writes.
             tries += 1;
-            let (_, logits) = feed(&mut self.m, &inject, [(0, Stay::Start), (0, Stay::Edge)], &mut |_| true)?;
+            let (_, logits) = feed(&mut self.m, &inject, [(0, Stay::Start), (0, Stay::Edge), (0, Stay::Branch)], &mut |_| true)?;
             self.held.extend(&inject);
             next = sampler.pick(&logits);
             first = most_likely(&logits) == next;

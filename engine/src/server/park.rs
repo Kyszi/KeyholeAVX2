@@ -103,9 +103,11 @@ pub(super) fn common(held: &[u32], prompt: &[u32]) -> usize {
 
 /// Which parked conversation to take back for a prompt, if any (`switch`): the one that holds most of it,
 /// where that is LEAST tokens more than the context keeps (`kept`). `upto`: where the prompt's first
-/// picture begins (a parked conversation holds none), or its last token, which is always run.
-pub(super) fn best(parked: &[(usize, &[u32])], prompt: &[u32], kept: usize, upto: usize) -> Option<usize> {
-    let (i, n) = parked.iter().map(|&(i, held)| (i, common(held, prompt).min(upto))).max_by_key(|&(i, n)| (n, std::cmp::Reverse(i)))?;
+/// picture begins (a parked conversation holds none), or its last token, which is always run. What counts is where
+/// the read would go on from, `reach(i, n)` for n shared tokens of conversation i: one taken back for tokens it
+/// shared, but with no checkpoint among them, was then read from zero (68 of 242 requests of a day's log).
+pub(super) fn best(parked: &[(usize, &[u32])], prompt: &[u32], kept: usize, upto: usize, reach: &dyn Fn(usize, usize) -> usize) -> Option<usize> {
+    let (i, n) = parked.iter().map(|&(i, held)| (i, reach(i, common(held, prompt).min(upto)))).max_by_key(|&(i, n)| (n, std::cmp::Reverse(i)))?;
     (n >= kept + LEAST).then_some(i)
 }
 
@@ -135,9 +137,11 @@ pub(super) struct Plan {
 /// The switch before the read of `prompt` (the module's documentation), from the context's `held` tokens, the
 /// `kept` of them the prompt shares, and `live`: why the context itself cannot be parked (it holds pictures,
 /// or the engine is not where its tokens end), or None. `parked`: each parked conversation's index and tokens;
-/// `upto`: where the prompt's first picture begins, or its last token.
-pub(super) fn plan(parked: &[(usize, &[u32])], prompt: &[u32], held: usize, kept: usize, upto: usize, live: Option<&'static str>) -> Plan {
-    let back = best(parked, prompt, kept, upto);
+/// `upto`: where the prompt's first picture begins, or its last token; `from`: where the context would be read on
+/// from for those `kept`, and `reach` the same of a parked one (`best`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan(parked: &[(usize, &[u32])], prompt: &[u32], held: usize, kept: usize, from: usize, upto: usize, live: Option<&'static str>, reach: &dyn Fn(usize, usize) -> usize) -> Plan {
+    let back = best(parked, prompt, from, upto, reach);
     let away = held >= LEAST && held - kept.min(held) >= LEAST;
     Plan { back, park: away && live.is_none(), not_parked: live.filter(|_| away) }
 }
@@ -175,7 +179,7 @@ impl Server {
             None
         };
         let listed: Vec<(usize, &[u32])> = self.parked.iter().enumerate().map(|(i, s)| (i, s.held.as_slice())).collect();
-        let Plan { back, park, not_parked } = plan(&listed, prompt, self.held.len(), kept, upto, live);
+        let Plan { back, park, not_parked } = plan(&listed, prompt, self.held.len(), kept, self.m.reach(kept), upto, live, &|i, n| self.parked[i].parked.reach(n));
         let mut said = vec![];
         if let Some(why) = not_parked {
             said.push(format!("the context's {} tokens are not parked ({why}) and the prompt goes on from token {kept}", self.held.len()));
@@ -235,6 +239,13 @@ impl Server {
         Ok(Some(format!("{} in {:.3} s", said.join("; "), t0.elapsed().as_secs_f64())))
     }
 
+    /// The most tokens of `prompt` any conversation the server holds shares with it, the context's or a parked
+    /// one's: where programs that send one long head with many endings part (`Stay::Branch`).
+    pub(super) fn shared(&self, prompt: &[u32], marks: &[(usize, u64)]) -> usize {
+        let upto = marks.first().map_or(prompt.len() - 1, |m| m.0).min(prompt.len() - 1);
+        self.parked.iter().map(|s| common(&s.held, prompt).min(upto)).fold(self.kept(prompt, marks), usize::max)
+    }
+
     /// The model's own turn for message `m` after `before`: the context's, or a parked conversation's
     /// (`repeats::own`), so that a request of a parked conversation renders as the context would have it.
     pub(super) fn own_turn(&self, before: &[u32], m: &conversation::Message) -> Option<Vec<u32>> {
@@ -244,6 +255,11 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    /// A conversation with a checkpoint at every position.
+    fn all(_: usize, n: usize) -> usize {
+        n
+    }
+
     use super::{best, common, off, plan, room, Plan, LEAST};
 
     #[test]
@@ -277,17 +293,17 @@ mod tests {
         let a: Vec<u32> = (0..5000).collect();
         let other: Vec<u32> = (0..3000).map(|t| t + 100_000).collect();
         // The prompt throws the context away: parked where it can be,
-        assert_eq!(plan(&[], &other, a.len(), 0, other.len() - 1, None), Plan { back: None, park: true, not_parked: None });
+        assert_eq!(plan(&[], &other, a.len(), 0, 0, other.len() - 1, None, &all), Plan { back: None, park: true, not_parked: None });
         // and not where it holds pictures, which is said: the context is overwritten as without parking.
-        let p = plan(&[], &other, a.len(), 0, other.len() - 1, Some("the context holds pictures"));
+        let p = plan(&[], &other, a.len(), 0, 0, other.len() - 1, Some("the context holds pictures"), &all);
         assert_eq!(p, Plan { back: None, park: false, not_parked: Some("the context holds pictures") });
         // A short context, or one the prompt keeps, is neither parked nor said.
-        assert_eq!(plan(&[], &other, LEAST - 1, 0, other.len() - 1, Some("x")), Plan { back: None, park: false, not_parked: None });
-        assert_eq!(plan(&[], &a, a.len(), a.len() - 1, a.len() - 1, None), Plan { back: None, park: false, not_parked: None });
+        assert_eq!(plan(&[], &other, LEAST - 1, 0, 0, other.len() - 1, Some("x"), &all), Plan { back: None, park: false, not_parked: None });
+        assert_eq!(plan(&[], &a, a.len(), a.len() - 1, a.len() - 1, a.len() - 1, None, &all), Plan { back: None, park: false, not_parked: None });
         // A parked one is taken back with the context parked; not past the prompt's first picture.
         let prompt_a: Vec<u32> = a.iter().copied().chain([7]).collect();
-        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, prompt_a.len() - 1, None), Plan { back: Some(0), park: true, not_parked: None });
-        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, 100, None).back, None);
+        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, 0, prompt_a.len() - 1, None, &all), Plan { back: Some(0), park: true, not_parked: None });
+        assert_eq!(plan(&[(0, &a)], &prompt_a, other.len(), 0, 0, 100, None, &all).back, None);
     }
 
     #[test]
@@ -298,16 +314,27 @@ mod tests {
         let prompt_a: Vec<u32> = a.iter().copied().chain([7, 7, 7]).collect();
         assert_eq!(common(&a, &prompt_a), 5000);
         // The context holds b: 11 tokens of a's next prompt; the parked a holds all 5,000.
-        assert_eq!(best(&[(0, &a)], &prompt_a, common(&b, &prompt_a), prompt_a.len() - 1), Some(0));
+        assert_eq!(best(&[(0, &a)], &prompt_a, common(&b, &prompt_a), prompt_a.len() - 1, &all), Some(0));
         // Not for fewer than LEAST more than the context keeps.
-        assert_eq!(best(&[(0, &a)], &prompt_a, 5000 - LEAST + 1, prompt_a.len() - 1), None);
+        assert_eq!(best(&[(0, &a)], &prompt_a, 5000 - LEAST + 1, prompt_a.len() - 1, &all), None);
         // Up to the prompt's first picture only.
-        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 500), None);
-        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 11 + LEAST), Some(0));
+        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 500, &all), None);
+        assert_eq!(best(&[(0, &a)], &prompt_a, 11, 11 + LEAST, &all), Some(0));
         // Of two, the one that holds more; of equals, the first.
         let short: Vec<u32> = a[..2000].to_vec();
-        assert_eq!(best(&[(0, &short), (1, &a)], &prompt_a, 0, prompt_a.len() - 1), Some(1));
-        assert_eq!(best(&[(0, &a), (1, &a)], &prompt_a, 0, prompt_a.len() - 1), Some(0));
-        assert_eq!(best(&[], &prompt_a, 0, prompt_a.len() - 1), None);
+        assert_eq!(best(&[(0, &short), (1, &a)], &prompt_a, 0, prompt_a.len() - 1, &all), Some(1));
+        assert_eq!(best(&[(0, &a), (1, &a)], &prompt_a, 0, prompt_a.len() - 1, &all), Some(0));
+        assert_eq!(best(&[], &prompt_a, 0, prompt_a.len() - 1, &all), None);
+    }
+
+    #[test]
+    fn one_with_no_checkpoint_in_what_it_shares_is_not_taken_back() {
+        let a: Vec<u32> = (0..5000).collect();
+        let prompt: Vec<u32> = (0..1579).chain(90_000..92_000).collect(); // the same head, another ending
+        let upto = prompt.len() - 1;
+        // Its only checkpoint among the 1,579 is at 13: read from there it saves nothing.
+        assert_eq!(best(&[(0, &a)], &prompt, 13, upto, &|_, n| if n >= 13 { 13 } else { 0 }), None);
+        // With one where the two part (`Stay::Branch`), it is.
+        assert_eq!(best(&[(0, &a)], &prompt, 13, upto, &|_, n| if n >= 1579 { 1579 } else { 13 }), Some(0));
     }
 }

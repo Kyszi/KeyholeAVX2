@@ -66,6 +66,17 @@ pub enum Stay {
     /// The edge of what a server has shed of a conversation's history (server.rs): the next
     /// shed is read from there.
     Edge = 1,
+    /// Where the prompt left a conversation the server held, context or parked (server/generate.rs): the next
+    /// prompt that starts with the same long head, as a program's requests from one template do, is read from there.
+    Branch = 2,
+}
+
+/// The kinds of `Stay`.
+pub(super) const STAYS: usize = 3;
+
+/// The position `Qwen4::rewind` goes back to for `to`, in a sequence at `pos` with checkpoints at `at`, in order.
+pub(super) fn reach(pos: usize, at: impl DoubleEndedIterator<Item = usize>, to: usize) -> usize {
+    if to >= pos { pos } else { at.rev().find(|&p| p <= to).unwrap_or(0) }
 }
 
 /// Whether the head's layer keeps the indexer's raw keys in a ring as the model's attention
@@ -96,7 +107,7 @@ impl Qwen4 {
         }
         self.written.copy_from_slice(&self.seeded);
         self.spare.extend(self.checkpoints.drain(..).map(|c| c.state));
-        self.pinned = [None; 2];
+        self.pinned = [None; STAYS];
     }
 
     /// The buffers that hold what a sequence at `pos` carries beside what is filed by position,
@@ -175,6 +186,11 @@ impl Qwen4 {
     pub fn pin(&mut self, stay: Stay) {
         self.keep(0);
         self.pinned[stay as usize] = self.checkpoints.last().map(|c| c.pos).filter(|&pos| pos == self.pos);
+    }
+
+    /// Where `rewind(pos)` would go back to, changing nothing.
+    pub fn reach(&self, pos: usize) -> usize {
+        reach(self.pos, self.checkpoints.iter().map(|c| c.pos), pos)
     }
 
     /// Goes back to position `pos`, or before it, and returns where the next token now is;
@@ -302,6 +318,13 @@ impl Qwen4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewind_reaches_the_latest_checkpoint_at_or_before() {
+        let at = |to| reach(5000, [13, 1579, 4096].into_iter(), to);
+        assert_eq!([at(5000), at(6000), at(4999), at(4096), at(1600), at(1579), at(1578), at(12)], [5000, 5000, 4096, 4096, 1579, 1579, 13, 0]);
+        assert_eq!(reach(5000, std::iter::empty(), 1579), 0);
+    }
 
     /// `Back::reset` resets `back`'s event only once the copies of the call before have set it: the
     /// first call's copies out of VRAM still on the copy engine (a copy of 256 MiB, some
