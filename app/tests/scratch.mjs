@@ -11,6 +11,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), checkout = KEYHOLE;
+// Windows may give the temporary folder by its short name (C:\Users\RUNNER~1\...), and what the app says of a file there
+// has the long one, which the checks compare with: they get it by the long name too.
+if (WINDOWS) process.env.TEMP = process.env.TMP = fs.realpathSync.native(os.tmpdir());
 
 /** Removes a check's scratch folder. On a busy PC a browser's helpers can hold files of its profile for many seconds
  *  after it has ended: the folder is tried for 15 s and then left, with a line that says so, since the check is done. */

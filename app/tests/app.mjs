@@ -327,7 +327,7 @@ try {
     assert.strictEqual((await post("/api/app/settings", { set: { models, ramGb: 20, vramGb: 9, spareGb: 2, think: 1536, head: false, vision: false, draft: 4, waitHeaviest: 2, waitShare: 0.16, shed: 8192, shedWhole: 3, lora: adapter, switches: every } })).status, 200);
     // A start's flags after the model and its warm-up, and which of the settings' variables its engine's process had.
     const NAMES = ["KEYHOLE_RAM_GB", "KEYHOLE_THINK", "KEYHOLE_HEAD", "KEYHOLE_VISION", "KEYHOLE_SHED", "KEYHOLE_SHED_WHOLE", "KEYHOLE_LORA", ...every.map(sw => sw.name)];
-    const given = start => [start.args.slice(2).join(" ").replace(/--vision \S*mmproj-Qwen3\.8-Flash-Next-Q8_0\.gguf/, "--vision MMPROJ"), NAMES.filter(name => name in start.env)];
+    const given = start => [start.args.slice(2).join(" ").replace(/--vision .*?mmproj-Qwen3\.8-Flash-Next-Q8_0\.gguf/, "--vision MMPROJ"), NAMES.filter(name => name in start.env)];
     const but = (...names) => NAMES.filter(name => !names.includes(name));
     const between = Date.now(); // and a reset of the GPU while no engine ran, said at this start: its line opens the engine's log
     windowsLog.Application = report({ at: between, id: "a-reset-between-starts" });
