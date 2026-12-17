@@ -8,7 +8,10 @@
 //!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
 //!                               conversation by its window read one of them), and with `keyhole`: {context: the
 //!                               same, pictures: whether pictures are seen, ...}
+//!   GET  /health                 whether the model is loaded and whether a request is with it
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
+//!
+//! The two GETs are answered while a reply is written too, and while the model loads `/health` says so (`door.rs`).
 //!
 //! The answer has the model's reasoning in `reasoning_content` (llama.cpp's server's name for it), its
 //! answer in `content`, its calls in `tool_calls`; with `stream`, server-sent events carry the same as
@@ -129,7 +132,9 @@
 //! Choices of this server: tool_choice "none" declares no tools to the model (llama.cpp declares them and
 //! drops the calls the model then makes), and a call the model writes all the same ends the reply;
 //! "required" and a named function are taken as "auto". Temperature, top_p and top_k not given are the
-//! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20),
+//! model file's (`general.sampling.*`: Qwen3.8-Flash-Next's 1, 0.95 and 20), and with KEYHOLE_SAMPLING=model they are
+//! the model file's whatever a request gives (`request::model_sampling`: a client that asks for nearly the most likely
+//! token makes a thinking model repeat itself),
 //! and where it has none 1, 1 and no top_k (the APIs' defaults); top_k 0 is no top_k, and one past the vocabulary
 //! is the whole vocabulary; the seed is the clock's. A temperature outside 0 to 2 (OpenAI's range), a top_p outside
 //! (0, 1] and a max_tokens below 1 are refused with a message that names the field and its range (`request`).
@@ -199,10 +204,10 @@ use crate::json::{object, Json};
 use crate::qwen4::Qwen4;
 use crate::tokenizer::Tokenizer;
 use std::io;
-use std::net::{TcpListener, TcpStream};
 use std::time::Instant;
 
 pub mod conversation;
+mod door;
 mod format;
 mod generate;
 mod http;
@@ -215,11 +220,12 @@ mod shed;
 #[cfg(test)]
 mod tests;
 
+pub use door::Door;
 pub use format::Format;
 pub use pictures::{picture_costs, PICTURE_TOKENS};
-pub use request::{prompt, prompt_seen, sampling, Own};
+pub use request::{model_sampling, prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
-use http::{error, read_request, reply};
+use door::To;
 use pictures::{Eyes, Look};
 use repeats::Turn;
 use request::{request, Render, Request};
@@ -230,6 +236,7 @@ pub struct Server {
     tok: Tokenizer,
     format: Format,
     sampling: (f64, f64, Option<usize>), // temperature, top_p and top_k when a request gives none: the file's
+    model_sampling: bool, // KEYHOLE_SAMPLING=model: the file's whatever a request gives (`request::model_sampling`)
     vocab: Vec<String>,
     name: String,   // the model, as /v1/models names it
     held: Vec<u32>, // the tokens the model's context holds
@@ -249,7 +256,7 @@ pub struct Server {
 #[derive(Default)]
 pub(super) struct Moments {
     ended: Option<Instant>,    // the request before's connection closed
-    accepted: Option<Instant>, // this request's connection taken
+    accepted: Option<Instant>, // this request's connection taken, or the request before ended where that came later
     handled: Option<Instant>,  // its body read, its handler begun
     started: Option<Instant>,  // its stream's first event sent
     read: Option<Instant>,     // its read begun (`generate`, after the context went back)
@@ -282,7 +289,7 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
+        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
     }
 
     /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
@@ -294,7 +301,7 @@ impl Server {
     /// A request read under the server's rule for shedding and what it remembers of the conversation it holds
     /// (`request`, `rendered`); the model's own turns are those the context holds.
     fn read(&self, body: &Json, prompt: Render) -> Result<Request, String> {
-        request(&self.tok, self.format, self.sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
+        request(&self.tok, self.format, self.sampling, self.model_sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
     }
 
     /// The pictures of a request that its prompt holds (`see`): not those that the short form no longer shows.
@@ -302,8 +309,8 @@ impl Server {
         looks.into_iter().enumerate().filter(|(k, _)| !r.unseen.contains(k)).map(|(_, look)| look).collect()
     }
 
-    /// Answers requests on `listener` until the process is stopped.
-    pub fn run(&mut self, listener: TcpListener) -> io::Result<()> {
+    /// Answers the requests for the model that come through `door`, one at a time, until the process is stopped.
+    pub fn run(&mut self, door: Door) -> io::Result<()> {
         let (t, p, k) = self.sampling;
         // The checkpoints' memory made before the first request, not in its read and the next seven's (`checkpoints_ahead`).
         let t0 = Instant::now();
@@ -311,61 +318,50 @@ impl Server {
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             eprintln!("the checkpoints' memory made: {:.0} MB of RAM in {:.1} ms", bytes as f64 / 1e6, 1e3 * t0.elapsed().as_secs_f64());
         }
-        eprintln!("serving {} on http://{}/v1, a context of {} tokens; unless a request says otherwise, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, listener.local_addr()?, self.m.ctx);
+        let whose = if self.model_sampling { "whatever a request says (KEYHOLE_SAMPLING=model)" } else { "unless a request says otherwise" };
+        eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, door.at, self.m.ctx);
         // Where other programs reach it, and where the settings of some coding tools are written down.
-        eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", listener.local_addr()?);
+        eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", door.at);
         self.park_said();
-        for s in listener.incoming() {
-            let Ok(s) = s else { continue };
-            self.moments.accepted = Some(Instant::now());
-            http::taken(&s);
-            if let Err(e) = self.handle(&s) {
+        door.loaded(self.models());
+        while let Some(asked) = door.next() {
+            self.moments.accepted = Some(self.moments.ended.map_or(asked.taken, |ended| ended.max(asked.taken)));
+            self.moments.handled = Some(Instant::now());
+            let answered = match asked.to {
+                To::Chat => self.chat(&asked.s, &asked.body),
+                To::Messages => self.messages(&asked.s, &asked.body),
+                To::Count => self.count_tokens(&asked.s, &asked.body),
+            };
+            if let Err(e) = answered {
                 eprintln!("a request failed: {e}"); // the client's connection, most often: the server goes on
             }
-            drop(s);
+            drop(asked);
             self.moments.ended = Some(Instant::now());
         }
         Ok(())
     }
 
-    fn handle(&mut self, s: &TcpStream) -> io::Result<()> {
-        let (method, path, body) = match read_request(s, http::WAITS) {
-            Ok(r) => r,
-            Err((403, message)) => {
-                eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
-                return reply(s, 403, &error(&message, "permission_error", None));
-            }
-            Err((status, message)) => return reply(s, status, &error(&message, "invalid_request_error", None)),
-        };
-        self.moments.handled = Some(Instant::now());
-        let route = path.split('?').next().unwrap();
-        match (method.as_str(), route.strip_prefix("/v1").unwrap_or(route)) {
-            ("GET", "/models") => {
-                // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-                let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
-                if let Json::Object(fields) = &mut own {
-                    fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
-                }
-                // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
-                // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
-                // assumes a window of its own, and one that assumes a small one cuts the conversation short.
-                let ctx = self.m.ctx;
-                let model = object([
-                    ("id", self.name.as_str().into()),
-                    ("object", "model".into()),
-                    ("created", 0usize.into()),
-                    ("owned_by", "keyhole".into()),
-                    ("context_length", ctx.into()),
-                    ("context_window", ctx.into()),
-                    ("max_model_len", ctx.into()),
-                    ("keyhole", own),
-                ]);
-                reply(s, 200, &object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string())
-            }
-            ("POST", "/chat/completions") => self.chat(s, &body),
-            ("POST", "/messages") => self.messages(s, &body),
-            ("POST", "/messages/count_tokens") => self.count_tokens(s, &body),
-            _ => reply(s, 404, &error(&format!("no such request: {method} {path}"), "invalid_request_error", None)),
+    /// The answer to GET /v1/models, the same for as long as the model is served.
+    fn models(&self) -> String {
+        // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
+        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+        if let Json::Object(fields) = &mut own {
+            fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
         }
+        // The context's tokens, prompt and reply together, as OpenRouter (`context_length`), others
+        // (`context_window`) and vLLM (`max_model_len`) name them: a client that finds none of them
+        // assumes a window of its own, and one that assumes a small one cuts the conversation short.
+        let ctx = self.m.ctx;
+        let model = object([
+            ("id", self.name.as_str().into()),
+            ("object", "model".into()),
+            ("created", 0usize.into()),
+            ("owned_by", "keyhole".into()),
+            ("context_length", ctx.into()),
+            ("context_window", ctx.into()),
+            ("max_model_len", ctx.into()),
+            ("keyhole", own),
+        ]);
+        object([("object", "list".into()), ("data", Json::Array(vec![model]))]).to_string()
     }
 }

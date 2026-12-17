@@ -1,6 +1,7 @@
 // The host's calls, as the page makes them: each by its method and path. Every one but the claim needs the token
 // (server.mjs); the app's own calls (app.mjs: start, stop, restart, a folder, the settings) are added to them.
 import { fail } from "../common.mjs";
+import { opencodeState, setUp, undo } from "../opencode.mjs";
 import { PICTURES } from "../tools/read.mjs";
 import { fresh } from "./chats.mjs";
 import { devScript } from "./dev-server.mjs";
@@ -100,6 +101,17 @@ export function routes(h, { tell, chats, turns, changes }) {
         // The skills the message box offers after "/" (skills.mjs): each one's name and what it is for.
         "POST /api/skills": () => ({ skills: skills(h.root).map(({ name, description }) => ({ name, description })) }),
         "POST /api/allow": b => { turns.allow(b.all === true); return {}; },
+        // OpenCode set up for the running engine at the person's word, or that taken out again (opencode.mjs): each call
+        // answered with whether it is set up, for the card "Use it from other programs" (web/screens/connect.js).
+        "POST /api/opencode": b => {
+            if (!h.ready || !h.served?.ctx) throw fail(409, "the engine is not running");
+            const served = { url: h.engine.origin, ...h.served, sees: h.env.sees === true };
+            try {
+                if (b.do === "set") setUp(served);
+                else if (b.do === "undo") undo();
+            } catch (e) { throw fail(409, e.message); }
+            return opencodeState(served);
+        },
         "POST /api/new": () => { idle(); begin(fresh(h.root)); return {}; },
         "POST /api/open": b => { idle(); const chat = chats.load(String(b.id)); h.jobs?.settle(chat); begin(chat); return {}; },
         // A background job's Stop, from its row (jobs.mjs): the model is told with the next step or message.

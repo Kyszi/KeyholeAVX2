@@ -1,6 +1,66 @@
 # Changelog
 
-## Not yet released
+## Unreleased
+
+### The engine (`engine/`)
+
+- **`GET /health`, and the model list, answered while a reply is written.** The server took one connection at a time, so a
+  program that only asked which model is served waited for the reply's end. Each connection is now read on a thread of its
+  own (`server/door.rs`): asked every 100 ms during a read of 12,307 tokens and a reply of 600, both addresses gave 188
+  answers, the slowest after 2.2 ms. `/health` says 503 and `{"status":"loading"}` while the model loads, then 200 and
+  `{"status":"ok","busy":false}` (`true` while a request is with the model). A request whose client went away while it
+  waited is dropped: before, one that did not stream took the context from the conversation that held it.
+
+### The app (`app/`)
+
+- **`keyhole-cli`, Keyhole without its window**: `keyhole-cli list` names the model files and says which are here (`--json`
+  for a program), `keyhole-cli pull NAME` downloads one with its drafting head and vision file, and `keyhole-cli serve NAME`
+  serves it to other programs with the app's settings, for a terminal or a program that starts the engine itself. It needs
+  no Git ([docs/other-tools.md](docs/other-tools.md)).
+- **The Engine page counts every request, whatever program sent it.** The engine's log names a request through
+  OpenAI's API (VS Code, OpenCode and most other programs) `chatcmpl-N`, and the app looked for Anthropic's `msg_N`
+  alone: with such a program the session's writing and reading speeds, each request's graph and the context held stayed
+  empty. A request whose client went away (a stop) counts now too.
+
+### The records
+
+- **Other PCs** ([docs/benchmarks.md](docs/benchmarks.md)): the first, an RX 9070 XT with a Ryzen 7 9800X3D, measured
+  with Measure this PC on 0.1.16 (issue #14): UD-IQ4_XS's code reply written at 309.3 tok/s where the reference PC
+  writes 252.61, the code prompt read at 1,312.0 tok/s (951.2), a tool's result at 1,026.9 (832.06).
+
+## 0.1.16 (2026-12-16)
+
+### The engine (`engine/`)
+
+- **Every request drawn at the model's own sampling, whatever a program asks** (`KEYHOLE_SAMPLING=model`; the engine
+  alone keeps a request's own, `request`). VS Code's Copilot asks for nearly the most likely token at every step, and a
+  thinking model decoded so repeats itself without end, as its makers warn: in a session of VS Code's agent on
+  Qwen4-35B-A3B the model wrote the same call 42 times, until it was stopped. The log says what a request asked for
+  where it differs ([docs/other-tools.md](docs/other-tools.md)).
+
+### The app (`app/`)
+
+- **The app and `chat.sh` set `KEYHOLE_SAMPLING=model`** for every start, and "Further switches" take it (`request`: a
+  program's own sampling).
+
+- **Measure this PC**, on the Engine page: the README's own measurement of a Qwen4-35B-A3B file on your PC in one click
+  (the code prompt's reply of 3,000 tokens, the prompt read, a tool's result read 300 tokens at a time; about a minute),
+  each number beside the reference PC's, and a report to share: **Share on GitHub** opens a new issue under the
+  benchmark template with it filled in, for you to read and send; **Copy the report**; **Save** as a file. It holds your
+  PC's parts and the numbers, no folder or name of yours. From a terminal: `node app/bench.mjs`. The release carries
+  its two prompts (`engine/fixtures/qwen-code-prompt.bin`, `qwen4-35b-wiki-1200.bin`).
+
+### The records
+
+- **llama.cpp's newest build, b13358, against Keyhole 0.1.15** on the same PC, files and prompt, the same day
+  ([results/vs-llamacpp.md](results/vs-llamacpp.md), "llama.cpp b13358"): it writes 20.8% faster than b12977 on
+  UD-IQ4_XS (54.98 tok/s), Keyhole 4.6 to 6.0 times as fast on the four files, 7.3 times on a 100,000-token read, 9.7
+  and 5.5 times on Flash-Next; its own drafting (MTP, DFlash) wrote slower than without. The README's table and
+  [docs/benchmarks.md](docs/benchmarks.md) carry it, Flash-Next's rows with Keyhole's numbers of that day.
+- **SoloSpec** (the model as its own block drafter) priced for this engine and not built
+  ([docs/negative-results.md](docs/negative-results.md)).
+
+## 0.1.15 (2026-12-16)
 
 ### The engine (`engine/`)
 
@@ -44,8 +104,17 @@
 ### The app (`app/`)
 
 - **Use it from other programs**, on the Engine screen while an engine runs (folded): the addresses of its two APIs,
-  the model's id and context, and each of those programs' settings filled in, ready to copy. Nothing is written into
-  another program's settings.
+  the model's id and context, and each of those programs' settings filled in, ready to copy.
+- **OpenCode set up in one click**: **Set up OpenCode** on that card, or `node app/opencode.mjs [URL]` for an engine
+  started from a terminal, adds a provider named `keyhole` to OpenCode's own settings file (the engine's address, model,
+  context and whether it sees pictures) and makes its model OpenCode's; the file as it was is kept beside it, and
+  **Undo** (`--undo`) takes out what was added. It writes the form OpenCode 1 reads and OpenCode 2 reads too, and leaves
+  a file with comments as it is, showing the lines to add by hand ([docs/other-tools.md](docs/other-tools.md)). No
+  other program's settings are written.
+- **The Engine screen and the side bar hold still while you use them**: while the engine works they were drawn again
+  several times a second, which took away the text you selected and pulled against the mouse wheel. Now a drawing waits
+  while you scroll them, hold the mouse down in them or have text selected there, and what is newest is drawn once you
+  let go (`app/web/ui/hold.js`).
 - **Conversations parked by default** (`KEYHOLE_PARK=2`, set by the app's table and `chat.sh` for the exact modes
   where nothing is shed): programs that send requests of their own between a conversation's turns no longer make the
   engine read it again. VS Code's Copilot through its gateway sent one between every two, and the engine read 22,000
@@ -62,6 +131,9 @@
 
 ### The records
 
+- Release 0.1.15's engine measured as the app starts each file, against 0.1.14's in the same sitting, with every
+  gate's hash ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.15"); the README's table and
+  [results/now.md](results/now.md) carry its numbers.
 - Runs of every length made ahead, a chain of fewer draft steps after a short run, and the head's list cut to its
   first 16,384 tokens, each measured on release 0.1.14's engine and not kept
   ([docs/negative-results.md](docs/negative-results.md)). `lab/headlist.py` counts the drafts a list of the head's

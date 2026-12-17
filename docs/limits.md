@@ -4,16 +4,19 @@ What is not built, what was never tested, and what is known to be weak. Where th
 with its record; where they have none, this page says so rather than guess. The README's "Limits" is the short form
 of this page.
 
-## One PC, and a second
+## One PC, and two others
 
 - **Every number of record was measured on one PC** ([benchmarks.md](benchmarks.md), "The reference PC"): an RX 7900
   GRE (16 GB, driver Adrenalin 26.11.2), a Ryzen 7 7800X3D, 32 GB of DDR5-6000, one NVMe drive.
-- **One other PC has run the engine**: a contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
+- **Two other PCs have run the engine.** A contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
   with a Ryzen 9 5900X (no AVX-512) and 32 GB of DDR4. There five of the GPU's unit tests failed (four on the later
   driver) until kernels' loops over function arrays were written out, which the engine now chooses at start
   (`engine/src/unroll.rs`; [results/rx9070xt.md](../results/rx9070xt.md)). UD-IQ4_XS's code reply of 600 tokens was
   written there at 140.00 to 164.21 tok/s ([results/rx9070xt-host.md](../results/rx9070xt-host.md), "The checks
   run"). The model gates' check files were not on that PC, so its gates were not run.
+- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.16 from the
+  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 309.3 tok/s where the reference PC writes 252.61
+  ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
 - **Not verified:** any other card (NVIDIA and Intel were never tried), a card with less VRAM, less RAM, another
   drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
 - **The speeds depend on the PC's parts.** VRAM sets how many experts are fast; the RAM's rate to the CPU (61 to 63
@@ -105,10 +108,11 @@ of this page.
 
 ## The server
 
-- **One request at a time**, one engine at a time on the PC (`engine/src/server.rs`; the lock of `chat.sh`). So a
-  request's head must come within 10 s of its connection and its body within 60 s after that, and a write of a reply
-  that waits 60 s for a client that does not read ends the reply as if the client had gone
-  (`engine/src/server/http.rs`, `WAITS` and `WRITE_WAIT`): a client could otherwise hold every other one back.
+- **One request at a time**, one engine at a time on the PC (`engine/src/server.rs`; the lock of `chat.sh`). The others
+  wait, but for what needs no model: whether the server is up and which model it serves (`engine/src/server/door.rs`). So
+  a write of a reply that waits 60 s for a client that does not read ends the reply as if the client had gone: it could
+  otherwise hold every other one back. A request's head must come within 10 s of its connection and its body within 60 s
+  after that (`engine/src/server/http.rs`, `WRITE_WAIT` and `WAITS`).
 - **No authentication.** It listens on 127.0.0.1 only, but any program on the PC can use it
   ([SECURITY.md](../SECURITY.md)).
 - **Programs only, no web pages.** A request with an `Origin` header gets 403, and the server sends no CORS headers,

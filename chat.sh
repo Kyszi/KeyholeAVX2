@@ -42,6 +42,10 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 export KEYHOLE_SPARE_GB=${KEYHOLE_SPARE_GB:-0.6}
+# Every request served is drawn at the model's own temperature, top_p and top_k, whatever a client asks
+# (KEYHOLE_SAMPLING=model; "request": the client's own): VS Code's Copilot asks for nearly the most likely token at every
+# step, which makes a thinking model repeat itself without end (docs/other-tools.md). The app's table has the same.
+export KEYHOLE_SAMPLING=${KEYHOLE_SAMPLING:-model}
 engine=${KEYHOLE_ENGINE:-./engine/target/release/keyhole-engine.exe}
 models=${KEYHOLE_MODELS:-models}
 word=${1:-}

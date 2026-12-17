@@ -71,7 +71,7 @@ it ([results/avx2.md](results/avx2.md)).
 | Unit tests | `cargo test --release --manifest-path engine/Cargo.toml` | every line `0 failed` |
 | Tokenizer | `$E tokcheck $MFLASH $F/qwen-texts.bin` | every text of the fixture (329 of 329), as llama.cpp cuts them |
 | Chat format | `$E servecheck $MFLASH $F/qwen-requests.json $F/qwen-requests.bin` | 27 of 27 requests, as llama.cpp's server renders them |
-| One expert | `$E check $MFLASH $C/expert-check-qwen.bin` | the largest difference from the reference at most 1e-4 of the largest output, or the command fails (7.85e-7 of record) |
+| One expert | `$E check $MFLASH $C/expert-check-qwen.bin` | the largest difference from the reference at most 1e-4 of the largest output, or the command fails (7.85e-7 of record; 8.07e-7 on releases 0.1.14 and 0.1.15, with AVX-512 and AVX2 alike) |
 | The whole model, 46 tokens, nothing moving | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/model-check-qwen.bin --vram-gb 9 --still` | all 2,208 picks the same, KL about 1e-9, hash `f6619eb5c28cdb77` |
 | The same in short runs and as a batch | the same with `--batch 2` to `--batch 8`, and `--batch 46` | `f6619eb5c28cdb77` |
 | Experts moving | the same without `--still` | `17824bbef4fa73ec`; the picks and the KL as above |
@@ -129,6 +129,11 @@ Every number in `results/` comes from a few PCs: the reference PC (`results/rig.
 until someone runs it there, and a run of yours is a contribution in itself, with no code: above all
 an NVIDIA desktop card, a card of 8, 10 or 12 GB, an Intel card, and integrated graphics that share
 the processor's memory (Ryzen AI and the like), which no one has run yet.
+
+The quickest is one click: the app's Engine page, **Measure this PC**, measures the README's own test on your
+Qwen4-35B-A3B file (about a minute) and shows each number beside the reference PC's; **Share on GitHub** opens a new
+issue with the report filled in, which you read and send (it holds your PC's parts and the numbers, no folder or name
+of yours). From a terminal in Keyhole's folder, `node app/bench.mjs` prints the same report. Beyond that:
 
 1. **A session in the app as you use it.** Its log is `results\cache\code.log` in Keyhole's folder,
    the earlier ones in `results\cache\logs\`: counts and seconds of each request, never what was

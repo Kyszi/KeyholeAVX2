@@ -287,7 +287,9 @@ app/engine/modes.mjs WORD` prints the command a start of WORD runs.
 
 From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (OpenAI's chat-completions API on
 `http://127.0.0.1:8080/v1` and Anthropic's Messages API on `/v1/messages`), `bash code.sh WORD` (Claude Code in the
-folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. A
+folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. Without
+Git, and in a release too: `keyhole-cli list`, `keyhole-cli pull NAME` and `keyhole-cli serve NAME` list, download and
+serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself"). A
 client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
 from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
 [other-tools.md](other-tools.md) has the settings of some coding tools; the app's Engine screen gives them filled in.
@@ -315,6 +317,7 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
 | `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed`, the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
 | `KEYHOLE_PARK_GB` | the engine | the most RAM all parked contexts take together, in GB | 8 |
+| `KEYHOLE_SAMPLING` | the engine (`engine serve`) | `model`: every request drawn at the model file's temperature, top_p and top_k, whatever it asks (the log says what a request asked for where it differs); `request`: as the request asks. A client that asks for nearly the most likely token at every step, as VS Code's Copilot does, makes a thinking model repeat itself without end ([other-tools.md](other-tools.md)) | `request` (the app and `chat.sh`: `model`) |
 | `KEYHOLE_HEAD_ROOM` | the engine, the app's further switches | `1`: the drafting head's keys and values, made for the whole context, share their two buffers with the experts of a few layers, those with fewest in VRAM, in what the context has not reached; they leave as it fills them (some 180 more experts in VRAM at the start of a context, none at a full one); the same bits for the same experts. Not on a file whose experts differ in size by layer, with `KEYHOLE_LEND`, or with the moves packed straight into VRAM (`KEYHOLE_BAR`); the load says why | the head's buffers hold its keys and values alone |
 | `KEYHOLE_HEAD_SEEN` | the engine, the launchers, the app's further switches | `N`: beside `KEYHOLE_HEAD_LIST`, the drafting head's list also takes each token the context comes to hold, up to N of them (4,096 holds a long session's), so that a reply's rarer tokens, mostly ones its context already holds, are drafted too, and a shorter list drafts what a longer one does; the same text, since the model checks every draft. The launchers set 4,096 beside a list of 32,768 for the exact words of Qwen4-35B-A3B's files in 4 to 6 bits (the table below): 1.5% more written on the code reply and 2.4% deep in a long session, one text written again; `0` there keeps the list of 65,536 alone. 286 MB of RAM for the head's output matrix as its file has it ([results/qwen4-35b.md](../results/qwen4-35b.md), "The drafting head's list with the tokens the context holds") | the list alone |
 | `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/vram-scratch-balance.md](../results/vram-scratch-balance.md)) | the reference PC's |
@@ -349,7 +352,7 @@ these for the words named, each only where it is not set already; the records of
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
 `KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
-[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK` and `KEYHOLE_SSD_LOG`
+[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or

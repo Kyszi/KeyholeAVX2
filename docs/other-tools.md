@@ -4,8 +4,8 @@ The engine serves OpenAI's chat-completions API and Anthropic's Messages API on 
 app's engine and `bash serve.sh` on port 8080 (`KEYHOLE_PORT` for another). A program that speaks either can use it.
 This page gives the settings of some coding tools. The app gives the same, filled in with the running engine's
 address, model and context, on the Engine screen under "Use it from other programs", each ready to copy; and the engine
-says where it is reached when it begins to serve (`other programs: ...` in its log). Nothing in Keyhole writes another
-program's settings.
+says where it is reached when it begins to serve (`other programs: ...` in its log). Only OpenCode's settings are
+written by Keyhole, at your word, and taken out again the same way (below); every other program's are yours to paste.
 
 ## What every program needs
 
@@ -15,8 +15,10 @@ program's settings.
 | Anthropic's API, the base URL | `http://127.0.0.1:PORT` |
 | The model | the id `GET /v1/models` gives: the model file's name without `.gguf` and a split's `-00001-of-00002`, such as `Qwen4-35B-A3B-UD-IQ4_XS` (`serve --name` for another); the engine serves one model, whatever name a request gives |
 | The context | the engine's, in tokens: `GET /v1/models` gives it as `context_length`, `context_window` and `max_model_len` |
+| Whether it is up | `GET /health` (releases after 0.1.16): 503 with `{"status":"loading"}` while the model loads, then 200 with `{"status":"ok","busy":false}`, `busy` true while a request is with the model. It and `GET /v1/models` are answered while a reply is written |
 | A reply's length | a quarter of the context, as the launchers give Claude Code (`code.sh`): the rest is the prompt's |
 | The API key | none; where a program asks for one, any text |
+| Sampling | the model's own (temperature 1, top_p 0.95, top_k 20 for both models), whatever a program asks: the app and `chat.sh` set `KEYHOLE_SAMPLING=model` (below, VS Code) |
 
 Below, `PORT`, `MODEL`, `CONTEXT` and `REPLY` stand for those values (on port 8080 at a context of 262,144 with
 UD-IQ4_XS: `8080`, `Qwen4-35B-A3B-UD-IQ4_XS`, `262144`, `65536`).
@@ -45,6 +47,14 @@ does not, this line in `settings.json` does:
 ```json
 "github.copilot.llm-gateway.modelContextWindows": { "MODEL": CONTEXT }
 ```
+
+Copilot asks for nearly the most likely token at every step: its requests carry a temperature of its own (0.1, or 0),
+which no setting of VS Code's changes. A thinking model decoded so repeats itself without end, as its makers warn: in a
+session of VS Code's agent on Qwen4-35B-A3B at a context of 524,288, every written token of the agent's requests was the
+most likely one, and from its 17th request on the model wrote the same call of 84 tokens and read the same result of
+3,703, 42 times, until it was stopped. So the engine draws every request at the model's own sampling, whatever it
+asks (`KEYHOLE_SAMPLING=model`, which the app and `chat.sh` set; the log says what a request asked for); an engine
+started by hand needs it set, and `KEYHOLE_SAMPLING=request` gives a program its own way.
 
 ## Cline
 
@@ -102,11 +112,49 @@ may take):
 
 ## OpenCode
 
-A custom OpenAI-compatible provider in OpenCode's config (its documentation: Providers, "Custom provider"), with the
-base URL `http://127.0.0.1:PORT/v1`, the model `MODEL`, a context limit of `CONTEXT` and an output limit of `REPLY`, and
-no API key. The form of that file differs between OpenCode's versions (`provider` with `npm` and `options.baseURL` in
-some, `providers` with `settings.baseURL` in others), so it is not written out here: its documentation for the version
-installed has it.
+Keyhole sets OpenCode up itself: on the Engine screen, "Use it from other programs", OpenCode, **Set up OpenCode**; or,
+for an engine started by `serve.sh` or `code.sh`, from a terminal in Keyhole's folder (the address is the engine's, the
+port 8080 if none is given):
+
+```
+node app/opencode.mjs http://127.0.0.1:PORT
+node app/opencode.mjs --undo
+```
+
+It adds a provider named `keyhole` to OpenCode's own settings file, the one OpenCode reads for your user:
+`opencode.json` in `.config\opencode` in your user folder (`$XDG_CONFIG_HOME/opencode` where that is set), or
+`opencode.jsonc` there if that is the one you have. The provider is the running engine's address, model and context,
+whether the model sees pictures, and replies of up to a quarter of the context; the model is made OpenCode's. The file
+as it was is kept beside it as `opencode.json.before-keyhole` (or `.jsonc.before-keyhole`), and Undo takes out what was
+added, putting back the model OpenCode had where you did not change it since. A file with comments is left as it is,
+since writing it again would lose them; the card shows the lines to add by hand, which also go in a project's own
+`opencode.json`:
+
+```json
+{
+  "provider": {
+    "keyhole": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Keyhole",
+      "options": { "baseURL": "http://127.0.0.1:PORT/v1" },
+      "models": {
+        "MODEL": {
+          "name": "MODEL (Keyhole)",
+          "tool_call": true,
+          "limit": { "context": CONTEXT, "output": REPLY },
+          "modalities": { "input": ["text", "image"], "output": ["text"] }
+        }
+      }
+    }
+  },
+  "model": "keyhole/MODEL"
+}
+```
+
+This is the form OpenCode 1 reads (`provider`, `npm`, `options.baseURL`), which OpenCode 2 reads too, as its guide to
+moving from version 1 says; OpenCode 2's own form (`providers`, `package`, `settings.baseURL`) would stop OpenCode 1 from
+starting. Fields that OpenCode 2 warns about (`attachment`, `reasoning`) are left out. `"input": ["text"]` where the
+model does not see pictures, so that OpenCode does not send them.
 
 ## Claude Code
 
@@ -122,10 +170,48 @@ $env:CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT = "1"
 claude --model keyhole
 ```
 
+## A program that starts the engine itself
+
+`keyhole-cli`, in Keyhole's folder in releases after 0.1.16 (typed `.\keyhole-cli` in PowerShell), does without the window
+what the app does with it: for a terminal, and for a program that keeps several engines and starts the one it needs. It
+is `app/cli.mjs` on a release's own Node.js; such a program does best to start `runtime\node.exe app\cli.mjs` itself (in a clone `node
+app/cli.mjs`), so that the process it holds is the one that serves.
+
+| Command | What it does |
+|---|---|
+| `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
+| `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error |
+| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N]` | serves a file as the app would start it, until Ctrl+C. `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
+
+A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
+that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
+files. `serve` ends with status 0 when it was asked to stop, and 1 when the engine ended by itself; ended hard, it leaves
+no engine behind: a watcher stops the engine about a second later.
+
+`list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
+
+| Field | What it says |
+|---|---|
+| `name` | what `pull` and `serve` take, and the model's id in `GET /v1/models` once it is served |
+| `family`, `quant` | the model, and what the file's weights are packed in |
+| `size`, `installed` | its bytes, and whether all of it is in the folder |
+| `url`, `made_from` | its repository on Hugging Face; or no `url` and the name of the file it is made from on this PC, which `pull` makes |
+| `context`, `context_max` | the tokens of context a `serve` of it takes unless told, and the most it takes |
+| `ram_gb`, `fits` | the RAM it locks for experts, in GB; whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
+| `modes` | the word that starts it in each of its modes ([modes.md](modes.md)); its name alone starts the first |
+
 ## What was checked
 
 The settings are those each program's own documentation gives (read in December 2026), and `code.sh`'s for Claude
 Code, whose sessions on the engine are recorded in [results/client.md](../results/client.md). VS Code's
 gateway was run against the engine by a user, who found that the engine's `GET /v1/models` lacked the context's length
-under the names it reads; it gives them since. Cline, Continue, Aider and OpenCode were not run against the engine for
-this page: how fast each is and how well the model does with its prompts and tools is not measured.
+under the names it reads; it gives them since. OpenCode's settings as Keyhole writes them were checked against
+OpenCode 2.5.1's source (how it finds its files and reads a version 1 provider), and the writing and Undo by
+`app/tests/opencode.mjs` and `app/tests/app-page.mjs`; OpenCode itself was not run against the engine. Cline, Continue,
+Aider and OpenCode were not run against the engine for this page: how fast each is and how well the model does with its
+prompts and tools is not measured.
+
+`keyhole-cli serve` was run on the reference PC with UD-IQ4_XS at a context of 32,768. While the engine read a prompt of
+12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
+after 2.2 ms. The release before has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
+scripted engine; no program that keeps several engines was run with them.

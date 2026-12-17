@@ -46,7 +46,7 @@ can do and how they ask.
   `run`, `verify` and `back`, also read the prompt and check files they are given.)
 - **It opens no network connection.** It only listens.
 - **It writes no files unless told to.** Its log goes to standard error: `code.sh` puts it in
-  `results/cache/code.log`, while `serve.sh` and `chat.sh` print it in the terminal. Files are written
+  `results/cache/code.log`, while `serve.sh`, `chat.sh` and `keyhole-cli` print it in the terminal. Files are written
   only where a flag, an argument or an environment variable names one: `--save`, `--record`,
   `--learn`, `--learn-written`, `KEYHOLE_TRACE`, `KEYHOLE_SSD_LOG`, `KEYHOLE_SCORES`, and the output
   files that the commands `answer`, `mtp` and `vision` are given.
@@ -158,7 +158,7 @@ folder it is started in. What follows is that file's own rules (its header, and 
 
 ## Downloads
 
-The engine downloads nothing. The model files are downloaded by the app (below), or by hand as
+The engine downloads nothing. The model files are downloaded by the app or `keyhole-cli` (below), or by hand as
 `docs/setup.md` says for Qwen3.8-Flash-Next and `results/models.md` for the others; poppler (only
 for PDFs) as `docs/setup.md` says, with a SHA-256 to check there; llama.cpp (only to compare
 against) as `docs/benchmarks.md` says, with its zips' SHA-256 in `results/archive/baselines.md`.
@@ -170,7 +170,7 @@ result without the SHA-256 that `docs/setup.md`, step 6, gives.
 The app's own requests:
 
 - **Model files** (`app/models/download.mjs`), only when you click **Download**, or **Update** on a
-  file that has a newer release: each shard from its model's repository on Hugging Face at the
+  file that has a newer release, or ask `keyhole-cli pull` for one: each shard from its model's repository on Hugging Face at the
   revision the app pins (`app/models/catalog.mjs`), checked against the SHA-256 that the catalog
   gives for it before it takes its name; a shard that differs is deleted. The SHA-256 are in
   Keyhole's own code, so a file changed on Hugging Face is refused (`docs/app.md`, "Models").

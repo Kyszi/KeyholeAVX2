@@ -1,6 +1,7 @@
 // What the screens share: a screen's head, a card, the list of what this PC has (app/checks.mjs, as the host found
 // it), and the screens' drawing that keeps the focus and the scroll where they were.
 import { el, fill } from "../ui/dom.js";
+import { whenFree } from "../ui/hold.js";
 import { post } from "../ui/page.js";
 
 /** A screen's head: its title, a line under it, and its buttons on the right. */
@@ -9,12 +10,16 @@ export const head = (title, lede, ...actions) => el("div", { class: "screen-head
 /** A card: a heading (with a note beside it) over what it holds. */
 export const card = (title, note, ...body) => el("section", { class: "card" }, title && el("div", { class: "card-head" }, el("h2", {}, title), note && el("span", { class: "card-note" }, note)), body);
 
-/** Draws a screen whole, keeping its scroll and the control that had the focus (by its data-name). */
+/** Draws a screen whole, keeping its scroll and the control that had the focus (by its data-name). While the person
+ *  scrolls the screen, presses in it or has text selected in it, the drawing waits for them (ui/hold.js): a drawing
+ *  would take the selection away and stop the scroll where it is. */
 export function drawn(root, ...children) {
-    const scrolled = root.scrollTop, focused = root.contains(document.activeElement) ? document.activeElement.dataset.name : "";
-    fill(root, el("div", { class: "screen-column" }, children));
-    root.scrollTop = scrolled;
-    if (focused) root.querySelector(`[data-name="${focused}"]`)?.focus();
+    whenFree(root, () => {
+        const scrolled = root.scrollTop, focused = root.contains(document.activeElement) ? document.activeElement.dataset.name : "";
+        fill(root, el("div", { class: "screen-column" }, children));
+        if (root.scrollTop !== scrolled) root.scrollTop = scrolled;
+        if (focused) root.querySelector(`[data-name="${focused}"]`)?.focus();
+    });
 }
 
 // The lines of the look that are about the models' files (app/checks.mjs marks them), and those about this PC.

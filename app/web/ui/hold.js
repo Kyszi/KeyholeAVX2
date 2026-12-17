@@ -1,0 +1,46 @@
+// A part of the page that is drawn again whole many times a second while the engine works (the app's screens, the side
+// bar's Engine tab) loses what the person is doing in it at each drawing: the text they select (its nodes are replaced)
+// and a scroll still moving (the drawing puts the scroll back where it was, which pulls against the wheel). So such a
+// drawing waits while the person uses the part: scrolls it (until QUIET ms after its last scroll), holds the mouse down
+// in it, or has text selected in it. Then what is newest is drawn, once.
+const QUIET = 300; // ms after a part's last scroll
+const LONGEST = 10000; // ms a press holds the drawing at most: a release outside the window is not always told
+const scrolled = new WeakMap(), waiting = new WeakMap();
+let pressed = null, pressedAt = 0;
+document.addEventListener("pointerdown", e => { [pressed, pressedAt] = [e.target, performance.now()]; }, true);
+for (const name of ["pointerup", "pointercancel", "dragend"]) document.addEventListener(name, () => { pressed = null; }, true);
+window.addEventListener("blur", () => { pressed = null; });
+
+const selected = part => {
+    const s = document.getSelection();
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && part.contains(s.getRangeAt(0).commonAncestorContainer);
+};
+
+/** Whether the person is using `part`: scrolling it, pressing in it, or with text selected in it. */
+function busy(part) {
+    if (!scrolled.has(part)) {
+        scrolled.set(part, -Infinity);
+        part.addEventListener("scroll", () => scrolled.set(part, performance.now()), { passive: true });
+    }
+    const now = performance.now();
+    return now - scrolled.get(part) < QUIET || (!!pressed && now - pressedAt < LONGEST && part.contains(pressed)) || selected(part);
+}
+
+/** Draws with `draw` now, or once the person no longer uses `part`, with the newest drawing asked for meanwhile. */
+export function whenFree(part, draw) {
+    if (!busy(part)) {
+        waiting.delete(part);
+        return draw();
+    }
+    const asked = waiting.has(part);
+    waiting.set(part, draw);
+    if (asked) return;
+    const again = () => {
+        const newest = waiting.get(part);
+        if (!newest) return;
+        if (busy(part)) return setTimeout(again, 150);
+        waiting.delete(part);
+        newest();
+    };
+    setTimeout(again, 150);
+}

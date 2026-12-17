@@ -96,7 +96,7 @@ impl Server {
     /// times; the client sees only what follows. Else, and after the last try, the reply ends without the call,
     /// with a line that says so (`HELD_LINE`).
     pub(super) fn generate(&mut self, s: &TcpStream, r: Request, id: &str, say: &mut dyn FnMut(Option<&Event>, usize) -> bool) -> io::Result<Reply> {
-        let Request { prompt, pictures, marks, tools, mut sampler, limit, no_tools, restart, at, made, edge: shed_edge, .. } = r;
+        let Request { prompt, pictures, marks, tools, mut sampler, limit, no_tools, restart, at, made, edge: shed_edge, asked, .. } = r;
         // The request is served from here: the server remembers how far its conversation is shed. Not before: a request
         // refused for its pictures, or whose client went before its stream began, would else leave a shed remembered
         // that no reply reported (`keyhole_shed`), and the same request sent again would be rendered short without it.
@@ -143,6 +143,9 @@ impl Server {
         // app (app/host/status.mjs): counts and seconds only. A request's one line of record follows at its end.
         let fresh = prompt.len() - same;
         eprintln!("now {id}: reading {fresh} of {} prompt tokens", prompt.len());
+        if let Some((t, p, k)) = asked {
+            eprintln!("  {id}: it asked for temperature {t}, top_p {p}, top_k {k:?}: drawn at the model's own (KEYHOLE_SAMPLING=model)");
+        }
         // Where the first step left whole begins, if what is read passes it: a piece ends there and the engine
         // keeps the place, from which the next shed is read (the module's documentation).
         let edge = if std::env::var("KEYHOLE_SHED_PIN").is_ok_and(|v| v == "0") { 0 } else { at.saturating_sub(same) };

@@ -29,7 +29,8 @@ export function maker({ folder, root, engine, tell, running, done = () => {}, sa
 
     /** Begins making a file: refused while one is being made, while the engine serves, without its whole source, or
      *  where the drive lacks the room; and where it is here already, unless `again` (it was made from an earlier
-     *  release of its source: the file made takes its name over it). What follows is told to the page. */
+     *  release of its source: the file made takes its name over it). What follows is told to the page; resolves at the
+     *  make's end, however it ends. */
     function start(id, { again = false } = {}) {
         const item = find(id), from = item && find(item.from);
         if (!item?.recipe || !from) throw refuse(400, "no such file to make");
@@ -47,6 +48,7 @@ export function maker({ folder, root, engine, tell, running, done = () => {}, sa
         job = { id, state: "waiting", got: 0, of: 0, since: Date.now(), error: "", abort };
         tell();
         under = run(item, from, first, rest.map((s, i) => [s, twins[i]]), abort);
+        return under;
     }
 
     /** The engine's make, its file checked and named, then the linked shards. */

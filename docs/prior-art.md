@@ -823,6 +823,13 @@ section, and the DFlash2 page was read the same way. Nothing else of these paper
   for the 27B's MTP head (GSM8K, MATH-500, HumanEval, MBPP, MT-Bench), "2.7–3.4×" in SGLang at
   batch size 1. The Flash-Next model's `dflash-*` sidecar is a DFlash 2 draft
   (ggml-org's model page).
+- **The model as its own block drafter:** NVIDIA, "SoloSpec", arXiv 2612.23239 (2026-12-14),
+  https://github.com/NVlabs/SoloSpec: a LoRA on the target's attention and recurrent
+  projections drafts a block in one pass of the whole model (all-visible inside the block, one
+  shared set of experts on MoE), the same weights without it verify a chain or a small tree;
+  two passes or one. On Qwen3.6-35B-A3B at batch size 1, 5.0 to 6.5 tokens a pass at
+  temperature 1 and 1.46 to 1.82 times plain decoding. Priced for this engine and not built
+  ([negative-results.md](negative-results.md), "The model as its own block drafter: SoloSpec").
 - **Speculative decoding on MoE, where verifying reads more experts:**
   - Saxena et al., "Utility-Driven Speculative Decoding for Mixture-of-Experts", arXiv
     2506.20675: "draft tokens collectively activate more weights, increasing data movement and

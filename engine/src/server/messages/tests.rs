@@ -239,7 +239,29 @@ fn what_does_not_fit_is_refused_in_the_apis_words() {
 /// sampling temperature 1, top_p 0.95 and top_k 20; `fields` are added to a request of one message.
 fn read_with(tok: &Tokenizer, fields: &str) -> Result<super::super::request::Request, String> {
     let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}]{fields}}}"#)).unwrap();
-    super::super::request::request(tok, Format::Qwen, (1.0, 0.95, Some(20)), 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
+    super::super::request::request(tok, Format::Qwen, (1.0, 0.95, Some(20)), false, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
+}
+
+/// KEYHOLE_SAMPLING=model: a request is drawn at the model's temperature, top_p and top_k whatever it asks, and what it
+/// asked for is kept for the log where it differs; a value out of its range is refused all the same. Without it, a
+/// temperature of 0 is the most likely token, as asked.
+#[test]
+fn the_models_sampling_whatever_a_request_asks() {
+    let (tok, _) = bytes_and_tags();
+    let read = |model: bool, fields: &str| {
+        let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "hi"}}]{fields}}}"#)).unwrap();
+        super::super::request::request(&tok, Format::Qwen, (1.0, 0.95, Some(20)), model, 1000, &body, super::convert::prompt, &mut |_: &[u32], _: &Message| None, (None, Default::default()))
+    };
+    let greedy = read(false, r#", "temperature": 0, "top_p": 1"#).unwrap();
+    assert!(greedy.sampler.greedy() && greedy.asked.is_none());
+    let model = read(true, r#", "temperature": 0, "top_p": 1"#).unwrap();
+    let d = model.sampler.draws().expect("it draws");
+    assert!(!model.sampler.greedy() && d.temperature() == 1.0 && d.top_k() == 20);
+    assert_eq!(model.asked, Some((0.0, 1.0, Some(20))));
+    let near = read(true, r#", "temperature": 0.1"#).unwrap();
+    assert_eq!((near.sampler.draws().unwrap().temperature(), near.asked), (1.0, Some((0.1, 0.95, Some(20)))));
+    assert_eq!(read(true, "").unwrap().asked, None); // nothing asked: nothing to say
+    assert!(read(true, r#", "temperature": 3"#).is_err());
 }
 
 /// A top_k past the vocabulary is the whole vocabulary: one of 1e12 asked the sampler for 4 TB, which ended the engine.

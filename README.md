@@ -19,38 +19,43 @@
 </div>
 
 Keyhole is an inference engine written from scratch in Rust for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **250 tok/s** on Qwen4-35B-A3B and reads a 100,000-token prompt at
-**1,448 tok/s**; it runs the 125-billion-weight Qwen3.8-Flash-Next, a 102 GB file, at **61 tok/s**. It comes with an
+16 GB Radeon with 32 GB of RAM it writes **252 tok/s** on Qwen4-35B-A3B and reads a 100,000-token prompt at
+**1,445 tok/s**; it runs the 125-billion-weight Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**. It comes with an
 app that downloads the model, starts the engine and lets the model work in your folder.
 
-- **Fast.** 5.4x llama.cpp's writing speed on Qwen4-35B-A3B and 12x on Qwen3.8-Flash-Next, on the same PC, files and
-  prompt (below).
+- **Fast.** 4.6x llama.cpp's writing speed on Qwen4-35B-A3B and 9.7x on Qwen3.8-Flash-Next, against llama.cpp's newest
+  build on the same PC, files and prompt (below).
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9, and
   drafting never changes the most likely token; a drawn reply keeps the model's own distribution
   ([CONTRIBUTING.md](CONTRIBUTING.md), "The gates").
 - **Bigger than the card.** Experts live in VRAM, RAM and on the SSD, each where it pays: a 102 GB model runs on a
   16 GB GPU.
 - **Ready to work.** One app downloads (each file checked by SHA-256), starts and chats, with a live preview of what
-  the model builds. Claude Code and any OpenAI or Anthropic client can use the engine too.
+  the model builds. Claude Code, OpenCode and any OpenAI or Anthropic client can use the engine too, OpenCode set up in
+  one click ([docs/other-tools.md](docs/other-tools.md)).
 
 ## Benchmarks
 
 One PC (Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, NVMe SSD, Windows 11), the same model files and
-1,354-token code prompt, the most likely token, replies of 3,000 tokens. Keyhole as the app starts each file at a
-context of 32,768 (the 100,000-token reads at 131,072): the Qwen4-35B-A3B rows are 0.1.12's (2026-12-14), and Flash-Next's were measured in the same sitting
-as llama.cpp's, on 0.1.3 and a freshly written file. llama.cpp b12977 on Vulkan at the best of its placements.
+1,354-token code prompt, the most likely token, both on 2026-12-16. Keyhole 0.1.15 as the app starts each file at a
+context of 32,768 (the 100,000-token reads at 131,072), replies of 3,000 tokens (writing, the faster of two runs).
+llama.cpp b13358, its newest build, on Vulkan at the best of its placements for each cell: its writing is `llama-bench`'s
+250 tokens from an empty context; its server wrote slower with its own drafting (MTP or DFlash) than without.
+
+**Every number with its command, and other PCs' results** (an RX 9070 XT with a Ryzen 7 9800X3D wrote 309.3 tok/s):
+[docs/benchmarks.md](docs/benchmarks.md).
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
-| **Qwen4-35B-A3B** (UD-IQ4_XS, 32 GB): writing | **249.8 tok/s** | 45.5 tok/s | **5.5x** |
-| Qwen4-35B-A3B (UD-Q4_K_XL, 36 GB): writing | **247.2 tok/s** | not run | |
-| Qwen4-35B-A3B (UD-Q5_K_M, 42 GB): writing | **218.0 tok/s** | not run | |
-| Qwen4-35B-A3B (UD-Q6_K_XL, 52 GB): writing | **194.3 tok/s** | not run | |
-| Qwen4-35B-A3B: reading a 100,000-token prompt | **1,448 tok/s** on UD-IQ4_XS, 1,373 on UD-Q4_K_XL, 1,316 on UD-Q5_K_M, 1,282 on UD-Q6_K_XL, 1,494 on the 4-bit-experts file | not run | |
-| Qwen4-35B-A3B: reading a tool's result, 150 to 300 tokens at a time | **669 to 830 tok/s** on UD-IQ4_XS, 822 to 930 on UD-Q4_K_XL, 791 to 900 on UD-Q5_K_M, 812 to 926 on UD-Q6_K_XL | not run | |
-| **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **61.5 tok/s** | 5.3 tok/s | **12x** |
-| Qwen3.8-Flash-Next: writing, exact mode | **36.0 tok/s** | 5.3 tok/s | **7x** |
-| Qwen3.8-Flash-Next: reading the prompt | **211 to 213 tok/s** | 21.5 tok/s | **10x** |
+| **Qwen4-35B-A3B** (UD-IQ4_XS, 32 GB): writing | **252.6 tok/s** | 55.0 tok/s | **4.6x** |
+| Qwen4-35B-A3B (UD-Q4_K_XL, 36 GB): writing | **249.8 tok/s** | 43.9 tok/s | **5.7x** |
+| Qwen4-35B-A3B (UD-Q5_K_M, 42 GB): writing | **221.6 tok/s** | 36.8 tok/s | **6.0x** |
+| Qwen4-35B-A3B (UD-Q6_K_XL, 52 GB): writing | **193.7 tok/s** | 34.3 tok/s | **5.6x** |
+| Qwen4-35B-A3B: reading a 100,000-token prompt | **1,445 tok/s** on UD-IQ4_XS, 1,372 on UD-Q4_K_XL, 1,315 on UD-Q5_K_M, 1,274 on UD-Q6_K_XL, 1,480 on the 4-bit-experts file | 196.8 tok/s on UD-IQ4_XS | **7.3x** |
+| Qwen4-35B-A3B: reading a tool's result, 150 to 300 tokens at a time | **669 to 832 tok/s** on UD-IQ4_XS, 818 to 917 on UD-Q4_K_XL, 790 to 903 on UD-Q5_K_M, 810 to 929 on UD-Q6_K_XL | 258 to 420 on UD-IQ4_XS, 280 to 442 on UD-Q4_K_XL, 176 to 297 on UD-Q5_K_M, 139 to 166 on UD-Q6_K_XL | **2.0 to 5.8x** |
+| **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3 tok/s** | 5.4 tok/s | **9.7x** |
+| Qwen3.8-Flash-Next: writing, exact mode | **29.6 tok/s** | 5.4 tok/s | **5.5x** |
+| Qwen3.8-Flash-Next: reading the prompt | **196 to 198 tok/s** | 17.6 tok/s | **11x** |
 
 Every Keyhole number is exact output except Flash-Next's default mode, which stands in for the few experts only the
 SSD holds. Commands, settings and raw output: [results/vs-llamacpp.md](results/vs-llamacpp.md).
@@ -123,7 +128,7 @@ those close at hand, and never to wait.
   holds, in place, with AVX-512 or AVX2 kernels for each weight format. No expert crosses the PCIe bus to be computed.
 - **Several tokens a pass.** The model's own drafting head guesses up to 8 tokens ahead, and drafts are copied from
   the context where a reply repeats it; one pass checks them all and keeps only what the model would have written.
-  On the code reply that is 4.2 tokens a pass: 248 tok/s on UD-IQ4_XS, where it writes 112 without the head.
+  On the code reply that is 4.2 tokens a pass: 252 tok/s on UD-IQ4_XS, where it writes 112 without the head.
 - **A tool's result read fast.** The model reads what a command or a file gave in pieces: a piece of 64 tokens or
   more computes each expert once for all the positions that picked it, with the same output to the bit.
 - **Kernels made for these models.** Hand-written Vulkan kernels for every step of a layer, and CPU kernels for
@@ -139,16 +144,19 @@ stands in for those rather than wait.
 
 - **The Keyhole app**: the model reads, writes and runs things in your folder, each step shown, commands asked first.
 - **Claude Code**: `bash code.sh qwen4-35b-iq4xs` in the folder to work in, or the app's "Open in Claude Code".
-- **Any OpenAI or Anthropic client**: `bash serve.sh qwen4-35b-iq4xs` serves both APIs at `http://127.0.0.1:8080/v1`,
-  with streaming, tool calls and pictures.
+- **Any OpenAI or Anthropic client**: `keyhole-cli serve qwen4-35b-iq4xs` (or `bash serve.sh qwen4-35b-iq4xs`) serves
+  both APIs at `http://127.0.0.1:8080/v1`, with streaming, tool calls and pictures; `keyhole-cli list` names the models.
+  Releases after 0.1.16 have `keyhole-cli` ([docs/other-tools.md](docs/other-tools.md)).
 
 ## Limits
 
-- Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. One other has run the engine: a contributor's
+- Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. Two others have run the engine: a contributor's
   RX 9070 XT (RDNA4) with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels
-  compiled another way, now chosen at start. Cards with less VRAM, NVIDIA and Intel cards, and less RAM may
-  work but are not verified. On Linux the engine, pictures and the app's own window run too, checked on an AMD
-  integrated GPU and on the RX 9070 XT above (`docs/setup.md`, "Linux"; `docs/linux-app.md`; `results/linux.md`).
+  compiled another way, now chosen at start; and an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 309.3 tok/s in the
+  app's Measure this PC ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"). On Linux, a Radeon 890M integrated GPU
+  ran the engine, and an RX 9070 XT ran the engine, pictures and native app window (`docs/setup.md`, "Linux";
+  [docs/linux-app.md](docs/linux-app.md); [results/linux.md](results/linux.md)). Lemonade integration on an AMD Ryzen AI 9 HX PRO 370
+  is not recorded; NVIDIA and Intel GPUs and other Linux distros remain unverified.
 - One request at a time.
 - A long context costs speed as it fills, and past 131,072 tokens Qwen4-35B-A3B holds its keys in 16 bits, which
   moves its output a little.

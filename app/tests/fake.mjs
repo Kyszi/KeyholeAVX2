@@ -176,6 +176,21 @@ if (process.argv[2] === "serve") {
 // engine's form, and status 1 where a start would stop. A model file whose text begins with "flash" is Flash-Next's,
 // any other Qwen4-35B-A3B's; one that begins with "no-table" has no n-gram table unless --ple gives one, and "not gguf"
 // is none. FAKE_INSPECT_MS: how long it takes.
+// The engine's `run` of a prompt file, for "Measure this PC" (app/bench.mjs, app/tests/bench.mjs, app-page.mjs): the lines
+// the real engine's run prints that the app reads, for a prompt of the file's tokens (4 bytes each), --tokens written and
+// --batch; FAKE_RUN_MS: how long it takes; FAKE_RUN_FAIL: it ends with status 1, as a load that fails does.
+if (process.argv[2] === "run") {
+    const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
+    await sleep(+(process.env.FAKE_RUN_MS ?? 0));
+    if (process.env.FAKE_RUN_FAIL) { console.error("the model's file could not be read"); process.exit(1); }
+    const tokens = Math.floor(fs.statSync(args[2]).size / 4), written = +(flag("--tokens") ?? 20), batch = +(flag("--batch") ?? tokens);
+    console.log(`loaded in 1.0 s: ${batch < tokens ? 6622 : 6305} experts in VRAM, room for 9322 in RAM (locked)`);
+    console.log(`written: [${Array.from({ length: 3 }, (_, i) => 100 + i).join(", ")}]`);
+    console.log(`prompt, in batches of up to ${Math.min(batch, tokens)}: ${tokens} tokens in 1.4 s = ${(tokens / 1.4).toFixed(2)} tok/s`);
+    console.log(`written: ${written} tokens in 12.0 s = ${(written / 12).toFixed(2)} tok/s`);
+    if (flag("--head")) console.log(`  with the head: ${Math.round(written / 4.2)} passes, 4.20 tokens a pass; 10 drafts made, 8 kept`);
+    process.exit(0);
+}
 if (process.argv[2] === "inspect") {
     const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
     await sleep(+(process.env.FAKE_INSPECT_MS ?? 0));

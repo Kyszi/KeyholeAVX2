@@ -305,10 +305,14 @@ model's width (`docs/qwen4-35b.md`, "Pictures"). Files: `engine/src/qwen4_vision
 
 ## The server and its two APIs
 
-`engine serve` (`engine/src/server.rs`) listens on 127.0.0.1 only, port 8080 unless told, and answers one request at a
-time. It answers programs, not web pages: a request with an `Origin` header, or under a `Host` that is not this PC's,
+`engine serve` (`engine/src/server.rs`) listens on 127.0.0.1 only, port 8080 unless told, and gives the model one request
+at a time. It answers programs, not web pages: a request with an `Origin` header, or under a `Host` that is not this PC's,
 gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the model's calls.
 
+- **The door** (`server/door.rs`) takes each connection and reads its request on a thread of its own, so that what needs
+  no model is answered while a reply is written: `GET /health` (503 while the model loads, then 200 and whether a request
+  is with the model), `GET /v1/models`, every refusal. The other requests wait in the model's line, in the order they
+  came; one whose client went away meanwhile is dropped, before it takes the context from the conversation that holds it.
 - **The APIs**: OpenAI's chat completions (`POST /v1/chat/completions`, `GET /v1/models`) and Anthropic's Messages API
   (`POST /v1/messages`, `/v1/messages/count_tokens`; `server/messages.rs`), which Claude Code and the app speak. Both
   stream and carry tool calls. `GET /v1/models` gives the context's tokens as `context_length`, `context_window` and
@@ -353,6 +357,7 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
 
   From a terminal: code.sh -> chat.sh -> engine serve, then claude --bare on it
                    serve.sh -> chat.sh -> engine serve;  chat.sh alone: engine chat
+                   keyhole-cli serve (app/cli.mjs) -> engine serve, as the app starts it
 ```
 
 - **The app** (`app/`, [app.md](app.md)): its host starts, stops and restarts the engine itself, with no shell, a mode's
@@ -366,6 +371,9 @@ gets 403 ([SECURITY.md](../SECURITY.md)). It runs no tools: the client runs the 
 - **`chat.sh`** turns a mode's word into the engine's files and flags for the terminal (`bash chat.sh models`), takes the
   lock that keeps one engine running at a time (`.git/rig.lock`), and starts the engine: a context of 32,768 unless
   `KEYHOLE_CTX` says more, RAM by file (24 GB for Flash-Next), the vision part when serving.
+- **`keyhole-cli`** (`app/cli.mjs`) is the app's catalog, downloads, settings and starts without its window: the models
+  listed, for a person or as JSON, downloaded and served ([other-tools.md](other-tools.md), "A program that starts the
+  engine itself").
 - **`code.sh`** starts the server, then Claude Code with `--bare` (no plugins, hooks, memory or long system prompt), the
   tools Bash, Edit and Read, and `app/claude/tools-server.mjs`'s `mcp__files__write`, `mcp__web__search` and
   `mcp__web__fetch` (`code-mcp.json`). With `KEYHOLE_SERVED=1` it starts only Claude Code, on the app's engine.
@@ -427,7 +435,7 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/tokenizer.rs` and `tokenizer/` | text to tokens and back, as llama.cpp gives them; `letters.rs`, the Unicode classes it needs |
 | `engine/src/sampling.rs` | the next token from the logits: the most likely, or a draw with temperature, top-k and top-p |
 | `engine/src/json.rs` | a JSON parser and writer of the engine's own |
-| `engine/src/server.rs` and `server/` | `engine serve`: `http.rs`, `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself), `park.rs` (conversations parked in RAM while another is served, `KEYHOLE_PARK`); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
+| `engine/src/server.rs` and `server/` | `engine serve`: `door.rs` (the connections, and the answers that need no model), `http.rs`, `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself), `park.rs` (conversations parked in RAM while another is served, `KEYHOLE_PARK`); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
 | `engine/src/make.rs` and `make/` | `engine make`: the files made on this PC, byte for byte as llama-quantize made them |
 | `engine/src/bin/kbench/` | the kernel benchmark: a token's GPU part without the model file, RAM's rate, each rewrite's bits against the kernel it replaced (`main.rs` lists the names) |
 | `engine/src/bin/vramtake.rs` | takes the GPU's memory in steps beside an engine and prints Windows' counters (`results/qwen-vram.md`) |

@@ -1,13 +1,13 @@
 //! `serve`: the HTTP server (server.rs) on Qwen3.8-Flash-Next or Qwen4-35B-A3B.
 
 use super::chat::open_qwen;
-use keyhole_engine::server::{self, Server};
+use keyhole_engine::server::{self, Door, Server};
 use std::io;
 use std::path::Path;
 
 /// OpenAI's chat-completions API over HTTP on 127.0.0.1 (server.rs).
 pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ctx: usize) -> io::Result<()> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))?; // before the model loads: a port in use fails at once
+    let door = Door::open(std::net::TcpListener::bind(("127.0.0.1", port))?)?; // before the model loads: a port in use fails at once, and /health says that it loads
     let g = keyhole_engine::sources::read_model(model)?;
     keyhole_engine::sources::require_table(&g, model)?; // before the port's wait for a load that would stop
     let format = server::Format::of(&g).map_err(io::Error::other)?; // before the model loads too
@@ -42,5 +42,5 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
             println!("  stale parts of a history leave: a prompt of {mark} tokens or more is shed to its last {whole} steps at most{bound}, and a short form of the others");
         }
     }
-    server.run(listener)
+    server.run(door)
 }

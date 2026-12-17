@@ -139,8 +139,60 @@ fn a_web_pages_body_is_not_held() {
     client.join().unwrap();
 }
 
+/// A request sent to the server at `at`, and its whole answer.
+fn ask(at: std::net::SocketAddr, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect(at).unwrap();
+    c.write_all(request.as_bytes()).unwrap();
+    let mut said = String::new();
+    c.read_to_string(&mut said).unwrap();
+    said
+}
+
+/// What needs no model is answered while the model loads and while it works: before the door, all of it waited until the
+/// reply being written had ended.
+#[test]
+fn the_door_answers_while_the_model_loads_and_works() {
+    use super::door::{Door, To};
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(150));
+    let door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+    let at = door.at;
+    let get = move |path: &str| ask(at, &format!("GET {path} HTTP/1.1\r\nHost: {at}\r\n\r\n"));
+    let post = |path: &str| {
+        let mut c = TcpStream::connect(at).unwrap();
+        c.write_all(format!("POST {path} HTTP/1.1\r\nHost: {at}\r\nContent-Length: 2\r\n\r\n{{}}").as_bytes()).unwrap();
+        c
+    };
+    // The model loads: /health says so, beside a client that sends nothing, and the model's name waits for the load.
+    let _silent = TcpStream::connect(at).unwrap();
+    let loading = get("/health");
+    assert!(loading.starts_with("HTTP/1.1 503 Service Unavailable\r\n") && loading.ends_with(r#"{"status":"loading"}"#), "{loading}");
+    let models = std::thread::spawn(move || get("/v1/models"));
+    wait();
+    assert!(!models.is_finished());
+    door.loaded("the model".into());
+    assert!(models.join().unwrap().ends_with("\r\n\r\nthe model"));
+    assert!(get("/health").ends_with(r#"{"status":"ok","busy":false}"#), "{}", get("/health"));
+    // A request is with the model, and what needs none is answered all the same.
+    let _chat = post("/v1/chat/completions");
+    let asked = door.next().unwrap();
+    assert!(matches!(asked.to, To::Chat) && asked.body == b"{}");
+    assert!(get("/health").ends_with(r#"{"status":"ok","busy":true}"#), "{}", get("/health"));
+    assert!(get("/v1/models?of=it").starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(get("/v1/nothing").starts_with("HTTP/1.1 404 "));
+    assert!(ask(at, "GET /health HTTP/1.1\r\nHost: evil.example\r\n\r\n").starts_with("HTTP/1.1 403 "));
+    // A request whose client goes away while it waits never reaches the model; the one after it does.
+    drop(post("/v1/messages"));
+    wait();
+    let _count = post("/v1/messages/count_tokens");
+    drop(asked);
+    assert!(matches!(door.next().unwrap().to, To::Count));
+}
+
 /// A request that comes a byte at a time is refused once its head's or its body's time is up, however often the
-/// bytes come: the server, which serves one connection at a time, waited for each byte up to 60 s before.
+/// bytes come: the server waited for each byte up to 60 s before.
 #[test]
 fn a_request_that_comes_slowly_is_refused_in_time() {
     use super::http::read_request;

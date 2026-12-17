@@ -49,7 +49,10 @@ export function plan(choice, env = {}, root = KEYHOLE, extra = []) {
     const { file } = start, exact = start.mode.name === "Exact";
     const at = p => (path.isAbsolute(p) ? p : path.join(root, p)), there = p => fs.existsSync(at(p));
     const models = env.KEYHOLE_MODELS || "models";
-    const vars = { KEYHOLE_SPARE_GB: env.KEYHOLE_SPARE_GB ?? "0.6" }; // chat.sh's: the engine's own is 0.5, and why 0.6 is there
+    // chat.sh's: the GPU memory left free (the engine's own is 0.5, and why 0.6 is there), and every request drawn at the
+    // model's own sampling, whatever a client asks (KEYHOLE_SAMPLING=model: VS Code's Copilot asks for nearly the most
+    // likely token, which makes a thinking model repeat itself; engine/src/server/request.rs, `model_sampling`).
+    const vars = { KEYHOLE_SPARE_GB: env.KEYHOLE_SPARE_GB ?? "0.6", KEYHOLE_SAMPLING: env.KEYHOLE_SAMPLING ?? "model" };
     const ctx = String(env.KEYHOLE_CTX ?? 32768), ram = gb => String(env.KEYHOLE_RAM_GB ?? gb);
     const used = [], without = [], faster = [];
     const wanted = (f, id) => { const found = there(f); (found ? used : without).push(id); return found; };
@@ -174,7 +177,7 @@ function ownPlan(own, env, root, extra) {
     if (!family) return { error: `${own.name} is not a file of Qwen4-35B-A3B or Qwen3.8-Flash-Next by its last check: check it again before a start` };
     if (!there(own.model)) return { error: `${own.name} needs its model file, ${own.model}, which is not there` };
     if (own.ple && !there(own.ple)) return { error: `${own.name} needs its n-gram table's file, ${own.ple}, which is not there` };
-    const vars = { KEYHOLE_SPARE_GB: env.KEYHOLE_SPARE_GB ?? "0.6" }, ctx = String(env.KEYHOLE_CTX ?? 32768), used = [], without = [];
+    const vars = { KEYHOLE_SPARE_GB: env.KEYHOLE_SPARE_GB ?? "0.6", KEYHOLE_SAMPLING: env.KEYHOLE_SAMPLING ?? "model" }, ctx = String(env.KEYHOLE_CTX ?? 32768), used = [], without = [];
     const wanted = (f, id) => { const found = there(f); (found ? used : without).push(id); return found; };
     const warm = there(family.warm[0]) ? family.warm[0] : family.warm[1];
     const mtp = env.KEYHOLE_HEAD === "0" || own.mtp === "off" ? ["--no-mtp"]

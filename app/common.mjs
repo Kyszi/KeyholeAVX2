@@ -1,13 +1,16 @@
-// Small things the app's parts share: where the app and Keyhole are, paths as Windows compares them, the file a
-// tool's call names, an error the HTTP server answers with its status, and a file's digest.
+// Small things the app's parts share: where the app, Keyhole and the app's own files are, paths as Windows compares them,
+// the file a tool's call names, an error the HTTP server answers with its status, and a file's digest.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The app's folder (app/), and Keyhole's own: the one app/ is in (the repository, or the unpacked release). */
 export const APP = path.dirname(fileURLToPath(import.meta.url));
 export const KEYHOLE = path.dirname(APP);
+/** The folder of what the app keeps for this PC's user: its settings, its conversations. */
+export const DATA = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".local", "share"), "Keyhole");
 
 export const WINDOWS = process.platform === "win32";
 // Windows looks for a program named without a path (git, where, netstat, powershell, tasklist, ...) in the current

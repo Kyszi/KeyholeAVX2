@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CTX as BENCH_CTX, bencher } from "./bench.mjs";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
 import { fit, fits, fitsAt } from "./fit.mjs";
@@ -298,7 +299,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
@@ -323,6 +324,17 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         return [s.word, { error: p.error ?? "", used: p.used ?? [], without: p.without ?? [], faster: p.faster ?? [] }];
     }));
     const env = more => shellEnv(bash, more);
+    // "Measure this PC" (bench.mjs): each run as a start of the file would be at the README's context, this PC's settings
+    // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
+    // and flags of the settings go into its report.
+    const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line),
+        running: () => !!child || starting() || phase === "stopping" || makes.busy() || anew.busy(),
+        vars: word => {
+            const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
+            delete given.env.KEYHOLE_LORA;
+            const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
+            return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra };
+        } });
     // What this PC has (app/checks.mjs): before the first start (no load kept yet), after a start that failed, and
     // when the person asks. One look at a time.
     let checked = null;
@@ -524,6 +536,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         /** The host's end: a Claude Code that is open keeps the engine until its terminal is closed; then it stops. */
         async end() {
             await makes.stop(); // a file being made is not left half written, nor the engine making it running
+            await bench.stop(); // nor a measurement's engine left running, or the rig held
             await anew.stop(); // nor robocopy writing a file anew, its copy left, or the rig held
             if (terminal) { hooks.say("app: the window is closed; the engine stays until Claude Code's terminal is closed"); await new Promise(resolve => closed.push(resolve)); }
             return stop();
@@ -547,14 +560,25 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             "POST /api/app/start": b => {
                 if (anew.busy()) throw refuse(409, "the model's files are being written anew: wait for it, or stop it");
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
+                if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
                 if (child || starting() || phase === "stopping") throw refuse(409, "the engine runs: stop it first, or restart it");
                 if (hooks.busy()) throw refuse(409, "a reply is being written: stop it first");
                 begin(choose(b));
                 return {};
             },
             "POST /api/app/stop": () => { stop(); return {}; },
+            // Measure this PC (bench.mjs); with `stop`, the engine that serves is stopped first, the person's click asking for it.
+            "POST /api/app/bench": async b => {
+                if (makes.busy() || anew.busy()) throw refuse(409, "a model file is being made or written anew: wait for it, or stop it");
+                if (b.stop === true) await stop();
+                bench.start(String(b.word ?? ""));
+                return {};
+            },
+            "POST /api/app/bench-stop": async () => { await bench.stop(); return {}; },
+            "POST /api/app/bench-save": () => ({ file: bench.save() }),
             "POST /api/app/restart": b => {
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
+                if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
                 const choice = choose(b);
                 if (child || starting() || phase === "stopping") { next = choice; stop(); } else begin(choice);
                 return {};

@@ -170,6 +170,31 @@ try {
     await pick("file", "Qwen3.8-Flash-Next-IQ4_NL");
     await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen again");
 
+    // Measure this PC (app/bench.mjs), folded under the choices: the IQ4_XS file here, measured by the scripted engine's
+    // runs; the numbers beside the reference PC's (no drafting head here: no tokens a pass); Share opens GitHub's form,
+    // filled in; Save writes the report into the Downloads folder (here the scratch home's).
+    const BENCH = `document.querySelector('[data-name="bench"]')`;
+    assert.deepStrictEqual(await page.run(`[${BENCH}.open, ${BENCH}.querySelector(".mono")?.textContent, ${BENCH}.querySelector('[data-name="bench-go"]').textContent]`),
+        [false, "Qwen4-35B-A3B-UD-IQ4_XS", "Measure"]);
+    await page.run(`${BENCH}.querySelector("summary").click()`);
+    await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
+    await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
+    assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
+        [["Writing, tok/s", "250.0", "252.6"], ["Tokens a pass", "–", "4.20"], ["Reading the prompt, tok/s", "967.1", "951.2"], ["A tool's result, tok/s", "857.1", "832.1"], ["Experts in VRAM", "6,305", "6,306"]]);
+    const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
+    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 252.6 |")],
+        ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
+    const homes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+    Object.assign(process.env, { USERPROFILE: box.home, HOME: box.home });
+    fs.mkdirSync(path.join(box.home, "Downloads"), { recursive: true });
+    await page.run(`${BENCH}.querySelector('[data-name="bench-save"]').click()`);
+    await page.until(`/^Saved: /.test(${BENCH}.querySelector(".connect-act .small.muted")?.textContent ?? "")`, "the report saved");
+    for (const [k, v] of Object.entries(homes)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    const benchFile = fs.readdirSync(path.join(box.home, "Downloads")).find(f => /^Keyhole-benchmark-.+\.md$/.test(f));
+    assert.ok(benchFile && fs.readFileSync(path.join(box.home, "Downloads", benchFile), "utf8").startsWith("# Benchmark: "), benchFile);
+    await shot("2c-bench");
+    await page.run(`${BENCH}.querySelector("summary").click()`);
+
     // 3. Start: the scripts run, the shelf fills while the model loads, and the load's own line ends it. In the chat
     // meanwhile the top bar and the right bar say so; when the engine answers, the chat is ready.
     await pick("mode", "qwen");
@@ -235,6 +260,31 @@ try {
     const [, , [shell, metadata]] = await told();
     assert.deepStrictEqual([shell.split("\n")[2], JSON.parse(metadata)], [`aider --model openai/scripted`,
         { "openai/scripted": { max_input_tokens: ctx - out, max_output_tokens: out, max_tokens: out, litellm_provider: "openai", mode: "chat" } }]);
+    // OpenCode, with its settings in the scratch folder ($XDG_CONFIG_HOME, which the host reads at each call): set up from
+    // the card, its file as OpenCode reads it and the lines shown alike, then taken out by Undo.
+    const xdg = process.env.XDG_CONFIG_HOME, settings = path.join(box.home, "xdg", "opencode", "opencode.json");
+    process.env.XDG_CONFIG_HOME = path.join(box.home, "xdg");
+    await page.run(`document.querySelector('[data-name="connect-opencode"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-set"]')`, "OpenCode's button");
+    await page.run(`document.querySelector('[data-name="opencode-set"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-undo"]')`, "OpenCode set up");
+    const written = JSON.parse(fs.readFileSync(settings, "utf8")), [, , [lines]] = await told();
+    assert.deepStrictEqual([written.model, written.provider.keyhole.options.baseURL, written.provider.keyhole.models.scripted.limit],
+        ["keyhole/scripted", `${url}/v1`, { context: ctx, output: out }]);
+    assert.deepStrictEqual(JSON.parse(lines), { provider: written.provider, model: written.model });
+    await page.run(`document.querySelector('[data-name="opencode-undo"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="opencode-set"]')`, "OpenCode's set-up taken out");
+    assert.strictEqual(fs.existsSync(settings), false);
+    if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = xdg;
+    // Text selected on the Engine screen holds its drawing (ui/hold.js): the selection stays while the engine's figures
+    // move, and the screen is drawn again once it is let go.
+    await page.run(`(() => { const n = window.held = document.querySelector('[data-name="connect"] .fact dd span'), r = document.createRange();
+        r.selectNodeContents(n); getSelection().removeAllRanges(); getSelection().addRange(r); })()`);
+    await sleep(2500);
+    assert.deepStrictEqual(await page.run(`[window.held.isConnected, getSelection().toString() === window.held.textContent]`), [true, true]);
+    await page.run(`getSelection().removeAllRanges()`);
+    await page.until(`!window.held.isConnected`, "the Engine screen drawn again once the selection is let go");
     await page.key("Escape");
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Engine"));
@@ -371,7 +421,7 @@ try {
     await page.run(`${field("vramGb")}.focus()`);
     assert.strictEqual(await page.run(`getComputedStyle(${SAYS}).webkitLineClamp`), "none");
     await page.run(`${field("vramGb")}.blur()`);
-    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SSD_LOG"]);
+    assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SAMPLING", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");
     await page.run(`${field("reset-all")}.click()`);
