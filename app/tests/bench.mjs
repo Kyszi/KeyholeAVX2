@@ -39,7 +39,8 @@ try {
     assert.ok(r.text.includes("| Writing: the code reply of 3,000 tokens, tok/s | **180.4** | 252.6 |"), r.text);
     assert.ok(r.text.includes("| Tokens a pass (the drafting head) | **4.10** | 4.20 |"));
     assert.ok(r.text.includes("| Experts in VRAM, of 10,240 | **5,000** | 6,306 |"));
-    assert.ok(r.text.includes("AMD Radeon RX 7900 GRE, 16 GB, driver 32.0.32029.2010; AMD Ryzen 7 7800X3D 8-Core Processor (16 threads); 32 GB of RAM; Windows "));
+    const platform = process.platform === "linux" ? `Linux ${os.release()}` : "Windows ";
+    assert.ok(r.text.includes(`AMD Radeon RX 7900 GRE, 16 GB, driver 32.0.32029.2010; AMD Ryzen 7 7800X3D 8-Core Processor (16 threads); 32 GB of RAM; ${platform}`));
     assert.ok(r.text.includes("; 16 GB of RAM locked for experts") && r.text.includes("Settings beyond the app's own: KEYHOLE_X=1"));
     for (const own of [os.homedir(), os.userInfo().username, top]) assert.ok(!r.text.includes(own) && !r.title.includes(own), own);
     const url = new URL(r.url);

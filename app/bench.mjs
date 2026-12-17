@@ -74,11 +74,17 @@ export function parse(text) {
 
 const num = (n, places = 1) => (n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places }));
 const gb = bytes => Math.round(bytes / 1024 ** 3);
-/** Windows as people name it: its version from the build (os.release() says 10.0.BUILD for Windows 10 and 11 alike). */
-const windows = () => { const build = +os.release().split(".")[2] || 0; return build ? `Windows ${build >= 22000 ? 11 : 10} (build ${build})` : `Windows ${os.release()}`; };
-/** This PC in one line of the report: the GPU, its memory and driver, the CPU, RAM and Windows. */
+/** The operating system in the report; Windows' build number distinguishes Windows 10 and 11. */
+const platformLine = () => {
+    if (process.platform === "win32") {
+        const build = +os.release().split(".")[2] || 0;
+        return build ? `Windows ${build >= 22000 ? 11 : 10} (build ${build})` : `Windows ${os.release()}`;
+    }
+    return process.platform === "linux" ? `Linux ${os.release()}` : `${os.platform()} ${os.release()}`;
+};
+/** This PC in one line of the report: the GPU, its memory and driver, the CPU, RAM and operating system. */
 export const pcLine = pc => [pc?.gpu ? `${pc.gpu.name}, ${gb(pc.gpu.bytes)} GB${pc.gpu.driver ? `, driver ${pc.gpu.driver}` : ""}` : "GPU not read",
-    pc?.cpu ? `${pc.cpu.name} (${pc.cpu.threads} threads)` : "CPU not read", pc?.ram ? `${gb(pc.ram)} GB of RAM` : "RAM not read", windows()].join("; ");
+    pc?.cpu ? `${pc.cpu.name} (${pc.cpu.threads} threads)` : "CPU not read", pc?.ram ? `${gb(pc.ram)} GB of RAM` : "RAM not read", platformLine()].join("; ");
 
 /** The report of a measurement `got` ({ writing, pass, prompt, vram, tool }) of the start `word` on this PC `pc`, with
  *  the RAM it locked for experts (`ram`, GB) and `extra` (the settings it ran with beyond the app's own): its title, its

@@ -77,6 +77,10 @@ try {
     assert.deepEqual([code, err, JSON.parse(out).models.filter(m => m.installed).map(m => m.name)], [0, "", [IQ4]]);
     [code, out] = await whole(["list"]);
     assert.ok(code === 0 && new RegExp(`^${IQ4} +32\\.0 GB  yes   experts IQ4_XS`, "m").test(out) && out.trim().endsWith(`The models' folder: ${folder}`), out);
+    const command = spawnSync(path.join(KEYHOLE, "keyhole-cli"), ["list", "--json"], { encoding: "utf8", env: { ...env, KEYHOLE_MODELS: folder }, windowsHide: true });
+    assert.equal(command.status, 0, command.stderr);
+    assert.equal(command.stderr, "");
+    assert.deepEqual(JSON.parse(command.stdout).models.filter(m => m.installed).map(m => m.name), [IQ4]);
     for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
     assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [1, "", "--ctx needs a value after it\n"]);
     assert.deepEqual(await whole(["serve", "qwen4-35b-q5km"]), [1, "", `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);

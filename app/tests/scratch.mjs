@@ -29,7 +29,12 @@ export function sparse(dir, files) {
     for (const [name, size] of Object.entries(files)) {
         const file = path.join(dir, name);
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        for (const args of [["file", "createnew", file, "0"], ["sparse", "setflag", file], ["file", "seteof", file, String(size)]]) spawnSync("fsutil", args, { stdio: "ignore" });
+        if (process.platform === "win32") {
+            for (const args of [["file", "createnew", file, "0"], ["sparse", "setflag", file], ["file", "seteof", file, String(size)]]) spawnSync("fsutil", args, { stdio: "ignore" });
+        } else {
+            const fd = fs.openSync(file, "w");
+            try { fs.ftruncateSync(fd, size); } finally { fs.closeSync(fd); }
+        }
     }
 }
 

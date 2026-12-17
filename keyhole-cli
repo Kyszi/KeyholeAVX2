@@ -1,0 +1,9 @@
+#!/bin/sh
+# keyhole-cli, the models listed, downloaded and served without the window.
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+node="$here/runtime/bin/node"
+if [ ! -x "$node" ]; then
+    node=$(command -v node) || { printf '%s\n' 'keyhole-cli needs Node.js on PATH' >&2; exit 127; }
+fi
+exec "$node" "$here/app/cli.mjs" "$@"

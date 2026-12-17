@@ -53,7 +53,7 @@ copy(`${built}/keyhole-engine`, "bin/keyhole-engine");
 copy(`${built}/Keyhole`, "Keyhole");
 copy("app/native/icons/keyhole.png", "keyhole.png");
 for (const f of ["qwen-warm-wiki-1200.bin", "qwen4-35b-warm-wiki-1200.bin"]) copy(`engine/fixtures/${f}`);
-for (const f of ["code.sh", "code-mcp.json", "README.md", "LICENSE", "NOTICE", "CREDITS.md", "SECURITY.md", "CHANGELOG.md"]) copy(f);
+for (const f of ["keyhole-cli", "code.sh", "code-mcp.json", "README.md", "LICENSE", "NOTICE", "CREDITS.md", "SECURITY.md", "CHANGELOG.md"]) copy(f);
 for (const f of ["app.md", "setup.md", "modes.md", "limits.md", "linux-app.md"]) copy(`docs/${f}`);
 fs.mkdirSync(path.join(out, "runtime"), { recursive: true });
 run("tar", ["-x", "-J", "-f", nodeTar, "-C", path.join(out, "runtime"), "--strip-components", "1", `node-v${NODE.version}-linux-x64/bin/node`, `node-v${NODE.version}-linux-x64/LICENSE`]);
@@ -81,7 +81,7 @@ EOF
 command -v update-desktop-database > /dev/null && update-desktop-database "$apps" 2> /dev/null || true
 echo "Keyhole is in the menu: $apps/keyhole.desktop"
 `, { mode: 0o755 });
-for (const f of ["Keyhole", "bin/keyhole-engine", "runtime/bin/node", "code.sh"]) fs.chmodSync(path.join(out, ...f.split("/")), 0o755);
+for (const f of ["Keyhole", "keyhole-cli", "bin/keyhole-engine", "runtime/bin/node", "code.sh"]) fs.chmodSync(path.join(out, ...f.split("/")), 0o755);
 
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
 const own = walk(out).map(f => path.relative(out, f).split(path.sep).join("/"));
