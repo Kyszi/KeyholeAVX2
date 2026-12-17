@@ -460,9 +460,10 @@ use crate::store::Store;
 use crate::tiers::{self, plan, Trace};
 use crate::{cpu, kernels, qwen4_kernels as k};
 use ash::vk;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::windows::fs::{FileExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 use std::path::Path;
 use std::time::Instant;
 use wgpu::{BindGroup, Buffer, BufferUsages, ComputePipeline};
@@ -1146,7 +1147,7 @@ pub struct Qwen4 {
     filed: Vec<Buffer>,  // the shared buffers that hold the attention layers' keys and values from byte 0 on, `key_bytes` a position: for `park`
     raw_ring: usize,
     checkpoints: Vec<Checkpoint>, // of the sequence so far, by position (`keep`, `rewind`)
-    pinned: [Option<usize>; 2],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
+    pinned: [Option<usize>; keep::STAYS],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
     spare: Vec<Buffer>,           // the memory of checkpoints that are gone, for the next ones
     logits_buffer: Buffer,
     record_buffer: Buffer, // with `record`: h of every layer, [layer][RECORDED][d]

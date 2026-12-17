@@ -17,7 +17,6 @@ mod one;
 mod update;
 mod window;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{RunEvent, Url};
@@ -28,7 +27,7 @@ const HOST_ENDS: Duration = Duration::from_secs(30);
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let alone = args.iter().position(|a| a == "--url").map(|at| args.get(at + 1).and_then(|a| Url::parse(a).ok()));
-    let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Keyhole");
+    let data = one::data().join("Keyhole");
     let (first, host) = match alone {
         Some(Some(address)) => (address, None),
         Some(None) => return one::say("Keyhole.exe --url needs the address of a host, as http://127.0.0.1:PORT/."),
@@ -37,7 +36,7 @@ fn main() {
                 return; // the first one's window is in front now
             }
             let Some(home) = host::home() else {
-                return one::say("Keyhole's files are not beside Keyhole.exe. Unpack the whole zip, and start Keyhole.exe from the folder it made.");
+                return one::say(one::NOT_BESIDE);
             };
             // An update cut short is finished first, while this program holds the app, so that the host starts whole.
             update::finish(&home);
@@ -58,6 +57,7 @@ fn main() {
             let host = host.clone();
             move |app| {
                 window::open(app.handle(), first, data.join("window"))?;
+                one::listen(app.handle()); // Linux: a second start's word, to bring this window to the front
                 if let Some(host) = host {
                     let app = app.handle().clone();
                     std::thread::spawn(move || host::follow(app, host));
@@ -72,7 +72,7 @@ fn main() {
             if let Some(host) = &host {
                 host.release();
             }
-            return one::say(&format!("Keyhole could not open its window: {e}. It needs WebView2, which Windows 11 has."));
+            return one::say(&format!("Keyhole could not open its window: {e}. {}", one::NEEDS));
         }
     };
     app.run(move |app, event| {

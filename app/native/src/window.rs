@@ -39,6 +39,10 @@ const LEAST: (f64, f64) = (480.0, 560.0);
 
 /// Opens the window on `first` (a blank page, until the host says its address), its WebView2 data in `data`.
 pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<WebviewWindow> {
+    // Linux: the window opens on the blank page, and goes to `first` once its settings are made (`linux::tune`): a
+    // change of the drawing's policy restarts the page's process, which would drop a load under way.
+    #[cfg(target_os = "linux")]
+    let (first, then) = (Url::parse("about:blank").unwrap(), first);
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(first))
         .title("Keyhole")
         .window_classname(crate::one::CLASS)
@@ -48,7 +52,7 @@ pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<Webview
         .data_directory(data)
         .additional_browser_args(SWITCHES)
         .disable_drag_drop_handler() // the page takes dropped pictures itself
-        .zoom_hotkeys_enabled(true) // Ctrl and + or -, and Ctrl and the wheel, as in Edge
+        .zoom_hotkeys_enabled(cfg!(windows)) // Ctrl and + or -, and Ctrl and the wheel, as in Edge (Linux: `linux::zoom`)
         .on_navigation(|url| stays(url))
         .on_new_window(|url, _| {
             outside(&url);
@@ -58,6 +62,13 @@ pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<Webview
             let _ = window.set_title(if title.is_empty() || title == "about:blank" { "Keyhole" } else { &title });
         })
         .build()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::tune(&window)?;
+        if then.as_str() != "about:blank" {
+            window.navigate(then)?;
+        }
+    }
     // The page's ground, light or dark as Windows is set, until the page draws its own.
     let ground = if window.theme()? == Theme::Light { Color(0xf6, 0xf6, 0xf7, 0xff) } else { Color(0x18, 0x19, 0x1e, 0xff) }; // --bg of app/web/styles/tokens.css
     window.set_background_color(Some(ground))?;
@@ -145,5 +156,84 @@ fn fit(window: &WebviewWindow) -> tauri::Result<()> {
         size = (size.0.min(room.width), size.1.min(room.height));
     }
     window.set_size(PhysicalSize::new(size.0.saturating_sub(frame.0), size.1.saturating_sub(frame.1)))?;
+    // Linux: a window not yet shown has no frame and its size not yet taken, so GTK's own centring misses; it is put
+    // in the work area's middle by that size instead (the frame is the window manager's, a few pixels either way).
+    #[cfg(target_os = "linux")]
+    if let Some(screen) = window.current_monitor()? {
+        let (at, room) = (screen.work_area().position, screen.work_area().size);
+        let x = at.x + (room.width.saturating_sub(size.0) / 2) as i32;
+        let y = at.y + (room.height.saturating_sub(size.1) / 2) as i32;
+        return window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
     window.center()
+}
+
+/// WebKitGTK's counterparts of WebView2's switches, and the zoom WebView2 has built in.
+#[cfg(target_os = "linux")]
+mod linux {
+    use gtk::gdk::{EventMask, ModifierType, ScrollDirection};
+    use gtk::prelude::*;
+    use tauri::WebviewWindow;
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+
+    /// Edge's steps of zoom, as Ctrl and + or - go through them.
+    const STEPS: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+
+    /// The switches' counterparts: drawing without the GPU (`--disable-gpu`: its memory left to the engine), no WebRTC
+    /// (WebKitGTK's default; WebView2's `disable_non_proxied_udp` keeps a page in the preview from sending past its
+    /// content security policy), no names looked up ahead. WebKitGTK runs no extensions and fetches no page ahead for a
+    /// `<link rel=prerender>`. Then Ctrl and + or - or 0, and Ctrl and the wheel, zoom the page as in Edge.
+    pub fn tune(window: &WebviewWindow) -> tauri::Result<()> {
+        window.with_webview(|webview| {
+            let view = webview.inner();
+            if let Some(settings) = WebViewExt::settings(&view) {
+                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+                settings.set_enable_webrtc(false);
+                settings.set_enable_dns_prefetching(false);
+            }
+            view.add_events(EventMask::SCROLL_MASK | EventMask::SMOOTH_SCROLL_MASK);
+            view.connect_key_press_event(|view, key| {
+                if !key.state().contains(ModifierType::CONTROL_MASK) {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                let name = key.keyval().name().map(|n| n.to_string()).unwrap_or_default();
+                let to = match name.as_str() {
+                    "plus" | "equal" | "KP_Add" => step(view.zoom_level(), 1),
+                    "minus" | "underscore" | "KP_Subtract" => step(view.zoom_level(), -1),
+                    "0" | "KP_0" => 1.0,
+                    _ => return gtk::glib::Propagation::Proceed,
+                };
+                view.set_zoom_level(to);
+                gtk::glib::Propagation::Stop
+            });
+            view.connect_scroll_event(|view, scroll| {
+                if !scroll.state().contains(ModifierType::CONTROL_MASK) {
+                    return gtk::glib::Propagation::Proceed;
+                }
+                let way = match scroll.direction() {
+                    ScrollDirection::Up => 1,
+                    ScrollDirection::Down => -1,
+                    ScrollDirection::Smooth => match scroll.delta().1 {
+                        dy if dy < 0.0 => 1,
+                        dy if dy > 0.0 => -1,
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                if way != 0 {
+                    view.set_zoom_level(step(view.zoom_level(), way));
+                }
+                gtk::glib::Propagation::Stop
+            });
+        })
+    }
+
+    /// The next of Edge's steps from `now`, up (1) or down (-1).
+    fn step(now: f64, way: i32) -> f64 {
+        if way > 0 {
+            STEPS.iter().copied().find(|s| *s > now + 0.001).unwrap_or(STEPS[STEPS.len() - 1])
+        } else {
+            STEPS.iter().rev().copied().find(|s| *s < now - 0.001).unwrap_or(STEPS[0])
+        }
+    }
 }

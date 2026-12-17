@@ -9,6 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "./pc32.mjs";
 import { shellEnv } from "../app.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
@@ -34,6 +35,7 @@ const settings = store(path.join(home, "settings", "settings.json"));
 const bin = path.join(home, "bin"), claudeSaw = path.join(home, "claude-saw.json");
 fs.mkdirSync(bin);
 fs.writeFileSync(path.join(bin, "claude"), `#!/usr/bin/env node\nconst fs = require("fs");\nfs.writeFileSync(${JSON.stringify(claudeSaw)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL, CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, KEYHOLE_MCP: process.env.KEYHOLE_MCP } }));\nconst t = setInterval(() => { if (fs.existsSync(${JSON.stringify(claudeSaw + ".done")}) || Date.now() - ${Date.now()} > 120000) { clearInterval(t); } }, 100);\n`, { mode: 0o755 });
+process.env.PATH = bin + path.delimiter + (process.env.PATH ?? ""); // the app finds this one, on a PC without Claude Code too
 const opens = ({ script, effort, folder, env }) => {
     const name = Object.keys(env).find(key => key.toUpperCase() === "PATH");
     return spawn(gitBash(), [script, "--effort", effort], { cwd: folder, env: { ...env, [name]: bin + path.delimiter + env[name] }, stdio: "ignore", windowsHide: true });
@@ -447,7 +449,7 @@ try {
     await post("/api/app/settings", { set: { mcp: "fake" } });
     saw = await claude();
     assert.deepStrictEqual([saw.env.KEYHOLE_MCP, configs(saw.args).length, JSON.parse(configs(saw.args)[1]).mcpServers.fake.command, JSON.parse(configs(saw.args)[1]).mcpServers.fake.args.slice(1)], ["fake", 2, process.execPath, ["serve", "fake"]]); // the app's own Node.js, by its whole path
-    assert.match(JSON.parse(configs(saw.args)[1]).mcpServers.fake.args[0], /^[A-Z]:\/.*\/Key hole\/app\/mcp\.mjs$/i); // this checkout's, as Windows writes it
+    assert.match(JSON.parse(configs(saw.args)[1]).mcpServers.fake.args[0], /^([A-Z]:)?\/.*\/Key hole\/app\/mcp\.mjs$/i); // this checkout's, as Windows writes it
     await closed();
     await post("/api/send", { text: "the server again" });
     await until(s => !s.busy && s.chat.items.at(-2)?.text === "the server again", "the reply");
@@ -468,8 +470,10 @@ try {
     await host.ended;
     const quit = Date.now() - t0;
     assert.deepStrictEqual([alive(last.pid), fs.existsSync(lock)], [false, false]);
-    const left = spawnSync("tasklist", ["/FI", `PID eq ${last.pid}`, "/NH"], { encoding: "utf8" }).stdout;
-    assert.ok(!left.includes(String(last.pid)), "the engine's process is gone");
+    if (process.platform === "win32") { // Linux: the look by signal above is the whole of it
+        const left = spawnSync("tasklist", ["/FI", `PID eq ${last.pid}`, "/NH"], { encoding: "utf8" }).stdout;
+        assert.ok(!left.includes(String(last.pid)), "the engine's process is gone");
+    }
     console.log(`ok: ready ${ready1} ms after a start, stopped in ${stopped1} ms, restarted in ${restarted} ms, the host ended in ${quit} ms with its engine stopped`);
 } finally {
     stop.abort();

@@ -19,11 +19,15 @@
 //! then it goes on printing for `after` seconds and ends. GB are 1e9 bytes, as the engine's lines
 //! have them. Whatever ends it, what it holds goes back to the card with the process.
 
+#[cfg(windows)]
 use keyhole_engine::gpu::Gpu;
+#[cfg(windows)]
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 
 /// Windows' performance counters (pdh.dll), as far as reading a few of them needs.
+#[cfg(windows)]
 mod pdh {
     #[repr(C)]
     struct Value {
@@ -90,6 +94,7 @@ mod pdh {
 
 /// What the engine's log says: its last line of KEYHOLE_BUDGET, and the speeds of its lines.
 #[derive(Default)]
+#[cfg(windows)]
 struct Engine {
     read: u64,          // bytes of the log read so far
     partial: String,    // a line not yet ended
@@ -100,6 +105,7 @@ struct Engine {
     longs: Vec<(f64, f64)>, // each line's longest token, with the second it came in
 }
 
+#[cfg(windows)]
 impl Engine {
     fn read(&mut self, path: &str, t: f64) {
         let Ok(mut file) = std::fs::File::open(path) else { return };
@@ -133,18 +139,21 @@ impl Engine {
 }
 
 /// The number a string starts with.
+#[cfg(windows)]
 fn number(s: &str) -> Option<f64> {
     let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(s.len());
     s[..end].parse().ok()
 }
 
 /// A buffer of VRAM, or None if the card has no room for it (an error wgpu would otherwise panic on).
+#[cfg(windows)]
 fn make(gpu: &Gpu, bytes: u64) -> Option<wgpu::Buffer> {
     gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
     pollster::block_on(gpu.device.pop_error_scope()).is_none().then_some(buffer)
 }
 
+#[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
@@ -251,4 +260,11 @@ fn main() {
         std::thread::sleep(Duration::from_millis(50));
     }
     println!("vramtake: done at {:.1} s; the engine's longest token over the run took {:.3} s", t0.elapsed().as_secs_f64(), engine.longest);
+}
+
+/// Windows' performance counters are the point of this program, so off Windows there is nothing to run.
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("vramtake is Windows only: it reads Windows' GPU performance counters.");
+    std::process::exit(2);
 }

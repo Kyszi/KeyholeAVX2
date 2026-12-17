@@ -1,6 +1,8 @@
 //! The rows the CPU reads from the model's file: each token's embedding and its n-gram rows.
 
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::store::SeekReadExt as _;
 
 /// Reads of the embedding and n-gram rows at once, each on its own unbuffered handle (`rows`).
 /// A read of a page waits some 150 us for the drive, so the reads in flight set the pace: a
@@ -27,7 +29,6 @@ fn checking_rows() -> bool {
 
 /// Threads that decode a run's n-gram rows where they are many (`rows_take`).
 const ROW_DECODERS: usize = 8;
-const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
 
 /// A page of the file, aligned as unbuffered reads need.
 #[repr(C, align(4096))]
@@ -98,7 +99,7 @@ impl RowReads {
         // KEYHOLE_ROW_READS=N: N threads instead (to compare).
         let threads = std::env::var("KEYHOLE_ROW_READS").ok().and_then(|v| v.parse().ok()).unwrap_or(ROW_READS);
         for _ in 0..threads {
-            let file = OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(path)?;
+            let file = crate::store::open_unbuffered(path)?;
             let line = line.clone();
             std::thread::spawn(move || {
                 // A row of today's models spans two pages at most; a longer one (a wider model's) gets more, kept.

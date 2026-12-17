@@ -16,7 +16,10 @@ use keyhole_engine::mxfp4;
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::hint::black_box;
+#[cfg(windows)]
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Barrier};
@@ -24,7 +27,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
+#[cfg(windows)]
 const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
+#[cfg(target_os = "linux")]
+const FILE_FLAG_NO_BUFFERING: i32 = libc::O_DIRECT; // the Linux unbuffered flag, whose value is the architecture's
+
+/// Windows' `seek_read` and `seek_write` on Linux: `read_at` and `write_at`, the same for
+/// these callers (the cursor's move is not relied on).
+#[cfg(target_os = "linux")]
+trait SeekExt {
+    fn seek_read(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize>;
+    fn seek_write(&self, buf: &[u8], offset: u64) -> std::io::Result<usize>;
+}
+#[cfg(target_os = "linux")]
+impl SeekExt for std::fs::File {
+    fn seek_read(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        std::os::unix::fs::FileExt::read_at(self, buf, offset)
+    }
+    fn seek_write(&self, buf: &[u8], offset: u64) -> std::io::Result<usize> {
+        std::os::unix::fs::FileExt::write_at(self, buf, offset)
+    }
+}
 const TOK_PER_S: [f64; 3] = [5.0, 10.0, 20.0];
 
 fn now() -> u64 {
@@ -42,6 +65,7 @@ fn mix(z: u64) -> u64 {
 
 // ---------------------------------------------------------------- RAM
 
+#[cfg(windows)]
 #[repr(C)]
 struct MemoryStatusEx {
     length: u32,
@@ -55,17 +79,35 @@ struct MemoryStatusEx {
     avail_extended_virtual: u64,
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
 }
 
 /// (total physical bytes, available physical bytes)
+#[cfg(windows)]
 fn mem_status() -> (u64, u64) {
     let mut m: MemoryStatusEx = unsafe { std::mem::zeroed() };
     m.length = std::mem::size_of::<MemoryStatusEx>() as u32;
     assert!(unsafe { GlobalMemoryStatusEx(&mut m) } != 0, "GlobalMemoryStatusEx failed");
     (m.total_phys, m.avail_phys)
+}
+
+/// (total physical bytes, available physical bytes), from /proc/meminfo.
+#[cfg(target_os = "linux")]
+fn mem_status() -> (u64, u64) {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
+    let field = |name: &str| {
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .and_then(|v| v.split_whitespace().next())
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|kb| kb * 1024)
+            .unwrap_or_else(|| panic!("/proc/meminfo has no {name}"))
+    };
+    (field("MemTotal:"), field("MemAvailable:"))
 }
 
 /// Bytes per second read by `threads` threads, each summing its own 1 GiB buffer.
@@ -458,6 +500,9 @@ fn gpu() -> Result<Value, String> {
         })
     };
     let all: Vec<Value> = adapters.iter().map(describe).collect();
+    // The engine's rule (gpu.rs): on Linux no CPU adapter, so the probe reports the adapter the engine takes.
+    #[cfg(target_os = "linux")]
+    let adapters: Vec<_> = adapters.into_iter().filter(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu)).collect();
     let adapter = adapters
         .into_iter()
         .max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)

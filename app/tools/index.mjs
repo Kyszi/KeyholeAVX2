@@ -1,5 +1,5 @@
 // The tools as the model is offered them, each with its code (`run`), and as they are declared in a request.
-import { file, port } from "../common.mjs";
+import { SHELL, file, port } from "../common.mjs";
 import { bash } from "./bash.mjs";
 import { edit } from "./edit.mjs";
 import { MODES, write } from "./files.mjs";
@@ -33,7 +33,7 @@ export const TOOLS = {
         run: (a, env) => write(file(a), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? ""), env.own) },
     Edit: { description: "Change a file: replace old_string, copied exactly from the file and found there once, by new_string. replace_all changes every place it is found.",
         properties: { file_path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" }, replace_all: { type: "boolean" } }, required: ["file_path", "old_string", "new_string"], run: edit },
-    Bash: { description: "Run a command in Git Bash, in the working folder. The user sees the command first and may refuse it. timeout: seconds, 120 unless given. background: true for a server or a long build: returns at once with a job number and an output file to Read.",
+    Bash: { description: `Run a command in ${SHELL}, in the working folder. The user sees the command first and may refuse it. timeout: seconds, 120 unless given. background: true for a server or a long build: returns at once with a job number and an output file to Read.`,
         properties: { command: { type: "string" }, timeout: { type: "integer" }, background: { type: "boolean" } }, required: ["command"], run: bash },
     // A background job of Bash's (host/jobs.mjs), ended with all it started.
     Stop: { description: "Stop a background job by its number.", properties: { job: { type: "integer" } }, required: ["job"],

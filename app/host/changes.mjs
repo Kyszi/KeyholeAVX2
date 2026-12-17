@@ -22,7 +22,11 @@ const asText = bytes => { if (bytes.length > KEEP) return undefined; const text 
 const bytesOf = target => { try { return fs.statSync(target).isFile() ? fs.readFileSync(target) : null; } catch { return null; } };
 /** A folder in Windows' Explorer, or a file selected in its folder. The path is one argument, quoted, with no shell. */
 const explorer = (target, isFile) => {
-    if (!WINDOWS) return;
+    if (!WINDOWS) {
+        // Linux: the folder (a file's own) in the desktop's file manager.
+        spawn("xdg-open", [isFile ? path.dirname(target) : target], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+        return;
+    }
     spawn("explorer.exe", [isFile ? `/select,"${target}"` : `"${target}"`], { detached: true, stdio: "ignore", windowsVerbatimArguments: true }).on("error", () => {}).unref();
 };
 

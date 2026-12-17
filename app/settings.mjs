@@ -1,4 +1,4 @@
-// The Keyhole app's settings: one file, %LOCALAPPDATA%\Keyhole\settings.json, written whole under another name and
+// The Keyhole app's settings: one file in the per-user data folder, written whole under another name and
 // then renamed, as conversations are, so that none is left half. A value is data: each setting has a check that
 // takes it or refuses it (it is never mended into something else), and what reaches the engine reaches it as one
 // argument or one variable of a process the app starts, never as text in a command line.

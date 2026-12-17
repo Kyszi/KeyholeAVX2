@@ -7,7 +7,10 @@ use crate::gguf;
 use crate::mxfp4::Format;
 use std::fs::File;
 use std::io;
+#[cfg(windows)]
 use std::os::windows::fs::FileExt;
+#[cfg(target_os = "linux")]
+use super::SeekReadExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

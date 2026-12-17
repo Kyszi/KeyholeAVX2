@@ -81,6 +81,8 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub name: String,
+    /// The adapter is an integrated GPU, whose memory is the machine's RAM (qwen4/open.rs).
+    pub integrated: bool,
     /// The card's maker by its PCI number (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel).
     pub vendor: u32,
     raw: ash::Device,
@@ -140,6 +142,7 @@ pub mod stop {
     static STOPPING: AtomicBool = AtomicBool::new(false);
     static WATCHED: Once = Once::new();
 
+    #[cfg(windows)]
     #[repr(C)]
     #[derive(Default, Clone, Copy)]
     struct FileTime {
@@ -147,6 +150,7 @@ pub mod stop {
         high: u32,
     }
 
+    #[cfg(windows)]
     #[link(name = "kernel32")]
     extern "system" {
         fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
@@ -154,8 +158,37 @@ pub mod stop {
         fn TerminateProcess(process: isize, code: u32) -> i32;
         fn GetProcessTimes(process: isize, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     }
+    /// Linux's stop signals: the first SIGINT or SIGTERM asks, as Ctrl+C does on Windows, and the
+    /// watcher releases the GPU and ends the process. A second SIGINT goes to the default action.
+    /// The handler only sets an atomic and, the second time, calls signal and raise, which a signal
+    /// handler may call.
+    #[cfg(target_os = "linux")]
+    extern "C" fn signalled(kind: libc::c_int) {
+        if ASKED.swap(true, SeqCst) && kind == libc::SIGINT {
+            unsafe {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::raise(libc::SIGINT);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    #[allow(non_snake_case)]
+    unsafe fn SetConsoleCtrlHandler(_h: Option<unsafe extern "system" fn(u32) -> i32>, _add: i32) -> i32 {
+        let a = libc::signal(libc::SIGINT, signalled as extern "C" fn(libc::c_int) as usize);
+        let b = libc::signal(libc::SIGTERM, signalled as extern "C" fn(libc::c_int) as usize);
+        (a != libc::SIG_ERR && b != libc::SIG_ERR) as i32
+    }
+    #[cfg(target_os = "linux")]
+    #[allow(non_snake_case)]
+    unsafe fn GetCurrentProcess() -> isize { 0 }
+    /// _exit, as TerminateProcess: no atexit handlers and no shared-library destructors (Mesa, the
+    /// Vulkan loader) while other threads may still be inside the driver.
+    #[cfg(target_os = "linux")]
+    #[allow(non_snake_case)]
+    unsafe fn TerminateProcess(_p: isize, code: u32) -> i32 { libc::_exit(code as i32) }
 
     /// When this process began, as the clock of files has it.
+    #[cfg(windows)]
     fn started() -> Option<std::time::SystemTime> {
         let mut t = [FileTime::default(); 4];
         if unsafe { GetProcessTimes(GetCurrentProcess(), &mut t[0], &mut t[1], &mut t[2], &mut t[3]) } == 0 {
@@ -165,6 +198,19 @@ pub mod stop {
         Some(std::time::UNIX_EPOCH + Duration::from_nanos(ticks * 100))
     }
 
+    /// When this process began, as the clock of files has it: /proc/self/stat's start time (field
+    /// 22, clock ticks since the boot) on /proc/stat's btime, so a stop file touched before the
+    /// device was made still counts, as on Windows.
+    #[cfg(target_os = "linux")]
+    fn started() -> Option<std::time::SystemTime> {
+        let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+        // The name in parentheses may hold spaces; the fields after it begin at field 3.
+        let ticks: u64 = stat.rsplit_once(") ")?.1.split_whitespace().nth(19)?.parse().ok()?;
+        let boot: u64 = std::fs::read_to_string("/proc/stat").ok()?.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()?;
+        let a_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        (a_second > 0).then(|| std::time::UNIX_EPOCH + Duration::from_secs(boot) + Duration::from_secs_f64(ticks as f64 / a_second as f64))
+    }
+
     /// Whether a stop has begun: from then on events stay set (`Gpu::reset`).
     pub fn stopping() -> bool {
         STOPPING.load(SeqCst)
@@ -172,6 +218,7 @@ pub mod stop {
 
     /// Ctrl+C (0), Ctrl+Break (1), the console closing (2), a logoff or shutdown: the first asks for
     /// a stop; a second Ctrl+C or Ctrl+Break goes to the default handler, which ends the process.
+    #[cfg(windows)]
     unsafe extern "system" fn console(kind: u32) -> i32 {
         if ASKED.swap(true, SeqCst) && kind <= 1 {
             return 0;
@@ -205,7 +252,10 @@ pub mod stop {
     /// ends the process.
     pub(super) fn watch(device: wgpu::Device, raw: ash::Device, events: Arc<Mutex<Vec<vk::Event>>>) {
         WATCHED.call_once(|| {
+            #[cfg(windows)]
             unsafe { SetConsoleCtrlHandler(Some(console), 1) };
+            #[cfg(target_os = "linux")]
+            unsafe { SetConsoleCtrlHandler(None, 1) };
             let (on_panic, file) = ((device.clone(), raw.clone(), events.clone()), std::env::var_os("KEYHOLE_STOP").filter(|f| !f.is_empty()).map(std::path::PathBuf::from));
             let before = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
@@ -230,6 +280,15 @@ pub mod stop {
             });
         });
     }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        #[test]
+        fn the_process_began_before_now() {
+            let began = super::started().expect("/proc says when this process began");
+            assert!(began <= std::time::SystemTime::now());
+        }
+    }
 }
 
 impl Gpu {
@@ -242,10 +301,20 @@ impl Gpu {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
+                // On Linux a CPU adapter (llvmpipe) is never taken silently: its binding limit is far
+                // below the output matrix, so it only panics later and less clearly. A missing GPU
+                // adapter there usually means no access to /dev/dri/renderD* (the user is not in the
+                // render group, or the seat ACL was lost), which the error below says. Windows keeps
+                // the rule it had, virtual adapters and all.
+                #[cfg(target_os = "linux")]
+                let adapter = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter()
+                    .filter(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu))
+                    .max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)?;
+                #[cfg(not(target_os = "linux"))]
                 let adapter = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter().max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)?;
                 Some((instance, adapter))
             })
-            .ok_or("no Vulkan adapter found")?;
+            .ok_or(if cfg!(target_os = "linux") { "no Vulkan GPU adapter found (CPU/llvmpipe adapters are not used). Check access to /dev/dri/renderD*: the user may need the render group." } else { "no Vulkan adapter found" })?;
         // The matrix units (crate::mma) need kernels written as SPIR-V by the engine itself, which
         // wgpu takes only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks for nothing of them.
         let passthrough = mma::wanted() && adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
@@ -334,7 +403,7 @@ impl Gpu {
         });
         let period = unsafe { instance.get_physical_device_properties(physical) }.limits.timestamp_period as f64;
         let watch_mb = std::env::var("KEYHOLE_VRAM_WATCH").ok().and_then(|v| v.parse::<f64>().ok()).filter(|mb| mb.is_finite() && *mb > 0.0).unwrap_or(0.0);
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor: adapter.get_info().vendor, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default() };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor: adapter.get_info().vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default() };
         // The matrix units' kernels are written for this card's subgroups (crate::mma::WAVE threads,
         // each holding HELD components of a 16 x 16 matrix) and write NaN on others: where the
         // probe finds other subgroups (another vendor's GPU or driver), the engine keeps its own.

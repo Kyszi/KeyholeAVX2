@@ -8,7 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { KEYHOLE } from "../common.mjs";
+import { KEYHOLE, WINDOWS } from "../common.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), checkout = KEYHOLE;
 
@@ -29,7 +29,12 @@ export function sparse(dir, files) {
     for (const [name, size] of Object.entries(files)) {
         const file = path.join(dir, name);
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        for (const args of [["file", "createnew", file, "0"], ["sparse", "setflag", file], ["file", "seteof", file, String(size)]]) spawnSync("fsutil", args, { stdio: "ignore" });
+        if (process.platform === "win32") {
+            for (const args of [["file", "createnew", file, "0"], ["sparse", "setflag", file], ["file", "seteof", file, String(size)]]) spawnSync("fsutil", args, { stdio: "ignore" });
+        } else {
+            const fd = fs.openSync(file, "w");
+            try { fs.ftruncateSync(fd, size); } finally { fs.closeSync(fd); }
+        }
     }
 }
 
@@ -52,7 +57,7 @@ export async function scratch(prefix) {
     fs.mkdirSync(path.join(repo, "engine", "fixtures"), { recursive: true });
     for (const name of ["qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin"]) fs.copyFileSync(path.join(checkout, "engine", "fixtures", name), path.join(repo, "engine", "fixtures", name));
     // Git's bash runs a file by its first line, whatever its name.
-    fs.writeFileSync(path.join(repo, "engine", "target", "release", "keyhole-engine.exe"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(repo, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
     const seen = path.join(home, "seen.jsonl");
     const port = await new Promise(resolve => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
     Object.assign(process.env, { FAKE_SEEN: seen, FAKE_LOAD_MS: process.env.FAKE_LOAD_MS ?? "300" });

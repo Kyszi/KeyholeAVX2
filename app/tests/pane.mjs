@@ -41,7 +41,8 @@ const root = fs.realpathSync(folder);
     assert.deepStrictEqual(counts("a\nb\nc\n", "a\nB\nc\nd\n"), { add: 2, del: 1 });
     assert.deepStrictEqual(hunks("1\n2\n3\n", "1\n2\n3\n"), [{ t: "skip", n: 3 }]);
     assert.strictEqual(unified("x.js", null, "a\nb\n"), "--- /dev/null\n+++ b/x.js\n@@ -0,0 +1,2 @@\n+a\n+b\n");
-    assert.deepStrictEqual([relative("src/a.js", root), relative(root + "\\src\\a.js", root), relative("/" + root[0].toLowerCase() + root.slice(2).replaceAll("\\", "/") + "/a.js", root), relative("../x", root), relative("./a/../b.js", root)],
+    const whole = root.replaceAll("\\", "/"), bash = process.platform === "win32" ? "/" + root[0].toLowerCase() + whole.slice(2) : whole; // Git Bash writes C:\\ as /c/
+    assert.deepStrictEqual([relative("src/a.js", root), relative(path.join(root, "src", "a.js"), root), relative(bash + "/a.js", root), relative("../x", root), relative("./a/../b.js", root)],
         ["src/a.js", "src/a.js", "a.js", "", "b.js"]);
 }
 
@@ -96,7 +97,7 @@ try {
     assert.deepStrictEqual([(await post("/api/file", { path: "dot.bin" })).binary, (await post("/api/file", { path: "big.txt" })).large, (await post("/api/file", { path: "gone.js" })).missing], [true, true, true]);
     for (const wrong of ["../elsewhere/secret.txt", "way-out/secret.txt", path.join(outside, "secret.txt"), "", "."]) assert.ok([400, 403].includes((await post("/api/file", { path: wrong })).status), wrong);
     // A file's changes, newest first, each with its text before and after (the second edit's "before" is the first's "after").
-    const h = await post("/api/changes", { path: "APP.JS" });
+    const h = await post("/api/changes", { path: process.platform === "win32" ? "APP.JS" : "app.js" }); // Windows compares names without case
     assert.deepStrictEqual([h.path, h.changes.map(c => [c.id, c.by, c.what, c.add, c.del, c.kept, c.can])], ["app.js", [[edit2.id, "model", "Edit", 1, 0, true, true], [edit1.id, "model", "Edit", 2, 3, true, true]]]);
     assert.strictEqual(h.changes[0].before, h.changes[1].after);
     const kept = JSON.parse(fs.readFileSync(path.join(home, "chats", state.chat.id + ".json"), "utf8")).changes;

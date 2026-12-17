@@ -1825,11 +1825,14 @@ dependencies = [
 name = "keyhole-app"
 version = "0.1.17"
 dependencies = [
+ "gtk",
+ "libc",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "webkit2gtk",
 ]
 
 [[package]]

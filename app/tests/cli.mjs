@@ -10,8 +10,9 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import "./pc32.mjs";
 import { choices, models, startOf } from "../cli.mjs";
-import { KEYHOLE } from "../common.mjs";
+import { KEYHOLE, WINDOWS } from "../common.mjs";
 import { FILES } from "../models/catalog.mjs";
 import { store } from "../settings.mjs";
 import { MODEL_FILES, removed, sparse } from "./scratch.mjs";
@@ -62,7 +63,8 @@ try {
     const runner = path.join(top, "runner.mjs"), fake = path.join(import.meta.dirname, "fake.mjs");
     fs.writeFileSync(runner, `import { main } from ${JSON.stringify(pathToFileURL(path.join(KEYHOLE, "app", "cli.mjs")).href)};\nprocess.stdin.on("data", () => process.emit("SIGINT")).unref();\n`
         + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: async () => ({ ok: false, status: 404, headers: {} }) }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), LOCALAPPDATA: top, KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), HOME: top,
+        ...(process.platform === "win32" ? { LOCALAPPDATA: top } : { XDG_DATA_HOME: top }), KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
     const run = (args, more = {}) => {
         const child = spawn(process.execPath, [runner, ...args], { env: { ...env, ...more }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), r = { child, out: "", err: "" };
         child.stdout.setEncoding("utf8").on("data", chunk => (r.out += chunk));
@@ -77,6 +79,18 @@ try {
     assert.deepEqual([code, err, JSON.parse(out).models.filter(m => m.installed).map(m => m.name)], [0, "", [IQ4]]);
     [code, out] = await whole(["list"]);
     assert.ok(code === 0 && new RegExp(`^${IQ4} +32\\.0 GB  yes   experts IQ4_XS`, "m").test(out) && out.trim().endsWith(`The models' folder: ${folder}`), out);
+    // The command a terminal finds in Keyhole's folder: keyhole-cli.cmd on Windows, which cmd runs, the shell script keyhole-cli elsewhere.
+    const [program, before] = WINDOWS ? [process.env.ComSpec ?? "cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd")]] : [path.join(KEYHOLE, "keyhole-cli"), []];
+    const command = spawnSync(program, [...before, "list", "--json"], { encoding: "utf8", env: { ...env, KEYHOLE_MODELS: folder }, windowsHide: true });
+    assert.equal(command.status, 0, command.stderr || String(command.error));
+    assert.equal(command.stderr, "");
+    assert.deepEqual(JSON.parse(command.stdout).models.filter(m => m.installed).map(m => m.name), [IQ4]);
+    if (!WINDOWS) {
+        const xdg = path.join(top, "xdg-data"), common = pathToFileURL(path.join(KEYHOLE, "app", "common.mjs")).href;
+        const data = spawnSync(process.execPath, ["--input-type=module", "-e", `import { DATA } from ${JSON.stringify(common)}; console.log(JSON.stringify(DATA));`],
+            { encoding: "utf8", env: { ...env, HOME: top, XDG_DATA_HOME: xdg, LOCALAPPDATA: "" } });
+        assert.equal(JSON.parse(data.stdout), path.join(xdg, "Keyhole"), "Linux app data follows XDG_DATA_HOME");
+    }
     for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
     assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [1, "", "--ctx needs a value after it\n"]);
     assert.deepEqual(await whole(["serve", "qwen4-35b-q5km"]), [1, "", `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);
@@ -92,6 +106,16 @@ try {
     assert.deepEqual([await r.ended, alive(first.pid)], [0, false]);
     assert.ok(r.out.includes("serving ") && r.err.includes("the engine stops as asked"), r.out + r.err);
     assert.ok(r.err.includes(`the drafting head is not here, so replies come slower: keyhole-cli pull ${IQ4} brings it`) && r.err.includes("the vision file is not here, so the model does not see pictures"), r.err);
+    // A real SIGTERM is also handled: the serving process ends cleanly and its engine is gone. (Windows has no signals:
+    // Node ends a process there at once, which is the caller that ends it hard, below.)
+    if (!WINDOWS) {
+        r = run(["serve", IQ4]);
+        await until(answers, "the SIGTERM test engine's answer");
+        const termPid = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)).pid;
+        r.child.kill("SIGTERM");
+        assert.deepEqual([await r.ended, alive(termPid)], [0, false]);
+        assert.equal(await answers(), false, "the server's port is released");
+    }
     // Its caller ends it hard, as a program that starts engines may: the engine's watcher stops the engine.
     r = run(["serve", IQ4]);
     await until(answers, "the second engine's answer");

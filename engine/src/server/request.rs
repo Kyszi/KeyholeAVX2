@@ -260,7 +260,7 @@ pub(super) fn request(tok: &Tokenizer, format: Format, sampling: (f64, f64, Opti
 /// what the server has shed, where its next shed will leave the context. Where `moment` says to stop (the client
 /// has gone), no piece runs after that one: the count is of the tokens run, and the logits are none, unless the
 /// last piece was the tokens' last; a place of `stays` that the pieces run reached is kept all the same.
-pub(super) fn feed(m: &mut Qwen4, tokens: &[u32], stays: [(usize, Stay); 2], moment: &mut dyn FnMut(usize) -> bool) -> io::Result<(usize, Vec<f32>)> {
+pub(super) fn feed(m: &mut Qwen4, tokens: &[u32], stays: [(usize, Stay); 3], moment: &mut dyn FnMut(usize) -> bool) -> io::Result<(usize, Vec<f32>)> {
     assert!(!tokens.is_empty(), "at least the prompt's last token is run");
     let (per, most, pairs) = m.call_pieces(); // two pieces a call where they go in pairs (KEYHOLE_PAIRS)
     let mut cuts: Vec<(usize, Option<Stay>)> = stays.into_iter().filter(|&(at, _)| 0 < at && at < tokens.len()).map(|(at, stay)| (at, Some(stay))).collect();

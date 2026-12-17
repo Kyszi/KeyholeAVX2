@@ -74,7 +74,12 @@ pub(super) fn available() -> Option<u64> {
     status.length = std::mem::size_of::<Status>() as u32;
     (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.avail_phys)
 }
-#[cfg(not(windows))]
+/// The same on Linux, /proc/meminfo's MemAvailable.
+#[cfg(target_os = "linux")]
+pub(super) fn available() -> Option<u64> {
+    std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| m.lines().find_map(|l| l.strip_prefix("MemAvailable:")).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse::<u64>().ok())).map(|kb| kb * 1024)
+}
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn available() -> Option<u64> {
     None
 }
@@ -234,6 +239,13 @@ impl Server {
         Ok(Some(format!("{} in {:.3} s", said.join("; "), t0.elapsed().as_secs_f64())))
     }
 
+    /// The most tokens of `prompt` any conversation the server holds shares with it, the context's or a parked
+    /// one's: where programs that send one long head with many endings part (`Stay::Branch`).
+    pub(super) fn shared(&self, prompt: &[u32], marks: &[(usize, u64)]) -> usize {
+        let upto = marks.first().map_or(prompt.len() - 1, |m| m.0).min(prompt.len() - 1);
+        self.parked.iter().map(|s| common(&s.held, prompt).min(upto)).fold(self.kept(prompt, marks), usize::max)
+    }
+
     /// The model's own turn for message `m` after `before`: the context's, or a parked conversation's
     /// (`repeats::own`), so that a request of a parked conversation renders as the context would have it.
     pub(super) fn own_turn(&self, before: &[u32], m: &conversation::Message) -> Option<Vec<u32>> {
@@ -299,5 +311,8 @@ mod tests {
         assert_eq!((best(&[(0, 2000), (1, 5000)], 0), best(&[(0, 5000), (1, 5000)], 0), best(&[], 0)), (Some(1), Some(0), None));
         // Two side requests that share 4,139 tokens each with the prompt, the first without its checkpoints there.
         assert_eq!(best(&[(0, 0), (1, 4109)], 0), Some(1));
+        // One that shares a long head whose only checkpoint is at 13, where the context goes on from too; and with a
+        // checkpoint where the two part (`Stay::Branch`).
+        assert_eq!((best(&[(0, 13)], 13), best(&[(0, 1579)], 13)), (None, Some(0)));
     }
 }

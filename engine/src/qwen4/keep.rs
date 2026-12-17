@@ -66,7 +66,13 @@ pub enum Stay {
     /// The edge of what a server has shed of a conversation's history (server.rs): the next
     /// shed is read from there.
     Edge = 1,
+    /// Where the prompt left a conversation the server held, context or parked (server/generate.rs): the next
+    /// prompt that starts with the same long head, as a program's requests from one template do, is read from there.
+    Branch = 2,
 }
+
+/// The kinds of `Stay`.
+pub(super) const STAYS: usize = 3;
 
 /// Whether the head's layer keeps the indexer's raw keys in a ring as the model's attention
 /// layers do (k::raw_ring: the positions of a run and a block more), where it filed every
@@ -111,7 +117,7 @@ impl Qwen4 {
         }
         self.written.copy_from_slice(&self.seeded);
         self.spare.extend(self.checkpoints.drain(..).map(|c| c.state));
-        self.pinned = [None; 2];
+        self.pinned = [None; STAYS];
     }
 
     /// The buffers that hold what a sequence at `pos` carries beside what is filed by position,

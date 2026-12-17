@@ -270,6 +270,21 @@ impl Qwen4 {
         }
         let mut file = File::open(&embd.file)?;
         let mut gpu = Gpu::new().map_err(io::Error::other)?;
+        // An integrated GPU's memory is the machine's RAM, so on Linux the driver's VRAM budget and
+        // the store's RAM are one pool, whatever --vram-gb caps the experts at (no cap by default).
+        // Where the two together are more than the RAM the machine has free now (/proc/meminfo's
+        // MemAvailable), the load is said so first: oversubscription there was seen as a driver
+        // allocation failure and as the process ending without a line of its own, beside another
+        // program holding a model. A discrete card's VRAM is its own, and is not warned about.
+        #[cfg(target_os = "linux")]
+        if gpu.integrated {
+            let free = std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| m.lines().find_map(|l| l.strip_prefix("MemAvailable:")).and_then(|v| v.split_whitespace().next()).and_then(|v| v.parse::<u64>().ok())).map(|kb| kb * 1024);
+            if let (Some((budget, _)), Some(free)) = (gpu.vram(), free) {
+                if budget + ram_bytes as u64 > free {
+                    eprintln!("this integrated GPU's memory is the machine's RAM: a VRAM budget of {:.1} GB and {:.1} GB of expert RAM against {:.1} GB free now. Less --ram-gb, or the other programs holding memory ended first, loads more surely.", budget as f64 / 1e9, ram_bytes as f64 / 1e9, free as f64 / 1e9);
+                }
+            }
+        }
         // While the model loads, buffers of 1 to 32 MiB on memory of their own (Gpu::storage): in
         // wgpu's blocks of the next power of two this model's lost VRAM that holds experts instead.
         gpu.own = true;
@@ -1967,7 +1982,7 @@ impl Qwen4 {
             filed: shared_buffers[..2 * late.len()].to_vec(),
             raw_ring,
             checkpoints: vec![],
-            pinned: [None; 2],
+            pinned: [None; keep::STAYS],
             spare: vec![],
             logits_buffer,
             record_buffer,

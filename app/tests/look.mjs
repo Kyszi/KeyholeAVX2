@@ -245,7 +245,8 @@ try {
 
     // 9. The browser by itself: it ends when it has not been used for a while, and the next look starts it again, each
     // start in a folder of its own; ended, it leaves none, and what a host that has ended left is removed at a start.
-    const kept = path.join(home, "browser-brief"), stale = path.join(kept, "1-1"); // no process has the id 1 here
+    // no process has the id 1 on Windows; on Linux 1 is init, and no id passes 2^22 (pid_max's ceiling)
+    const kept = path.join(home, "browser-brief"), stale = path.join(kept, WINDOWS ? "1-1" : `${2 ** 22 + 1}-1`);
     fs.mkdirSync(stale, { recursive: true });
     fs.writeFileSync(path.join(stale, "Local State"), "{}");
     const brief = browser({ home: kept, idle: 300 }), base = `http://127.0.0.1:${far}/`;

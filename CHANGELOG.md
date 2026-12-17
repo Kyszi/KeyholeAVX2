@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.18 (not yet released)
+
+### Linux ([docs/linux-app.md](docs/linux-app.md))
+
+Contributed by Sharkjpg and edfriedman1996 (pull request #16).
+
+- **The engine on Linux**, with its server and `keyhole-cli`. The store's memory is mmap and mlock there, its reads are
+  O_DIRECT where the file system takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C asks, and a CPU adapter
+  is never taken for a GPU (`docs/setup.md`, "Linux"). Run on an RX 9070 XT and a Radeon 890M
+  ([results/linux.md](results/linux.md)).
+- **Pictures on Linux.** Off Windows a picture is decoded by the `image` crate (PNG, JPEG, GIF, WebP, BMP; TIFF, which
+  Windows' decoder reads, is refused by name). PNG, GIF, BMP and lossless WebP give the file's pixels as Windows' decoder
+  does; a JPEG's may differ from it by a few values, and the model's words about it with them.
+- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only parts
+  given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by zenity or
+  kdialog; the terminal for Claude Code), settings and conversations under `$XDG_DATA_HOME`, and a release as a `.tar.gz`
+  folder with its own Node.js (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). No
+  one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
+
 ## 0.1.17 (2026-12-17)
 
 ### The engine (`engine/`)

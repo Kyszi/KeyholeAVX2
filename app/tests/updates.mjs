@@ -31,7 +31,7 @@ import { open } from "./browser.mjs";
 import { removed, scratch as scratchCopy } from "./scratch.mjs";
 import { VERSION } from "../version.mjs";
 import { pathToFileURL } from "node:url";
-import { APP, KEYHOLE } from "../common.mjs";
+import { APP, KEYHOLE, WINDOWS } from "../common.mjs";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-updates-")), file = path.join(home, "updates.json");
 const SHA = "ab".repeat(32);
@@ -40,7 +40,7 @@ const answer = (v, more = {}) => ({ tag_name: `v${v}`, name: `Keyhole ${v}`, dra
     assets: [{ name: "notes.txt", browser_download_url: `https://github.com/iTroy0/Keyhole/releases/download/v${v}/notes.txt`, size: 10, digest: `sha256:${SHA}` },
         { name: `Keyhole-${v}-windows-x64.zip`, browser_download_url: `https://github.com/iTroy0/Keyhole/releases/download/v${v}/Keyhole-${v}-windows-x64.zip`, size: 123456, digest: `sha256:${SHA}` }], ...more });
 
-try {
+checks: try {
     // 1. Versions: three numbers, a tag's "v" allowed; later by the first number that differs.
     assert.deepStrictEqual([numbers("0.1.7"), numbers("v1.20.3"), numbers("1.2"), numbers("1.2.3-beta"), numbers(null)], [[0, 1, 7], [1, 20, 3], null, null, null]);
     assert.deepStrictEqual([later("0.1.7", "0.1.6"), later("0.2.0", "0.1.10"), later("0.1.10", "0.1.9"), later("0.1.6", "0.1.6"), later("0.1.5", "0.1.6"), later("x", "0.1.6")], [true, true, true, false, false, false]);
@@ -118,6 +118,14 @@ try {
     await Promise.all([c.start(), c.check()]);
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.deepStrictEqual([asked.length, c.view()?.version], [before + 1, "9.9.10"]);
+
+    // The update in one click is Windows' alone (docs/linux-app.md): elsewhere no folder updates itself, and the notice
+    // of a later release leads to its page.
+    if (!WINDOWS) {
+        assert.strictEqual(releaseHome(KEYHOLE), false);
+        console.log("ok: the check for a later release; the update in one click is Windows' alone");
+        break checks;
+    }
 
     // 6. The update in one click (host/update-install.mjs), with a release made here: a small zip of one folder
     // Keyhole-9.9.9, made by Windows' own tar.exe as the release's is, served by a fake fetch in small pieces.

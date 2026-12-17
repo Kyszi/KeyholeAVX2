@@ -523,7 +523,7 @@ try {
         { blocks: [{ name: "Read", input: { file_path: "spaced.txt" } }] }, { blocks: [{ name: "Write", input: { file_path: "spaced.txt", mode: "create", content: "mine\n" } }] }, { blocks: [{ text: "written" }] });
     const owned = (await p.turn("write over them")).filter(i => i.name === "Write");
     assert.deepStrictEqual([owned[0].state, /^spaced\.txt exists \(\d+ bytes\) and mode "create" never overwrites/.test(owned[0].result), owned[1].result, owned[2].result],
-        ["error", true, "wrote 7 characters: made\\scaffold.md now holds 7 characters in 1 lines (the file was made or read in this conversation: it is written anew)",
+        ["error", true, `wrote 7 characters: ${path.join("made", "scaffold.md")} now holds 7 characters in 1 lines (the file was made or read in this conversation: it is written anew)`,
             "wrote 5 characters: spaced.txt now holds 5 characters in 1 lines (the file was made or read in this conversation: it is written anew)"]);
     assert.deepStrictEqual([fs.readFileSync("spaced.txt", "utf8"), fs.readFileSync("made/scaffold.md", "utf8")], ["mine\n", "# Mine\n"]);
     // Calls of a reply that only read and that nobody is asked about run together, and their results stand in the calls'

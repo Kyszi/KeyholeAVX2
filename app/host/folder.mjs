@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { KEYHOLE, WINDOWS, fold, slash, under } from "../common.mjs";
+import { KEYHOLE, SHELL, WINDOWS, fold, slash, under } from "../common.mjs";
 
 /** Why a folder is too wide to be one project's, or "": the home folder, one that holds it (a whole drive
  *  does), one of the system's, or one that holds this program (`own`: Keyhole's folder, the one app/ is in). In such a folder
@@ -34,7 +34,7 @@ export function ceiling(root, own = KEYHOLE) {
  *  tool Look is offered (the model sees pictures, and the host has a browser: start.mjs). */
 export function instructions(root, day = new Date().toLocaleDateString("sv"), show = true, look = false) {
     return `You are an assistant running on this PC, in Keyhole's chat window: you answer questions and you work on code. Your working folder is ${root} `
-        + `(${WINDOWS ? "Windows" : os.type()}; commands run in Git Bash there). Today is ${day}.\n`
+        + `(${WINDOWS ? "Windows" : os.type()}; commands run in ${SHELL} there). Today is ${day}.\n`
         + "- Do what was asked, fully, in the simplest form that works, and add nothing that was not asked for.\n"
         + "- Name a file by its path from the working folder, as index.html or src/app.js, in the tools and in commands.\n"
         + "- Look first: Read, Glob and Grep are quick. Before you change a file, Read the part that will change, and quote old_string from what Read shows.\n"
