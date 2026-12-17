@@ -1982,7 +1982,7 @@ impl Qwen4 {
             filed: shared_buffers[..2 * late.len()].to_vec(),
             raw_ring,
             checkpoints: vec![],
-            pinned: [None; 2],
+            pinned: [None; keep::STAYS],
             spare: vec![],
             logits_buffer,
             record_buffer,

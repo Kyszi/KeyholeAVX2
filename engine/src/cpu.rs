@@ -132,17 +132,18 @@ const LOOK: Duration = Duration::from_millis(1);
 /// the cache halved for both. In a real session of Claude Code on the engine, beside the app, its
 /// experts were no faster (43.1 us an expert for 43.4): under 1%, so no launcher sets it
 /// (results/qwen4-35b.md, "A real session on the half cache and the pinned pool"). Only where
-/// every core has two threads numbered side by side (`paired`): elsewhere the pool stays as it is.
+/// every core has two threads, numbered side by side (Windows) or half the threads apart (Linux on a
+/// desktop Ryzen: 0 and 16, 1 and 17, ...; `paired`): elsewhere the pool stays as it is.
 struct Shape {
     workers: usize,
     lookers: usize,
-    pin: bool,
+    pin: Option<usize>, // from one core's first thread to the next core's
 }
 
 fn shape(threads: usize) -> Shape {
-    let pin = std::env::var_os("KEYHOLE_POOL_PIN").is_some_and(|v| v == "1") && paired(threads);
-    let workers = if pin { (threads / 2).saturating_sub(1) } else { threads.saturating_sub(1 + FREE) };
-    Shape { workers, lookers: if pin { workers } else { LOOKERS }, pin }
+    let pin = std::env::var_os("KEYHOLE_POOL_PIN").filter(|v| v == "1").and_then(|_| paired(threads));
+    let workers = if pin.is_some() { (threads / 2).saturating_sub(1) } else { threads.saturating_sub(1 + FREE) };
+    Shape { workers, lookers: if pin.is_some() { workers } else { LOOKERS }, pin }
 }
 
 /// Windows' SYSTEM_LOGICAL_PROCESSOR_INFORMATION: the logical processors of one core, cache or
@@ -168,38 +169,38 @@ extern "system" {
 /// processors 2k and 2k + 1, as the pinned shape takes it (`shape`): not so on a processor with
 /// one thread a core, or with cores of both kinds, or where Windows does not say.
 #[cfg(windows)]
-fn paired(threads: usize) -> bool {
+fn paired(threads: usize) -> Option<usize> {
     let mut bytes = 0u32;
     // Safety: asked with no buffer, the call only says how many bytes its answer takes.
     unsafe { GetLogicalProcessorInformation(std::ptr::null_mut(), &mut bytes) };
     let mut all = vec![Processors { mask: 0, relationship: 0, rest: [0; 2] }; bytes as usize / std::mem::size_of::<Processors>()];
     // Safety: a buffer of the bytes the call asked for.
     if all.is_empty() || unsafe { GetLogicalProcessorInformation(all.as_mut_ptr(), &mut bytes) } == 0 {
-        return false;
+        return None;
     }
     let cores: Vec<usize> = all.iter().filter(|p| p.relationship == 0).map(|p| p.mask).collect();
     pairs(&cores, threads)
 }
 
 /// `paired` on Linux, from each processor's thread siblings in sysfs: the same question, so a
-/// processor whose threads are not numbered side by side keeps the unpinned pool.
+/// processor whose threads are numbered otherwise (`pairs`) keeps the unpinned pool.
 #[cfg(target_os = "linux")]
-fn paired(threads: usize) -> bool {
+fn paired(threads: usize) -> Option<usize> {
     if threads > usize::BITS as usize {
-        return false;
+        return None;
     }
     let mut cores: Vec<usize> = Vec::new();
     for cpu in 0..threads {
-        let Ok(list) = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")) else { return false };
+        let Ok(list) = std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")) else { return None };
         let mut mask = 0usize;
         for part in list.trim().split(',') {
             let (first, last) = match part.split_once('-') {
                 Some((a, b)) => (a.parse::<usize>(), b.parse::<usize>()),
                 None => (part.parse::<usize>(), part.parse::<usize>()),
             };
-            let (Ok(first), Ok(last)) = (first, last) else { return false };
+            let (Ok(first), Ok(last)) = (first, last) else { return None };
             if last >= usize::BITS as usize {
-                return false;
+                return None;
             }
             for lp in first..=last {
                 mask |= 1 << lp;
@@ -229,9 +230,21 @@ fn pin_to(lp: usize) {
     }
 }
 
-/// `paired` of the cores' masks: as many cores as half the threads, each a pair 2k, 2k + 1.
-fn pairs(cores: &[usize], threads: usize) -> bool {
-    threads % 2 == 0 && cores.len() == threads / 2 && cores.iter().all(|&m| m.count_ones() == 2 && m.trailing_zeros() % 2 == 0 && m >> m.trailing_zeros() == 0b11)
+/// `paired` of the cores' masks: as many cores as half the threads, each a pair 2k, 2k + 1 (then the cores' first
+/// threads are 2 apart), or each a pair k, k + half the threads (1 apart).
+fn pairs(cores: &[usize], threads: usize) -> Option<usize> {
+    let half = threads / 2;
+    if threads % 2 != 0 || cores.len() != half || cores.iter().any(|m| m.count_ones() != 2) {
+        return None;
+    }
+    let apart = |m: usize| m >> m.trailing_zeros();
+    if cores.iter().all(|&m| m.trailing_zeros() % 2 == 0 && apart(m) == 0b11) {
+        Some(2)
+    } else if cores.iter().all(|&m| (m.trailing_zeros() as usize) < half && apart(m) == 1 | 1 << half) {
+        Some(1)
+    } else {
+        None
+    }
 }
 
 /// A worker: runs the calls' tasks; between calls it sleeps until a call wakes it, a looker
@@ -285,7 +298,7 @@ fn pool() -> &'static (Vec<(Thread, &'static AtomicBool)>, usize) {
         let s = shape(threads);
         let one = |i: usize| {
             let asleep: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false))); // as long as the program, like its worker
-            let (looks, pin) = (i < s.lookers, s.pin.then_some(2 * (i + 1) % threads));
+            let (looks, pin) = (i < s.lookers, s.pin.map(|apart| apart * (i + 1) % threads));
             let body = move || {
                 if let Some(lp) = pin.filter(|&lp| lp < usize::BITS as usize) {
                     pin_to(lp);
@@ -576,12 +589,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pinned_shape_only_where_every_core_is_a_pair_of_neighbours() {
-        assert!(pairs(&[0b11, 0b1100, 0b11_0000, 0b1100_0000], 8));
-        assert!(!pairs(&[0b1, 0b10, 0b100, 0b1000], 4)); // one thread a core
-        assert!(!pairs(&[0b11, 0b1100, 0b1_0000, 0b10_0000], 6)); // cores of both kinds
-        assert!(!pairs(&[0b101, 0b1010], 4)); // two threads a core, not numbered side by side
-        assert!(!pairs(&[0b11, 0b1100], 8)); // fewer cores than half the threads
+    fn the_pinned_shape_only_where_the_cores_pairs_are_numbered_alike() {
+        assert_eq!(pairs(&[0b11, 0b1100, 0b11_0000, 0b1100_0000], 8), Some(2));
+        assert_eq!(pairs(&[0b1, 0b10, 0b100, 0b1000], 4), None); // one thread a core
+        assert_eq!(pairs(&[0b11, 0b1100, 0b1_0000, 0b10_0000], 6), None); // cores of both kinds
+        assert_eq!(pairs(&[0b101, 0b1010], 4), Some(1)); // Linux's numbering: a core's two threads half of them apart
+        assert_eq!(pairs(&[0b1001, 0b110], 4), None); // neither numbering
+        assert_eq!(pairs(&[0b11, 0b1100], 8), None); // fewer cores than half the threads
     }
 
     #[test]

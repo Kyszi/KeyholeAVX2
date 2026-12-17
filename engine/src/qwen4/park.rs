@@ -51,9 +51,16 @@ pub struct Parked {
     /// With KEYHOLE_KVRAM's cache in use when it was parked: the pools' slots it took of them (`KvRam::parts`).
     past: Option<usize>,
     checkpoints: Vec<(usize, [Option<u32>; 2], u64)>, // each checkpoint kept: its place, n-gram tokens, state's bytes
-    pinned: [Option<usize>; 2],
+    pinned: [Option<usize>; keep::STAYS],
     /// The RAM it takes.
     pub bytes: u64,
+}
+
+impl Parked {
+    /// Where a prompt that shares `n` of its tokens would be read from once it is taken back (`Qwen4::reach`).
+    pub fn reach(&self, n: usize) -> usize {
+        keep::reach(self.pos, self.checkpoints.iter().map(|c| c.0), n)
+    }
 }
 
 /// The staging buffer's bytes through which parked bytes go, each way.
@@ -70,6 +77,36 @@ pub(super) fn refused(turned: bool, no_wait: bool) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Copies `n` bytes on the CPU pool's threads. A park copied on one thread, into memory whose every 4 KB page it touched
+/// first, at 1.7 GB/s: 0.3 s before the next conversation's first token.
+///
+/// # Safety
+/// As `std::ptr::copy_nonoverlapping`: `n` bytes to read at `from` and to write at `to`, apart.
+unsafe fn copy(from: *const u8, to: *mut u8, n: usize) {
+    const PIECE: usize = 2 << 20;
+    let (from, to) = (from as usize, to as usize);
+    crate::cpu::run(n.div_ceil(PIECE), &|i| {
+        let at = i * PIECE;
+        // Safety: the caller's, each task its own piece.
+        unsafe { std::ptr::copy_nonoverlapping((from + at) as *const u8, (to + at) as *mut u8, PIECE.min(n - at)) };
+    });
+}
+
+/// Asks for pages of 2 MB for the room of `v`, where the system has them (a hint: refused, nothing changes).
+fn huge(v: &mut Vec<u8>) {
+    #[cfg(target_os = "linux")]
+    {
+        const PAGE: usize = 2 << 20;
+        let (from, to) = ((v.as_ptr() as usize).next_multiple_of(PAGE), (v.as_ptr() as usize + v.capacity()) / PAGE * PAGE);
+        if from < to {
+            // Safety: whole pages inside the vector's own room.
+            unsafe { libc::madvise(from as *mut libc::c_void, to - from, libc::MADV_HUGEPAGE) };
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = v;
 }
 
 impl Qwen4 {
@@ -148,7 +185,14 @@ impl Qwen4 {
                 enc.copy_buffer_to_buffer(buffer, from + done, stage, 0, n);
                 self.gpu.submit([enc.finish()]);
                 self.gpu.wait();
-                out.extend_from_slice(unsafe { std::slice::from_raw_parts(at, n as usize) });
+                let (len, n) = (out.len(), n as usize);
+                out.reserve(n);
+                // Safety: `n` bytes of the staging buffer, which the GPU has written (waited for), into the room just made.
+                unsafe {
+                    copy(at, out.as_mut_ptr().add(len), n);
+                    out.set_len(len + n);
+                }
+                let n = n as u64;
                 done += n;
             }
         }
@@ -164,7 +208,7 @@ impl Qwen4 {
                 let n = (size - done).min(STAGE);
                 // The slice's bounds are checked: a parked context shorter than its places panics here, before a copy.
                 let from = &bytes[taken..taken + n as usize];
-                unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), at, from.len()) };
+                unsafe { copy(from.as_ptr(), at, from.len()) };
                 let mut enc = self.gpu.device.create_command_encoder(&Default::default());
                 enc.copy_buffer_to_buffer(stage, 0, buffer, to + done, n);
                 self.gpu.submit([enc.finish()]);
@@ -187,6 +231,7 @@ impl Qwen4 {
         let pos = self.pos;
         let mut held = Vec::new();
         held.try_reserve_exact(self.park_bytes(shared) as usize).ok()?;
+        huge(&mut held);
         self.gpu.wait();
         let past = self.pool_used();
         let after = self.checkpoints.iter().position(|c| c.pos > shared).unwrap_or(self.checkpoints.len());
