@@ -64,7 +64,7 @@ Then build and run the engine and native window as above. The UI is a native Web
 
 ## CLI and HTTP API
 
-From a clone, `./keyhole-cli` uses system Node.js. A Linux release includes the same executable wrapper and prefers its bundled Node.js:
+From a clone, `./keyhole-cli` uses system Node.js. A Linux release includes the same executable wrapper and prefers its bundled Node.js. Settings and chat data go under `$XDG_DATA_HOME/Keyhole` (default: `~/.local/share/Keyhole`):
 
 ```sh
 ./keyhole-cli list --json | python -m json.tool
@@ -94,10 +94,11 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
 
 ## Known limits
 
-- **Checked on two AMD PCs only**: an integrated Radeon 890M (engine) and an RX 9070 XT (engine, pictures and native
-  window). The 890M/AI 9 HX PRO 370 in Lemonade Server has not been tested; unified-memory behavior is recorded for a
-  different AMD APU only ([setup.md](setup.md), "Linux"). No NVIDIA or Intel GPU, no other desktop than KDE for the
-  window, no other distribution than CachyOS for the app.
+- **Hardware tested.** The Radeon 890M ran the engine; the RX 9070 XT ran the engine, pictures and native window. No
+  NVIDIA or Intel GPU, no other desktop than KDE for the window, and no other distribution than CachyOS for the app.
+- **APU defaults.** The recorded Radeon 890M engine run used explicit `--ram-gb 12 --vram-gb 12`; the app's automatic
+  context/RAM estimates and GPU budget on a unified-memory APU have not been validated. Set those values manually and
+  check the engine's load report. The AMD Ryzen AI 9 HX PRO 370 in Lemonade Server is untested.
 - **Bits.** Every pick of the gates is the lab's, but on the RX 9070 XT a step and a prompt's batch of 9 or more round
   differently (two hashes where the reference PC prints one). Whether Windows on that card does the same is not known.
 - **Pictures** are decoded by the `image` crate: PNG, JPEG, GIF, WebP and BMP; TIFF is refused. The chat window sends

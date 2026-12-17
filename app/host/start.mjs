@@ -5,7 +5,7 @@
 // What the model may do, and what the person is asked first, is in allow.mjs. The app's setting "MCP server" adds the
 // tools of one server of Claude Code's configuration (mcp-link.mjs), each call asked as a command is. What is written to
 // the terminal is counts and seconds, never what was said, a command or a path. Conversations are files under
-// %LOCALAPPDATA%\Keyhole\chats, written by the host alone (chats.mjs).
+// the app data directory's chats, written by the host alone (chats.mjs).
 //
 // The host's state is one object, `h`, which its parts share: tell.mjs (what the page is told), chats.mjs (the
 // conversations' files), engine-link.mjs (the engine's calls), mcp-link.mjs, turn.mjs (a turn) and routes.mjs (the

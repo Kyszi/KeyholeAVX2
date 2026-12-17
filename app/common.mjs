@@ -9,8 +9,10 @@ import { fileURLToPath } from "node:url";
 /** The app's folder (app/), and Keyhole's own: the one app/ is in (the repository, or the unpacked release). */
 export const APP = path.dirname(fileURLToPath(import.meta.url));
 export const KEYHOLE = path.dirname(APP);
-/** The folder of what the app keeps for this PC's user: its settings, its conversations. */
-export const DATA = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".local", "share"), "Keyhole");
+/** The folder of what the app keeps for this PC's user: Windows uses LOCALAPPDATA; Linux follows XDG_DATA_HOME. */
+const dataHome = process.platform === "win32" ? (process.env.LOCALAPPDATA ?? path.join(os.homedir(), ".local", "share"))
+    : path.isAbsolute(process.env.XDG_DATA_HOME ?? "") ? process.env.XDG_DATA_HOME : path.join(os.homedir(), ".local", "share");
+export const DATA = path.join(dataHome, "Keyhole");
 
 export const WINDOWS = process.platform === "win32";
 // Windows looks for a program named without a path (git, where, netstat, powershell, tasklist, ...) in the current

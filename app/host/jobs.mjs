@@ -1,7 +1,7 @@
 // Background commands: a command of the tool Bash given `background`, asked for as every command is, then run in the
 // host's job (tools/job.mjs) while the turn goes on and after it has ended; the call answers at once with the job's
 // number and the file its output goes to. That file is the host's own, in a folder of each conversation's beside the
-// conversations' folder (%LOCALAPPDATA%\Keyhole\jobs\ID), so that the project is not littered; the tool Read reads
+// conversations' folder's jobs directory (jobs/ID), so that the project is not littered; the tool Read reads
 // there unasked (host/allow.mjs). At most MOST run at once; a file stops growing at CAP, with a line that says so. The
 // tool Stop ends one with all it started, as the page's Stop does; the app's end ends them all, as it ends every
 // command; a turn's end does not. When one ends, the model is told in a line, with the last lines of its output: with

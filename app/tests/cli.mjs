@@ -62,7 +62,8 @@ try {
     const runner = path.join(top, "runner.mjs"), fake = path.join(import.meta.dirname, "fake.mjs");
     fs.writeFileSync(runner, `import { main } from ${JSON.stringify(pathToFileURL(path.join(KEYHOLE, "app", "cli.mjs")).href)};\nprocess.stdin.on("data", () => process.emit("SIGINT")).unref();\n`
         + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: async () => ({ ok: false, status: 404, headers: {} }) }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), LOCALAPPDATA: top, KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), HOME: top,
+        ...(process.platform === "win32" ? { LOCALAPPDATA: top } : { XDG_DATA_HOME: top }), KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
     const run = (args, more = {}) => {
         const child = spawn(process.execPath, [runner, ...args], { env: { ...env, ...more }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true }), r = { child, out: "", err: "" };
         child.stdout.setEncoding("utf8").on("data", chunk => (r.out += chunk));
@@ -81,6 +82,10 @@ try {
     assert.equal(command.status, 0, command.stderr);
     assert.equal(command.stderr, "");
     assert.deepEqual(JSON.parse(command.stdout).models.filter(m => m.installed).map(m => m.name), [IQ4]);
+    const xdg = path.join(top, "xdg-data"), common = pathToFileURL(path.join(KEYHOLE, "app", "common.mjs")).href;
+    const data = spawnSync(process.execPath, ["--input-type=module", "-e", `import { DATA } from ${JSON.stringify(common)}; console.log(JSON.stringify(DATA));`],
+        { encoding: "utf8", env: { ...env, HOME: top, XDG_DATA_HOME: xdg, LOCALAPPDATA: "" } });
+    assert.equal(JSON.parse(data.stdout), path.join(xdg, "Keyhole"), "Linux app data follows XDG_DATA_HOME");
     for (const args of [[], ["--help"], ["list", "x"], ["serve", IQ4, "x"], ["make"], ["serve", IQ4, "--fast"], ["serve", IQ4, "--json"]]) assert.deepEqual((await whole(args)).slice(0, 2), [2, ""], args.join(" "));
     assert.deepEqual(await whole(["serve", IQ4, "--ctx"]), [1, "", "--ctx needs a value after it\n"]);
     assert.deepEqual(await whole(["serve", "qwen4-35b-q5km"]), [1, "", `Qwen4-35B-A3B-UD-Q5_K_M is not in ${folder}: keyhole-cli pull Qwen4-35B-A3B-UD-Q5_K_M brings it\n`]);

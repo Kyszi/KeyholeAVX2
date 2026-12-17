@@ -1,4 +1,4 @@
-// Conversations: one file each in the chats folder (%LOCALAPPDATA%\Keyhole\chats), written whole under another name
+// Conversations: one file each in the app data directory's chats folder, written whole under another name
 // and then renamed, so that none is left half; and beside it, ID.log, the engine's lines of its turns (chat-log.mjs),
 // which goes with it when it is deleted, as its background jobs' output does (jobs\ID beside the chats folder, jobs.mjs).
 // A conversation's pictures (the ones the person sent, the ones a tool gave the model) are files of their own in

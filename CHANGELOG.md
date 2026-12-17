@@ -27,6 +27,11 @@
 - **Other PCs** ([docs/benchmarks.md](docs/benchmarks.md)): the first, an RX 9070 XT with a Ryzen 7 9800X3D, measured
   with Measure this PC on 0.1.16 (issue #14): UD-IQ4_XS's code reply written at 309.3 tok/s where the reference PC
   writes 252.61, the code prompt read at 1,312.0 tok/s (951.2), a tool's result at 1,026.9 (832.06).
+- **Linux support in this port.** The engine, API server, native WebKitGTK app, terminal scripts, `keyhole-cli` and
+  Measure this PC benchmark run on Linux; the CLI and HTTP behavior follow the upstream implementations above. Linux
+  settings and chat data honor `XDG_DATA_HOME`, the release carries an executable `keyhole-cli`, and benchmark reports
+  name Linux instead of Windows. See [docs/linux-app.md](docs/linux-app.md) for build packages, commands and limitations;
+  APU engine tests are recorded, but Lemonade on the HX PRO 370 is untested.
 
 ## 0.1.16 (2026-12-16)
 
