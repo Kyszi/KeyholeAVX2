@@ -4,11 +4,13 @@ short one (B, another system text) between every two of A's, A B A B ... six tim
 client, the prompt's tokens and those the engine kept, what it wrote (to compare two runs), and the total
 (results/park.md).
 
-    python -I lab/interleave.py PORT OUT.json [A|B|twos]    # from the repository's root, an engine serving on PORT
+    python -I lab/interleave.py PORT OUT.json [A|B|twos|heads]    # from the repository's root, an engine serving on PORT
 
 With A or B, that conversation's requests alone, as without the other: what a parked run writes is to be the same.
 With twos, two side requests (S) in a row between every two of A's, each a conversation of its own that starts as the
 others do for some 4,000 tokens and goes on with some 1,500 of its own, as Copilot sent them too.
+With heads, a program's template instead (H): twelve requests in a row that start with the same 1,445 tokens and end
+with some 860 of their own, 200 tokens written to each.
 Read again from its start, a conversation is read in other pieces, and writes the same only to the rounding. The
 requests ask for temperature 0: the engine must take it (KEYHOLE_SAMPLING unset or "request", as `engine serve` has it
 alone; the launchers and the app set "model", which draws every request at the model's own sampling)."""
@@ -16,8 +18,8 @@ import http.client, json, sys, time
 port, out = int(sys.argv[1]), sys.argv[2]
 only = sys.argv[3] if len(sys.argv) > 3 else "AB"
 text = open("docs/architecture.md", encoding="utf-8").read() + open("docs/app.md", encoding="utf-8").read()
-def ask(messages):
-    body = json.dumps({"model": "x", "messages": messages, "max_tokens": 40, "temperature": 0, "stream": False})
+def ask(messages, limit=40):
+    body = json.dumps({"model": "x", "messages": messages, "max_tokens": limit, "temperature": 0, "stream": False})
     t = time.time()
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=900)
     c.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
@@ -34,7 +36,10 @@ log, t0 = [], time.time()
 more = open("docs/setup.md", encoding="utf-8").read() + open("docs/limits.md", encoding="utf-8").read()
 def side(n):
     return [{"role": "system", "content": "You summarize."}, {"role": "user", "content": text[60000:76000] + "\n\nIn one sentence, what does this part add?\n\n" + more[5200 * n: 5200 * n + 5200]}]
-for i in range(6):
+for n in range(12 if only == "heads" else 0):
+    s, said, u = ask([{"role": "system", "content": "You judge cases by the rules given."}, {"role": "user", "content": text[60000:65200] + "\n\nThe case:\n\n" + more[1600 * n: 1600 * n + 1600] + "\n\nIs the case in line with the text above? Answer in a paragraph."}], 200)
+    log.append({"who": "H", "s": round(s, 2), "prompt": u["prompt_tokens"], "kept": (u.get("prompt_tokens_details") or {}).get("cached_tokens"), "said": said})
+for i in range(0 if only == "heads" else 6):
     a.append({"role": "user", "content": f"Question {i}: in one sentence, what does this part say?\n\n" + text[84000 + 3000 * i: 87000 + 3000 * i]})
     if "A" in only or only == "twos":
         s, said, u = ask(a)

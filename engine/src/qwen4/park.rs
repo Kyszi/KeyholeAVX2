@@ -81,12 +81,17 @@ pub(super) fn refused(turned: bool, no_wait: bool) -> Option<&'static str> {
     }
 }
 
-/// Copies `n` bytes on the CPU pool's threads. A park copied on one thread, into memory whose every 4 KB page it touched
-/// first, at 1.7 GB/s: 0.3 s before the next conversation's first token.
+/// Copies `n` bytes, off Windows on the CPU pool's threads: on a Ryzen 9 5950X under Linux a park copied on one thread,
+/// into memory whose every 4 KB page it touched first, at 1.7 GB/s, and took 0.41 s for 0.13 on the pool. On Windows one
+/// thread copies: on the reference PC the pool took a third off the switches and the reads right after them lost as much
+/// again (results/park.md).
 ///
 /// # Safety
 /// As `std::ptr::copy_nonoverlapping`: `n` bytes to read at `from` and to write at `to`, apart.
 unsafe fn copy(from: *const u8, to: *mut u8, n: usize) {
+    if cfg!(windows) {
+        return unsafe { std::ptr::copy_nonoverlapping(from, to, n) };
+    }
     const PIECE: usize = 2 << 20;
     let (from, to) = (from as usize, to as usize);
     crate::cpu::run(n.div_ceil(PIECE), &|i| {

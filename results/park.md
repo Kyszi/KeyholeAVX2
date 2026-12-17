@@ -85,6 +85,36 @@ python -I lab/interleave.py PORT OUT.json twos
 
 The eighteen replies are the same in both, word for word.
 
+**A checkpoint where prompts part, since 2026-12-17** (contributed by Kyszi, pull request #16). A read left its
+checkpoints at its pieces' ends, some 2,048 tokens apart, at the system text's end and at a shed's edge. A program that
+sends one long start with many endings, as a template's rules and then a case, had that start read again from the last
+checkpoint before the two part, and whole where it is shorter than a piece. Now, where a prompt leaves a conversation the
+server holds 512 tokens or more past the place its read begins, a piece ends there and its checkpoint stays
+(`Stay::Branch`, `engine/src/server/generate.rs`): from the third such prompt on, the read begins there. And no piece of
+its own is run for a system text under 256 tokens. Twelve requests that start with the same 1,445 tokens and end with
+some 860 of their own (`lab/interleave.py`, `heads`, the commands above), on the reference PC (driver 32.0.32031.5009),
+UD-IQ4_XS, two runs a build, in turn:
+
+| | Before | Since |
+|---|---|---|
+| the twelve requests, at the client | 30.36 and 31.54 s | 23.57 and 22.81 s |
+| read after the first, 11 requests | 22,358 tokens in 15.30 and 16.24 s | 9,500 in 8.46 and 7.87 s |
+| written, 200 tokens a request | 179.0 and 178.0 tok/s | 177.8 and 179.8 tok/s |
+
+- The twelve replies are the same in both, word for word.
+- **Where the start ends soon after a checkpoint there is nothing to gain**, and no piece is cut: with starts of some
+  4,480 and 2,440 tokens, 382 and 379 past one, the twelve took 25.68 and 23.36 s for 25.51 and 22.62 (one run each).
+- Two side requests in a row (`twos`) are as they were: 44.97 s for 44.85, 46.71 and 46.91.
+- On the contributor's PC, a Ryzen 9 5950X and an RX 9070 XT under Linux on 0.1.14, medians of 15 runs: the first
+  token of a prompt whose start was seen before came after 581 ms for 1,493.
+
+**Copied on the CPU pool's threads, off Windows alone.** The contribution also copies a parked conversation's bytes on
+the pool's threads, with pages of 2 MB asked for on Linux: there a conversation was parked in 0.13 s for 0.41 on average.
+On the reference PC under Windows the 17 switches of `twos` took 3.14 and 3.13 s for 4.66 and 4.71 in all, and the reads
+right after them lost it again: 1,327 and 1,266 tok/s for 1,413 and 1,327, each pair at the same place of its sitting,
+so that the eighteen requests took 44.85 and 46.53 s for 44.85 and 46.91. With one thread copying the reads ran at 1,402
+again. Why the reads lose was not found. One thread copies on Windows, as before.
+
 The record below is of 2026-12-13.
 
 A served context holds one conversation. A client that interleaves two of them has each switch read the other's whole

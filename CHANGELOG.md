@@ -2,6 +2,15 @@
 
 ## 0.1.18 (not yet released)
 
+### The engine (`engine/`)
+
+- **A checkpoint stays where prompts part.** A program that sends one long start with many endings (a template's rules,
+  then a case) had the start read again with every request. From the third such request on the read goes on from where
+  they part: twelve requests with 1,445 tokens in common took 22.8 and 23.6 s for 30.4 and 31.5 on the reference PC, the
+  replies the same ([results/park.md](results/park.md)). Contributed by Kyszi (pull request #16). Off Windows a
+  conversation is also parked on the CPU pool's threads, and `KEYHOLE_POOL_PIN=1` takes Linux's numbering of a core's
+  two threads.
+
 ### Linux ([docs/linux-app.md](docs/linux-app.md))
 
 Contributed by Sharkjpg and edfriedman1996 (pull request #16).
