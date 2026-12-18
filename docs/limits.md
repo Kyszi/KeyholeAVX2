@@ -14,8 +14,8 @@ of this page.
   (`engine/src/unroll.rs`; [results/rx9070xt.md](../results/rx9070xt.md)). UD-IQ4_XS's code reply of 600 tokens was
   written there at 140.00 to 164.21 tok/s ([results/rx9070xt-host.md](../results/rx9070xt-host.md), "The checks
   run"). The model gates' check files were not on that PC, so its gates were not run.
-- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.16 from the
-  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 309.3 tok/s where the reference PC writes 252.61
+- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.19 from the
+  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 328.3 tok/s where the reference PC wrote 252.61 with 0.1.15
   ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
 - **NVIDIA:** an RTX 3090 ran 0.1.19's kernels in test runs, the same text as here ([results/rtx3090.md](../results/rtx3090.md));
   an RTX 4070 ran an earlier version ([results/rtx4070.md](../results/rtx4070.md)). No NVIDIA card ran the gates.

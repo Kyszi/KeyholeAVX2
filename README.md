@@ -43,7 +43,7 @@ context of 32,768 (the 100,000-token reads at 131,072), replies of 3,000 tokens 
 llama.cpp b13358, its newest build, on Vulkan at the best of its placements for each cell: its writing is `llama-bench`'s
 250 tokens from an empty context; its server wrote slower with its own drafting (MTP or DFlash) than without.
 
-**Every number with its command, and other PCs' results** (an RX 9070 XT with a Ryzen 7 9800X3D wrote 309.3 tok/s):
+**Every number with its command, and other PCs' results** (an RX 9070 XT with a Ryzen 7 9800X3D wrote 328.3 tok/s):
 [docs/benchmarks.md](docs/benchmarks.md).
 
 | | Keyhole | llama.cpp | |
@@ -165,7 +165,7 @@ stands in for those rather than wait.
 
 - Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. Others have run the engine: an RX 9070 XT (RDNA4)
   with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels compiled another way, now
-  chosen at start; an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 309.3 tok/s in the app's Measure this PC
+  chosen at start; an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 328.3 tok/s in the app's Measure this PC
   ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"); an RTX 3090, which wrote 245 to 249 tok/s with 0.1.19's kernels
   in a test run ([results/rtx3090.md](results/rtx3090.md)). Cards with less VRAM, other NVIDIA cards, Intel cards and less RAM
   may work but are not verified.
@@ -198,6 +198,7 @@ The full list: [docs/limits.md](docs/limits.md). What was tried and did not pay,
 <a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
 <a href="https://github.com/edfriedman1996" title="edfriedman1996: the Linux port (#16)"><img src="https://github.com/edfriedman1996.png?size=96" width="48" height="48" alt="edfriedman1996"></a>
 <a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
+<a href="https://github.com/julianxhokaxhiu" title="julianxhokaxhiu: the RX 9070 XT's and the Radeon 890M's measurements, the reports behind the VS Code fixes, the Linux port's tests (#11 to #15, #17)"><img src="https://github.com/julianxhokaxhiu.png?size=96" width="48" height="48" alt="julianxhokaxhiu"></a>
 
 Thanks to everyone who has made Keyhole better: each one's changes are in [CHANGELOG.md](CHANGELOG.md), and all of
 them on [GitHub](https://github.com/iTroy0/Keyhole/graphs/contributors). New hardware, fixes and measurements are

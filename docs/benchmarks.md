@@ -94,10 +94,15 @@ engine: [limits.md](limits.md).
 | PC | Release, file | Writing, tok/s | Tokens a pass | The code prompt, tok/s | Pieces of 300, tok/s | Experts in VRAM | Record |
 |---|---|---:|---:|---:|---:|---:|---|
 | The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.15, UD-IQ4_XS | 252.61 | 4.20 | 951.2 | 832.06 | 6,306 | above |
-| RX 9070 XT 16 GB (driver 32.0.32029.2010), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.16, UD-IQ4_XS | **309.3** | 4.21 | **1,312.0** | **1,026.9** | 5,795 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14) |
+| RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.19, UD-IQ4_XS | **328.3** | 4.21 | **1,166.6** | **1,201.1** | 5,432 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7825975093) |
 | Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600 (32 GB of it set aside for the GPU), Linux | 0.1.18, UD-IQ4_XS | **46.8** | 4.21 | **187.1** | **110.7** | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7823217281) |
 
-The same tokens a pass, so the RX 9070 XT's passes took about 18% less time. Where is not measured: by the makers'
+The same tokens a pass, so the RX 9070 XT's passes took about 23% less time, a part of it 0.1.19's own kernels (the reference
+row is 0.1.15's). With 0.1.16 (driver 32.0.32029.2010) the same PC wrote 309.3 tokens a second and read 1,312.0 and 1,026.9
+with 5,795 experts in VRAM ([issue #14](https://github.com/iTroy0/Keyhole/issues/14)): 0.1.19 wrote 6.1% faster and read the
+pieces of 300 17% faster with 363 fewer experts in VRAM, while the code prompt's read was 11% slower. That drop is not
+explained: fewer experts in VRAM (other programs were open during the run), the newer driver and read kernels chosen on
+an RDNA3 card are each possible, none measured. Where the 23% comes from is not measured either: by the makers'
 ratings it moves 640 GB/s to the RX 7900 GRE's 576 at a higher clock, and the Ryzen 7 9800X3D (Zen 5) runs AVX-512 at
 full width where the 7800X3D (Zen 4) takes it in two halves.
 
