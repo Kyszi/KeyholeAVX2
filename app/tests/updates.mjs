@@ -394,15 +394,18 @@ try {
         await until(() => st.app.update.progress.phase === "ready", "the update to be ready");
         const waiting = path.join(release9, ".update", "Keyhole-9.9.9"), mark = path.join(box.home, "started.json"), marker = path.join(box.home, "mark.cjs");
         fs.copyFileSync(process.execPath, path.join(waiting, PROGRAM));
-        fs.writeFileSync(marker, `require("fs").writeFileSync(${JSON.stringify(mark)}, JSON.stringify({ cwd: process.cwd(), exe: process.execPath }));\n`);
+        // Every node process started meanwhile notes itself, a line each: the look at this PC asks the scripted engine too
+        // (app/checks.mjs, `keyhole-engine gpu`); the new version is the one that runs the release's Keyhole.exe.
+        fs.writeFileSync(marker, `require("fs").appendFileSync(${JSON.stringify(mark)}, JSON.stringify({ cwd: process.cwd(), exe: process.execPath }) + "\\n");\n`);
         process.env.NODE_OPTIONS = `--require ${JSON.stringify(marker)}`;
         // Two calls at once, as a double click sends them: one restart, the other refused.
         const twice = await Promise.all([call(host.url, host.token, "/api/app/update-restart"), call(host.url, host.token, "/api/app/update-restart")]);
         assert.deepStrictEqual(twice.map(a => a.status).sort(), [200, 409], JSON.stringify(twice));
         assert.strictEqual(await Promise.race([host.ended.then(() => "ended"), new Promise(r => setTimeout(r, 12000, "still there"))]), "ended");
         delete process.env.NODE_OPTIONS;
-        await until(() => fs.existsSync(mark), "the new version to start");
-        assert.deepStrictEqual(JSON.parse(fs.readFileSync(mark, "utf8")), { cwd: release9, exe: path.join(release9, PROGRAM) });
+        const started = () => (fs.existsSync(mark) ? fs.readFileSync(mark, "utf8").trim().split("\n").map(line => JSON.parse(line)) : []);
+        await until(() => started().some(s => s.exe === path.join(release9, PROGRAM)), "the new version to start");
+        assert.deepStrictEqual(started().find(s => s.exe === path.join(release9, PROGRAM)), { cwd: release9, exe: path.join(release9, PROGRAM) });
         assert.deepStrictEqual([read(path.join(release9, "app", "main.mjs")), read(path.join(release9, ".update", "old", "app", "main.mjs")), read(path.join(release9, "app", "new-only.mjs")), fs.existsSync(path.join(release9, ".update", "old", "app", "new-only.mjs"))],
             ["// 9.9.9", "0.1.6", "// 9.9.9", false]);
         stop.abort();
