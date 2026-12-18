@@ -1,7 +1,7 @@
 # Keyhole's app on Linux
 
-**A preview.** Download `Keyhole-X.Y.Z-linux-x64.tar.gz` from the newest
-[release](https://github.com/iTroy0/Keyhole/releases) that has one; it is marked as a pre-release. What was run and what
+**A preview.** Download `Keyhole-X.Y.Z-linux-x64.tar.gz` from the
+[latest release](https://github.com/iTroy0/Keyhole/releases/latest), beside the Windows zip. What was run and what
 was not is under [Known limits](#known-limits); please say how it runs on your PC in
 [issue #17](https://github.com/iTroy0/Keyhole/issues/17). Every change is built for Linux by
 [the Build workflow](https://github.com/iTroy0/Keyhole/actions/workflows/build.yml), whose newest run keeps the same file
