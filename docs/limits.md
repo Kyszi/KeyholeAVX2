@@ -17,8 +17,9 @@ of this page.
 - **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.16 from the
   app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 309.3 tok/s where the reference PC writes 252.61
   ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
-- **Not verified:** any other card (NVIDIA and Intel were never tried), a card with less VRAM, less RAM, another
-  drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
+- **NVIDIA:** an RTX 3090 ran 0.1.19's kernels in test runs, the same text as here ([results/rtx3090.md](../results/rtx3090.md));
+  an RTX 4070 ran an earlier version ([results/rtx4070.md](../results/rtx4070.md)). No NVIDIA card ran the gates.
+- **Not verified:** any other card (Intel was never tried), a card with less VRAM, less RAM, another drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
 - **The speeds depend on the PC's parts.** VRAM sets how many experts are fast; the RAM's rate to the CPU (61 to 63
   GB/s here) sets the experts the CPU computes; for Qwen3.8-Flash-Next the drive sets a prompt's floor and exact
   mode's wait. With 64 GB of RAM nearly every expert a Flash-Next text uses would be held: an argument in

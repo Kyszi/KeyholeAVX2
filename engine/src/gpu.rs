@@ -377,9 +377,16 @@ impl Gpu {
         // wgpu takes only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks for nothing of them.
         let passthrough = mma::wanted() && adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
         // Subgroup operations for the kernels that pass values among a subgroup's threads
-        // (kquant_wide.rs). Asked for with KEYHOLE_SUBGROUPS=1 alone: with the feature on, wgpu leaves every
-        // kernel's subgroup size to the driver, which may then choose another than it does without.
-        let subgroups = std::env::var_os("KEYHOLE_SUBGROUPS").is_some_and(|v| v == "1") && adapter.features().contains(wgpu::Features::SUBGROUP);
+        // (kquant_wide.rs, step_shapes.rs). With the feature on, wgpu leaves every kernel's subgroup size
+        // to the driver, which may then choose another than it does without: so they are on where it has
+        // one size alone, NVIDIA's 32 (an RTX 3090 wrote the same text with them and without), and
+        // elsewhere with KEYHOLE_SUBGROUPS=1 alone; KEYHOLE_SUBGROUPS=0: off on every card.
+        let asked = match std::env::var("KEYHOLE_SUBGROUPS").ok().as_deref() {
+            Some("1") => true,
+            Some(_) => false,
+            None => adapter.get_info().vendor == 0x10DE,
+        };
+        let subgroups = asked && adapter.features().contains(wgpu::Features::SUBGROUP);
         let descriptor = wgpu::DeviceDescriptor {
             label: None,
             required_features: if passthrough { wgpu::Features::SPIRV_SHADER_PASSTHROUGH } else { wgpu::Features::empty() } | if subgroups { wgpu::Features::SUBGROUP } else { wgpu::Features::empty() },

@@ -372,7 +372,8 @@ leaves out about half of what the others hold. On an RTX 3090 beside 2.1 GB of o
 too much, Windows moved as much of it into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with
 room left. The engine now takes the smaller of the driver's budget and the card's memory less 0.5 GB less what Windows' counters
 say all other programs hold, and keeps 0.3 GB more free, which that driver takes once the work begins (`KEYHOLE_VRAM_HELD=0`: the driver's
-budget alone; `=1`: so on every card).
+budget alone; `=1`: so on every card). NVIDIA's cards also take the kernels measured fastest on an RTX 3090, with their subgroup
+operations on (`KEYHOLE_SUBGROUPS=0`: off; `=1`: on any card that has them; [results/rtx3090.md](../results/rtx3090.md)).
 
 **How an engine is stopped.** The app and the scripts make the file `KEYHOLE_STOP` names; the engine then leaves its
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same

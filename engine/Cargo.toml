@@ -1,6 +1,6 @@
 [package]
 name = "keyhole-engine"
-version = "0.1.18"
+version = "0.1.19"
 edition = "2021"
 description = "An engine that runs a large mixture-of-experts language model on one consumer PC, its experts in VRAM, in RAM and on the SSD"
 license = "Apache-2.0"

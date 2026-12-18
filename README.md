@@ -166,8 +166,9 @@ stands in for those rather than wait.
 - Measured on one PC: an RX 7900 GRE, a Ryzen 7 7800X3D and DDR5. Others have run the engine: an RX 9070 XT (RDNA4)
   with an older Ryzen 9 5900X (no AVX-512) and DDR4, where RDNA4's driver needed some kernels compiled another way, now
   chosen at start; an RX 9070 XT with a Ryzen 7 9800X3D, which wrote 309.3 tok/s in the app's Measure this PC
-  ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"). Cards with less VRAM, NVIDIA and Intel cards and less RAM may
-  work but are not verified.
+  ([docs/benchmarks.md](docs/benchmarks.md), "Other PCs"); an RTX 3090, which wrote 245 to 249 tok/s with 0.1.19's kernels
+  in a test run ([results/rtx3090.md](results/rtx3090.md)). Cards with less VRAM, other NVIDIA cards, Intel cards and less RAM
+  may work but are not verified.
 - **Linux is a preview** ([docs/linux-app.md](docs/linux-app.md)): the engine and the app run there, on an RX 9070 XT and a
   Radeon 890M so far.
 - One request at a time.

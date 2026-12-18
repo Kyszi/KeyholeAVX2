@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.19 (2026-12-18)
+
+For Windows and Linux.
 
 ### The engine (`engine/`)
 
@@ -26,6 +28,10 @@
   their input: after a reply, a tool's result of 180 tokens was read in 218 ms for 284, one of 330 in 350 for 431; longer ones as
   before ([results/kernels-kq.md](results/kernels-kq.md), "A read's kernels with several rows from each fetch"). `KEYHOLE_READ_SHAPES=0`:
   as built.
+- **NVIDIA's cards take their own kernels.** The shapes measured fastest on an RTX 3090 for a written token's kernels and a read's,
+  with the card's subgroup operations on (`KEYHOLE_SUBGROUPS=0`: off). There 1,500 tokens were written at 245.5 and 249.2 tokens
+  a second for 174.5 and 155.6, a text in pieces of 300 read at 887 for 494 and 8,192 tokens at 1,140 for 433, the text the same
+  as on the RX 7900 GRE ([results/rtx3090.md](results/rtx3090.md)).
 - **A card's own shapes, measured on it.** `kbench writes MODEL HEAD` and `kbench reads MODEL` time every shape of those kernels
   on the model's own matrices, each checked for the bits as built, and print the set that is fastest on that card, for
   `KEYHOLE_STEP_SHAPES` and `KEYHOLE_READ_SHAPES`. `kbench watch` says, twice a second beside a run, how much of the card's memory

@@ -206,16 +206,25 @@ impl Asked {
 /// AMD's, on an RX 7900 GRE. Gate and up of Q4_K and Q5_K, and Q8_0 rows of 8,192, stay as built: no shape was faster.
 /// Where gate and up are IQ4_XS the kernel as built (kquant_rows) has full columns in pieces of 2,048, and is faster there.
 /// Q5_K's takes 16 positions a workgroup for 8 as built: pieces of 21 and 22 computed 32 for 24, and read slower by it.
+/// NVIDIA's, on an RTX 3090 with UD-IQ4_XS alone (results/rtx3090.md): its kernels as built are slow enough there that
+/// Q5_K's 16 positions win in short pieces too; gate and up as found where they are IQ4_XS, as built elsewhere (not timed).
 fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
-    if vendor != 0x1002 {
-        return None;
-    }
-    let fixed = "q5k@2048=1x1x16g128/ahead/from41,q6k@2048=2x2x8,q6k@256=1x2x16g128,q8@256=8x4x8,q8@512=8x4x8,q8@2048=16x4x8g128,q8@4096=32x4x8g128/exp";
     let all = |kq: Kq| !kinds.is_empty() && kinds.iter().all(|k| k[0] == kq && k[1] == kq);
-    let gate = if all(Kq::Iq4xs) || all(Kq::Q6k) { ",gate=8x4x4" } else { "" };
-    let down = if kinds.is_empty() { "" } else { ",down=8x4x8" };
-    let built = if all(Kq::Iq4xs) { ",built=2048" } else { "" };
-    Some(format!("{fixed}{gate}{down}{built}"))
+    let down = |shape: &str| if kinds.is_empty() { String::new() } else { format!(",down={shape}") };
+    match vendor {
+        0x1002 => {
+            let fixed = "q5k@2048=1x1x16g128/ahead/from41,q6k@2048=2x2x8,q6k@256=1x2x16g128,q8@256=8x4x8,q8@512=8x4x8,q8@2048=16x4x8g128,q8@4096=32x4x8g128/exp";
+            let gate = if all(Kq::Iq4xs) || all(Kq::Q6k) { ",gate=8x4x4" } else { "" };
+            let built = if all(Kq::Iq4xs) { ",built=2048" } else { "" };
+            Some(format!("{fixed}{gate}{}{built}", down("8x4x8")))
+        }
+        0x10DE => {
+            let fixed = "q5k@2048=4x2x16/exp,q6k@256=4x4x8,q8@512=16x4x8g32,q8@2048=16x4x8,q8@4096=32x4x8g128,q8@8192=32x4x8g128";
+            let gate = if all(Kq::Iq4xs) { ",gate=4x4x8g32" } else { "" };
+            Some(format!("{fixed}{gate}{}", down("8x4x8g32")))
+        }
+        _ => None,
+    }
 }
 
 static CHOSEN: std::sync::OnceLock<Option<Asked>> = std::sync::OnceLock::new();
@@ -666,14 +675,19 @@ mod tests {
     #[test]
     fn a_cards_own_shapes_serve_what_they_name() {
         assert!(of_card(0x8086, &[[Iq4xs, Iq4xs, Q4k]]).is_none());
-        for kinds in [vec![], vec![[Iq4xs, Iq4xs, Q4k], [Iq4xs, Iq4xs, Q5k]], vec![[Q5k, Q5k, Q6k]], vec![[Q6k, Q6k, Q6k]], vec![[Iq4xs, Iq4xs, Q4k], [Q4k, Q4k, Q5k]]] {
-            let asked: Asked = of_card(0x1002, &kinds).unwrap().parse().unwrap();
+        let files: [Vec<[crate::kquants::Kq; 3]>; 5] = [vec![], vec![[Iq4xs, Iq4xs, Q4k], [Iq4xs, Iq4xs, Q5k]], vec![[Q5k, Q5k, Q6k]], vec![[Q6k, Q6k, Q6k]], vec![[Iq4xs, Iq4xs, Q4k], [Q4k, Q4k, Q5k]]];
+        for (vendor, kinds) in [0x1002u32, 0x10DE].into_iter().flat_map(|v| files.iter().map(move |k| (v, k))) {
+            let asked: Asked = of_card(vendor, kinds).unwrap().parse().unwrap();
             for (kind, cols, s) in &asked.shapes {
                 let cols = cols.unwrap_or(if kind == "gate" { 2048 } else { 512 });
-                assert!(if kind == "q8" { s.fits_q8(cols) } else { s.fits(cols) }, "{kind}@{cols}={s}");
+                assert!(if kind == "q8" { s.fits_q8(cols) } else { s.fits(cols) }, "{vendor:x}: {kind}@{cols}={s}");
             }
             let same = |kq: crate::kquants::Kq| !kinds.is_empty() && kinds.iter().all(|k| k[0] == kq);
-            assert_eq!((asked.of("gate", 2048).is_some(), asked.built.is_some()), (same(Iq4xs) || same(Q6k), same(Iq4xs)), "{kinds:?}");
+            let gate = match vendor {
+                0x1002 => same(Iq4xs) || same(Q6k),
+                _ => same(Iq4xs),
+            };
+            assert_eq!((asked.of("gate", 2048).is_some(), asked.built.is_some()), (gate, vendor == 0x1002 && same(Iq4xs)), "{vendor:x} {kinds:?}");
         }
     }
 

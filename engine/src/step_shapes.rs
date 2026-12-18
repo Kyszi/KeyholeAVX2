@@ -2,8 +2,8 @@
 //!
 //! Which shape of a kernel is fastest differs by card, by matrix and packing, and by length of run. AMD's cards take the
 //! set `kbench writes MODEL HEAD` found on an RX 7900 GRE over unsloth's six files of Qwen4-35B-A3B and the 8-bit one
-//! (`of_card`; results/kernels-kq.md, "A written token's kernels in shapes of their own"); every other card has the
-//! kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
+//! (`of_card`; results/kernels-kq.md, "A written token's kernels in shapes of their own"), NVIDIA's the set it found on an
+//! RTX 3090 with UD-IQ4_XS (results/rtx3090.md); every other card has the kernels as built. KEYHOLE_STEP_SHAPES=0: as built on every card. Any other value is the set itself, and the card's
 //! own is left out: a list by commas of KERNEL=SHAPE, or KERNEL@LENGTHS=SHAPE for the runs of some lengths alone, of
 //! `LENGTHS`, with a + between two: 1, 2, 4 (for 3 and 4), 6 (for 5 and 6) and 8 (for 7 and 8). A kernel the list does
 //! not name is as built, at the lengths it does not name too:
@@ -60,10 +60,34 @@ const AMD: &str = concat!(
     "q8:10240x2048@2=2x2a4,q8:10240x2048@6=4x6a2,q8:10240x2048@8=2x8a4,",
 );
 
+/// The shapes an NVIDIA card takes: `kbench writes` on an RTX 3090 with UD-IQ4_XS and its head, 3 rounds, as it printed
+/// them, the K-quants' named by their packing in that file. Those that pass values between a subgroup's threads (/pass)
+/// need its subgroup operations, which NVIDIA's cards have on unless KEYHOLE_SUBGROUPS=0 (gpu.rs); without them the set
+/// is left out whole.
+const NVIDIA: &str = concat!(
+    "q8:256x8192@1=1x1a16,q8:256x8192@2=1x1a16,q8:256x8192@4=1x4a8,q8:256x8192@8=1x8a2,",
+    "q8:260x8192@1=1x1a16,q8:260x8192@2=1x2a16,q8:260x8192@4=1x4a8,q8:260x8192@6=1x6a2,q8:260x8192@8=1x8a2,",
+    "q8:1024x2048@4=2x2a8,q8:1024x2048@6=2x3a8,q8:1024x2048@8=2x4a4,",
+    "q8:2048x4096@4=2x4a2,q8:2048x4096@6=4x6a4,q8:2048x4096@8=4x4a2,",
+    "q8:9216x2048@4=2x4a4,q8:9216x2048@6=2x6a2,q8:9216x2048@8=2x8a2,",
+    "q5k:12288x2048@1=32x2/gather,q5k:12288x2048@2=32x2t2/pass,q5k:12288x2048@4+8=32x4t4/pass,q5k:12288x2048@6=32x4t6,",
+    "q6k:248320x2048@1=32x2,q6k:248320x2048@2=32x4t2/pass,q6k:248320x2048@4+8=32x4t4/pass,q6k:248320x2048@6=32x4t6/pass,",
+    "bf:257x2048@1=1x1a8,bf:257x2048@2=1x1a4,bf:257x2048@4=1x2a4,bf:257x2048@6=1x3a8,bf:257x2048@8=1x4a4,",
+    "bf:640x2048@1+2=1x1a4,bf:640x2048@4=1x2a4,bf:640x2048@6=1x3a8,",
+    "bf:10240x2048@2=1x2a4,bf:10240x2048@4=2x2a4,bf:10240x2048@6=1x6a2,bf:10240x2048@8=2x4a4,",
+    "glu8:2048x512@1=2x1a2,glu8:2048x512@2=4x1a2,glu8:2048x512@4=4x2a2,glu8:2048x512@6=4x3a2,glu8:2048x512@8=4x4a2,",
+    "up-q6k:8192x256@1=8x1/pass,up-q6k:8192x256@2=8x1t2/gather,up-q6k:8192x256@4=8x1t4/gather,up-q6k:8192x256@6=8x2t3/gather,up-q6k:8192x256@8=8x2t4/gather,",
+    "back=4,scores:16x2=8,class:16x2=4a32,",
+    "q4:256x8192@1=1x1a16,q4:260x8192@1=1x1a16,q4:1024x2048@1=1x1a4,q4:2048x4096@1=2x1a8,q4:9216x2048@1=2x1a2,",
+    "q4:2048x2048@1=2x1a2,q4:2048x2048@4=2x4a4,glu4:2048x512@1=4x1a1/16,q4:36897x2048@1=2x1a2,",
+    "chain=raw",
+);
+
 /// A card's own set, by its maker.
 fn of_card(vendor: u32) -> &'static str {
     match vendor {
         0x1002 => AMD,
+        0x10DE => NVIDIA,
         _ => "",
     }
 }
@@ -309,10 +333,13 @@ mod tests {
         let large = |s: &str, l: &wgpu::Limits| s.parse::<Shapes>().unwrap().too_large(l, false).is_some();
         assert!(large("kq:12288x2048@4=32x2t4/local", &limits(1024, 32768)) && !large("kq:12288x2048@4=32x2t4/local", &limits(1024, 49152)));
         assert!(large("up:8192x256=8x1/pass", &limits(1024, 32768)) && large("delta=8", &limits(256, 32768)) && large("q8:2x2048=1x1a1/16g256", &limits(128, 32768)));
-        // A card's own set is read, and fits what every card has that runs the engine's other kernels.
-        for vendor in [0x1002, 0x10DE, 0x8086] {
+        // A card's own set is read, and fits what every card has that runs the engine's other kernels; NVIDIA's with the
+        // subgroup operations its cards have on (an RTX 3090's limits), and not without them.
+        for vendor in [0x1002, 0x8086] {
             assert!(of_card(vendor).parse::<Shapes>().unwrap().too_large(&limits(1024, 32768), false).is_none());
         }
-        assert!(of_card(0x10DE).is_empty() && of_card(0x8086).is_empty());
+        let nvidia: Shapes = of_card(0x10DE).parse().unwrap();
+        assert!(nvidia.too_large(&limits(1024, 49152), true).is_none() && nvidia.too_large(&limits(1024, 49152), false).is_some());
+        assert!(of_card(0x8086).is_empty());
     }
 }
