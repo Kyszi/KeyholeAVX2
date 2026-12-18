@@ -166,7 +166,7 @@ that the name holds a whole file at every moment; a copy that differs is deleted
 
 The step may need repeating after some days: the file read 6.3 GB/s just after it was written again and 5.1 a day or
 two later ([results/now.md](../results/now.md)). Every load says the rate the drive gave it (`the drive: ... GB/s`),
-and the app's look at this PC says when the last one was under 4 GB/s ([app.md](app.md)); `KEYHOLE_SSD_LOG=FILE` with
+and the app's Engine screen shows it ([app.md](app.md)); `KEYHOLE_SSD_LOG=FILE` with
 `python -I ssdprobe/ssdlog.py FILE` says more of a run.
 
 ### Flash-Next's 8-bit file, for `qwen-q8` (optional)
@@ -465,7 +465,8 @@ to Gen4 in the BIOS.
 
 The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
 engine/Cargo.toml`), and so does the app in its own window, from a release or a clone
-([linux-app.md](linux-app.md)); the benchmarks (`kbench`, `vramtake`) do not.
+([linux-app.md](linux-app.md)). Of the benchmarks, `kbench` runs there the five that find a card's fastest kernel shapes
+(`card`, `mma wide`, `kqwide`, `reads`, `writes`); its others and `vramtake` are Windows' only.
 Pictures are decoded there by the `image` crate instead of Windows' WIC: PNG, JPEG, GIF, WebP and BMP,
 not TIFF. PNG, GIF, BMP and lossless WebP give the same pixels as on Windows; a JPEG's (and a lossy
 WebP's) decoder rounds its own way, so a photo may come out a few values apart from Windows' and the

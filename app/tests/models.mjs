@@ -1,4 +1,4 @@
-// The check of the models' downloads and of writing them anew (app/models): `node app/tests/models.mjs`. No outside
+// The check of the models' downloads and of the files made on this PC (app/models): `node app/tests/models.mjs`. No outside
 // request: a server of its own on 127.0.0.1 stands in for the repositories, and small files of random bytes for the
 // models, in a folder of their own under the system's temporary one.
 import assert from "node:assert";
@@ -9,12 +9,12 @@ import os from "node:os";
 import path from "node:path";
 import { downloads, free, httpGet } from "../models/download.mjs";
 import { maker } from "../models/make.mjs";
-import { rewriter } from "../models/rewrite.mjs";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-models-")), models = path.join(home, "models"), root = path.join(home, "keyhole");
 fs.mkdirSync(path.join(root, "results", "cache"), { recursive: true }); // the rig's lock goes here: no git
 const bytes = n => crypto.randomBytes(n), sha = b => crypto.createHash("sha256").update(b).digest("hex");
+const ino = file => fs.statSync(file, { bigint: true }).ino; // a file's number on its volume: two names linked share it
 const big = bytes(6 << 20), small = bytes(300 << 10);
 // A file of two shards, and another whose second shard is the same bytes as the first file's (as two quantizations'
 // second parts are one n-gram table): that one is linked, not fetched.
@@ -157,39 +157,7 @@ try {
     assert.deepStrictEqual(fs.readdirSync(dir), []);
     await d.start("m");
 
-    // 5. Writing anew: refused while the engine runs; done, the files are the same bytes and nothing else is left. The
-    // second file's shard that is a link to the first's is linked to the copy too: both names are one file again.
-    await d.start("n");
-    const ino = file => fs.statSync(file, { bigint: true }).ino, shared = path.join(dir, "mmproj-a.gguf");
-    assert.strictEqual(ino(linked), ino(shared));
-    const before = ino(shared);
-    let running = true;
-    const r = rewriter({ folder: () => models, root, tell: () => {}, running: () => running, catalog, big: 1 });
-    assert.throws(() => r.start("m"), /the engine reads these files: stop it first/);
-    running = false;
-    r.start("m");
-    await until(() => !r.busy(), "the files written anew");
-    assert.deepStrictEqual([r.view().state, fs.readdirSync(dir).sort(), fs.readFileSync(path.join(dir, "a.gguf")).equals(big), fs.readFileSync(shared).equals(small),
-        fs.existsSync(path.join(root, "results", "cache", "rig.lock"))], ["done", ["a.gguf", "mmproj-a.gguf"], true, true, false]);
-    assert.deepStrictEqual([ino(shared) !== before, ino(linked) === ino(shared), fs.statSync(shared).nlink, fs.readdirSync(path.join(models, "B-GGUF")).sort()], [true, true, 2, ["b-2.gguf", "b.gguf"]]);
-
-    // A Stop while robocopy copies ends robocopy: the file is not replaced, its copy and the rig's lock are gone, and the
-    // stop's promise (which the app's end awaits) resolves once they are. A copy that a run left behind (the app ended in
-    // the middle) is deleted by the next app's rewriter.
-    const kept5 = ino(path.join(dir, "a.gguf"));
-    let stopping = false, stopped = null;
-    const r2 = rewriter({ folder: () => models, root, tell: () => { if (!stopping && r2?.view()?.state === "copying") { stopping = true; setTimeout(() => (stopped = r2.stop())); } }, running: () => false, catalog, big: 1 });
-    r2.start("m");
-    await until(() => stopping && stopped !== null && !r2.busy(), "the stop in the middle of the copy");
-    await stopped;
-    assert.deepStrictEqual([r2.busy(), r2.view().state, r2.view().error, ino(path.join(dir, "a.gguf")) === kept5, fs.existsSync(path.join(dir, "rewrite-tmp")), fs.existsSync(path.join(root, "results", "cache", "rig.lock"))],
-        [false, "error", "stopped: the files are as they were", true, false, false]);
-    fs.mkdirSync(path.join(dir, "rewrite-tmp"));
-    fs.writeFileSync(path.join(dir, "rewrite-tmp", "a.gguf"), "a copy cut short");
-    rewriter({ folder: () => models, root, tell: () => {}, running: () => false, catalog, big: 1 });
-    assert.strictEqual(fs.existsSync(path.join(dir, "rewrite-tmp")), false);
-
-    // 6. One download at a time: a file asked for while another downloads is queued, and comes after it, its shared
+    // 5. One download at a time: a file asked for while another downloads is queued, and comes after it, its shared
     // shard linked to the first's, not fetched; one that leaves the queue (a pause) does not come. A download the drive
     // has no room for is refused at once, counting what is still to come of the downloads before it.
     fs.rmSync(models, { recursive: true, force: true });
@@ -223,7 +191,7 @@ try {
         assert.match(roomy.view()[0].job.error, /the server answered 404 for x\.gguf/);
     }
 
-    // 7. A file made on this PC: the engine (here a stand-in that writes its input backwards) writes its first shard
+    // 6. A file made on this PC: the engine (here a stand-in that writes its input backwards) writes its first shard
     // into a .part, which takes its name once its SHA-256 is the catalog's; the second shard is the source's own,
     // linked. Refused while the engine runs, and without its source; a make whose bytes are not the catalog's leaves
     // nothing; a stop ends the engine's make and leaves nothing either.
@@ -261,7 +229,7 @@ console.log("made 2 tensors, " + data.length + " bytes");
     await mk.stop();
     assert.deepStrictEqual([mk.view().state, mk.view().error, fs.readdirSync(made).sort(), fs.existsSync(path.join(root, "results", "cache", "rig.lock"))],
         ["error", "stopped: nothing of it was kept", ["t-1.gguf", "t-2.gguf"], false]);
-    // 8. An earlier release here (a shard's `older`): read once while no engine runs, its SHA-256 kept in `sums` (another
+    // 7. An earlier release here (a shard's `older`): read once while no engine runs, its SHA-256 kept in `sums` (another
     // start of the app knows it without reading it), updated by its download over it (refused while the engine runs) and
     // told as an update; a check does not name it as bad; a file made from it is made again over its own earlier release.
     const sums = path.join(home, "sums.json"), hdir = path.join(models, "H-GGUF"), back = b => Buffer.from(b).reverse();

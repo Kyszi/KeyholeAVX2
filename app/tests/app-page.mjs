@@ -37,7 +37,7 @@ const START = [".screen h1", ".lede", ".screen h2", ".field-row > span", "[data-
     ".path", ".tier-row > b", ".tier-count", ".tier-count b", ".expect", ".source", ".go-words", ".btn.primary", ".pc-sum", ".pc-sum .link", ".setting-name", ".unit", ".all-settings", ".all-settings .link", ".place", ".top-state .state"];
 const NONE = [".screen h1", ".screen h2", ".card .muted", ".path", ".btn.primary", ".pc-sum", ".pc-sum .link", ".place", ".top-state .state"];
 const SETTINGS = [".screen h1", ".lede", ".screen h2", ".setting-name", ".setting-says", ".setting select", ".setting .switch span", ".unit", ".setting .path", ".settings-count", ".settings-for", ".settings-for b", ".settings-find input", ".others summary", "mark", ".btn"];
-const SIDE = [".side h2", ".side .panel-state", ".side .run-model", ".side .run-mode", ".side .run-file", ".side .stat b", ".side .stat span", ".side .run-pill", ".side .speed .big", ".side .legend", ".side .tile-head", ".side .tile-under", ".side .picks-words", ".side .pc-line", ".side .hw-warn"];
+const SIDE = [".side h2", ".side .panel-state", ".side .run-model", ".side .run-mode", ".side .run-file", ".side .stat b", ".side .stat span", ".side .run-pill", ".side .speed .big", ".side .legend", ".side .tile-head", ".side .tile-under", ".side .picks-words", ".side .pc-line"];
 const SHELF = `[...document.querySelectorAll(".tier-row")].map(r => r.querySelector(".tier-count").innerText.replace(/\\s+/g, " ").trim())`;
 const PLACES = `[...document.querySelectorAll(".place")].map(b => b.querySelector(".place-name").textContent)`;
 /** The Start page's list of the files on this PC: each model's name and its files there, in the list's order. */
@@ -177,12 +177,20 @@ try {
 
     // Measure this PC (app/bench.mjs), folded under the choices: the IQ4_XS file here, measured by the scripted engine's
     // runs; the numbers beside the reference PC's (no drafting head here: no tokens a pass); Share opens GitHub's form,
-    // filled in; Save writes the report into the Downloads folder (here the scratch home's).
+    // filled in; Save writes the report into the Downloads folder (here the scratch home's). While it runs, its line says
+    // what each run does as the engine says it: the model loading, then the run itself, with the seconds each has taken.
     const BENCH = `document.querySelector('[data-name="bench"]')`;
     assert.deepStrictEqual(await page.run(`[${BENCH}.open, ${BENCH}.querySelector(".mono")?.textContent, ${BENCH}.querySelector('[data-name="bench-go"]').textContent]`),
         [false, "Qwen4-35B-A3B-UD-IQ4_XS", "Measure"]);
     await page.run(`${BENCH}.querySelector("summary").click()`);
+    process.env.FAKE_RUN_MS = "3000"; // each run's load 1.5 s, and as long again for the run itself
     await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
+    const benchSays = `${BENCH}.querySelector('[role="status"]')?.textContent ?? ""`;
+    await page.until(`/^Run 1 of 2: loading the model… \\d+ s$/.test(${benchSays})`, "the first run's load");
+    await page.until(`/^Run 1 of 2: reading the code prompt and writing its reply of 3,000 tokens… \\d+ s$/.test(${benchSays})`, "the first run");
+    await page.until(`/^Run 2 of 2: loading the model again… \\d+ s$/.test(${benchSays})`, "the second run's load");
+    await page.until(`/^Run 2 of 2: reading a tool's result, 300 tokens at a time… \\d+ s$/.test(${benchSays})`, "the second run");
+    delete process.env.FAKE_RUN_MS;
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
         [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"], ["Experts in VRAM", "6,305", "6,471"]]);
@@ -220,12 +228,13 @@ try {
     await page.until(`document.querySelector(".reply")?.textContent.includes("(the script is over)") && document.querySelector(".send")`, "the reply");
     // The right bar: what runs; the context window held; the memory, with where the load put the experts (the scripted
     // engine's figures: 3,589 in VRAM and room for 8,642 in RAM, of Flash-Next's 24,576); this PC's parts, the drive's
-    // line among them; none of its values cut, none of it a control.
-    await page.until(`!!document.querySelector(".side .hw-warn")`, "the load's figures");
-    assert.deepStrictEqual(await page.run(`[[document.querySelector(".side .run-mode").textContent, ...[...document.querySelectorAll(".side .run-pill")].map(d => d.textContent).filter(t => t.endsWith("effort"))], [...document.querySelectorAll(".side .tile-head > b")].map(b => b.textContent),
-        [...document.querySelectorAll(".side .tile-under")].map(d => d.textContent), document.querySelector(".side .hw-warn").textContent,
+    // figure in its hover text, as a plain figure; none of its values cut, none of it a control. The scripted engine's
+    // `watch` gives the loads twice a second, so the tiles are headed by the GPU's and the CPU's loads by then.
+    await page.until(`!!document.querySelector(".side .pc-line")?.title.includes("Drive:") && document.querySelectorAll(".side .tile-head > b.num").length === 2`, "the load's figures");
+    assert.deepStrictEqual(await page.run(`[[document.querySelector(".side .run-mode").textContent, ...[...document.querySelectorAll(".side .run-pill")].map(d => d.textContent).filter(t => t.endsWith("effort"))], [...document.querySelectorAll(".side .tile-head > b:first-child")].map(b => b.textContent),
+        [...document.querySelectorAll(".side .tile-under")].map(d => d.textContent), document.querySelector(".side .pc-line").title.split("\\n").find(l => l.startsWith("Drive:")),
         /^[\\d,]+ of 32,768 tokens[\\d,]+ left$/.test(document.querySelector(".side .meter + .legend").textContent), document.querySelectorAll(".side-engine :is(a, button, input, select, [tabindex])").length]`),
-        [["Never waiting", "low effort"], ["VRAM", "RAM"], ["3,589 experts", "8,642 experts; 12,345 on the drive"], "Drive: 3.08 GB/s at this load: slow, write the file anew", true, 0]);
+        [["Never waiting", "low effort"], ["GPU", "CPU"], ["3,589 experts", "8,642 experts; 12,345 on the drive"], "Drive: 3.08 GB/s at this load", true, 0]);
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".side .pc-line, .side .tile-head span, .side .tile-mem span, .side .run-model, .side .run-file, .side .stat span, .side .legend span")].filter(d => d.scrollWidth > d.clientWidth + 1).map(d => d.textContent)`), []);
     assert.deepStrictEqual(await page.run(contrast(SIDE)), []);
     await shot("5-chat-ready-dark");
@@ -241,8 +250,9 @@ try {
     assert.deepStrictEqual(await page.run(`[document.querySelector(".screen h1").textContent, [...document.querySelectorAll(".facts dt")].map(d => d.textContent).slice(0, 6), [...document.querySelectorAll(".screen-head .btn")].map(b => b.textContent)]`),
         ["Engine", ["Mode", "Experts", "Running for", "Context held", "Picks by tier", "Made room"], ["Restart with other choices", "Stop"]]);
     assert.match(await page.run(`[...document.querySelectorAll(".facts dd")][1].textContent`), /^3,589 in VRAM, 8,642 in RAM \(locked\), 12,345 on the drive, of 24,576; loaded in [\d.]+ s$/);
-    // Its memory and this PC's parts, as in the side bar.
-    assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".screen .card h2")].map(h => h.textContent).filter(t => /^(Memory|This PC)$/.test(t))`), ["Memory", "This PC"]);
+    // Its hardware (the loads twice a second, by the scripted engine's `watch`, with the memory) and this PC's parts, as
+    // in the side bar.
+    assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".screen .card h2")].map(h => h.textContent).filter(t => /^(Memory|Hardware|This PC)$/.test(t))`), ["Hardware", "This PC"]);
     const ENGINE = [".screen h1", ".lede", ".kpi span", ".kpi b", ".kpi small", ".screen h2", ".fact dt", ".fact dd", ".screen .mem-head", ".screen .mem-under", ".screen .parts dd", ".log-tail", ".card-note", ".btn"];
     assert.deepStrictEqual(await page.run(contrast(ENGINE)), []);
     await shot("6-engine-dark");
@@ -331,20 +341,21 @@ try {
     await page.click("Cancel");
     await page.click("Stop");
     await page.until(`document.querySelector(".top-state .state").textContent === "Not running" && ${field("start")}?.textContent === "Start"`, "the stop");
-    // The load is kept for this PC: the next Start page shows it for the same choices, and this PC's line says the drive was slow.
+    // The load is kept for this PC: the next Start page shows it for the same choices. The drive's slow figure is not
+    // called a fault: every line of this PC stays fine.
     assert.match(await page.run(`document.querySelector(".source").textContent`), /^VRAM: this PC's last load under these choices, /);
     assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(path.dirname(box.settings), "loads.json"), "utf8"))), ["qwen 32768"]);
-    await page.until(`/not fine: the model's file/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "the line of the slow file");
+    await page.until(`/^This PC: \\d+ of \\d+ fine · look again$/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "this PC's lines after the load");
     assert.deepStrictEqual(await page.run(`[document.querySelectorAll(".screen-head .lede").length, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`), [0, true]); // no opening sentence for a returning person; Start in view
     await page.run(clickText(".place", "Models"));
-    // The models' screen: the drive's line over the models, Qwen3.8-Flash-Next's files all there, and its button that writes them anew.
-    await page.until(`document.querySelector(".screen .notice.warm")?.textContent.startsWith("The drive: ")`, "the models' screen");
+    // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
+    await page.until(`document.querySelectorAll(".model h2").length === 3`, "the models' screen");
     // A card a model under its name, in the catalog's order, a row a file or an extra: Qwen4-35B-A3B's UD-IQ4_XS here,
     // and Qwen3.8-Flash-Next's 4-bit file and its two extras, with what can be done to each.
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".screen .notice.warm").textContent, [...document.querySelectorAll(".model h2")].map(h => h.textContent), [...document.querySelectorAll(".model .file.here b")].map(b => b.textContent),
+    assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".screen .notice")].filter(n => !n.closest(".model")).length, [...document.querySelectorAll(".model h2")].map(h => h.textContent), [...document.querySelectorAll(".model .file.here b")].map(b => b.textContent),
         [...document.querySelector(".model .file.here .file-do").querySelectorAll(".btn")].map(b => b.textContent), document.querySelectorAll(".model .file").length]`),
-        ["The drive: reads slowly (3.08 GB/s at the last load, qwen). Write the model's files anew below.", ["Qwen4-35B-A3B", "Qwen4-35B-A3B-Uncensored", "Qwen3.8-Flash-Next"],
-            ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Write anew", "Delete"], 17]);
+        [0, ["Qwen4-35B-A3B", "Qwen4-35B-A3B-Uncensored", "Qwen3.8-Flash-Next"],
+            ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Delete"], 17]);
     // Under an extra's row, what it gives; under a file made on this PC from another, how it is made, and in its row what
     // it is made from while that is not here. A model with a file here says which extras its starts would go without,
     // with a button that downloads them; the uncensored copy's card names the stock model's.
@@ -511,7 +522,8 @@ try {
 
     // 8b. A newer release (host/updates.mjs): asked for once, at the launch; GitHub, faked, answers now. A notice on the Start
     // page and a sign in the top bar that leads to it; What's new draws the release's notes as a reply is, as text;
-    // Download is the release's page, opened as every link away from the app is; dismissed, the notice goes, also for later.
+    // a small line under it leads to the release's page, opened as every link away from the app is (in a git checkout the
+    // only way, with no Update); dismissed, the notice goes, also for later.
     assert.deepStrictEqual([github.asked.length >= 1, github.asked[0][0], github.asked[0][1], await page.run(`[!!document.querySelector(".notice.update"), document.querySelector(".update-pill").hidden]`)],
         [true, LATEST, { "user-agent": "Keyhole", accept: "application/vnd.github+json" }, [false, true]]);
     github.answer();
@@ -520,14 +532,14 @@ try {
     await page.run(`document.querySelector(".update-pill").click()`);
     await page.until(`document.querySelector(".screen:not([hidden]) .notice.update")`, "the Start page again");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".notice.update b").textContent, document.querySelector(".update-pill").textContent, document.querySelector(".update-notes").hidden,
-        [...document.querySelectorAll(".notice.update a.btn")].map(a => [a.textContent, a.href, a.target, a.rel])]`),
-        ["Keyhole 9.9.9 is out", "9.9.9 is out", true, [["Download", "https://github.com/iTroy0/Keyhole/releases/tag/v9.9.9", "_blank", "noopener noreferrer"]]]);
-    assert.strictEqual(await page.run(`document.querySelector("[data-name=update-install]")`), null); // a git checkout: Download alone, never Update
+        document.querySelector(".update-get").textContent, [...document.querySelectorAll(".notice.update a:not(.update-notes a)")].map(a => [a.dataset.name, a.href, a.target, a.rel])]`),
+        ["Keyhole 9.9.9 is out", "9.9.9 is out", true, "Download it from its release page on GitHub.", [["update-download", "https://github.com/iTroy0/Keyhole/releases/tag/v9.9.9", "_blank", "noopener noreferrer"]]]);
+    assert.strictEqual(await page.run(`document.querySelector("[data-name=update-install]")`), null); // a git checkout: the link alone, never Update
     await page.run(`document.querySelector("[data-name=update-notes]").click()`);
     assert.deepStrictEqual(await page.run(`[document.querySelector(".update-notes").hidden, document.querySelector(".update-notes h4").textContent, document.querySelectorAll(".update-notes li").length,
         document.querySelectorAll(".update-notes img, .update-notes script").length, document.title.includes("owned"), document.querySelector(".update-notes .code-lang").textContent, document.querySelector("[data-name=update-notes]").getAttribute("aria-expanded")]`),
         [false, "Faster replies", 2, 0, false, "bash", "true"]);
-    const UPDATE = [".notice.update b", ".notice.update .link", ".notice.update .btn", ".update-notes p", ".update-notes li", ".update-notes h4", ".update-pill"];
+    const UPDATE = [".notice.update b", ".notice.update .link", ".notice.update .btn", ".update-get", ".update-get a", ".update-notes p", ".update-notes li", ".update-notes h4", ".update-pill"];
     assert.deepStrictEqual(await page.run(contrast(UPDATE)), []);
     await shot("11-update-dark");
     await look("light");

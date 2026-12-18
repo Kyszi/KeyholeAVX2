@@ -78,6 +78,11 @@
 //!       The GPU the engine runs on, as one JSON object: its name, its memory, what the driver grants of it now, and
 //!       whether it is an integrated one (cli/tools.rs; the app on Linux asks, app/pc-linux.mjs).
 //!
+//!   engine watch PID [EVERY_MS]
+//!       What process PID puts on this PC and holds of it, a line of JSON every EVERY_MS (500): the GPU's load by it, the
+//!       CPU's, the drives' reads, its working set, its VRAM and the card's, by Windows' own counters, until PID ends or
+//!       the standard input closes (cli/watch.rs; the app's panels, app/pc.mjs). Reads no model; Windows only.
+//!
 //!   engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
 //!       What a start of MODEL would find, from the files' headers alone (no GPU, nothing loaded): its architecture and
 //!       packings, its n-gram table (in the file, from --ple, or missing), the tensors the load would repack in Q8_0,
@@ -101,6 +106,7 @@ use cli::checks::{check, kernel_checks, servecheck, tokcheck};
 use cli::job::job;
 use cli::serve::serve;
 use cli::tools::{gpu, keep, tokens};
+use cli::watch::watch;
 use std::io;
 use std::path::Path;
 
@@ -151,6 +157,7 @@ fn run() -> io::Result<()> {
         Some("make") => keyhole_engine::make::command(&args),
         Some("job") => job(&args),
         Some("gpu") if args.len() == 1 => gpu(),
+        Some("watch") if (2..=3).contains(&args.len()) => watch(&args),
         Some("servecheck") if args.len() == 4 => servecheck(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         Some("serve") if args.len() >= 3 => serve(
             Path::new(&args[1]),
@@ -186,6 +193,7 @@ fn run() -> io::Result<()> {
             eprintln!("       engine servecheck MODEL.gguf REQUESTS.json TOKENS.bin");
             eprintln!("       engine make head-q4|experts-iq4nl|uncensored-iq4nl IN OUT [--threads N]   (or IN --against REF [--tensors FROM..TO]: make.rs)");
             eprintln!("       engine job keep NAME | engine job run NAME PROGRAM [ARGS...]   (the app's tools: cli/job.rs)");
+            eprintln!("       engine watch PID [EVERY_MS]   (what PID puts on this PC, for the app's panels: cli/watch.rs)");
             eprintln!("       run, chat and serve also take --no-wait K [--wanted W]: never wait for the SSD; --still: experts stay where they start;");
             eprintln!("       --head HEAD.gguf [--draft K] [--sure P]: write with the head that drafts further tokens (qwen4.rs); --batch N: a prompt N tokens at a time");
             eprintln!("       --mtp default|off|FILE, --no-mtp: the head chosen, one that does not fit left out (qwen4/mtp.rs); --ple FILE: the n-gram table from its own file (sources.rs)");

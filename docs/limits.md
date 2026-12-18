@@ -34,8 +34,7 @@ of this page.
   its single matrices at 3.39 to 3.82 GB/s where a fresh copy of the same bytes read 6.61 to 6.66, and its code prompt
   at 84.6 to 93.0 tok/s where the file written anew gave 136.41 to 147.21 (`results/qwen-read.md`, "A fresh copy" and
   "The file written anew"). Why is not known, nor whether other drives do it. Each load prints the rate it got; `bash
-  refresh.sh WORD` writes a word's files anew in order, with the same bytes (`docs/setup.md`, step 4), and the app's
-  look at this PC says when to.
+  refresh.sh WORD` writes a word's files anew in order, with the same bytes (`docs/setup.md`, step 4).
 - **The PC must be quiet.** Another program drawing on the GPU made the GPU's part about 20% slower (one evening, a
   browser was enough), and the VRAM the driver gives moved from 15.46 GB on one load to 15.86 on another
   (`docs/setup.md`, "What can go wrong").

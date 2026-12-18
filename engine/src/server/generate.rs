@@ -211,7 +211,7 @@ impl Server {
         let looping = || (!std::env::var("KEYHOLE_LOOP_GUARD").is_ok_and(|v| v == "0")).then(Repeats::new);
         let mut repeats = looping();
         let t1 = Instant::now();
-        let mut told = t1; // when a "now" line last said how far the reply is
+        let mut told = t1; // when a "now" line last said how far the reply is: twice a second, the app's panels' pace
         let (vocab, tok) = (&self.vocab, &self.tok);
         let mut guard = Guard { off: self.shed.is_none(), ..Guard::default() };
         // Each token is said, then run: by a step, or with the head by a pass (`Qwen4::write`),
@@ -317,8 +317,8 @@ impl Server {
                     likely[kind][0] += 1;
                     likely[kind][1] += first as usize;
                     these[kind] += 1;
-                    if told.elapsed() >= Duration::from_secs(1) {
-                        eprintln!("now {id}: written {written} in {:.1} s", t1.elapsed().as_secs_f64());
+                    if told.elapsed() >= Duration::from_millis(500) {
+                        eprintln!("now {id}: written {written} in {:.2} s", t1.elapsed().as_secs_f64());
                         told = Instant::now();
                     }
                     let best;

@@ -44,6 +44,7 @@ pub const USED: usize = 8;
 const PAGE: usize = 4096;
 const SKEW: [usize; 3] = [1568, 2976, 352]; // where gate, up and down start in their regions, as kbench's IQ4_NL RAM has them
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn VirtualAlloc(address: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
@@ -52,6 +53,8 @@ extern "system" {
     fn GetCurrentProcess() -> isize;
     fn SetProcessWorkingSetSize(process: isize, min: usize, max: usize) -> i32;
 }
+#[cfg(target_os = "linux")]
+use crate::linux::*;
 
 /// The file's experts as far as the benchmarks take them: their shape, and for each packing of
 /// gate, up and down the layers whose experts have it (Ornith-1.5's Q4_K gate and up with a down of

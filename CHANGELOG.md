@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+### The app (`app/`)
+
+- **The live figures twice a second.** The side panel's and the Engine screen's graphs of the GPU's, the CPU's and the
+  drives' loads, the engine's VRAM and RAM, and the speed of the reply being written now change every 0.5 s, Task
+  Manager's fastest pace, where the graphs took a second and the memory 5 s; a graph still shows the last minute. The
+  same counters as before, so the same numbers as Task Manager, read in place by the engine's own `watch` at below-normal
+  priority: a quarter of a second of the CPU when it starts and about 1 ms a second after, where the `typeperf` and
+  `tasklist` runs it replaces took 50 ms a second ([docs/app.md](docs/app.md), "The side panel"). On Linux the kernel's
+  files, at the same pace.
+- **The folded left bar works on every screen.** The top bar's fold, the places' signs, New chat and the button at the
+  bar's foot work on the Engine, Models and Settings screens as in the chat; before, they did nothing there. Where a
+  screen shows no engine's panel, the right bar's fold waits.
+- **The Settings place's sign is a gear.** Its rays read as a sun in the folded bar.
+- **Measure this PC says what it is doing.** Each run's line says whether the engine is loading the model or reading and
+  writing, with the seconds that has taken; before, the second run said it read the tool's result while the model was
+  still loading, and its words stood still until it ended. The measurement is the same.
+- **No word of the drive's speed as a fault, and no Write anew.** The Engine screen shows the drive's rate at a load as a
+  plain figure, no longer in red below 4 GB/s, and the Models screen's **Write anew** is gone (`bash refresh.sh WORD`
+  still writes a word's files anew from a terminal: [docs/setup.md](docs/setup.md), step 4).
+- **No note that the GPU has no memory it does not cache.** Every card without `VK_AMD_device_coherent_memory`, NVIDIA's
+  among them, showed it on the Engine screen, and nothing could be done about it; the engine's log keeps its line.
+- **The notice of a new release has no Download button.** A small line under it leads to the release's page, the one way
+  in a folder that is not a release's; it goes while an update is under way or waits for its restart.
+
+### The engine (`engine/`)
+
+- **`keyhole-engine watch PID [EVERY_MS]`**: what a process puts on the PC and holds of it (the GPU's load by it, the
+  CPU's, the drives' reads, its working set, its VRAM and the card's), a line of JSON every 500 ms, from Windows'
+  performance counters, until the process ends or the command's input closes (`engine/src/cli/watch.rs`). A reply being
+  written is said in the log twice a second (`now ID: written N in T s`, its seconds to the hundredth). Nothing a model
+  computes changes.
+- **`kbench` on Linux.** The five benchmarks that find a card's fastest kernel shapes, `kbench card`, `mma wide`,
+  `kqwide`, `reads` and `writes`, build and run on Linux as on Windows; the others stay Windows' only. Built for Linux,
+  not yet run there on a GPU.
+
 ## 0.1.19 (2026-12-18)
 
 For Windows and Linux.

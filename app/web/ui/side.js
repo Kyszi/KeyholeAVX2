@@ -117,7 +117,7 @@ export function drawSide() {
     const turn = st.turn, inReply = turn?.written ?? c.wrote;
     const tiers = s.tiers, held = memory(st), hw = hardware(st), parts = pcParts(st);
     const brief = { GPU: t => t.replace(/^(NVIDIA|AMD|Intel)\s+(GeForce\s+|Radeon\s+)?/i, "").replace(", ", " "), CPU: t => t.replace(/^(AMD|Intel)\s+/i, "").replace(/, \d+ threads$/, ""), RAM: t => `${t} RAM` };
-    const pcLine = parts.filter(p => p.name !== "Drive").map(p => (brief[p.name] ?? (t => t))(p.text)).join(" · "), slow = parts.find(p => p.name === "Drive" && p.bad);
+    const pcLine = parts.filter(p => p.name !== "Drive").map(p => (brief[p.name] ?? (t => t))(p.text)).join(" · ");
     // What is written now, where the chat is the client: the turn's last item, while it is being written.
     const item = st.busy && writing ? st.chat.items.at(-1) : null;
     const kind = item?.t === "think" && item.ms == null ? "think" : item?.t === "text" ? "text" : item?.t === "tool" && item.state === "writing" ? "tool" : null;
@@ -167,8 +167,7 @@ export function drawSide() {
                 el("div", { class: "hw-line" }, el("b", {}, "Picks"), bar([["vram", tiers[0] / 100], ["ram", tiers[1] / 100], ["ssd", tiers[2] / 100]], `Picks: VRAM ${tiers[0]}%, RAM ${tiers[1]}%, the drive ${tiers[2]}%`)),
                 el("div", { class: "picks-words" }, [["vram", "VRAM", tiers[0]], ["ram", "RAM", tiers[1]], ["ssd", "drive", tiers[2]]].map(([cls, name, share]) =>
                     el("span", {}, el("i", { class: "key " + cls, "aria-hidden": "true" }), `${name} ${share}%`)), c.stood != null && el("span", {}, `stood in ${c.stood.toFixed(1)}%`))),
-            // This PC in one faint line, each part's whole words in its hover text; a drive that read the model's file slowly, in red.
-            slow && el("p", { class: "hw-warn" }, `Drive: ${slow.text}`),
+            // This PC in one faint line, each part's whole words in its hover text.
             pcLine && el("p", { class: "pc-line", title: parts.map(p => `${p.name}: ${p.text}`).join("\n") }, pcLine))),
         s.note && el("p", { class: "notice bad" }, el("b", {}, "The log says: "), el("span", { class: "said-words" }, s.note))));
 }

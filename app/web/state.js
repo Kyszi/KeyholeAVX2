@@ -13,6 +13,7 @@ export function apply(state, e) {
     else if (e.type === "item") state.chat.items[e.n] = e.item;
     else if (e.type === "delta") item[e.key] += e.text;
     else if (e.type === "patch") for (const [key, value] of Object.entries(e.patch)) if (value == null) delete item[key]; else item[key] = value;
+    else if (e.type === "hw") { if (state.app) Object.assign(state.app, { hw: e.hw, usage: e.usage }); } // the engine's figures, twice a second (app.mjs)
     else state[e.type] = e[e.type]; // busy, allow, status, chats, files, changed, show, network
     return e.n;
 }

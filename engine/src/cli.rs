@@ -1,6 +1,6 @@
 //! The engine's commands, which main.rs reads from the command line and calls: the checks against
-//! a reference (checks.rs), `tokens` and `keep` (tools.rs), the chat (chat.rs), and the server
-//! (serve.rs).
+//! a reference (checks.rs), `tokens` and `keep` (tools.rs), the chat (chat.rs), the server
+//! (serve.rs), and what a process puts on this PC for the app's panels (watch.rs).
 
 pub mod chat;
 pub mod inspect;
@@ -15,3 +15,11 @@ pub mod job {
 }
 pub mod serve;
 pub mod tools;
+#[cfg(windows)]
+pub mod watch;
+#[cfg(not(windows))]
+pub mod watch {
+    pub fn watch(_args: &[String]) -> std::io::Result<()> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "engine watch reads Windows' counters; on Linux the app reads the kernel's files itself (app/pc-linux.mjs)"))
+    }
+}

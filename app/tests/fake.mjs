@@ -178,17 +178,39 @@ if (process.argv[2] === "serve") {
 // is none. FAKE_INSPECT_MS: how long it takes.
 // The engine's `run` of a prompt file, for "Measure this PC" (app/bench.mjs, app/tests/bench.mjs, app-page.mjs): the lines
 // the real engine's run prints that the app reads, for a prompt of the file's tokens (4 bytes each), --tokens written and
-// --batch; FAKE_RUN_MS: how long it takes; FAKE_RUN_FAIL: it ends with status 1, as a load that fails does.
+// --batch: a line of its load's on stderr as it begins, its line "loaded in" once loaded, and the rest at its end, as the
+// real one prints nothing while it reads the prompt and writes; FAKE_RUN_MS: how long it takes, half of it the load;
+// FAKE_RUN_FAIL: it ends with status 1, as a load that fails does.
 if (process.argv[2] === "run") {
     const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
-    await sleep(+(process.env.FAKE_RUN_MS ?? 0));
+    console.error("  RAM: 16.0 GB locked of the 16.0 asked for, after 3.1 s of asking: the PC had no more free at first");
+    await sleep(+(process.env.FAKE_RUN_MS ?? 0) / 2);
     if (process.env.FAKE_RUN_FAIL) { console.error("the model's file could not be read"); process.exit(1); }
     const tokens = Math.floor(fs.statSync(args[2]).size / 4), written = +(flag("--tokens") ?? 20), batch = +(flag("--batch") ?? tokens);
     console.log(`loaded in 1.0 s: ${batch < tokens ? 6622 : 6305} experts in VRAM, room for 9322 in RAM (locked)`);
+    await sleep(+(process.env.FAKE_RUN_MS ?? 0) / 2);
     console.log(`written: [${Array.from({ length: 3 }, (_, i) => 100 + i).join(", ")}]`);
     console.log(`prompt, in batches of up to ${Math.min(batch, tokens)}: ${tokens} tokens in 1.4 s = ${(tokens / 1.4).toFixed(2)} tok/s`);
     console.log(`written: ${written} tokens in 12.0 s = ${(written / 12).toFixed(2)} tok/s`);
     if (flag("--head")) console.log(`  with the head: ${Math.round(written / 4.2)} passes, 4.20 tokens a pass; 10 drafts made, 8 kept`);
+    process.exit(0);
+}
+// The engine's `watch PID [EVERY_MS]` (engine/src/cli/watch.rs), for the panels (app/pc.mjs): a line of JSON every
+// EVERY_MS (500) until PID ends or its standard input closes, with made-up figures of an engine at work, the same on
+// every PC: the GPU's load and the CPU's on slow waves, the drive's reads in bursts, the working set, the VRAM of the
+// fake's load line (15.06 GB) and the card's (WATCH below, which app/tests/app.mjs checks). With FAKE_LOG, whose
+// session's figures the panels show (assets/screenshots/src), every figure is null: none is that session's.
+export const WATCH = { ram: 21474836480, vram: 15060000000, card: 15900000000 };
+if (process.argv[2] === "watch") {
+    const pid = +process.argv[3], every = +(process.argv[4] ?? 500), alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    process.stdin.on("end", () => process.exit(0)).on("error", () => process.exit(0)).resume();
+    for (let n = 0; alive(); n++) {
+        await sleep(every);
+        const t = (n * every) / 1000, wave = (period, at) => Math.sin((2 * Math.PI * t) / period + at);
+        const gpu = 62 + 30 * wave(11, 0) + 6 * wave(1.7, 1), cpu = 24 + 12 * wave(17, 2) + 4 * wave(2.3, 0), drive = n % 23 < 3 ? (1.6e9 * (1 + wave(5, 0))) / 2 : 0;
+        const made = { gpu: +Math.max(0, Math.min(100, gpu)).toFixed(1), cpu: +Math.max(0, cpu).toFixed(1), drive: Math.round(drive), ...WATCH };
+        process.stdout.write(JSON.stringify(process.env.FAKE_LOG ? Object.fromEntries(Object.keys(made).map(k => [k, null])) : made) + "\n");
+    }
     process.exit(0);
 }
 if (process.argv[2] === "inspect") {

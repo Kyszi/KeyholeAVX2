@@ -118,9 +118,14 @@ export function report({ word, got, pc, ram = null, extra = [] }) {
  *  it at a context of 32,768 ({ env, flags, extra }), `env(vars)` the process's environment for them, `pc()` this PC's
  *  parts (app/pc.mjs), `running()` whether the engine serves now; `tell()` and `say(line)` as the app's. */
 export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, vars, env = v => ({ ...process.env, ...v }), pc = () => null, running = () => false, tell = () => {}, say = () => {} }) {
-    let job = null, under = Promise.resolve(); // job: { word, file, state, since, error, got, report, saved, abort }
+    // job: { word, file, state, since, step, stepSince, error, got, report, saved, abort }. While a run is under way
+    // (state "writing" or "reading"), `step` says what its engine does, as far as what it prints says: "loading" the
+    // model until its line "loaded in", then "running" (the prompt read, and the reply written), and `stepSince` when
+    // that began. The engine's run prints nothing more until its end.
+    let job = null, under = Promise.resolve();
     const busy = () => !!job && UNDER_WAY.includes(job.state);
-    const view = () => ({ files: measurable(folder()), job: job && { word: job.word, file: job.file, state: job.state, since: job.since, error: job.error, got: job.got, ref: REFERENCE.words[job.word] ?? null, report: job.report, saved: job.saved } });
+    const view = () => ({ files: measurable(folder()), job: job && { word: job.word, file: job.file, state: job.state, since: job.since, step: job.step, stepSince: job.stepSince, error: job.error, got: job.got,
+        ref: REFERENCE.words[job.word] ?? null, report: job.report, saved: job.saved } });
 
     /** Begins a measurement of `word`: refused while one is under way, while the engine serves, or where its files are
      *  not here. What follows is told to the page. */
@@ -131,11 +136,16 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
         if (running()) throw refuse(409, "the engine is running: stop it first");
         if (!measurable(folder()).some(m => m.word === word)) throw refuse(409, `${s.file.id} is not downloaded`);
         const abort = new AbortController();
-        job = { word, file: s.file.id, state: "waiting", since: Date.now(), error: "", got: null, report: null, saved: "", abort };
+        job = { word, file: s.file.id, state: "waiting", since: Date.now(), step: "", stepSince: 0, error: "", got: null, report: null, saved: "", abort };
         tell();
         under = run(word, abort);
         return under;
     }
+
+    /** A step of the run under way, told to the page. */
+    const step = name => { [job.step, job.stepSince] = [name, Date.now()]; tell(); };
+    /** What a run's engine prints, a line at a time: its load's end. */
+    const heard = line => { if (job.step === "loading" && /^loaded in [\d.]+ s:/.test(line)) step("running"); };
 
     async function run(word, abort) {
         let rig = null;
@@ -146,19 +156,19 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             if (!rig) throw new Error("stopped");
             say(`bench: ${job.file}, the code reply of ${WRITTEN} tokens, then a tool's result in pieces of ${PIECE}`);
             [job.state, job.since] = ["writing", Date.now()];
-            tell();
-            const a = parse(await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), env({ ...v.env, ...made.env }), abort.signal));
+            step("loading");
+            const a = parse(await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), env({ ...v.env, ...made.env }), abort.signal, heard));
             if (!a.written || !a.prompt) throw new Error("the engine's run did not say how fast it wrote");
             [job.state, job.since] = ["reading", Date.now()];
-            tell();
-            const b = parse(await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), env({ ...v.env, ...made.env }), abort.signal));
+            step("loading");
+            const b = parse(await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), env({ ...v.env, ...made.env }), abort.signal, heard));
             if (!b.prompt) throw new Error("the engine's run did not say how fast it read");
             const got = { writing: a.written.rate, pass: a.pass, prompt: a.prompt.rate, vram: a.vram, tool: b.prompt.rate };
             const ram = made.args.includes("--ram-gb") ? +made.args[made.args.indexOf("--ram-gb") + 1] : null;
-            Object.assign(job, { state: "done", since: Date.now(), got, report: report({ word, got, pc: pc(), ram, extra: v.extra ?? [] }) });
+            Object.assign(job, { state: "done", since: Date.now(), step: "", got, report: report({ word, got, pc: pc(), ram, extra: v.extra ?? [] }) });
             say(`bench: ${job.file} wrote ${got.writing} tok/s (${got.pass ?? "?"} tokens a pass), read the prompt at ${got.prompt}, the pieces at ${got.tool}; ${got.vram} experts in VRAM`);
         } catch (e) {
-            Object.assign(job, { state: abort.signal.aborted ? "stopped" : "error", since: Date.now(), error: abort.signal.aborted ? "" : e.message });
+            Object.assign(job, { state: abort.signal.aborted ? "stopped" : "error", since: Date.now(), step: "", error: abort.signal.aborted ? "" : e.message });
             say(`bench: ${abort.signal.aborted ? "stopped" : `failed: ${e.message}`}`);
         } finally {
             rig?.release();
@@ -166,15 +176,19 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
         }
     }
 
-    /** One run of the engine; resolves with what it printed, rejects with its last line of errors. */
-    function engineRun(args, envs, signal) {
+    /** One run of the engine; resolves with what it printed, rejects with its last line of errors. `heard(line)` has
+     *  each line of its output and its errors as it comes. */
+    function engineRun(args, envs, signal, heard = () => {}) {
         return new Promise((resolve, reject) => {
             const child = spawn(engine[0], [...engine.slice(1), ...args], { cwd: root, env: envs, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
             let out = "", err = "";
             const stop = () => child.kill();
             signal.addEventListener("abort", stop, { once: true });
-            child.stdout.setEncoding("utf8").on("data", chunk => (out += chunk));
-            child.stderr.setEncoding("utf8").on("data", chunk => (err = (err + chunk).slice(-8192)));
+            // Each stream's lines as they come: a piece may end in the middle of one, which waits for its end.
+            const lines = () => { let part = ""; return chunk => { const all = (part + chunk).split(/\r?\n/); part = all.pop(); for (const line of all) heard(line); }; };
+            const [outLine, errLine] = [lines(), lines()];
+            child.stdout.setEncoding("utf8").on("data", chunk => { out += chunk; outLine(chunk); });
+            child.stderr.setEncoding("utf8").on("data", chunk => { err = (err + chunk).slice(-8192); errLine(chunk); });
             child.on("error", e => { signal.removeEventListener("abort", stop); reject(new Error(`the engine could not be started (${e.code ?? e.message})`)); });
             child.on("close", code => {
                 signal.removeEventListener("abort", stop);

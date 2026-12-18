@@ -51,8 +51,9 @@ const touch = (n, how) => {
     touched.set(n, (touched.get(n) ?? new Set()).add(how));
 };
 function on(e) {
-    // The hardware's loads, each second while the engine runs (app.mjs): into the app's view, for the panels alone.
-    if (e.type === "hw") { if (page.state.app) page.state.app.hw = e.hw; drawScreens(); drawSide(); return; }
+    // The hardware's loads and the engine's memory, twice a second while the engine runs (app.mjs): into the app's view,
+    // for the panels alone.
+    if (e.type === "hw") { apply(page.state, e); drawScreens(); drawSide(); return; }
     const st = page.state, n = apply(st, e), asking = e.type === "patch" && e.patch.state === "asking";
     heard(e); // the preview pane: files changed, a call ended, another conversation
     if (e.type === "state") { drawHead(); drawRail(); drawLog(); drawComposer(); redraw.marks?.(); if (document.activeElement === document.body) focusBox(); }

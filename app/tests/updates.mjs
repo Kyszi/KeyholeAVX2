@@ -431,8 +431,11 @@ try {
             const button = words => `[...document.querySelectorAll(".pane-ask button")].find(b => b.textContent === ${JSON.stringify(words)})`;
             await notice();
             await page.until(`document.querySelector("[data-name=update-install]")`, "Update");
+            // Beside Update, a small line to the release's page; once Update is clicked it goes, as the update is under way.
+            assert.strictEqual(await page.run(`document.querySelector(".update-get")?.textContent`), "Or download it from its release page on GitHub.");
             await page.run(`document.querySelector("[data-name=update-install]").click()`);
             await page.until(`document.querySelector("[data-name=update-restart]")`, "Restart to update");
+            assert.strictEqual(await page.run(`document.querySelector("[data-name=update-download]")`), null);
             // The file opened in the pane from the chat, as a click on its row does, and edited.
             await page.run(`import("/ui/page.js").then(m => m.redraw.go("")).then(() => import("/pane/pane.js")).then(m => m.openFile("notes.txt")).then(() => true)`);
             await page.until(`document.querySelector("[data-name=edit]")`, "the file in the pane");

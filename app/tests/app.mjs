@@ -21,6 +21,7 @@ import { start } from "../host/start.mjs";
 import { reader } from "../host/status.mjs";
 import { lineOf, local, parse, resets } from "../resets.mjs";
 import { gitBash } from "../tools/run.mjs";
+import { WATCH } from "./fake.mjs";
 import { scratch } from "./scratch.mjs";
 import { address } from "../engine/lan.mjs";
 import { launch, store } from "../settings.mjs";
@@ -88,7 +89,9 @@ try {
         drive: { gb: 12.43, file: 42.97, seconds: 2.08, rate: 5.96 } });
     assert.strictEqual(loadOf(lines35.slice(0, 2)), null);
     // 0a. What a load says the engine runs without, as the engine says it (engine/src/gpu.rs, store.rs, qwen4/busy.rs):
-    // a note of the engine's panel each, in the order said. A lock of all that was asked for, however late, is none.
+    // a note of the engine's panel each, in the order said. A lock of all that was asked for, however late, is none; nor
+    // is a card without memory it does not cache (VK_AMD_device_coherent_memory: NVIDIA's cards, for one), since nothing
+    // can be done about it.
     const notes = lines => {
         const file = path.join(home, "load.log");
         fs.writeFileSync(file, lines.join("\n") + "\n");
@@ -100,7 +103,7 @@ try {
         "  RAM: 15.0 GB locked of the 20.0 asked for, after 10.5 s of asking: the PC had no more free at first",
         "  a prompt's pieces do not keep the GPU busy while they wait for the CPU: it has no memory it does not cache (VK_AMD_device_coherent_memory)",
         "loaded in 12.3 s: 4833 experts in VRAM, room for 6735 in RAM (locked)"]),
-        "The GPU is opened without the copy engine, RAM it reads in place, uncached memory and its matrix units; RAM is locked short of what was asked, 15.0 of 20.0 GB: fewer experts fit in RAM, and more are read from the SSD; The GPU has no memory it does not cache: it is not kept busy while a prompt waits for the CPU");
+        "The GPU is opened without the copy engine, RAM it reads in place, uncached memory and its matrix units; RAM is locked short of what was asked, 15.0 of 20.0 GB: fewer experts fit in RAM, and more are read from the SSD");
     assert.strictEqual(notes(lines35), "");
 
     // 0b. The GPU's resets in Windows' logs (app/resets.mjs). The report above, at the reset (19:03:15 on the clock of a PC kept in UTC here,
@@ -226,12 +229,20 @@ try {
     assert.deepStrictEqual(await post("/api/send", { text: "hello" }), { status: 200 });
     await until(s => !s.busy && s.chat.items.at(-1)?.t === "text", "the reply");
     assert.strictEqual(state.chat.items.at(-1).text, "(the script is over)");
-    // The panels' memory: this PC's parts (read once), and what the engine's process holds, as Windows counts it (here
-    // the scripted engine's node, whose working set is some MB; it holds no VRAM of its own).
-    await until(s => s.app.pc && s.app.usage, "this PC's parts and the engine's memory");
-    assert.deepStrictEqual([state.app.pc.cpu.threads > 0, state.app.pc.ram > 0, state.app.usage.total === state.app.pc.ram, state.app.usage.used > 0],
-        [true, true, true, true]);
-    if (process.platform === "win32") assert.ok(state.app.usage.ram > 1e6 && state.app.usage.ram < 2e9, `the engine's working set: ${state.app.usage.ram}`);
+    // The panels' memory and loads: this PC's parts (read once), and twice a second what the engine's process holds and
+    // puts on the PC: on Windows what the engine's `watch` says (the scripted engine's made-up figures, fake.mjs), on
+    // Linux the kernel's files (the scripted engine's node, whose resident set is some MB). The loads' graphs begin with
+    // the load, a sample each 0.5 s.
+    await until(s => s.app.pc && s.app.usage && s.app.hw?.gpu.length >= 2, "this PC's parts, the engine's memory and its loads");
+    assert.deepStrictEqual([state.app.pc.cpu.threads > 0, state.app.pc.ram > 0, state.app.usage.total === state.app.pc.ram, state.app.usage.used > 0, state.app.hw.points],
+        [true, true, true, true, 120]);
+    if (WINDOWS) assert.deepStrictEqual([state.app.usage.ram, state.app.usage.vram, state.app.usage.card, state.app.hw.gpu.every(v => v >= 0 && v <= 100)], [WATCH.ram, WATCH.vram, WATCH.card, true]);
+    else assert.ok(state.app.usage.ram > 1e6 && state.app.usage.ram < 2e9, `the engine's resident set: ${state.app.usage.ram}`);
+    {
+        const [sampled, from] = [state.app.usage.at, Date.now()];
+        await until(s => s.app.usage.at !== sampled, "the next sample");
+        assert.ok(Date.now() - from < 1500, `a sample every 0.5 s: the next came ${Date.now() - from} ms later`);
+    }
 
     // 4. Stop: the engine's process is gone, the rig is free, and the log says it was stopped.
     t0 = Date.now();
@@ -408,14 +419,14 @@ try {
     assert.strictEqual(named["The model files"].todo, "Download one on the Models page, or choose there the folder your model files are in.");
     // The model's file: no load has said what the drive gave it yet (the scripted engine says it only with FAKE_DRIVE);
     // then a load at a fast rate and one at a slow rate, each line made from the engine's log as the load is seen, and
-    // kept for the next look.
-    assert.deepStrictEqual([named["The model's file"].ok, named["The model's file"].says], ["optional", "no load seen yet: each load says the rate the drive gave it, and this line then says whether the file reads slowly"]);
+    // kept for the next look. A slow rate is a figure like any other: the line does not call it a fault.
+    assert.deepStrictEqual([named["The model's file"].ok, named["The model's file"].says], ["optional", "no load seen yet: each load says the rate the drive gave it, and this line then says it"]);
     const fileLine = () => state.app.checks.lines.find(l => l.what === "The model's file");
     for (const [rate, want] of [["5.6", { what: "The model's file", ok: true, says: "reads at 5.60 GB/s at the last load, qwen", todo: "", files: true }],
-        ["3.08", { what: "The model's file", ok: false, says: "reads slowly (3.08 GB/s at the last load, qwen)", todo: "Write it anew on the Models page, about 5 minutes: the same bytes, read at the drive's full rate again.", files: true }]]) {
+        ["3.08", { what: "The model's file", ok: true, says: "reads at 3.08 GB/s at the last load, qwen", todo: "", files: true }]]) {
         process.env.FAKE_DRIVE = rate;
         await post("/api/app/start", { mode: "qwen", folder: other });
-        await until(s => s.app.phase === "ready" && s.status.ready && s.app.load?.drive && fileLine().ok === want.ok, `the line of a load at ${rate} GB/s`);
+        await until(s => s.app.phase === "ready" && s.status.ready && s.app.load?.drive && fileLine().says === want.says, `the line of a load at ${rate} GB/s`);
         assert.deepStrictEqual([fileLine(), state.app.load.drive], [want, { gb: 28.91, file: 102.04, seconds: +(28.91 / rate).toFixed(2), rate: +rate }]);
         await post("/api/app/stop");
         await until(s => s.app.phase === "idle", "the stop");
@@ -423,7 +434,7 @@ try {
     delete process.env.FAKE_DRIVE;
     await post("/api/app/check");
     await until(s => s.app.checks?.lines && !s.app.checks.busy && s.app.checks.when > Date.now() - 5000, "a look after the loads");
-    assert.deepStrictEqual([fileLine().ok, Object.values(JSON.parse(fs.readFileSync(path.join(home, "settings", "loads.json"), "utf8"))).filter(l => l.drive).map(l => l.drive.rate)], [false, [3.08]]);
+    assert.deepStrictEqual([fileLine().says, Object.values(JSON.parse(fs.readFileSync(path.join(home, "settings", "loads.json"), "utf8"))).filter(l => l.drive).map(l => l.drive.rate)], ["reads at 3.08 GB/s at the last load, qwen", [3.08]]);
 
     // 7d. Claude Code on the engine the app runs: code.sh's client half alone (KEYHOLE_SERVED), in the working folder,
     // with the engine's own context; while it is open the chat sends nothing, and when it is closed the chat may again.

@@ -31,14 +31,13 @@ import { take } from "./engine/rig.mjs";
 import { answers, launch as launchEngine } from "./engine/serve.mjs";
 import { downloads, httpGet, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
-import { rewriter } from "./models/rewrite.mjs";
 import { servers } from "./mcp.mjs";
-import { loads as pcLoads, parts, usage as engineUsage } from "./pc.mjs";
+import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
 import { AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
- *  (`sums`: whether every shard has one, so that it can be checked and written anew). */
+ *  (`sums`: whether every shard has one, so that it can be checked). */
 const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, about: m.about, uses: m.uses ?? "",
     extras: m.extras.map(x => ({ id: x.id, what: x.what, about: x.about ?? "", lack: x.lack ?? "", made: x.made ?? "", from: x.from ?? "", how: x.how ?? "", news: x.news ?? "", sums: x.shards.every(s => !!s.sha256) })),
     files: m.files.map(f => ({ id: f.id, quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, fit: f.fit ?? null,
@@ -46,6 +45,9 @@ const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, about: m.about, uses: m
 
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const WINDOWS = process.platform === "win32";
+/** The panels' pace, Task Manager's fastest: a sample of the engine's figures every EVERY ms, and its graphs' last minute
+ *  of them (`POINTS`). */
+const EVERY = 500, POINTS = 120;
 
 /** The environment of a script of the launchers: this process's, with Git's programs on the PATH (as Git's own
  *  starter of bash adds them), without what would send the scripts elsewhere or give Claude Code an MCP server that
@@ -228,16 +230,14 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
                 try { fs.mkdirSync(path.dirname(kept), { recursive: true }); fs.writeFileSync(kept + ".part", JSON.stringify(loads)); fs.renameSync(kept + ".part", kept); } catch {}
                 // The look's line of the model's file follows this load at once; the rest of the look stays as it was.
                 if (seen.drive && checked?.lines) checked = { ...checked, lines: withDrive(checked.lines) };
-                measure(); // and what the loaded engine holds of RAM and VRAM, at once
-                watchLoads(); // and, each second from now on, the loads it puts on the GPU, the CPU and the drive
+                watchLoads(); // and, twice a second from now on, the loads it puts on the GPU, the CPU and the drive
             }
         }
         tell();
     }, 1000);
     watching.unref();
-    // This PC's parts (pc.mjs), read once; and what the engine's process holds of RAM and VRAM now, every 5 s while it
-    // loads and runs (Windows' own counts: its working set, its dedicated VRAM and the card's in all), for the panels.
-    let pc = null, usage = null, measuring = false;
+    // This PC's parts (pc.mjs), read once, for the panels.
+    let pc = null;
     const reading = parts().then(found => { pc = found; settleDefaults(); tell(); }, () => {}); // a start waits for it: its defaults are reckoned from it
     /** This PC's own values, once: where the settings still say "auto" (a context of 0, no RAM set; a first run, or a
      *  setting put back to its default), the values this PC gives the chosen file (fit.mjs) become the settings
@@ -251,29 +251,32 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         if (s.ramGb == null && ram != null && takes(ONLY.served, s.mode)) patch.ramGb = ram;
         if (Object.keys(patch).length) try { settings.set(patch); } catch {}
     }
-    async function measure() {
-        if (measuring || !winpid) return;
-        measuring = true;
-        const pid = winpid, now = await engineUsage(pid).catch(() => null);
-        measuring = false;
-        if (pid !== winpid) return; // that engine has ended since
-        usage = now && { ...now, at: Date.now() };
-        tell();
-    }
-    setInterval(measure, 5000).unref();
-    // The loads of the GPU, the CPU and the drive (pc.mjs, `loads`), each second from the engine's load to its end: the
-    // last minute of each, for the panels' graphs. Each second they go to the page as an event of their own, which is
-    // small; the app's whole view carries them too, for a page that opens or reloads.
-    let hw = null, unwatch = () => {};
-    function watchLoads() {
+    // For the panels, what the engine's process holds of RAM and VRAM (`usage`: Windows' own counts, its working set, its
+    // dedicated VRAM and the card's in all) from its start, and the loads it puts on the GPU, the CPU and the drives
+    // (`hw`) from its load, when it holds the GPU: the last minute of each (`POINTS` samples), for the graphs. Both come
+    // from one watch of its process, a sample every EVERY ms (pc.mjs, `watch`), begun once it has a process and ended
+    // when that is gone. Each sample goes to the page as an event of its own, which is small; the app's whole view
+    // carries them too, for a page that opens or reloads.
+    let usage = null, hw = null, watched = 0, unwatch = () => {};
+    function follow() {
+        if (watched === winpid) return;
         unwatch();
-        const pid = winpid, minute = { gpu: [], cpu: [], drive: [] };
-        hw = minute;
-        unwatch = pcLoads(pid, now => {
-            if (pid !== winpid || hw !== minute) return;
-            for (const k of Object.keys(minute)) minute[k] = [...minute[k], now[k]].slice(-60);
-            hooks.emit({ type: "hw", hw });
-        });
+        [watched, unwatch] = [winpid, () => {}];
+        if (!winpid) return;
+        const pid = winpid;
+        unwatch = pcWatch(pid, engine, now => {
+            if (pid !== winpid) return; // that engine has ended since
+            const { gpu, cpu, drive, ...held } = now;
+            usage = { ...held, at: Date.now() };
+            if (hw) hw = { gpu: [...hw.gpu, gpu].slice(-POINTS), cpu: [...hw.cpu, cpu].slice(-POINTS), drive: [...hw.drive, drive].slice(-POINTS), points: POINTS };
+            hooks.emit({ type: "hw", hw, usage });
+        }, EVERY);
+    }
+    setInterval(follow, EVERY).unref();
+    /** The graphs begin: the engine holds the GPU. */
+    function watchLoads() {
+        follow();
+        hw = { gpu: [], cpu: [], drive: [], points: POINTS };
     }
     // The GPU's resets that Windows logged (resets.mjs): looked for at each start, since the last look, and after an
     // engine that ended by itself. Each goes into the engine's log as a line of its own, and so into the conversation's
@@ -300,15 +303,15 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), rewrite: anew.view(), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     let lan = null; // where the network's other devices reach the engine started last, and the key they need (engine/lan.mjs)
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
-    // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings, and writing them
-    // anew (app/models/rewrite.mjs). A finished download or rewrite looks at this PC again. A file updated to a newer
-    // release has the files made here from it made again: they were made from the earlier one. The SHA-256 the app reads
-    // of files whose release it must know are kept beside the settings (sums.json).
+    // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings. A finished
+    // download looks at this PC again. A file updated to a newer release has the files made here from it made again:
+    // they were made from the earlier one. The SHA-256 the app reads of files whose release it must know are kept
+    // beside the settings (sums.json).
     const modelsFolder = () => { const named = settings.get().models; return named ? (path.isAbsolute(named) ? named : path.join(repo, named)) : path.join(repo, "models"); };
     const fetched = downloads({ folder: modelsFolder, tell: () => tell(), done: (id, how) => { if (how?.updated) remake(id); look(); }, say: line => hooks.say(line), get,
         running: () => !!child || starting() || phase === "stopping", sums: path.join(path.dirname(settings.file), "sums.json") });
@@ -317,7 +320,6 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             try { makes.start(m.id, { again: true }); } catch (e) { hooks.say(`models: ${m.id} was not made again from ${id}'s newer release: ${e.message}`); }
         }
     };
-    const anew = rewriter({ folder: modelsFolder, root: repo, tell: () => tell(), running: () => !!child || starting() || phase === "stopping", say: line => hooks.say(line) });
     const makes = maker({ folder: modelsFolder, root: repo, engine, tell: () => tell(), running: () => !!child || starting() || phase === "stopping", done: () => look(), say: line => hooks.say(line), kept: (file, sha) => fetched.keep(file, sha), older: id => fetched.older(id) });
     /** Each start's word with what a start of it would lack now (app/engine/modes.mjs): why it cannot start, the extras
      *  it would go without, and the ones made on this PC that would make it faster. */
@@ -330,7 +332,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
     // and flags of the settings go into its report.
     const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line),
-        running: () => !!child || starting() || phase === "stopping" || makes.busy() || anew.busy(),
+        running: () => !!child || starting() || phase === "stopping" || makes.busy(),
         vars: word => {
             const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
             delete given.env.KEYHOLE_LORA;
@@ -542,7 +544,6 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         async end() {
             await makes.stop(); // a file being made is not left half written, nor the engine making it running
             await bench.stop(); // nor a measurement's engine left running, or the rig held
-            await anew.stop(); // nor robocopy writing a file anew, its copy left, or the rig held
             if (terminal) { hooks.say("app: the window is closed; the engine stays until Claude Code's terminal is closed"); await new Promise(resolve => closed.push(resolve)); }
             return stop();
         },
@@ -558,12 +559,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             },
             "POST /api/app/pause": b => { fetched.pause(String(b.file ?? b.model ?? "")); return {}; },
             "POST /api/app/cancel": b => { fetched.cancel(String(b.file ?? b.model ?? "")); return {}; },
-            "POST /api/app/rewrite": b => { anew.start(String(b.file ?? b.model ?? "")); return {}; },
-            "POST /api/app/rewrite-stop": () => { anew.stop(); return {}; },
             "POST /api/app/make": b => { makes.start(String(b.file ?? ""), { again: b.again === true }); return {}; },
             "POST /api/app/make-stop": () => { makes.stop(); return {}; },
             "POST /api/app/start": b => {
-                if (anew.busy()) throw refuse(409, "the model's files are being written anew: wait for it, or stop it");
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
                 if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
                 if (child || starting() || phase === "stopping") throw refuse(409, "the engine runs: stop it first, or restart it");
@@ -574,7 +572,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             "POST /api/app/stop": () => { stop(); return {}; },
             // Measure this PC (bench.mjs); with `stop`, the engine that serves is stopped first, the person's click asking for it.
             "POST /api/app/bench": async b => {
-                if (makes.busy() || anew.busy()) throw refuse(409, "a model file is being made or written anew: wait for it, or stop it");
+                if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
                 if (b.stop === true) await stop();
                 bench.start(String(b.word ?? ""));
                 return {};

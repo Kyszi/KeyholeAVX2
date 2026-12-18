@@ -1,6 +1,6 @@
 // This PC as Linux tells it, for the same panels as pc.mjs reads Windows for: the GPU (its name and memory, from the
 // engine, `engine gpu`, else from the kernel's DRM files), what the engine's process holds of RAM and VRAM (/proc), and the loads of the GPU, the CPU and
-// the drives each second. Counts only; but for the GPU's name they are read from files, no program is started. A figure
+// the drives, twice a second. Counts only; but for the GPU's name they are read from files, no program is started. A figure
 // that cannot be had is null, as on Windows. The VRAM a process holds and its GPU time are what the kernel's driver writes in the process's fdinfo
 // (amdgpu, i915/xe, nouveau and others: drm-memory-vram, drm-engine-*), which the engine's own process may read.
 import { execFile, spawnSync } from "node:child_process";
@@ -66,13 +66,14 @@ function clients(pid) {
 const bytesOf = (value, unit) => +value * ({ KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3 }[unit] ?? 1);
 
 /** What process `pid` holds now: `ram`, its resident bytes (the experts it locked among them); `vram`, its VRAM on the
- *  GPU; `card`, the busiest card's VRAM in use by all programs. An integrated GPU's is what it has of the RAM too. */
-export function usage(pid) {
+ *  GPU; `card`, the busiest card's VRAM in use by all programs. An integrated GPU's is what it has of the RAM too.
+ *  `those`: its DRM clients, if they have been read already. */
+export function usage(pid, those = clients(pid)) {
     let ram = null, vram = null, card = null;
     if (pid) {
         const rss = /^VmRSS:\s+(\d+)\s+kB/m.exec(read(`/proc/${pid}/status`));
         if (rss) ram = +rss[1] * 1024;
-        for (const text of clients(pid)) {
+        for (const text of those) {
             for (const [, where, value, unit] of text.matchAll(/^drm-(?:memory|resident)-(vram|gtt):\s+(\d+)(?:\s+(\w+))?/gm)) if (where === "vram" || shares) vram = (vram ?? 0) + bytesOf(value, unit);
         }
     }
@@ -83,10 +84,10 @@ export function usage(pid) {
     return { ram, vram, card };
 }
 
-/** The process's GPU time in nanoseconds on each of its engines (gfx, compute, ...), summed over its clients. */
-function gpuTime(pid) {
+/** The GPU time in nanoseconds on each engine (gfx, compute, ...) of a process's DRM clients `those`, summed. */
+function gpuTime(those) {
     const by = {};
-    for (const text of clients(pid)) for (const [, engine, ns] of text.matchAll(/^drm-engine-([\w-]+):\s+(\d+)\s+ns/gm)) by[engine] = (by[engine] ?? 0) + +ns;
+    for (const text of those) for (const [, engine, ns] of text.matchAll(/^drm-engine-([\w-]+):\s+(\d+)\s+ns/gm)) by[engine] = (by[engine] ?? 0) + +ns;
     return by;
 }
 
@@ -110,13 +111,14 @@ function driveRead() {
     return sectors * 512;
 }
 
-/** The loads, each second while the engine runs, as pc.mjs's `loads` gives them: { gpu, cpu, drive }, the GPU's by the
- *  engine's process (its busiest engine; else the busiest card's own figure), the CPU's all of it, the drives' reads in
- *  bytes a second. Returns the stop. */
-export function loads(pid, on) {
-    let last = { t: process.hrtime.bigint(), gpu: gpuTime(pid), cpu: cpuTime(), drive: driveRead() };
+/** The engine's figures every `every` ms while it runs, as pc.mjs's `watch` gives them: the loads { gpu, cpu, drive },
+ *  the GPU's by the engine's process (its busiest engine; else the busiest card's own figure), the CPU's all of it, the
+ *  drives' reads in bytes a second, each over the time since the last; and what it holds ({ ram, vram, card }, `usage`).
+ *  Its DRM clients are read once a sample for both. Returns the stop. */
+export function watch(pid, on, every = 500) {
+    let last = { t: process.hrtime.bigint(), gpu: gpuTime(clients(pid)), cpu: cpuTime(), drive: driveRead() };
     const timer = setInterval(() => {
-        const now = { t: process.hrtime.bigint(), gpu: gpuTime(pid), cpu: cpuTime(), drive: driveRead() };
+        const those = clients(pid), now = { t: process.hrtime.bigint(), gpu: gpuTime(those), cpu: cpuTime(), drive: driveRead() };
         const ns = Number(now.t - last.t);
         let gpu = null;
         for (const [engine, time] of Object.entries(now.gpu)) if (engine in last.gpu) gpu = Math.max(gpu ?? 0, ((time - last.gpu[engine]) / ns) * 100);
@@ -124,8 +126,8 @@ export function loads(pid, on) {
         const cpu = now.cpu && last.cpu && now.cpu.all > last.cpu.all ? ((now.cpu.busy - last.cpu.busy) / (now.cpu.all - last.cpu.all)) * 100 : null;
         const drive = Math.max(0, ((now.drive - last.drive) * 1e9) / ns);
         last = now;
-        on({ gpu: gpu == null ? null : Math.min(100, Math.max(0, gpu)), cpu: cpu == null ? null : Math.min(100, cpu), drive });
-    }, 1000);
+        on({ gpu: gpu == null ? null : Math.min(100, Math.max(0, gpu)), cpu: cpu == null ? null : Math.min(100, cpu), drive, ...usage(pid, those) });
+    }, every);
     timer.unref();
     const stop = () => { clearInterval(timer); process.off("exit", stop); };
     process.on("exit", stop);

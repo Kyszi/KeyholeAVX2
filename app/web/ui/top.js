@@ -60,14 +60,15 @@ export function running(st) {
 
 export function drawTop() {
     const st = page.state, { what, shape, now } = engineState(st), idle = st.app && ["idle", "ended", "stopping"].includes(st.app.phase);
-    // The folds: each pressed while its bar is folded; while the preview pane is open it folds both, and they wait.
-    const bars = document.body.classList, pane = bars.contains("pane-open") && !bars.contains("on-screen");
+    // The folds: each pressed while its bar is folded, over the chat and the screens alike; while the preview pane is
+    // open it folds both, and they wait. A screen without the engine's panel (body.no-side) has nothing to fold there.
+    const bars = document.body.classList, pane = bars.contains("pane-open") && !bars.contains("on-screen"), noSide = bars.contains("no-side");
     for (const { button, cls, words } of folds) {
-        const folded = bars.contains(cls);
+        const folded = bars.contains(cls), gone = cls === "fold-side" && noSide;
         button.setAttribute("aria-pressed", String(folded || pane));
-        button.disabled = pane;
+        button.disabled = pane || gone;
         button.setAttribute("aria-label", `${folded ? "Unfold" : "Fold"} ${words}`);
-        button.title = pane ? "The side bars are folded while the preview pane is open" : `${folded ? "Unfold" : "Fold"} ${words}`;
+        button.title = pane ? "The side bars are folded while the preview pane is open" : gone ? "This screen has no engine's panel to fold" : `${folded ? "Unfold" : "Fold"} ${words}`;
     }
     const words = running(st);
     fill(chip, words.length && !idle ? words.flatMap((w, i) => [i > 0 && el("span", { class: "dot", "aria-hidden": "true" }, "·"), el("span", { class: ["chip-model", "chip-mode"][i] ?? "chip-more" }, w)]) : "No engine running");

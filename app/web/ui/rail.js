@@ -1,8 +1,8 @@
 // The left bar: the app's places on top (the chat, the engine and its start, the models and their files, the settings), then a
 // new conversation, a search through their titles, and the conversations by day. Claude Code on the same engine is
-// an action, in the top bar (top.js). While the preview pane is open, or the top bar's fold holds it folded, the bar
-// folds to the places' signs and New chat, with a button at its foot that brings the whole bar back over the pane or the
-// chat (styles/pane.css).
+// an action, in the top bar (top.js). While the preview pane is open, or the top bar's fold holds it folded (over the
+// chat and every screen alike), the bar folds to the places' signs and New chat, with a button at its foot that brings
+// the whole bar back over the pane, the chat or the screen (styles/pane.css).
 import { el, fill, sign } from "./dom.js";
 import { page, post, redraw } from "./page.js";
 

@@ -11,22 +11,13 @@ import { plan } from "./engine/modes.mjs";
 import { FILES, ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
 
-/** The rate in GB/s, as a load's line says it, below which the model's file is said to read slowly. Loads on the
- *  drive of record, in the same figure (the bytes over the time a read was in flight; results/qwen-read.md, "The
- *  drive under the run of record's prompt" and "The other large files"): files that had come to read at half the
- *  drive's rate gave 3.08 (Flash-Next's, four days old) and 2.58 GB/s (gpt-oss-120b's, five); gpt-oss-120b's written
- *  anew 5.01, and the 8-bit file, two days old and not slowed, 5.24. 4.0 lies between, with room on either side. */
-export const SLOW = 4.0;
 const FILE = "The model's file";
 
 /** The line of the model's file, from `last`: the latest load that said what the drive gave it ({ word, rate, file }:
- *  its launcher word, its rate, the file's GB), or null before any. The minutes are this PC's: 3.2 s a GB (a copy of
- *  102 GB took 80 s, its compare 239). */
+ *  its launcher word, its rate, the file's GB), or null before any. The rate is a figure only: it is not judged. */
 export function fileLine(last) {
-    if (!last) return { what: FILE, ok: "optional", says: "no load seen yet: each load says the rate the drive gave it, and this line then says whether the file reads slowly", todo: "", files: true };
-    const at = `${last.rate.toFixed(2)} GB/s at the last load, ${last.word}`;
-    if (last.rate >= SLOW) return { what: FILE, ok: true, says: `reads at ${at}`, todo: "", files: true };
-    return { what: FILE, ok: false, says: `reads slowly (${at})`, todo: `Write it anew on the Models page, about ${Math.max(1, Math.round((last.file * 3.2) / 60))} minutes: the same bytes, read at the drive's full rate again.`, files: true };
+    if (!last) return { what: FILE, ok: "optional", says: "no load seen yet: each load says the rate the drive gave it, and this line then says it", todo: "", files: true };
+    return { what: FILE, ok: true, says: `reads at ${last.rate.toFixed(2)} GB/s at the last load, ${last.word}`, todo: "", files: true };
 }
 
 function run(program, args, options = {}) {
@@ -79,7 +70,7 @@ export async function checks({ repo, bash, env, port, ours, last = null, dialogs
             line(m.name, lacks.length ? "optional" : true, says, `Download ${lacks.length === 1 ? "it" : "them"} on the Models page.`, true);
         }
     }
-    // The rate the drive gave the last load: on some drives a model's file reads at half the drive's rate after some days.
+    // The rate the drive gave the last load.
     lines.push(fileLine(last));
 
     // RAM: the engine locks 24 GB for experts and asks Windows for 25 of working set; Windows refuses while it is not free.

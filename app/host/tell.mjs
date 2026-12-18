@@ -46,7 +46,7 @@ export function tell(h) {
     const working = on => { h.busy = on; emit({ type: "busy", busy: h.busy }); };
 
     // The turn, as the status line over the message box tells it: when it began; the tokens its replies wrote (each
-    // finished reply's by its usage, the one being written by the engine's log, which says so about once a second);
+    // finished reply's by its usage, the one being written by the engine's log, which says so about twice a second);
     // how long its replies were being written, by this program's clock from a reply's first block to its end (the
     // engine picks the first token with the prompt's last step, so that is the engine's own measure, to a token);
     // while the engine reads the prompt of the request in flight, how many of its tokens it reads; and once it has

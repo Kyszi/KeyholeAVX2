@@ -105,7 +105,6 @@
 .hw-line .bar { flex: 1; min-width: 24px; height: 6px; }
 .picks-words { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--muted); font-size: var(--tiny); }
 .picks-words .key { width: 7px; height: 7px; border-radius: 50%; }
-.hw-warn { margin: 0; color: var(--bad); font-size: var(--small); }
 .pc-line { margin: 0; color: var(--faint); font-size: var(--tiny); }
 .speed-svg .base { stroke: var(--line); stroke-width: 1; }
 .speed-svg .gpu { stroke: var(--good); }

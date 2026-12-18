@@ -25,6 +25,7 @@ The window opens at once on the Start page, with no engine running yet. Closing 
  Keyhole.exe: the window (WebView2)
    └─ the host (app/main.mjs --app --shell, no console)
         ├─ keyhole-engine serve ── its watcher (app/engine/watch.mjs)
+        ├─ keyhole-engine watch ── the panels' figures of the engine's process, twice a second (Windows)
         ├─ keyhole-engine job keep ── the model's commands and all they start, in one Windows job
         └─ (on request) a terminal: code.sh with KEYHOLE_SERVED=1 ─ claude
 
@@ -52,7 +53,8 @@ memory on the Start page, 188 MB while a long reply streams, and no GPU memory; 
   a lamp and a word (lit for ready, reading, writing and waiting for your answer; a ring while it loads or nothing
   runs; red when it stopped), with the speed while it reads a prompt or writes, and after a reply the speed it was
   written at, so that it shows with the engine's panel folded too. At each end a **fold** for that side's
-  bar; each choice is kept. A folded bar's signs bring it back over the chat; a click outside it, or Esc, folds it again.
+  bar; each choice is kept, and a fold holds over the chat and every screen alike. A folded bar's signs bring it back over
+  the chat or the screen; a click outside it, or Esc, folds it again.
 - **The left bar**: the app's places, **Chat**, **Engine**, **Models** and **Settings**; then **New chat**, a search
   through the conversations' titles, and the conversations by day (a second click on the cross deletes one).
 - **The right bar**: the engine's panel and the conversation's files ("The side panel" below).
@@ -181,7 +183,9 @@ README's own measurement of that file on this PC in one click, UD-IQ4_XS first w
 engine's `run`, the file as the app starts it at a context of 32,768 with this PC's settings (its RAM, its folder, its
 switches; no LoRA adapter): the code prompt's reply of 3,000 tokens after its 1,354 tokens are read, then 1,200 tokens of
 an article read 300 at a time. An engine that serves is stopped first (the button says so), and the rig is held, as for a
-start. About a minute on the reference PC. Its numbers stand beside the reference PC's (release 0.1.15's, the README's),
+start. About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
+seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.15's, the README's),
 with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
@@ -207,7 +211,7 @@ under the name where it is not):
 - **Download**; queued, its place, **Pause** and **Cancel**; while it comes, its progress, **Pause** and **Cancel**;
   paused or failed, **Resume** or **Retry**, and **Cancel**.
 - On this PC: **Check** (each shard read and compared with its SHA-256; one that differs is named, not deleted),
-  **Write anew** and **Delete** (a second click confirms; not while the engine runs).
+  and **Delete** (a second click confirms; not while the engine runs).
 
 The folder the files go to is under the title, with **Change folder…** (the setting **Model files**). A download takes
 each missing shard from the file's repository at the revision Keyhole pins (`app/models/catalog.mjs`) into `NAME.part`;
@@ -235,13 +239,6 @@ llama.cpp's `llama-quantize` (b12977) made ([qwen4-35b.md](qwen4-35b.md), sectio
 progress and **Stop** (nothing of it is kept). The files with 4- and 5-bit experts use the head's 4-bit copy in place of
 the 8-bit head where it is here (a draft step of 1.0 to 1.2 ms for 1.7, and 385 experts more in VRAM; the text is the
 same).
-
-**Write anew**: on some drives a model's file reads at half the drive's rate after some days, and a copy written in one
-go reads at its full rate again ([setup.md](setup.md), "Write the large file anew, in order"). The app copies each file
-over 1 GB with robocopy's unbuffered copy, checks the copy by its SHA-256, and gives it the file's name; a part another
-file shares is linked to the copy for both. Not while the engine runs. **Stop**, or closing the app, ends robocopy and
-deletes its copy, and the file stays as it was; a copy left by an app that did not end (the PC went off) is deleted at
-the next start. When the last load read the file under 4 GB/s, the screen says so.
 
 A model whose starts would go without its drafting head or its vision file says so over its files, with **Download
 them**. The uncensored copy's starts use the stock model's head and vision file; its card says whether they are here.
@@ -610,12 +607,17 @@ log and the app's state, takes no clicks:
   kept.
 - **What runs**, a fact a line (the model, the mode, its file and LoRA adapter, the drafting head, the context and the
   effort, pictures), and a meter of the context held.
-- **The hardware**, from Windows' own counts: the GPU's load by the engine over VRAM, the CPU's load over RAM, and the
-  drives' reads, each a graph of the last minute (one `typeperf` at below-normal priority, about 36 ms of the CPU a
-  second, `app/pc.mjs`); VRAM and RAM each a bar of the engine's part, the other programs' and what is free (every 5 s,
-  in GB of 2^30 bytes as Task Manager shows them), with the experts each holds; where the last replies' picks came from
-  (VRAM, RAM, the drive) and how many were stood in for; and **this PC**: the GPU, the CPU, RAM, and the rate the drive
-  gave the load.
+- **The hardware**, from Windows' own counts, twice a second (Task Manager's fastest pace): the GPU's load by the engine
+  over VRAM, the CPU's load over RAM, and the drives' reads, each a graph of the last minute; VRAM and RAM each a bar of
+  the engine's part, the other programs' and what is free (in GB of 2^30 bytes as Task Manager shows them), with the
+  experts each holds; where the last replies' picks came from (VRAM, RAM, the drive) and how many were stood in for; and
+  **this PC**: the GPU, the CPU, RAM, and the rate the drive gave the load. The counts are the counters Task Manager
+  reads, read in place by `keyhole-engine watch` at below-normal priority (`engine/src/cli/watch.rs`, started by
+  `app/pc.mjs`): a quarter of a second of the CPU when it starts, then about 1 ms a second (422 ms in its first 170 s),
+  where the `typeperf` runs it replaces took 50 ms a second (most of it a `typeperf` and a `tasklist` started every 5 s
+  for the memory). On Linux the
+  kernel's files give the same figures at the same pace (`app/pc-linux.mjs`). The speed of the reply being written is
+  the engine's log's, which says it twice a second.
 
 ## Claude Code
 
@@ -635,7 +637,9 @@ pre-release is never shown. The request's headers of its own are `User-Agent: Ke
 
 Where the release is later than the app (`app/version.mjs`), the Start page and the Engine screen show **Keyhole X.Y.Z
 is out**, and the top bar a sign that leads there. **What's new** opens the release's notes, drawn as a reply is;
-**Download** opens the release's page in your browser; the cross dismisses the notice for that version.
+the cross dismisses the notice for that version. A small line under it leads to the release's page in your browser:
+the one way in a folder that is not a release's, and beside **Update** another, gone while the update is under way or
+waits for its restart.
 
 **Update** is offered in a release's folder only (it holds `Keyhole.exe` and `runtime\node.exe` and no `.git`; a clone
 is updated by git) and for a release whose zip has a SHA-256 on GitHub (`app/host/update-install.mjs`). On Linux it is
@@ -702,7 +706,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/app.mjs` | the app's hold on the engine: starts, stops and restarts, the rig, Claude Code's terminal, what the page is told of it |
 | `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults, its parts and loads, the look at this PC, the GPU's resets |
 | `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the rig's lock (`rig.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the key and the address for the network's other devices (`lan.mjs`) |
-| `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`), files written anew (`rewrite.mjs`) |
+| `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`) |
 | `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
 | `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
 | `app/mcp.mjs` | the MCP client, and `serve`/`count` for Claude Code and for measuring a server |
@@ -778,7 +782,7 @@ window", has these rules whole. Besides:
 node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, an MCP server
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
-node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, writing anew and its Stop, a file made by a stand-in of the engine
+node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, a measurement with the scripted engine (done, refused, failed, stopped, saved)
@@ -805,8 +809,7 @@ one job of `rig.sh`.
 
 Not checked: a screen reader; Chrome (Edge ran); another PC; with the real model, the web tools, a PDF, a Write cut by
 a reply's limit, undo, a stop in the middle of a reply; a download from Hugging Face itself (the checks use a server of
-their own); writing a model's file anew on the real drive from the app (`refresh.sh` did it, with the same robocopy
-copy); the close question over an unsaved edit in `Keyhole.exe`'s own window (closed by `WM_CLOSE` with nothing unsaved,
+their own); the close question over an unsaved edit in `Keyhole.exe`'s own window (closed by `WM_CLOSE` with nothing unsaved,
 the window and its host ended). Making a file from the app with the real engine ran once outside these checks: the
 head's 4-bit copy in 2 s and the 4-bit-experts file in 50 s, each check of its SHA-256 included, into a scratch folder;
 not the uncensored copy.

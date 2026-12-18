@@ -7,6 +7,20 @@ import { post } from "../ui/page.js";
 
 let open = false, chosen = "", said = ""; // kept across the screen's drawings: the card opened, the file chosen, a refusal
 const STEPS = { waiting: "Waiting for the GPU: another job holds it…", writing: "Writing the code prompt's reply, 3,000 tokens…", reading: "Reading a tool's result, 300 tokens at a time…" };
+/** What the run under way does, as its engine has said it (app/bench.mjs, `step`): each run loads the model, then reads
+ *  its prompt and writes. The engine says nothing more until a run ends, so the seconds the step has taken go beside it. */
+const DOING = {
+    writing: { loading: "Run 1 of 2: loading the model", running: "Run 1 of 2: reading the code prompt and writing its reply of 3,000 tokens" },
+    reading: { loading: "Run 2 of 2: loading the model again", running: "Run 2 of 2: reading a tool's result, 300 tokens at a time" },
+};
+const went = since => `${Math.max(0, Math.round((Date.now() - since) / 1000))} s`;
+// The seconds go on between the host's words: once a second, without drawing the card again.
+setInterval(() => { for (const node of document.querySelectorAll(".bench-went")) node.textContent = went(+node.dataset.since); }, 1000);
+/** The line of the measurement under way: its step and the seconds it has taken, or the state's words alone. */
+const doing = job => {
+    const words = DOING[job.state]?.[job.step];
+    return words ? [`${words}… `, el("span", { class: "bench-went muted num", "aria-hidden": "true", "data-since": String(job.stepSince) }, went(job.stepSince))] : STEPS[job.state];
+};
 
 const two = (mine, theirs, places = 1) => [el("td", { class: "num" }, el("b", {}, mine == null ? "–" : places ? mine.toFixed(places) : number(mine))),
     el("td", { class: "num muted" }, theirs == null ? "–" : places ? theirs.toFixed(places) : number(theirs))];
@@ -57,7 +71,7 @@ export function benchCard(app, serving, again) {
                 : el("button", { type: "button", class: "btn primary", "data-name": "bench-go", onclick: measure }, serving ? "Stop the engine and measure" : "Measure")),
         el("p", { class: "small connect-where" }, "Two runs of the engine on the file, as the app starts it at a context of 32,768: the code prompt's reply of "
             + "3,000 tokens, and a tool's result read 300 tokens at a time. The engine does not serve meanwhile."),
-        under && el("p", { class: "small", role: "status" }, STEPS[job.state]),
+        under && el("p", { class: "small", role: "status" }, doing(job)),
         said && el("p", { class: "notice bad" }, said),
         job?.state === "error" && el("p", { class: "notice bad" }, `The measurement failed: ${job.error}.`),
         job?.state === "done" && results(job, again));

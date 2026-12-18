@@ -6,6 +6,9 @@
 //! qwen4_kernels.rs's, built with qwen4.rs's constants and dispatched as qwen4.rs's `dispatch`
 //! does. So the GPU does a step's work on other numbers: the same bytes, the same grids.
 //!
+//! On Linux it runs five of these, those that find a card's fastest kernel shapes: `card`, `mma wide`,
+//! `kqwide`, `reads` and `writes`. The others are Windows' only yet (kernel32, a completion port).
+//!
 //!   kbench mem                          the memory's rate: copies, sums and Q8_0 products, 100 MB to 4 GB
 //!   kbench chains                       its last part alone: 4 GB of the step's Q8_0 matrices, shape by shape
 //!   kbench gaps                         what a dispatch, a barrier and the step's hand-off cost alone
@@ -143,58 +146,77 @@ use gaps::{gaps, race, ramp};
 use mem::{chains, mem};
 #[cfg(windows)]
 use step::{context, engine, kinds, profile};
+#[cfg(any(windows, target_os = "linux"))]
+use keyhole_engine::gpu::bytes;
 #[cfg(windows)]
-use keyhole_engine::gpu::{bytes, Gpu};
+use keyhole_engine::gpu::Gpu;
 
 #[cfg(windows)]
 mod bar;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod card;
 #[cfg(windows)]
 mod cmdmem;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod cpu;
 #[cfg(windows)]
 mod dmashare;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod fuse;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod gaps;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod gpu2;
 #[cfg(windows)]
 mod idx;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod isa;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod kq;
 #[cfg(windows)]
 mod kvroom;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod linux;
 #[cfg(windows)]
 mod mem;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod mma;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod model;
 #[cfg(windows)]
 mod qread;
 #[cfg(windows)]
 mod ramgpu;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod reads;
 #[cfg(windows)]
 mod request;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod rewrites;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod step;
 #[cfg(windows)]
 mod warm;
 #[cfg(windows)]
 mod watch;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod wide;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod writes;
 
 #[cfg(windows)]
@@ -293,11 +315,30 @@ fn main() {
     }
 }
 
-/// The benchmarks are Windows' yet: cpu.rs and kq.rs link kernel32, qread.rs reads through a
-/// completion port, and the other modules take their helpers from those, so the binary is gated
-/// whole rather than half ported. The engine itself runs on Linux.
-#[cfg(not(windows))]
+/// On Linux, the five benchmarks a card's test runs to find its fastest kernel shapes: `card`,
+/// `mma wide`, `kqwide`, `reads` and `writes`. The modules they take helpers from build there too
+/// (cpu.rs's and kq.rs's kernel32 calls through linux.rs), the rest of their benchmarks unreached.
+#[cfg(target_os = "linux")]
 fn main() {
-    eprintln!("kbench is Windows only yet: its benchmarks use kernel32 and a completion port. The engine itself runs on Linux.");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let num = |i: usize, default: usize| args.get(i).map_or(default, |a| a.parse().expect("a number"));
+    match args.first().map(|s| s.as_str()) {
+        Some("card") => card::card(),
+        Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
+        Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("writes") => writes::writes(&args[1..]),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide") => mma::wide(),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide-alone") => mma::wide_alone(), // `mma wide`'s probe, in a process of its own
+        _ => {
+            eprintln!("usage on Linux: kbench card | mma wide | kqwide MODEL [ROUNDS] | reads MODEL [ROUNDS] | writes MODEL [HEAD] [ROUNDS]. The other benchmarks are Windows only yet: they use kernel32 and a completion port.");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Elsewhere none: cpu.rs's kernels are x86's and its RAM calls Windows' or Linux's.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn main() {
+    eprintln!("kbench runs on Windows, and in part on Linux. The engine itself runs on Linux.");
     std::process::exit(2);
 }

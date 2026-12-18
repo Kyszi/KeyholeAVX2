@@ -57,9 +57,9 @@ try {
     fs.writeFileSync(path.join(models, "Qwen4-35B-A3B-GGUF", "mtp-Qwen4-35B-A3B-Q4_0.gguf"), "the drafting head"); // a start drafts where its head is here
     assert.deepEqual(measurable(models), [{ word: "qwen4-35b-iq4xs", file: "Qwen4-35B-A3B-UD-IQ4_XS", reference: true }]);
     let serving = false, told = 0;
-    const lines = [];
+    const lines = [], steps = []; // each state and step the page is told, once each in a row
     const b = bencher({ root: KEYHOLE, engine: [process.execPath, path.join(import.meta.dirname, "fake.mjs")], folder: () => models, pc: () => pc, running: () => serving,
-        tell: () => told++, say: line => lines.push(line), vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: "32768" }, flags: [], extra: [] }) });
+        tell: () => { told++; const j = b.view().job, now = j && `${j.state}${j.step ? ` ${j.step}` : ""}`; if (now && steps.at(-1) !== now) steps.push(now); }, say: line => lines.push(line), vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: "32768" }, flags: [], extra: [] }) });
     assert.deepEqual(b.view(), { files: measurable(models), job: null });
     assert.throws(() => b.start("qwen"), e => e.status === 400);
     assert.throws(() => b.start("qwen4-35b-q5km"), e => e.status === 409 && /not downloaded/.test(e.message));
@@ -76,6 +76,8 @@ try {
     assert.deepEqual(job.ref, REFERENCE.words["qwen4-35b-iq4xs"]);
     assert.ok(job.report.text.includes("| **250.0** | 274.4 |"));
     assert.ok(lines.at(-1).startsWith("bench: Qwen4-35B-A3B-UD-IQ4_XS wrote 250 tok/s (4.2 tokens a pass)") && told >= 3);
+    // What the page was told as the runs went: each run's load until its line "loaded in", then the run itself.
+    assert.deepEqual(steps, ["waiting", "writing loading", "writing running", "reading loading", "reading running", "done"]);
     for (const f of [PROMPT, TOOL]) assert.ok(fs.statSync(path.join(KEYHOLE, f)).size > 0, f);
     // Save: the report as a file in the Downloads folder of the user's (here a scratch one), its title a heading.
     Object.assign(process.env, { USERPROFILE: top, HOME: top });
@@ -94,7 +96,10 @@ try {
     const under = b.start("qwen4-35b-iq4xs");
     assert.throws(() => b.start("qwen4-35b-iq4xs"), e => e.status === 409 && /already/.test(e.message));
     await new Promise(resolve => setTimeout(resolve, 300));
-    assert.equal(b.view().job.state, "writing");
+    assert.deepEqual([b.view().job.state, b.view().job.step], ["writing", "loading"]);
+    const loadedAt = Date.now();
+    while (b.view().job.step === "loading" && Date.now() - loadedAt < 5000) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual([b.view().job.state, b.view().job.step], ["writing", "running"]); // the load over at half of FAKE_RUN_MS
     await b.stop();
     await under;
     assert.deepEqual([b.view().job.state, b.view().job.error, b.view().job.got], ["stopped", "", null]);

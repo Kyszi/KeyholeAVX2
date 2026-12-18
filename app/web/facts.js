@@ -31,7 +31,7 @@ const expertsOf = state => (state.app?.catalog ?? []).flatMap(m => m.files).find
 
 /** The engine's memory as the panels draw it (ui/memory.js), in GB of 2^30 bytes as Windows' Task Manager counts them,
  *  so that the two agree. For VRAM and RAM each: the engine's part, the other programs' and the whole (the card's, this
- *  PC's), and `live` where Windows' counters gave the engine's part (app.mjs, every 5 s) and not the load's line; VRAM
+ *  PC's), and `live` where Windows' counters gave the engine's part (app.mjs, every 0.5 s) and not the load's line; VRAM
  *  also the engine's budget and its context's keys. And where the model's experts sit, by the load's line: in VRAM, in
  *  RAM (as many as its room holds of those VRAM does not), on the drive. Null while the engine has neither a process
  *  that Windows counts nor a load. */
@@ -52,19 +52,19 @@ export function memory(state) {
         ram: ram && { ...ram, live: true } };
 }
 
-/** The last minute's loads (app.mjs, `hw`), a figure each second: the GPU's and the CPU's in percent, the drives' reads
+/** The last minute's loads (app.mjs, `hw`), a figure each half second: the GPU's and the CPU's in percent, the drives' reads
  *  in bytes a second; null until the app has counted one, and without the app (code.sh's chat window). */
 export const hardware = state => (state.app?.hw?.gpu?.length ? state.app.hw : null);
 
 /** This PC's parts as the panels list them: the GPU, the CPU, RAM (the app reads them when it opens), and the rate the
- *  drive gave this load (below 4 GB/s the model's file has aged: docs/setup.md, step 4). */
+ *  drive gave this load. */
 export function pcParts(state) {
     const pc = state.app?.pc, load = state.status?.load ?? state.app?.load, rows = [];
     if (pc?.gpu) rows.push({ name: "GPU", text: `${pc.gpu.name}, ${pc.gpu.integrated ? "up to " : ""}${Math.round(pc.gpu.bytes / GIB)} GB${pc.gpu.integrated ? " of the RAM" : ""}` });
     // The CPU's name without the maker's marks and core count: "AMD Ryzen 7 7800X3D 8-Core Processor" is "AMD Ryzen 7 7800X3D".
     if (pc?.cpu?.name) rows.push({ name: "CPU", text: `${pc.cpu.name.replace(/\((R|TM)\)/gi, "").replace(/\s+\d+-Core Processor$|\s+CPU\b.*$|\s+Processor$/i, "").replace(/\s+/g, " ").trim()}, ${pc.cpu.threads} threads` });
     if (pc?.ram) rows.push({ name: "RAM", text: `${(pc.ram / GIB).toFixed(1)} GB` });
-    if (load?.drive) rows.push({ name: "Drive", text: `${load.drive.rate.toFixed(2)} GB/s at this load${load.drive.rate < 4 ? ": slow, write the file anew" : ""}`, bad: load.drive.rate < 4 });
+    if (load?.drive) rows.push({ name: "Drive", text: `${load.drive.rate.toFixed(2)} GB/s at this load` });
     return rows;
 }
 
