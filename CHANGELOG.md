@@ -4,11 +4,19 @@
 
 ### The app (`app/`)
 
-- **Other devices on the network, switched on where their address is.** The Engine screen's card **Use it from other
-  programs** has the setting's switch, with a line of what it does; after a change it says the setting is taken at the
-  engine's next start and offers **Restart with it**, and an engine started with it on shows the address and the key
-  there as before. The switch stays on the Settings screen too; before, the card only said to turn it on there
+- **Other devices on the network, switched on where their address is, and at once.** The Engine screen's card **Use it
+  from other programs** has the setting's switch, with a line of what it does, and the engine that runs takes it at
+  once, the model loaded and the conversation's context kept (`POST /keyhole/lan` below): the card shows the address and
+  the key as soon as it is on, and a new key counts at once too. The switch stays on the Settings screen
   ([docs/other-tools.md](docs/other-tools.md), "From another device on the network").
+- **Changed settings say what changed, and restart at once.** Where settings changed since the engine started, the line
+  that says so names each, from what to what ("Drafts a pass: 3 → 5"), with **Restart now**, which starts the engine
+  again with them and the same model and mode; before, it led to the Start page, which did not say what had changed.
+- **Use it from other programs open, and on the Start page too.** The card is open until folded, and the Start page has
+  it as well, for the engine it will start. The Start page's **Use own model** is folded until opened, unless a model of
+  one's own was saved. A block of code with a scroll of its own (OpenCode's file) keeps its scroll while the screen is
+  drawn again twice a second, and scrolling it holds the drawing, as scrolling the screen does; before, it jumped back
+  to its top.
 - **The live figures twice a second.** The side panel's and the Engine screen's graphs of the GPU's, the CPU's and the
   drives' loads, the engine's VRAM and RAM, and the speed of the reply being written now change every 0.5 s, Task
   Manager's fastest pace, where the graphs took a second and the memory 5 s; a graph still shows the last minute. The
@@ -33,6 +41,9 @@
 
 ### The engine (`engine/`)
 
+- **`POST /keyhole/lan`**, from this PC's own programs alone: `{"key": KEY, "at": [ADDRESS, ...]}` lets the network's
+  other devices in with KEY on each ADDRESS of this PC at the engine's port, while it runs, and a KEY of "" shuts them out
+  again and closes what was opened for them (`engine/src/server/door.rs`). The log says neither the key nor an address.
 - **`keyhole-engine watch PID [EVERY_MS]`**: what a process puts on the PC and holds of it (the GPU's load by it, the
   CPU's, the drives' reads, its working set, its VRAM and the card's), a line of JSON every 500 ms, from Windows'
   performance counters, until the process ends or the command's input closes (`engine/src/cli/watch.rs`). A reply being

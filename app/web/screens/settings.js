@@ -5,7 +5,7 @@
 // but the look and the questions take effect at the engine's next start. The Start page shows the few a start needs.
 import { el, sign } from "../ui/dom.js";
 import { page, redraw } from "../ui/page.js";
-import { restartWith } from "./engine.js";
+import { changedNotice } from "./engine.js";
 import { drawn, head } from "./parts.js";
 import { about, again, changed, scope, set, settingRow, settingsVersion, takes } from "./setting-row.js";
 
@@ -107,8 +107,7 @@ export function drawSettings(root, word) {
                 sure = false;
                 set(Object.fromEntries(schema.map(item => [item.key, null])));
             } }, sure ? `all ${n} to their defaults?` : `${n} changed · reset`)),
-        running && app.stale && el("p", { class: "notice calm" }, "Settings changed since this engine started: they are taken at a restart. ",
-            el("button", { type: "button", class: "link", onclick: () => { restartWith(); redraw.go("engine"); } }, "Restart with them")),
+        running && app.stale && changedNotice(app),
         el("div", { class: "settings-bar" },
             el("label", { class: "search settings-find" }, sign("search", 14), box, el("kbd", { "aria-hidden": "true" }, "/")),
             el("span", { class: "settings-count small muted", "aria-live": "polite" }),

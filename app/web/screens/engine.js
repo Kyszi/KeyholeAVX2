@@ -24,6 +24,23 @@ let draft = null, wide = { folder: "", why: "" }, said = "", begun = false, choo
 export const chosenWord = () => draft?.mode ?? page.state.app?.settings.mode;
 /** The Start page again over a running engine, with Restart with these (the Settings screen's way back to it). */
 export const restartWith = () => { choosing = true; drawnFor = []; };
+/** The engine started again at once with the settings as they are now, and the choices the Start page would offer (the
+ *  mode, effort, context and folder of the settings): what the notice of changed settings and the card for other
+ *  programs offer, where nothing else is to be chosen. */
+export const restartNow = app => {
+    const s = app.settings ?? {};
+    return post("/api/app/restart", { mode: s.mode, effort: s.effort, context: s.context, folder: s.folder || page.state.folder });
+};
+/** A setting's value as the notice of changed settings says it. */
+const shown = (c, v) => v == null || v === "" ? "default" : typeof v === "boolean" ? (v ? "on" : "off")
+    : Array.isArray(v) ? (v.length ? v.map(x => (x && typeof x === "object" && x.name ? `${x.name}=${x.value}` : String(x))).join(", ") : "none")
+    : typeof v === "number" ? `${number(v)}${c.unit ? ` ${c.unit}` : ""}` : String(v);
+/** Settings changed since the engine that runs was started (the app's `stale`): which, from what to what (`changed`), and
+ *  Restart now, which takes them with the same model and mode. */
+export const changedNotice = app => el("p", { class: "notice calm", "data-name": "changed" },
+    app.changed?.length ? ["Changed since this engine started: ", app.changed.map((c, i) => [i ? "; " : "", el("b", {}, c.label), `: ${shown(c, c.from)} → ${shown(c, c.to)}`]), ". "]
+        : "Settings changed since this engine started. ",
+    el("button", { type: "button", class: "link", "data-name": "restart-now", onclick: () => restartNow(app) }, "Restart now"), " to take them.");
 let logOpen = false; // the log's last lines, folded until opened; kept open across the screen's drawings
 const running = app => ["waiting", "starting", "loading", "ready"].includes(app.phase);
 /** The contexts a mode takes, as the app says (app/settings.mjs, `contexts`). */
@@ -301,6 +318,7 @@ export function drawEngine(root) {
             choices(app),
             ownCard(app, draft, again, running(app)),
             benchCard(app, running(app), again),
+            !running(app) && files?.length > 0 && connectCard({ url: `http://127.0.0.1:${app.settings?.port ?? 8080}`, id: fileOf(app, draft.mode)?.id ?? "", ctx: ctxOf(app, draft.mode, draft.context) }, again, app, () => restartNow(app)),
             el("div", { class: "grid start" }, files?.length > 0 && shelf(app),
                 card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files"))));
     }
@@ -314,7 +332,7 @@ export function drawEngine(root) {
         updateNotice(app),
         app.phase === "waiting" && el("p", { class: "notice warm" }, el("b", {}, "Waiting for the rig: "), el("span", { class: "said-words" }, app.holder), ". Two engines do not fit in this PC's memory."),
         app.reset?.when === "start" && app.reset.list.length > 0 && el("p", { class: "notice warm" }, el("b", {}, "Windows reset the GPU before this start: "), resetWords(app.reset.list), ". The engine's log has a line for each."),
-        app.stale && el("p", { class: "notice calm" }, "Settings changed since this engine started: they are taken at a restart. ", el("button", { type: "button", class: "link", onclick: () => { choosing = true; again(); } }, "Restart with them")),
+        app.stale && changedNotice(app),
         loading && shelf(app),
         ready && el("div", { class: "kpis" },
             el("div", { class: "kpi" }, el("span", {}, "Writing, this session"), el("b", { class: "num" }, c.session ? c.session.toFixed(1) : "–"),
@@ -334,7 +352,7 @@ export function drawEngine(root) {
             (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
             parts.length > 0 && card("This PC", null, partsList(parts))),
         ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
-        ready && connectCard(s.served, again, app, () => { choosing = true; again(); }),
+        ready && connectCard(s.served, again, app, () => restartNow(app)),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
             el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),

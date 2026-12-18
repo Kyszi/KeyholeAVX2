@@ -302,10 +302,45 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
     // `stale`: the settings have changed since the engine running now was started with them. `mcp`: the names of the
     // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
-        schema: described(), switches: SWITCHES, stale: !!ran && !!child && JSON.stringify(launch(settings.get(), ran.mode)) !== used, teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
+        schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
         mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     let lan = null; // where the network's other devices reach the engine started last, and the key they need (engine/lan.mjs)
+    let startedWith = null; // the settings the engine running now was started with, for what has changed since (`changedSince`)
+    /** A start's variables and flags in one order, so that two of the same compare the same however they were made. */
+    const same = given => JSON.stringify({ env: Object.fromEntries(Object.entries(given.env ?? {}).sort()), flags: given.flags ?? [] });
+    /** The settings that take a start (`restart`, settings.mjs) and have changed since the engine running now was started
+     *  with them: each its key, label, unit, and the values then and now, for the notice that offers the restart. */
+    const changedSince = () => {
+        if (!ran || !child || !startedWith) return [];
+        const now = settings.get(), key = k => JSON.stringify(now[k] ?? null) === JSON.stringify(startedWith[k] ?? null);
+        return described().filter(d => d.restart && !key(d.key)).map(d => ({ key: d.key, label: d.label, unit: d.unit ?? "", kind: d.kind ?? "", from: startedWith[d.key] ?? null, to: now[d.key] ?? null }));
+    };
+    /** The network's other devices let in or shut out by the engine that runs, as the setting `lan` (and its key `lanKey`)
+     *  changes: its door takes them at once (engine/src/server/door.rs, POST /keyhole/lan), so the switch needs no start of
+     *  the engine, which would drop the context it holds. Where the engine cannot (not yet listening, or of a release
+     *  before this one), the setting waits for its next start, as `stale` and `changed` then say. */
+    async function switchLan() {
+        if (!child || !used) return;
+        const given = JSON.parse(used), now = settings.get(), key = now.lan && now.lanKey ? now.lanKey : "";
+        if ((given.env.KEYHOLE_LAN_KEY ?? "") === key) return;
+        const port = +(given.env.KEYHOLE_PORT ?? 8080);
+        const at = Object.values(os.networkInterfaces()).flat().filter(i => i?.family === "IPv4" && !i.internal).map(i => i.address);
+        try {
+            const r = await fetch(`http://127.0.0.1:${port}/keyhole/lan`, { method: "POST", headers: { "content-type": "application/json" },
+                body: JSON.stringify({ key, at }), signal: AbortSignal.timeout(5000) });
+            const answer = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(answer?.error?.message ?? `it answered ${r.status}`);
+            if (key) given.env.KEYHOLE_LAN_KEY = key; else delete given.env.KEYHOLE_LAN_KEY;
+            used = JSON.stringify(given);
+            if (startedWith) startedWith = { ...startedWith, lan: now.lan, lanKey: now.lanKey };
+            lan = key ? { url: `http://${await address()}:${port}`, key } : null;
+            hooks.say(`app: other devices on the network ${key ? `let in on ${answer.at?.length ?? 0} of this PC's addresses` : "shut out"}; the engine runs on`);
+        } catch (e) {
+            hooks.say(`app: the running engine did not ${key ? "let other devices in" : "shut other devices out"} (${e.message}): it takes the setting at its next start`);
+        }
+        tell();
+    }
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
     // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings. A finished
@@ -439,6 +474,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         settleDefaults();
         const given = launch(settings.get(), choice.mode);
         used = JSON.stringify(given);
+        startedWith = settings.get();
         const port = +(given.env.KEYHOLE_PORT ?? 8080), key = given.env.KEYHOLE_LAN_KEY;
         hooks.port(port);
         lan = key ? { url: `http://${await address()}:${port}`, key } : null;
@@ -597,7 +633,13 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
                 return { folder: dir, wide: hooks.wide(dir) };
             },
             "POST /api/app/folder": b => { const dir = real(b.folder); return { folder: dir, wide: hooks.wide(dir) }; },
-            "POST /api/app/settings": b => { const now = settings.set(b.set ?? {}); hooks.settings?.(now); tell(); return { settings: now }; },
+            "POST /api/app/settings": async b => {
+                const now = settings.set(b.set ?? {});
+                hooks.settings?.(now);
+                if ("lan" in (b.set ?? {}) || "lanKey" in (b.set ?? {})) await switchLan(); // at once, where the engine runs
+                tell();
+                return { settings: settings.get() };
+            },
             // Models of one's own: a check of their files by the engine (a saved one by `id`, or the files of `own`, each
             // checked by settings.mjs's rules first), a save (a new one is given an id from its name), a delete, a choice.
             "POST /api/app/own-check": async b => {

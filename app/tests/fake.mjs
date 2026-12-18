@@ -28,6 +28,14 @@ export async function engine(at = 0) {
         req.on("data", chunk => (raw += chunk)).on("end", async () => {
             if (req.headers.origin || req.headers.host !== `127.0.0.1:${server.address().port}`) return res.writeHead(403).end();
             if (req.url === "/v1/models") return res.end(JSON.stringify({ object: "list", data: [{ id: "scripted", object: "model", created: 0, owned_by: "keyhole", keyhole: says }] }));
+            // The network's other devices let in or shut out while it runs (engine/src/server/door.rs, POST /keyhole/lan): the
+            // key is kept, and said in the log as the engine says it, without the key.
+            if (req.method === "POST" && req.url === "/keyhole/lan") {
+                const { key = null, at: where = [] } = JSON.parse(raw || "{}");
+                if (typeof key !== "string" || (key && key.length < 16)) return res.writeHead(400).end(JSON.stringify({ error: { message: "the key has 16 characters or more" } }));
+                console.error(key ? `other devices of the network: let in on ${where.length} of this PC's addresses at port ${server.address().port}, with the key` : "other devices of the network: shut out");
+                return res.end(JSON.stringify({ lan: !!key, at: where.map(a => `${a}:${server.address().port}`), refused: [] }));
+            }
             const body = JSON.parse(raw), whole = Math.ceil(JSON.stringify([body.system, body.tools, body.messages]).length / 4);
             const head = JSON.stringify(body.messages[0]), held = head === edge.head ? edge : { head, cut: 0, left: 0 }; // another start: nothing of it is in a short form
             let tokens = whole - held.cut, made;

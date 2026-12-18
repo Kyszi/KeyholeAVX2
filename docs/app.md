@@ -170,15 +170,19 @@ and **Stop**; four figures (the session's writing and reading speeds, tokens a p
 from VRAM with the share stood in for); the speed of each request, a graph for writing over one for reading the
 prompt, and the speeds' table ("The side panel" says what they hold); the engine's facts; its hardware and this PC's
 parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
-from other programs**, folded: the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
+from other programs**, open until folded (on the Start page too, for the engine it will start): the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
 model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
 ([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
 the file as it was kept beside it, and **Undo** takes it out (`app/opencode.mjs`; no other program's settings are
-written); its switch **Other devices on the network**, the same setting as on the Settings screen: a change says it is
-taken at the engine's next start, with **Restart with it**, and an engine started with it on adds **On another device**,
-the address and key for the network's other devices; and the log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
-The screens and the side bar are not drawn again while you scroll them, hold the mouse down in them or have text
-selected there; what is newest is drawn once you let go (`app/web/ui/hold.js`).
+written); its switch **Other devices on the network**, the same setting as on the Settings screen, which the engine
+that runs takes at once, the model and its context kept (an engine of a release before it takes it at its next start,
+and the card says so with **Restart now**), and with it on **On another device**, the address and key for the network's
+other devices; and the log's last lines, folded. Where settings changed since the start, a line says which, from what to
+what, with **Restart now**, which starts the engine again with them, the same model and mode. The Start page's
+**Use own model** is folded until opened, unless a model of one's own was saved.
+The screens and the side bar are not drawn again while you scroll them or anything in them, hold the mouse down in them
+or have text selected there; what is newest is drawn once you let go (`app/web/ui/hold.js`), and a block of code with a
+scroll of its own keeps it across the drawings (`app/web/screens/parts.js`).
 
 **Measure this PC** (on the Engine page, folded, where a file of Qwen4-35B-A3B's is here; `app/bench.mjs`): the
 README's own measurement of that file on this PC in one click, UD-IQ4_XS first where it is here. Two runs of the

@@ -193,9 +193,9 @@
 .model-foot { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
 
 /* The log's last lines, and the settings for other programs, folded under their heading until opened. */
-.log-card > summary, .connect-card > summary, .bench-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.log-card > summary h2::before, .connect-card > summary h2::before, .bench-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
-.log-card[open] > summary h2::before, .connect-card[open] > summary h2::before, .bench-card[open] > summary h2::before { transform: rotate(90deg); }
+.log-card > summary, .connect-card > summary, .bench-card > summary, .own-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.log-card > summary h2::before, .connect-card > summary h2::before, .bench-card > summary h2::before, .own-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
+.log-card[open] > summary h2::before, .connect-card[open] > summary h2::before, .bench-card[open] > summary h2::before, .own-card[open] > summary h2::before { transform: rotate(90deg); }
 
 /* The settings for other programs (screens/connect.js): the addresses with a copy of each, a program's choice, what goes
    where, and the texts to paste as the chat shows code. */

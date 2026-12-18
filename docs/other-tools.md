@@ -34,9 +34,10 @@ Since 0.1.19 the programs of your network's other devices can use the model too.
 every one of their requests must carry a key.
 
 - **In the app**: on the Engine screen, under "Use it from other programs", turn on "Other devices on the network" (the
-  same switch is on the Settings screen), then **Restart with it**. The card then has **On another device**: this PC's
-  address in the network, the key, and the settings of each program below with both filled in. "Make a new key" there shuts out whoever has the old one, from the
-  engine's next start on.
+  same switch is on the Settings screen). The engine that runs takes it at once: the model stays loaded and the
+  conversation keeps its context. The card then has **On another device**: this PC's address in the network, the key,
+  and the settings of each program below with both filled in. "Make a new key" there shuts out whoever has the old one,
+  at once too. Windows asks once whether the engine may be reached on the network.
 - **Without the window**: `keyhole-cli serve NAME --lan` says the address and the key as it starts. The key is kept, so
   the next start has the same one.
 - **From the launch scripts**: `KEYHOLE_LAN_KEY` with a key of your own, 16 characters or more ([setup.md](setup.md)).

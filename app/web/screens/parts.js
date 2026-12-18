@@ -1,7 +1,7 @@
 // What the screens share: a screen's head, a card, the list of what this PC has (app/checks.mjs, as the host found
 // it), and the screens' drawing that keeps the focus and the scroll where they were.
 import { el, fill } from "../ui/dom.js";
-import { whenFree } from "../ui/hold.js";
+import { drew, whenFree } from "../ui/hold.js";
 import { post } from "../ui/page.js";
 
 /** A screen's head: its title, a line under it, and its buttons on the right. */
@@ -10,14 +10,31 @@ export const head = (title, lede, ...actions) => el("div", { class: "screen-head
 /** A card: a heading (with a note beside it) over what it holds. */
 export const card = (title, note, ...body) => el("section", { class: "card" }, title && el("div", { class: "card-head" }, el("h2", {}, title), note && el("span", { class: "card-note" }, note)), body);
 
-/** Draws a screen whole, keeping its scroll and the control that had the focus (by its data-name). While the person
- *  scrolls the screen, presses in it or has text selected in it, the drawing waits for them (ui/hold.js): a drawing
- *  would take the selection away and stop the scroll where it is. */
+/** Where `e` stands under `root`: the place of each element on the way down, as a key that a drawing of the same screen
+ *  finds again (`at`). */
+const placeOf = (root, e) => {
+    const way = [];
+    for (; e && e !== root; e = e.parentElement) way.push(Array.prototype.indexOf.call(e.parentElement.children, e));
+    return way.reverse().join(".");
+};
+const at = (root, place) => place.split(".").reduce((e, i) => e?.children[+i], root);
+
+/** Draws a screen whole, keeping its scroll, the scroll of each part with one of its own (a block of code), and the
+ *  control that had the focus (by its data-name). While the person scrolls the screen or a part of it, presses in it or
+ *  has text selected in it, the drawing waits for them (ui/hold.js): a drawing would take the selection away and stop
+ *  the scroll where it is. A screen drawn twice a second (the engine's live figures) put a block of code's own scroll
+ *  back at its top at every drawing before. */
 export function drawn(root, ...children) {
     whenFree(root, () => {
         const scrolled = root.scrollTop, focused = root.contains(document.activeElement) ? document.activeElement.dataset.name : "";
+        const parts = [...root.querySelectorAll("*")].filter(e => e.scrollTop || e.scrollLeft).map(e => [placeOf(root, e), e.className, e.scrollTop, e.scrollLeft]);
         fill(root, el("div", { class: "screen-column" }, children));
         if (root.scrollTop !== scrolled) root.scrollTop = scrolled;
+        for (const [place, kind, top, left] of parts) {
+            const e = at(root, place);
+            if (e && e.className === kind) [e.scrollTop, e.scrollLeft] = [top, left];
+        }
+        drew(root);
         if (focused) root.querySelector(`[data-name="${focused}"]`)?.focus();
     });
 }

@@ -313,7 +313,9 @@ the model's calls.
 
 - **The door** (`server/door.rs`) takes each connection and reads its request on a thread of its own, so that what needs
   no model is answered while a reply is written: `GET /health` (503 while the model loads, then 200 and whether a request
-  is with the model), `GET /v1/models`, every refusal. The other requests wait in the model's line, in the order they
+  is with the model), `GET /v1/models`, every refusal, and from this PC's own programs alone `POST /keyhole/lan`, which
+  lets the network's other devices in with a key, on this PC's addresses at the door's port, or shuts them out again,
+  while the engine runs (the app sends it as its setting changes). The other requests wait in the model's line, in the order they
   came; one whose client went away meanwhile is dropped, before it takes the context from the conversation that holds it.
 - **The APIs**: OpenAI's chat completions (`POST /v1/chat/completions`, `GET /v1/models`) and Anthropic's Messages API
   (`POST /v1/messages`, `/v1/messages/count_tokens`; `server/messages.rs`), which Claude Code and the app speak. Both

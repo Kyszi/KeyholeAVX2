@@ -234,6 +234,26 @@ fn the_door_answers_while_the_model_loads_and_works() {
     assert!(matches!(door.next().unwrap().to, To::Count));
 }
 
+/// The network's other devices let in and shut out while the engine runs (`POST /keyhole/lan`), by this PC's own programs
+/// alone: a key too short is refused, an address of this PC's own (127.0.0.2) opens nothing, and a key of "" shuts them out.
+#[test]
+fn other_devices_are_let_in_and_shut_out_while_the_engine_runs() {
+    use super::door::Door;
+    use std::net::TcpListener;
+    let door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), String::new()).unwrap();
+    let at = door.at;
+    let lan = |body: &str| ask(at, &format!("POST /keyhole/lan HTTP/1.1\r\nHost: {at}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
+    let short = lan(r#"{"key": "short"}"#);
+    assert!(short.starts_with("HTTP/1.1 400 ") && short.contains("16 characters"), "{short}");
+    assert!(lan(r#"{"at": []}"#).starts_with("HTTP/1.1 400 "));
+    let on = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2", "not an address"]}"#);
+    assert!(on.starts_with("HTTP/1.1 200 ") && on.ends_with(r#"{"lan":true,"at":[],"refused":[]}"#), "{on}");
+    let off = lan(r#"{"key": ""}"#);
+    assert!(off.starts_with("HTTP/1.1 200 ") && off.ends_with(r#"{"lan":false,"at":[],"refused":[]}"#), "{off}");
+    door.loaded("the model".into());
+    assert!(ask(at, &format!("GET /health HTTP/1.1\r\nHost: {at}\r\n\r\n")).starts_with("HTTP/1.1 200 "));
+}
+
 /// A request that comes a byte at a time is refused once its head's or its body's time is up, however often the
 /// bytes come: the server waited for each byte up to 60 s before.
 #[test]
