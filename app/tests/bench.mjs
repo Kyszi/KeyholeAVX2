@@ -36,9 +36,9 @@ try {
     const got = { writing: 180.42, pass: 4.1, prompt: 700.5, vram: 5000, tool: 650.25 };
     const r = report({ word: "qwen4-35b-iq4xs", got, pc, ram: 16, extra: ["KEYHOLE_X=1"] });
     assert.equal(r.title.replace(/Keyhole [\d.]+$/, "Keyhole V"), "Benchmark: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole V");
-    assert.ok(r.text.includes("| Writing: the code reply of 3,000 tokens, tok/s | **180.4** | 252.6 |"), r.text);
-    assert.ok(r.text.includes("| Tokens a pass (the drafting head) | **4.10** | 4.20 |"));
-    assert.ok(r.text.includes("| Experts in VRAM, of 10,240 | **5,000** | 6,306 |"));
+    assert.ok(r.text.includes("| Writing: the code reply of 3,000 tokens, tok/s | **180.4** | 274.4 |"), r.text);
+    assert.ok(r.text.includes("| Tokens a pass (the drafting head) | **4.10** | 4.22 |"));
+    assert.ok(r.text.includes("| Experts in VRAM, of 10,240 | **5,000** | 6,471 |"));
     const platform = process.platform === "linux" ? `Linux ${os.release()}` : "Windows ";
     assert.ok(r.text.includes(`AMD Radeon RX 7900 GRE, 16 GB, driver 32.0.32029.2010; AMD Ryzen 7 7800X3D 8-Core Processor (16 threads); 32 GB of RAM; ${platform}`));
     assert.ok(r.text.includes("; 16 GB of RAM locked for experts") && r.text.includes("Settings beyond the app's own: KEYHOLE_X=1"));
@@ -74,7 +74,7 @@ try {
     // tool's 1,200, its load of the second run with more experts in VRAM, as a run with pieces of 300 has.
     assert.deepEqual(job.got, { writing: 250, pass: 4.2, prompt: 967.14, vram: 6305, tool: 857.14 });
     assert.deepEqual(job.ref, REFERENCE.words["qwen4-35b-iq4xs"]);
-    assert.ok(job.report.text.includes("| **250.0** | 252.6 |"));
+    assert.ok(job.report.text.includes("| **250.0** | 274.4 |"));
     assert.ok(lines.at(-1).startsWith("bench: Qwen4-35B-A3B-UD-IQ4_XS wrote 250 tok/s (4.2 tokens a pass)") && told >= 3);
     for (const f of [PROMPT, TOOL]) assert.ok(fs.statSync(path.join(KEYHOLE, f)).size > 0, f);
     // Save: the report as a file in the Downloads folder of the user's (here a scratch one), its title a heading.

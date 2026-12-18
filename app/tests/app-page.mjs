@@ -185,9 +185,9 @@ try {
     await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
-        [["Writing, tok/s", "250.0", "252.6"], ["Tokens a pass", "–", "4.20"], ["Reading the prompt, tok/s", "967.1", "951.2"], ["A tool's result, tok/s", "857.1", "832.1"], ["Experts in VRAM", "6,305", "6,306"]]);
+        [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"], ["Experts in VRAM", "6,305", "6,471"]]);
     const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
-    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 252.6 |")],
+    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 274.4 |")],
         ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
     const homes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     Object.assign(process.env, { USERPROFILE: box.home, HOME: box.home });
