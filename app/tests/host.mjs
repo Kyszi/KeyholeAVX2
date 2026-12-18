@@ -2,10 +2,11 @@
 // engine that says what a script says stands in for the real one, and everything happens in a working folder
 // of its own under the system's temporary one, which is removed at the end.
 import assert from "node:assert";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,14 +16,16 @@ import { APP, KEYHOLE, WINDOWS } from "../common.mjs";
 import { decide } from "../host/allow.mjs";
 import { chats as chatFiles } from "../host/chats.mjs";
 import { shed } from "../host/engine-link.mjs";
-import { ceiling, instructions, wide } from "../host/folder.mjs";
+import { ceiling, instructions, settingsFolders, wide } from "../host/folder.mjs";
 import { jobs } from "../host/jobs.mjs";
+import { probed } from "../host/preview.mjs";
 import { start } from "../host/start.mjs";
 import { TOOLS } from "../tools/index.mjs";
 const OFFERED = Object.keys(TOOLS).filter(name => name !== "Skill" && name !== "Look"); // Skill is offered only with the setting "Let the model pick skills", Look where the model sees pictures and the host has a browser (app/tests/look.mjs)
 import { gitBash } from "../tools/run.mjs";
 import { toolJob } from "../tools/job.mjs";
 import { listening, listeners, told as portLine } from "../tools/listening.mjs";
+import { rooted } from "../tools/loaded.mjs";
 import { scale } from "../tools/sizes.mjs";
 import { EFFORTS, reply } from "../web/figures.js";
 import { apply, call, empty, listen } from "../web/state.js";
@@ -108,6 +111,23 @@ try {
     assert.throws(() => run("Write", { file_path: path.join(home, "projekt", "sub", "kept.txt"), content: "kept text\n" }), /by its path from there \(as "sub\/kept\.txt"\)\. Do not send the content again, it is remembered \(10 characters\)/);
     assert.match(run("Write", { file_path: "sub/kept.txt" }), /^wrote 10 characters/);
     assert.strictEqual(fs.readFileSync("sub/kept.txt", "utf8"), "kept text\n");
+    // That content goes only to the file it was meant for, in its own conversation: an empty file made next is empty.
+    assert.throws(() => run("Write", { file_path: "../elsewhere/config.js", content: "const KEY = 'from another file';\n" }), /it is remembered/);
+    fs.mkdirSync("pkg");
+    assert.match(run("Write", { file_path: "pkg/__init__.py", mode: "create", content: "" }), /^wrote 0 characters/);
+    assert.strictEqual(fs.readFileSync("pkg/__init__.py", "utf8"), "");
+    assert.throws(() => run("Write", { file_path: path.join(home, "projekt", "sub", "theirs.txt"), content: "the first conversation's\n" }, { chat: "first" }), /as "sub\/theirs\.txt"/);
+    assert.match(run("Write", { file_path: "sub/theirs.txt", mode: "create" }, { chat: "second" }), /^wrote 0 characters/);
+    // A file that is not UTF-8 (Windows-1252's "café" here) is neither edited nor appended to: read as UTF-8 and written
+    // back, every byte of another encoding in it would become U+FFFD. A UTF-8 file keeps its byte order mark.
+    const latin = Buffer.from("name=caf\xe9\ncolor=red\n", "latin1");
+    fs.writeFileSync("old.ini", latin);
+    assert.throws(() => run("Edit", { file_path: "old.ini", old_string: "color=red", new_string: "color=blue" }), /^Error: old\.ini is not UTF-8 text .*: Edit would change every character of it that is not ASCII, so nothing was changed/);
+    assert.throws(() => run("Write", { file_path: "old.ini", mode: "append", content: "size=1\n" }), /old\.ini is not UTF-8 text .*: mode "append" would change/);
+    assert.ok(fs.readFileSync("old.ini").equals(latin), "the file's bytes are as they were");
+    fs.writeFileSync("bom.txt", "\ufeffa = 1\nb = 2\n");
+    assert.strictEqual(run("Edit", { file_path: "bom.txt", old_string: "b = 2", new_string: "b = 3" }).text, "edited bom.txt: line 2");
+    assert.strictEqual(fs.readFileSync("bom.txt", "utf8"), "\ufeffa = 1\nb = 3\n");
     // A file this session wrote is the model's to write anew, by "create" as by "replace"; a file from before is not. And Edit
     // with nothing to replace says which call writes a file anew.
     assert.match(run("Write", { file_path: "made/tool.py", content: "import sys\nprint(1)\n" }), /^wrote 20 characters/);
@@ -120,6 +140,50 @@ try {
     assert.strictEqual(run("Glob", { pattern: "*.js", path: "sub" }), "sub/x.js");
     assert.strictEqual(run("Glob", { pattern: "*.rs" }), "no files");
     assert.ok(!run("Glob", { pattern: "*.txt" }).includes("secret")); // no link is followed
+    // A pattern of many stars ends at once: the match takes time in proportion to the path's length times the pattern's,
+    // where a regular expression of [^/]* for each star backtracked for minutes (12 stars over a name of 44 characters).
+    // So does a page of tags that are not closed, probed for the preview and looked through for files from its root.
+    fs.mkdirSync("stars");
+    fs.writeFileSync(path.join("stars", "a".repeat(40) + ".txt"), "x");
+    const quick = (what, work) => { const t0 = performance.now(), out = work(), took = performance.now() - t0; assert.ok(took < 1000, `${what} took ${took.toFixed(0)} ms`); return out; };
+    assert.strictEqual(quick("a glob of 14 stars", () => run("Glob", { pattern: Array(14).fill("*a").join("") + "*b" })), "no files");
+    assert.strictEqual(quick("a glob of 60 stars", () => run("Glob", { pattern: Array(60).fill("*a").join("") + "*.txt" })), "no files");
+    assert.strictEqual(run("Glob", { pattern: Array(20).fill("*a").join("") + "*.txt" }), "stars/" + "a".repeat(40) + ".txt");
+    assert.throws(() => run("Glob", { pattern: "*".repeat(257) }), /the pattern is longer than 256 characters/);
+    fs.rmSync("stars", { recursive: true });
+    quick("the probe of a page of 1 MB of unclosed tags", () => probed("<script ".repeat(131072), "http://127.0.0.1:1"));
+    quick("the probe of a page of 1 MB of unclosed heads", () => probed("<head ".repeat(174762), "http://127.0.0.1:1"));
+    fs.writeFileSync("unclosed.html", "<script ".repeat(32768));
+    assert.strictEqual(quick("rooted() over 256 KB of unclosed tags", () => rooted("unclosed.html")), "");
+    fs.rmSync("unclosed.html");
+    // The probe goes after <head>, and a script of the folder's own is fetched so that its errors are told.
+    const probedPage = probed('<html lang="en"><head><title>t</title></head><body><script src="app.js"></script><script src="https://x.example/y.js"></script>'
+        + '<script src="//x.example/z.js"></script><script type="module" src="./m.js" crossorigin="use-credentials"></script><script>1</script></body></html>', "http://127.0.0.1:1");
+    assert.match(probedPage, /^<html lang="en"><head><script>\(\(\) => \{ .*\}\)\(\);<\/script><title>t<\/title>/);
+    assert.deepStrictEqual([...probedPage.matchAll(/<script[^>]*\bsrc[^>]*>/g)].map(m => m[0]),
+        ['<script crossorigin src="app.js">', '<script src="https://x.example/y.js">', '<script src="//x.example/z.js">', '<script type="module" src="./m.js" crossorigin="use-credentials">']);
+    fs.writeFileSync("rooted.html", '<link rel="stylesheet" href="/assets/site.css"><script src="./app.js"></script><img alt="x" src="/logo.png"><a href="/about">');
+    assert.match(rooted("rooted.html"), /^it names 2 files from its site's root \(\/assets\/site\.css, \/logo\.png\)/);
+    fs.rmSync("rooted.html");
+    // Read reads only a file that is one: a FIFO (Linux), or a named pipe (Windows, where it stats as a file), would hold
+    // the host's thread until something writes to it. The read runs in a process of its own, so that a wait does not hold
+    // this check; before, it waited for good.
+    {
+        const pipe = WINDOWS ? `\\\\.\\pipe\\keyhole-check-${process.pid}` : path.join(root, "fifo");
+        const server = WINDOWS ? await new Promise(resolve => { const s = net.createServer(() => {}).listen(pipe, () => resolve(s)); }) : (spawnSync("mkfifo", [pipe]), null);
+        const code = `const { read } = await import(${JSON.stringify(pathToFileURL(path.join(APP, "tools", "read.mjs")).href)});`
+            + `try { await read({ file_path: ${JSON.stringify(pipe)} }, { sees: false }); console.log("read it"); } catch (e) { console.log(e.message); }`;
+        const said = await new Promise(resolve => {
+            const child = spawn(process.execPath, ["--input-type=module", "-e", code], { cwd: root });
+            let out = "";
+            child.stdout.on("data", d => (out += d));
+            const timer = setTimeout(() => { child.kill(); resolve("still waiting after 10 s"); }, 10000);
+            child.on("exit", () => { clearTimeout(timer); resolve(out.trim()); });
+        });
+        server?.close();
+        if (!WINDOWS) fs.rmSync(pipe, { force: true });
+        assert.match(said, /is not a file but a pipe or a device: it is not read$/);
+    }
     assert.strictEqual(await run("Grep", { pattern: "TEAL\\b", ignore_case: true }), "note.txt:1: The colour of the day is teal.\nsub/x.js:1: const teal = 1;");
     assert.strictEqual(await run("Grep", { pattern: "teal", glob: "*.js" }), "sub/x.js:1: const teal = 1;");
     assert.strictEqual(await run("Grep", { pattern: "line 99$", path: "lines.txt" }), "lines.txt:99: line 99");
@@ -288,19 +352,48 @@ try {
 
     // 2. What is free, what is asked, what is never done.
     const allows = more => ({ all: false, write: false, commands: new Set(), sites: new Set(), folders: [], wide: "", ports: [8080, 5555], ...more });
-    const asks = (kind, key, session = true) => ({ kind, key, session });
+    const asks = (kind, key, session = true, more) => ({ kind, key, session, ...more });
     assert.strictEqual(decide("Read", { file_path: "note.txt" }, allows()), null);
     assert.strictEqual(decide("Grep", { pattern: "x" }, allows()), null);
     assert.strictEqual(decide("WebSearch", { query: "x" }, allows()), null);
-    assert.deepStrictEqual(decide("Read", { file_path: "../outside/secret.txt" }, allows()), asks("read", fs.realpathSync(outside)));
-    assert.deepStrictEqual(decide("Read", { file_path: "way-out/secret.txt" }, allows()), asks("read", path.join(root, "way-out"))); // inside by its name, outside by its link
-    assert.deepStrictEqual(decide("Glob", { pattern: "*", path: outside }, allows()), asks("read", outside));
+    // A read outside the folder is asked with the path read, whole, and where a link on the way leads; an answer for the
+    // session allows the folder named, whole, on its button (web/ui/question.js).
+    const realOutside = fs.realpathSync(outside);
+    assert.deepStrictEqual(decide("Read", { file_path: "../outside/secret.txt" }, allows()), asks("read", realOutside, true, { path: path.join(realOutside, "secret.txt") }));
+    assert.deepStrictEqual(decide("Read", { file_path: "way-out/secret.txt" }, allows()), // inside by its name, outside by its link
+        asks("read", path.join(root, "way-out"), true, { path: path.join(root, "way-out", "secret.txt"), real: path.join(realOutside, "secret.txt") }));
+    assert.deepStrictEqual(decide("Glob", { pattern: "*", path: outside }, allows()), asks("read", outside, true, { path: outside }));
     assert.strictEqual(decide("Read", { file_path: path.join(outside, "deep", "x.txt") }, allows({ folders: [outside] })), null); // a folder allowed for the session, and what it holds
     const beyond = path.join(home, "beyond"), onward = path.join(outside, "onward");
     fs.mkdirSync(beyond);
     fs.symlinkSync(beyond, onward, "junction");
-    assert.deepStrictEqual(decide("Read", { file_path: path.join(onward, "x.txt") }, allows({ folders: [outside] })), asks("read", onward)); // but not through a link that leads out of it
+    assert.deepStrictEqual(decide("Read", { file_path: path.join(onward, "x.txt") }, allows({ folders: [outside] })), // but not through a link that leads out of it
+        asks("read", onward, true, { path: path.join(onward, "x.txt"), real: path.join(fs.realpathSync(beyond), "x.txt") }));
     fs.rmSync(onward);
+    // No answer for the session where the folder is too wide to be one project's (`wide`), by its name or where a link on
+    // the way leads: one click for ~/.gitconfig would have let the model read all of the home folder, ~/.ssh with it.
+    const drive = path.parse(root).root, gitconfig = path.join(os.homedir(), ".gitconfig");
+    assert.deepStrictEqual(decide("Read", { file_path: path.join(drive, "x.txt") }, allows()), asks("read", drive, false, { path: path.join(drive, "x.txt"), why: wide(drive) }));
+    assert.deepStrictEqual(decide("Read", { file_path: gitconfig }, allows()), asks("read", os.homedir(), false, { path: gitconfig, why: "it is your home folder" }));
+    assert.deepStrictEqual(decide("Glob", { pattern: "*", path: os.homedir() }, allows()), asks("read", os.homedir(), false, { path: os.homedir(), why: "it is your home folder" }));
+    const settingsFile = path.join(settingsFolders().folders[0], "Some", "Program", "settings.json");
+    assert.deepStrictEqual(decide("Read", { file_path: settingsFile }, allows()), asks("read", path.dirname(settingsFile), false, { path: settingsFile, why: "programs keep their settings there, Keyhole's among them" }));
+    const toHome = path.join(outside, "to-home");
+    fs.symlinkSync(os.homedir(), toHome, "junction");
+    const throughLink = decide("Read", { file_path: path.join(toHome, ".gitconfig") }, allows());
+    fs.rmSync(toHome);
+    assert.deepStrictEqual([throughLink.key, throughLink.session, throughLink.why], [toHome, false, "it is your home folder"]);
+    if (WINDOWS) {
+        // A path of another computer is not looked at before the person answers: a look would reach it, and Windows would
+        // offer it the person's sign-in. Every look at the file system that the question makes is counted.
+        const remote = "\\\\keyhole-check.invalid\\share\\notes.txt", looked = [], was = { exists: fs.existsSync, real: fs.realpathSync };
+        const counted = f => (...args) => { looked.push(String(args[0])); return f(...args); };
+        Object.assign(fs, { existsSync: counted(was.exists), realpathSync: Object.assign(counted(was.real), { native: counted(was.real.native) }) });
+        let asked;
+        try { asked = decide("Read", { file_path: remote }, allows()); } finally { Object.assign(fs, { existsSync: was.exists, realpathSync: was.real }); }
+        assert.deepStrictEqual(asked, asks("read", "\\\\keyhole-check.invalid\\share\\", false, { path: remote, why: "it is a whole drive" }));
+        assert.deepStrictEqual(looked.filter(p => p.startsWith("\\\\")), []);
+    }
     assert.deepStrictEqual(decide("Write", { file_path: "new.txt" }, allows()), asks("write", root));
     assert.deepStrictEqual(decide("Edit", { path: "note.txt" }, allows()), asks("write", root));
     assert.strictEqual(decide("Write", { file_path: "new.txt" }, allows({ write: true })), null);
@@ -339,6 +432,15 @@ try {
     assert.deepStrictEqual([own, path.dirname(own), path.join(own, "Keyhole-sessions", "x"), path.join(mine, "code", "other")].map(dir => wide(dir, mine, own)), [runs, runs, "", ""]);
     assert.strictEqual(wide(KEYHOLE), runs); // this very checkout
     assert.strictEqual(wide(root), "");
+    // Where programs keep their settings (AppData's Roaming and Local on Windows, ~/.config and ~/.local/share on Linux,
+    // Keyhole's own folder of them), and a folder that holds one: settings.json there says whether the model's calls are
+    // asked about, and the Startup folder runs what it holds. The folder of temporary files, inside Local, is not wide.
+    const keptHere = { folders: [path.join(mine, "AppData", "Roaming"), path.join(mine, "AppData", "Local")], temp: path.join(mine, "AppData", "Local", "Temp") }, settings = "programs keep their settings there, Keyhole's among them";
+    assert.deepStrictEqual([path.join(mine, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup"), path.join(mine, "AppData", "Local", "Keyhole"), path.join(mine, "AppData"),
+        path.join(mine, "AppData", "Local", "Temp", "project"), path.join(mine, "code", "project")].map(dir => wide(dir, mine, undefined, keptHere)), [settings, settings, settings, "", ""]);
+    for (const dir of settingsFolders().folders) assert.strictEqual(wide(path.join(dir, "Some", "Program")), settings, dir); // this PC's, Keyhole's DATA among them
+    assert.ok(settingsFolders().folders.length >= 3);
+    assert.strictEqual(wide(path.join(os.tmpdir(), "project")), "");
 
     // 3. The host answers its own page and nobody else.
     const host = await begin();
@@ -697,6 +799,43 @@ try {
     fake.script.push({ blocks: [{ text: "fresh" }] });
     await p.turn("a new start");
     assert.deepStrictEqual(fake.seen.at(-1).messages, [{ role: "user", content: [{ type: "text", text: "a new start" }] }]);
+
+    // 9b. A save that fails at a turn's end (a full drive, the file held by an antivirus or a backup program; here a folder
+    // where its file goes): the turn ends, the page is told once, and the next message, Stop and New conversation work;
+    // the next save writes it whole. A conversation's file that is not in the host's form (damaged, or written by hand) is
+    // not opened, and stays as it is.
+    let release;
+    const holding = new Promise(resolve => (release = resolve));
+    fake.script.push({ blocks: [{ text: "not kept yet", hold: holding }] });
+    assert.deepStrictEqual(await p.post("/api/send", { text: "a save that fails" }), { status: 200 });
+    await p.until(s => s.busy && s.chat.items.at(-1)?.text === "not kept yet", "the reply");
+    const blocked = path.join(chats, p.state.chat.id + ".json.part");
+    fs.mkdirSync(blocked);
+    release();
+    await p.until(s => !s.busy, "the turn's end");
+    const unsaved = () => p.items().filter(i => i.t === "note" && /^This conversation could not be saved: .+\. It is kept while Keyhole is open and saved again with its next change\.$/.test(i.text)).length;
+    assert.strictEqual(unsaved(), 1);
+    fake.script.push({ blocks: [{ text: "still not" }] });
+    await p.turn("again");
+    assert.deepStrictEqual([unsaved(), await p.post("/api/stop")], [1, { status: 200 }]); // told once
+    fs.rmdirSync(blocked);
+    fake.script.push({ blocks: [{ text: "kept" }] });
+    await p.turn("and now");
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(chats, p.state.chat.id + ".json"), "utf8")).items.at(-1).text, "kept");
+    assert.deepStrictEqual(await p.post("/api/new"), { status: 200 });
+    await p.until(s => !s.chat.items.length, "a new conversation");
+    const misshapen = { "abc123-0123abcd": [JSON.stringify({ id: "abc123-0123abcd", messages: [], items: [null, { t: "tool", state: "running" }] }), " (its item 1 is not one the page shows)"],
+        "abc124-0123abcd": [JSON.stringify({ id: "abc124-0123abcd", messages: [{ role: "user", content: "a string, not a list" }], items: [{ t: "user", text: "hi" }] }), " (its message 1 is not a role and a list of blocks)"],
+        "abc125-0123abcd": ['{"id": "abc125-0123abcd", "mess', ""] };
+    const shownNow = p.state.chat.id;
+    for (const [id, [text, why]] of Object.entries(misshapen)) {
+        fs.writeFileSync(path.join(chats, id + ".json"), text);
+        const answer = await p.post("/api/open", { id });
+        assert.deepStrictEqual([answer.status, answer.error], [409, `that conversation's file is damaged${why} and was not opened; it is kept as it is: ${path.join(chats, id + ".json")}`], id);
+        assert.strictEqual(fs.readFileSync(path.join(chats, id + ".json"), "utf8"), text);
+        fs.rmSync(path.join(chats, id + ".json"));
+    }
+    assert.strictEqual(p.state.chat.id, shownNow);
     p.close();
 
     // 10. The engine's log as the page shows it, and pictures: taken where the model sees them, refused where not.
@@ -994,6 +1133,17 @@ try {
         fs.writeFileSync("devapp/package.json", JSON.stringify({ scripts: { dev: "node -e \"console.log('no address here'); process.exit(3)\"" } }));
         const ended = await ask("/api/servers/start", await shown());
         assert.ok(ended.status === 502 && /ended \(status \d+\) before it wrote its address; it wrote: [^]*no address here/.test(ended.error), JSON.stringify(ended));
+        // The host's quit ends a server started from the pane, with npm and all it started, as its Stop does; the host has
+        // ended only once they are gone.
+        fs.writeFileSync("devapp/package.json", JSON.stringify({ scripts: { dev: "node serve.js" } }));
+        const last = (await ask("/api/servers/start", await shown())).server?.port;
+        assert.strictEqual(await (await fetch(`http://127.0.0.1:${last}/`)).text(), "from the dev server");
+        hosts.splice(hosts.indexOf(dev), 1);
+        dev.quit();
+        await dev.ended;
+        let quitGone = false;
+        for (let i = 0; i < 50 && !quitGone; i++) { quitGone = await fetch(`http://127.0.0.1:${last}/`).then(() => false, () => true); if (!quitGone) await new Promise(resolve => setTimeout(resolve, 100)); }
+        assert.ok(quitGone, "the dev server still answers after the host's quit");
     }
 
     // 12. The file writer of code-tools.mjs as code-mcp.json starts it for Claude Code: from another working folder, its

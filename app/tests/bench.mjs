@@ -3,11 +3,13 @@
 // in), and a measurement with the scripted engine (app/tests/fake.mjs): done, refused, failed, stopped, saved. No model,
 // no GPU, no window:  node app/tests/bench.mjs
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { ISSUES, PIECE, PROMPT, REFERENCE, TOOL, WRITTEN, bencher, measurable, parse, report, runArgs } from "../bench.mjs";
-import { KEYHOLE } from "../common.mjs";
+import { APP, KEYHOLE } from "../common.mjs";
 import { plan } from "../engine/modes.mjs";
 import { MODEL_FILES, sparse } from "./scratch.mjs";
 
@@ -87,11 +89,14 @@ try {
     assert.match(path.basename(saved), /^Keyhole-benchmark-\d{4}-\d\d-\d\d-\d{4}\.md$/);
     assert.equal(fs.readFileSync(saved, "utf8"), `# ${job.report.title}\n\n${job.report.text}\n`);
     assert.equal(b.view().job.saved, saved);
-    // A run that fails says the engine's last line; one stopped says so and keeps nothing.
+    // A run that fails says the engine's last line; one stopped says so and keeps nothing. Its engine was asked to stop
+    // through its stop file, as the app's engine is, so that it leaves the GPU nothing to wait on: not ended hard.
     process.env.FAKE_RUN_FAIL = "1";
     await b.start("qwen4-35b-iq4xs");
     assert.deepEqual([b.view().job.state, b.view().job.error], ["error", "the model's file could not be read"]);
     delete process.env.FAKE_RUN_FAIL;
+    const stopped = path.join(top, "stopped.txt");
+    process.env.FAKE_STOPPED = stopped;
     process.env.FAKE_RUN_MS = "5000";
     const under = b.start("qwen4-35b-iq4xs");
     assert.throws(() => b.start("qwen4-35b-iq4xs"), e => e.status === 409 && /already/.test(e.message));
@@ -103,8 +108,40 @@ try {
     await b.stop();
     await under;
     assert.deepEqual([b.view().job.state, b.view().job.error, b.view().job.got], ["stopped", "", null]);
+    assert.match(fs.existsSync(stopped) ? fs.readFileSync(stopped, "utf8") : "", /^asked \d+\n$/, "the stopped run's engine was not asked through its stop file");
     delete process.env.FAKE_RUN_MS;
-    console.log("ok: a run read, a start's arguments as a run's, the report and its link, measured, refused, failed, stopped, saved");
+    delete process.env.FAKE_STOPPED;
+
+    // The app's host gone in the middle of a measurement (ended hard, as by the Task Manager): the engine does not run on,
+    // and the rig the measurement held is freed at once by the engine's watcher (engine/watch.mjs). On Windows the engine
+    // ends with the host's process (Node's job); elsewhere the watcher asks it to stop through its file. The host here is a
+    // process of its own, with a Keyhole folder and rig of its own (no git: the rig is in its results/cache).
+    const own = path.join(top, "keyhole"), pids = path.join(top, "pids.txt"), asked = path.join(top, "asked.txt"), lock = path.join(own, "results", "cache", "rig.lock");
+    for (const f of [PROMPT, TOOL]) { fs.mkdirSync(path.dirname(path.join(own, f)), { recursive: true }); fs.copyFileSync(path.join(KEYHOLE, f), path.join(own, f)); }
+    const runner = path.join(top, "host.mjs");
+    fs.writeFileSync(runner, `import { bencher } from ${JSON.stringify(pathToFileURL(path.join(APP, "bench.mjs")).href)};
+const [root, models, fake] = process.argv.slice(2);
+bencher({ root, engine: [process.execPath, fake], folder: () => models, vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: "32768" }, flags: [], extra: [] }) }).start("qwen4-35b-iq4xs");
+setInterval(() => {}, 1000);
+`);
+    const env = { ...process.env, FAKE_RUN_MS: "120000", FAKE_PIDS: pids, FAKE_STOPPED: asked };
+    delete env.KEYHOLE_RIG_HELD;
+    const host = spawn(process.execPath, [runner, own, models, path.join(import.meta.dirname, "fake.mjs")], { env, stdio: "ignore", windowsHide: true });
+    const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let engine = 0;
+    try {
+        for (let i = 0; i < 200 && !(engine && fs.existsSync(path.join(lock, "who"))); i++) { await new Promise(resolve => setTimeout(resolve, 50)); engine = +(fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim() : 0); }
+        assert.ok(engine && alive(engine) && /: measure this PC \(process \d+/.test(fs.readFileSync(path.join(lock, "who"), "utf8")), "the measurement's engine under way, the rig held");
+        const killed = Date.now();
+        host.kill();
+        for (let i = 0; i < 200 && (alive(engine) || fs.existsSync(lock)); i++) await new Promise(resolve => setTimeout(resolve, 50));
+        assert.deepEqual([alive(engine), fs.existsSync(lock), fs.existsSync(asked) ? fs.readFileSync(asked, "utf8") : ""], [false, false, process.platform === "win32" ? "" : `asked ${engine}\n`],
+            `${(Date.now() - killed) / 1000} s after the host was ended: its engine runs on or was not asked to stop, or the rig is held`);
+    } finally {
+        host.kill();
+        if (engine && alive(engine)) process.kill(engine);
+    }
+    console.log("ok: a run read, a start's arguments as a run's, the report and its link, measured, refused, failed, stopped (asked through its file), saved; the host gone, its engine stopped and the rig freed");
 } finally {
     for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fs.rmSync(top, { recursive: true, force: true });

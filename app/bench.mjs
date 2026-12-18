@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { KEYHOLE, engineExe, fold } from "./common.mjs";
 import { take } from "./engine/rig.mjs";
 import { plan } from "./engine/modes.mjs";
+import { ask, stopFile, watched } from "./engine/serve.mjs";
 import { fit } from "./fit.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
@@ -157,11 +158,11 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             say(`bench: ${job.file}, the code reply of ${WRITTEN} tokens, then a tool's result in pieces of ${PIECE}`);
             [job.state, job.since] = ["writing", Date.now()];
             step("loading");
-            const a = parse(await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), env({ ...v.env, ...made.env }), abort.signal, heard));
+            const a = parse(await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), env({ ...v.env, ...made.env }), abort.signal, rig, heard));
             if (!a.written || !a.prompt) throw new Error("the engine's run did not say how fast it wrote");
             [job.state, job.since] = ["reading", Date.now()];
             step("loading");
-            const b = parse(await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), env({ ...v.env, ...made.env }), abort.signal, heard));
+            const b = parse(await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), env({ ...v.env, ...made.env }), abort.signal, rig, heard));
             if (!b.prompt) throw new Error("the engine's run did not say how fast it read");
             const got = { writing: a.written.rate, pass: a.pass, prompt: a.prompt.rate, vram: a.vram, tool: b.prompt.rate };
             const ram = made.args.includes("--ram-gb") ? +made.args[made.args.indexOf("--ram-gb") + 1] : null;
@@ -177,12 +178,18 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
     }
 
     /** One run of the engine; resolves with what it printed, rejects with its last line of errors. `heard(line)` has
-     *  each line of its output and its errors as it comes. */
-    function engineRun(args, envs, signal, heard = () => {}) {
+     *  each line of its output and its errors as it comes. As the app's engine is (engine/serve.mjs), a stop asks it first
+     *  through its stop file, so that it leaves the GPU nothing to wait on, and ends it 3 s later if it is still there;
+     *  its watcher does the same if this process is gone, and frees the rig held for it (`rig`). */
+    function engineRun(args, envs, signal, rig, heard = () => {}) {
         return new Promise((resolve, reject) => {
-            const child = spawn(engine[0], [...engine.slice(1), ...args], { cwd: root, env: envs, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+            const file = stopFile(path.join(root, "results", "cache"), "bench");
+            const child = spawn(engine[0], [...engine.slice(1), ...args], { cwd: root, env: { ...envs, KEYHOLE_STOP: file }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+            const ended = new Promise(done => child.on("close", done).on("error", done));
+            ended.then(() => fs.rmSync(file, { force: true }));
+            watched(child, file, rig);
             let out = "", err = "";
-            const stop = () => child.kill();
+            const stop = () => ask(child, file, ended);
             signal.addEventListener("abort", stop, { once: true });
             // Each stream's lines as they come: a piece may end in the middle of one, which waits for its end.
             const lines = () => { let part = ""; return chunk => { const all = (part + chunk).split(/\r?\n/); part = all.pop(); for (const line of all) heard(line); }; };
@@ -192,8 +199,9 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             child.on("error", e => { signal.removeEventListener("abort", stop); reject(new Error(`the engine could not be started (${e.code ?? e.message})`)); });
             child.on("close", code => {
                 signal.removeEventListener("abort", stop);
-                if (code === 0) resolve(out + "\n" + err);
-                else reject(new Error(signal.aborted ? "stopped" : err.trim().split(/\r?\n/).at(-1) || `the engine's run ended with status ${code}`));
+                if (signal.aborted) reject(new Error("stopped")); // an engine stopped as asked ends with status 0
+                else if (code === 0) resolve(out + "\n" + err);
+                else reject(new Error(err.trim().split(/\r?\n/).at(-1) || `the engine's run ended with status ${code}`));
             });
         });
     }

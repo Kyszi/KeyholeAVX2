@@ -37,7 +37,8 @@ const contrast = selectors => `(() => {
 const START = [".screen h1", ".lede", ".screen h2", ".field-row > span", "[data-name=file]", ".file-facts .muted", ".fit", ".tag", ".mode-option b", ".mode-says", ".segments button", ".hint-line",
     ".path", ".tier-row > b", ".tier-count", ".tier-count b", ".expect", ".source", ".go-words", ".btn.primary", ".pc-sum", ".pc-sum .link", ".setting-name", ".unit", ".all-settings", ".all-settings .link", ".place", ".top-state .state"];
 const NONE = [".screen h1", ".screen h2", ".card .muted", ".path", ".btn.primary", ".pc-sum", ".pc-sum .link", ".place", ".top-state .state"];
-const SETTINGS = [".screen h1", ".lede", ".screen h2", ".setting-name", ".setting-says", ".setting select", ".setting .switch span", ".unit", ".setting .path", ".settings-count", ".settings-for", ".settings-for b", ".settings-find input", ".others summary", "mark", ".btn"];
+const SETTINGS = [".screen h1", ".lede", ".screen h2", ".setting-name", ".setting-label", ".setting-says", ".setting-about", ".setting-about .more", ".next-start", ".setting-was", ".setting-was .reset", ".setting select", ".setting .switch span", ".unit", ".setting .path",
+    ".settings-count", ".settings-for", ".settings-for b", ".settings-find input", ".fold-name", ".fold-note", "mark", ".btn"];
 const SIDE = [".side h2", ".side .panel-state", ".side .run-model", ".side .run-mode", ".side .run-file", ".side .stat b", ".side .stat span", ".side .run-pill", ".side .speed .big", ".side .legend", ".side .tile-head", ".side .tile-under", ".side .picks-words", ".side .pc-line"];
 const SHELF = `[...document.querySelectorAll(".tier-row")].map(r => r.querySelector(".tier-count").innerText.replace(/\\s+/g, " ").trim())`;
 const PLACES = `[...document.querySelectorAll(".place")].map(b => b.querySelector(".place-name").textContent)`;
@@ -146,15 +147,17 @@ try {
     assert.strictEqual(await page.run(`${CHOSEN}.value`), "qwen-exact");
 
     // 2. Another mode and context: the figures follow the choice, "not measured" stands where no record has one, and the
-    // Settings screen shows that mode's settings in view and folds the others'.
+    // Settings screen shows that mode's settings, the groups most used in view and those few change folded under Advanced
+    // (none of them changed), and folds the other modes' settings.
     await pick("mode", "qwen-exact");
     await pick("context", 131072);
     assert.deepStrictEqual(await page.run(SHELF), ["2,257 at the load", /* RAM by this PC's auto */ (await page.run(SHELF))[1], (await page.run(SHELF))[2]]);
     await page.run(`${field("all-settings")}.click()`);
     await page.until(`document.querySelector(".settings-screen")`, "the Settings screen");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".place[aria-current=page]").textContent, [...document.querySelectorAll(".settings-screen > .setting-cards > .setting-group h2")].map(h => h.textContent),
+        [...document.querySelectorAll(".settings-screen > details.advanced .setting-group h2")].map(h => h.textContent), document.querySelector("details.advanced").open,
         document.querySelector(".settings-for b").textContent, document.querySelector(".others").open, /^\\d+ settings for other modes$/.test(document.querySelector(".others summary").textContent), /^\\d+ settings$/.test(document.querySelector(".settings-count").textContent)]`),
-        ["Settings", ["Chat", "Memory", "Making room", "Replies", "Exact mode", "Files and port", "Further switches", "Window", "Updates"], "Qwen3.8-Flash-Next-IQ4_NL, exact", false, true, true]);
+        ["Settings", ["Chat", "Memory", "Files and port", "Replies", "Window", "Updates"], ["Exact mode", "Making room", "Further switches"], false, "Qwen3.8-Flash-Next-IQ4_NL, exact", false, true, true]);
     await page.run(clickText(".place", "Engine"));
     await page.until(`${field("start")}`, "the Start page again");
     await pick("context", 65536);
@@ -444,7 +447,13 @@ try {
     await shot("8b-settings-found-dark");
     await page.key("Enter", "\r");
     assert.strictEqual(await page.run(`document.activeElement.closest(".setting:not([hidden])")?.dataset.find.includes("vram")`), true);
+    // A setting under Advanced is found too, its fold opened while the filter holds it, and closed again once it is emptied.
     await page.run(`${field("settings-filter")}.focus()`);
+    await page.run(`(() => { const f = ${field("settings-filter")}; f.value = "shed"; f.dispatchEvent(new Event("input")); })()`);
+    assert.deepStrictEqual(await page.run(`[document.querySelector("details.advanced").open, [...document.querySelectorAll(".settings-screen .setting:not([hidden])")].map(r => r.dataset.key)]`), [true, ["shed", "shedWhole"]]);
+    await page.key("Escape");
+    assert.strictEqual(await page.run(`document.querySelector("details.advanced").open`), false);
+    await page.run(`(() => { const f = ${field("settings-filter")}; f.value = "vram"; f.dispatchEvent(new Event("input")); })()`);
     await page.key("Escape");
     assert.deepStrictEqual(await page.run(`[${field("settings-filter")}.value, document.querySelector(".screen").hidden, document.querySelectorAll(".settings-screen .setting[hidden]").length, document.querySelectorAll(".settings-screen mark").length]`), ["", false, 0, 0]);
     await page.run(`(() => { ${field("settings-filter")}.blur(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true })); })()`);
@@ -456,6 +465,10 @@ try {
     assert.strictEqual(await page.run(`document.querySelector(".screen").hidden`), true);
     await page.run(clickText(".place", "Settings"));
     await page.until(`document.querySelector(".settings-screen")`, "the Settings screen again");
+    // The RAM changed above: its row has the mark, its default and its own reset; a setting that waits for the engine's
+    // next start has the tag, one taken at the next message has none.
+    assert.deepStrictEqual(await page.run(`[(r => [r.classList.contains("changed"), /^default \\d+ GB$/.test(r.querySelector(".setting-was > span").textContent), r.querySelector(".setting-was .reset").textContent, r.querySelector(".next-start")?.textContent])(document.querySelector(".settings-screen [data-key=ramGb]")),
+        (r => [r.classList.contains("changed"), !!r.querySelector(".next-start, .reset")])(document.querySelector(".settings-screen [data-key=showPreview]"))]`), [[true, true, "reset", "next start"], [false, false]]);
     assert.deepStrictEqual(await page.run(contrast(SETTINGS)), []);
     await shot("8c-settings-dark");
     await look("light");
@@ -468,15 +481,21 @@ try {
     await page.until(`!document.documentElement.dataset.theme`, "the system's look");
     await pick("look", "dark");
     await page.until(`document.documentElement.dataset.theme === "dark"`, "the dark look");
-    const SAYS = `document.querySelector("#says-vramGb")`;
+    const SAYS = `document.querySelector("#says-vramGb")`, MORE = field("more-vramGb"), REST = `getComputedStyle(document.querySelector("[data-key=vramGb] .says-rest")).display`;
     // This PC's own values (app/fit.mjs): a number in the RAM's field (set at the first run), the VRAM's shown in its field
-    // and said in what the setting says.
-    assert.deepStrictEqual(await page.run(`[getComputedStyle(${SAYS}).webkitLineClamp, ${SAYS}.textContent.replace(/Auto on this PC: [\\d.]+ GB/, "Auto on this PC: N GB"), ${field("vramGb")}.getAttribute("aria-describedby"), ${field("vramGb")}.closest(".setting").title === ${SAYS}.textContent,
-        /^\\d+$/.test(${field("ramGb")}.value) && /^[\\d.]+$/.test(${field("vramGb")}.value) && ${field("vramGb")}.classList.contains("is-default")]`),
-        ["2", "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program. Auto on this PC: N GB; 1 to 16.", "says-vramGb", true, true]);
-    await page.run(`${field("vramGb")}.focus()`);
-    assert.strictEqual(await page.run(`getComputedStyle(${SAYS}).webkitLineClamp`), "none");
-    await page.run(`${field("vramGb")}.blur()`);
+    // and said in what the setting says. What a setting does shows its first sentence; the rest opens on "more", by the
+    // keyboard too, and closes again.
+    assert.deepStrictEqual(await page.run(`[${SAYS}.textContent.replace(/Auto on this PC: [\\d.]+ GB/, "Auto on this PC: N GB"), ${field("vramGb")}.getAttribute("aria-describedby"), ${field("vramGb")}.closest(".setting").title === ${SAYS}.textContent,
+        /^\\d+$/.test(${field("ramGb")}.value) && /^[\\d.]+$/.test(${field("vramGb")}.value) && ${field("vramGb")}.classList.contains("is-default"),
+        document.querySelector("[data-key=vramGb] .says-first").textContent, ${REST}, ${MORE}.getAttribute("aria-expanded")]`),
+        ["A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program. Auto on this PC: N GB; 1 to 16.", "says-vramGb", true, true,
+            "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255.", "none", "false"]);
+    await page.run(`${MORE}.focus()`);
+    await page.key(" ", " ");
+    assert.deepStrictEqual(await page.run(`[${REST}, ${MORE}.getAttribute("aria-expanded"), ${MORE}.textContent, document.activeElement === ${MORE}]`), ["inline", "true", "less", true]);
+    await page.key(" ", " ");
+    assert.deepStrictEqual(await page.run(`[${REST}, ${MORE}.textContent]`), ["none", "more"]);
+    await page.run(`${MORE}.blur()`);
     assert.deepStrictEqual(await page.run(`[...document.querySelector(".switch-line select").options].map(o => o.value)`), ["KEYHOLE_KV16", "KEYHOLE_KVRAM", "KEYHOLE_HEAD_ROOM", "KEYHOLE_HEAD_SEEN", "KEYHOLE_KQ_SHAPE", "KEYHOLE_WRITTEN", "KEYHOLE_SHED_PIN", "KEYHOLE_PARK", "KEYHOLE_SAMPLING", "KEYHOLE_SSD_LOG"]);
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`/^all \\d+ to their defaults\\?$/.test(${field("reset-all")}.textContent)`, "the second click's question");

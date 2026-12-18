@@ -369,8 +369,8 @@ the model's calls.
 
 - **The app** (`app/`, [app.md](app.md)): its host starts, stops and restarts the engine itself, with no shell, a mode's
   files and flags taken from `app/engine/modes.mjs` as `chat.sh` has them for its words; it takes the same lock as
-  `chat.sh` and `rig.sh` (`app/engine/rig.mjs`), and a watcher stops the engine if the host is gone
-  (`app/engine/watch.mjs`). The host holds the conversation, talks to the Messages API, runs the model's tool calls
+  `chat.sh` and `rig.sh` (`app/engine/rig.mjs`), and if the host is gone a watcher frees the rig and stops the engine
+  (`app/engine/watch.mjs`; on Windows the engine ends with the host's process, which Node.js keeps its children tied to). The host holds the conversation, talks to the Messages API, runs the model's tool calls
   (`app/tools/`; [SECURITY.md](../SECURITY.md) says what it asks first) in Windows jobs that end with the app (`engine
   job`, `engine/src/cli/job.rs`), and summarises a conversation when a reply would have too little room
   (`app/host/turn.mjs`). The MCP servers switched on in its settings add their tools (`app/mcp/`: where they come from

@@ -40,3 +40,10 @@ export function restartLog(file) {
         if (keepLog(file)) fs.truncateSync(file, 0); // a copy that failed keeps the lines here
     } catch {}
 }
+
+/** A failure that no part of the app waits for (a promise rejected with nothing to catch it) is written to the log, and
+ *  the process goes on: Node would end it, and with the host the engine it started, with no word of why. A thrown error
+ *  that nothing catches still ends the process, as Node ends it, since what it was changing may be left half changed. */
+export function steady(say = line => console.error(line)) {
+    process.on("unhandledRejection", e => say(`app: a failure that nothing caught; the app goes on: ${e?.stack ?? String(e)}`));
+}

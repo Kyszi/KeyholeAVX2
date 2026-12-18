@@ -30,7 +30,7 @@ export const TOOLS = {
     Write: { description: "Write a text file in the working folder. Use this, not a shell command, to create a file, and to write a long file in parts (create, then append). Give file_path and mode before content.",
         properties: { file_path: { type: "string" }, mode: { type: "string", enum: ["create", "append", "replace"], description: MODES },
             content: { type: "string" }, cut_by_limit: text("set by the server, never by you") }, required: ["file_path"],
-        run: (a, env) => write(file(a), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? ""), env.own) },
+        run: (a, env) => write(file(a), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? ""), env.own, env.chat ?? "") },
     Edit: { description: "Change a file: replace old_string, copied exactly from the file and found there once, by new_string. replace_all changes every place it is found.",
         properties: { file_path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" }, replace_all: { type: "boolean" } }, required: ["file_path", "old_string", "new_string"], run: edit },
     Bash: { description: `Run a command in ${SHELL}, in the working folder. The user sees the command first and may refuse it. timeout: seconds, 120 unless given. background: true for a server or a long build: returns at once with a job number and an output file to Read.`,

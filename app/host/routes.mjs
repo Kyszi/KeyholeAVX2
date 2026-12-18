@@ -43,19 +43,21 @@ export function routes(h, { tell, chats, turns, changes, mcp }) {
             if (images.some(i => !Object.values(PICTURES).includes(i?.media_type) || typeof i.data !== "string" || !/^[A-Za-z0-9+/]*=*$/.test(i.data))) throw fail(400, "a picture is png, jpeg, gif or bmp, in base64");
             if (images.length && !h.env.sees) throw fail(400, "this model does not see pictures");
             const pictures = images.map(i => ({ media_type: i.media_type, data: i.data }));
-            h.chat.title ||= (words.trim().replace(/\s+/g, " ") || "A picture").slice(0, 60);
             // The skills this message asks for (skills.mjs): "/NAME" at its start, sent each time; a skill named in it,
             // once a conversation. Their instructions go before the person's words.
             const taken = wanted(words, skills(h.root)).filter(w => w.how === "slash" || !(h.chat.skills ?? []).includes(w.skill.name)).flatMap(w => {
                 try { return [{ name: w.skill.name, text: sent(w.skill) }]; } catch { return []; }
             });
-            h.chat.skills = [...new Set([...(h.chat.skills ?? []), ...taken.map(s => s.name)])];
-            tell.add({ t: "user", text: words, at: Date.now(), ...(pictures.length && { pictures }) }); // `at`: when it was sent, in ms
-            for (const s of taken) tell.add({ t: "note", kind: "skill", text: `The skill ${s.name} goes to the model with this message.` });
             const ended = h.jobs?.told(h.chat.id); // background jobs that ended since the model was last told (jobs.mjs)
+            // The message goes to what the model is sent first, and to the page only once it is there: the page never
+            // shows a message the model was not sent.
             turns.push("user", [...[...h.notes, ...(ended ? [ended] : [])].map(note => ({ type: "text", text: note })), ...pictures.map(source => ({ type: "image", source: { type: "base64", ...source } })),
                 ...taken.map(s => ({ type: "text", text: s.text })), ...(words.trim() ? [{ type: "text", text: words }] : [])]);
             h.notes = [];
+            h.chat.title ||= (words.trim().replace(/\s+/g, " ") || "A picture").slice(0, 60);
+            h.chat.skills = [...new Set([...(h.chat.skills ?? []), ...taken.map(s => s.name)])];
+            tell.add({ t: "user", text: words, at: Date.now(), ...(pictures.length && { pictures }) }); // `at`: when it was sent, in ms
+            for (const s of taken) tell.add({ t: "note", kind: "skill", text: `The skill ${s.name} goes to the model with this message.` });
             chats.save();
             turns.turn().catch(() => h.log("a turn ended with a failure of the host's own"));
             return {};

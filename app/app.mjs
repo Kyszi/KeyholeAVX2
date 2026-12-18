@@ -33,7 +33,7 @@ import { downloads, httpGet, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
 import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
-import { AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
+import { ADVANCED, AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
  *  (`sums`: whether every shard has one, so that it can be checked). */
@@ -299,8 +299,12 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         }
     }
     // `stale`: the settings have changed since the engine running now was started with them. `mcp`: the MCP servers, how
-    // each stands and whether it is switched on (host/mcp-link.mjs; no value of a variable or a header).
-    const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
+    // each stands and whether it is switched on (host/mcp-link.mjs; no value of a variable or a header). `absent`: the
+    // settings' folders and files that are not there now; `trouble`: what was wrong with the settings' file as it was
+    // read, and where it is kept as it was (settings.mjs).
+    const trouble = settings.trouble?.() ?? null;
+    if (trouble) hooks.say(`app: the settings file could not be taken whole: ${trouble.why}; it is kept as ${path.basename(trouble.kept)}`);
+    const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
         mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
@@ -359,8 +363,20 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
      *  it would go without, and the ones made on this PC that would make it faster. */
     const startsNow = () => Object.fromEntries(STARTS.map(s => {
         const p = plan(s.word, launch(settings.get(), s.word).env, repo);
-        return [s.word, { error: p.error ?? "", used: p.used ?? [], without: p.without ?? [], faster: p.faster ?? [] }];
+        return [s.word, { error: absentFor(s.word) || p.error || "", used: p.used ?? [], without: p.without ?? [], faster: p.faster ?? [] }];
     }));
+    /** The settings a start of `word` reads that name a folder or a file which is not there now (settings.mjs, `absent`):
+     *  why it cannot start, or "". A file of one's own names its own files, not the models' folder. */
+    function absentFor(word) {
+        const gone = (settings.absent?.() ?? []).filter(a => a.key !== "folder" && takes(ADVANCED[a.key]?.only, word) && !(a.key === "models" && word === OWN));
+        return gone.length ? `${gone.map(a => a.path).join(" and ")} ${gone.length === 1 ? "is not there: plug in its drive" : "are not there: plug in their drives"}, or choose another in the settings` : "";
+    }
+    /** Refuses what would write into the models' folder while the folder the settings name is not there: a drive not
+     *  plugged in, whose letter another drive may have now. */
+    function modelsThere() {
+        const gone = (settings.absent?.() ?? []).find(a => a.key === "models");
+        if (gone) throw refuse(409, `${gone.path} is not there: plug in its drive, or choose another folder for the models`);
+    }
     const env = more => shellEnv(bash, more);
     // "Measure this PC" (bench.mjs): each run as a start of the file would be at the README's context, this PC's settings
     // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
@@ -457,13 +473,26 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
      *  reach the engine as arguments and variables of its process, never as text of a command line, and each value has
      *  passed its setting's check (app/settings.mjs, `launch`). A setting the mode's engine does not take is left out
      *  (`only`), and kept for the modes that do. A stop while the start waits ends the wait; a start that cannot begin
-     *  says why, in words the page shows, and leaves the rig free. */
+     *  says why, in words the page shows, and leaves the rig free. So does one that fails inside the app (the settings'
+     *  file refused by an antivirus, a full drive, the engine's log that cannot be opened): its error is the page's
+     *  words, and the host goes on. */
     async function begin(choice) {
+        const mine = (attempt = { abort: new AbortController() }), held = { rig: null, run: null };
+        try {
+            await beginning(choice, mine, held);
+        } catch (e) {
+            hooks.say(`app: a start failed inside the app (${e.code ?? e.name ?? "error"})`);
+            if (held.run) return; // the engine runs, and its end is watched: what failed after it began is the log's line alone
+            held.rig?.release();
+            failed(mine, `the app could not start the engine: ${e.message}`);
+        }
+    }
+    async function beginning(choice, mine, held) {
         settings.set({ mode: choice.mode, effort: choice.effort, context: choice.context, folder: choice.folder, ...(choice.own && { ownId: choice.own.id }) });
         hooks.move(choice.folder);
         hooks.effort(choice.effort);
         [phase, ran, why, holder, said, winpid, since, load, tail, size, usage] = ["starting", choice, "", "", [], 0, Date.now(), null, [], -1, null];
-        const mine = (attempt = { abort: new AbortController() }), gone = () => mine !== attempt || mine.abort.signal.aborted;
+        const gone = () => mine !== attempt || mine.abort.signal.aborted;
         tell(); // the page hears of the start before its answer comes back
         // This PC's defaults for the file (fit.mjs): the context where the choice is "auto", the RAM to lock where no setting
         // names one. Before this PC's parts are read (a second or so after the app opens) they wait for them, 3 s at most;
@@ -494,9 +523,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
             if (!said.ok) return failed(mine, `${own.name} would not start: ${said.errors.join("; ") || "the engine's check says so"}`);
             own = settings.get().own.find(p => p.id === own.id) ?? own;
         }
-        const made = plan(own ? { own } : choice.mode, vars, repo, given.flags);
-        if (made.error) return failed(mine, made.error);
-        const rig = await take(repo, { signal: mine.abort.signal, told: who => { if (!gone()) { [phase, holder] = who ? ["waiting", who] : ["starting", ""]; tell(); } } });
+        const made = plan(own ? { own } : choice.mode, vars, repo, given.flags), away = absentFor(own ? OWN : choice.mode);
+        if (away || made.error) return failed(mine, away || made.error);
+        const rig = (held.rig = await take(repo, { signal: mine.abort.signal, told: who => { if (!gone()) { [phase, holder] = who ? ["waiting", who] : ["starting", ""]; tell(); } } }));
         if (!rig) return ended(mine);
         if (gone()) { rig.release(); return ended(mine); }
         [phase, holder] = ["starting", ""];
@@ -506,10 +535,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         reset = { when: "start", since: found[0]?.since ?? null, list: found };
         if (found.length) hooks.say(`app: Windows logged ${found.length} reset${found.length === 1 ? "" : "s"} of the GPU since the app's last look`);
         if (gone()) { pending.unshift(...found); rig.release(); return ended(mine); }
-        const run = launchEngine({ root: repo, program: engine, args: served(made.args, vars, port, made.family), env: env({ ...vars, ...made.env }), log, rig, first: found.map(r => r.line + "\n").join("") });
+        const run = (held.run = launchEngine({ root: repo, program: engine, args: served(made.args, vars, port, made.family), env: env({ ...vars, ...made.env }), log, rig, first: found.map(r => r.line + "\n").join("") }));
         [child, winpid, phase, since] = [run, run.child.pid ?? 0, "loading", Date.now()];
-        hooks.started();
-        tell();
         run.ended.then(async code => {
             rig.release();
             if (mine !== attempt) return;
@@ -528,7 +555,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
             hooks.say(`app: the engine ended (status ${code}) ${((Date.now() - since) / 1000).toFixed(1)} s after its start${asked ? ", as asked" : ", by itself"}; its process was gone ${(after / 1000).toFixed(1)} s later`);
             settle(asked);
             if (!asked) lookAfter(mine); // did Windows reset the GPU?
-        });
+        }).catch(e => hooks.say(`app: the engine's end was not followed to its last step (${e.code ?? e.name ?? "error"})`));
+        hooks.started();
+        tell();
     }
     /** A start that could not begin: why, in the page's words. */
     function failed(mine, words) {
@@ -588,7 +617,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         routes: {
             "POST /api/app/check": () => { look(); return {}; },
             "POST /api/app/claude": () => { claudeCode(); return {}; },
-            "POST /api/app/download": b => { fetched.start(String(b.file ?? b.model ?? "")); return {}; },
+            "POST /api/app/download": b => { modelsThere(); fetched.start(String(b.file ?? b.model ?? "")); return {}; },
             "POST /api/app/verify": b => { fetched.check(String(b.file ?? "")); return {}; },
             "POST /api/app/delete": b => {
                 if (makes.uses(String(b.file ?? ""))) throw refuse(409, "a file is being made from it or into it: wait for it, or stop it");
@@ -597,7 +626,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
             },
             "POST /api/app/pause": b => { fetched.pause(String(b.file ?? b.model ?? "")); return {}; },
             "POST /api/app/cancel": b => { fetched.cancel(String(b.file ?? b.model ?? "")); return {}; },
-            "POST /api/app/make": b => { makes.start(String(b.file ?? ""), { again: b.again === true }); return {}; },
+            "POST /api/app/make": b => { modelsThere(); makes.start(String(b.file ?? ""), { again: b.again === true }); return {}; },
             "POST /api/app/make-stop": () => { makes.stop(); return {}; },
             "POST /api/app/start": b => {
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");

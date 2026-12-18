@@ -25,9 +25,10 @@ import { show } from "./host/window.mjs";
 import { store } from "./settings.mjs";
 import { gitBash } from "./tools/run.mjs";
 import { EFFORTS } from "./web/figures.js";
-import { keepLog, restartLog } from "./logs.mjs";
+import { keepLog, restartLog, steady } from "./logs.mjs";
 
 const args = process.argv.slice(2), value = (name, otherwise) => (args.includes(name) ? args[args.indexOf(name) + 1] : otherwise);
+steady(); // a failure nothing caught is the log's line, not the app's end (app/logs.mjs)
 if (args.includes("--app") && args.includes("--detach")) {
     // Keyhole.cmd's start: the host again, apart from the console it was started in (none is shown), with its
     // own lines (counts and seconds) in results/cache/app.log. This process ends at once.
@@ -50,8 +51,10 @@ if (args.includes("--app")) {
     // The app: the engine is started from the page. The tools begin in the folder last started in, or in a
     // folder of their own under Documents (made at the first start).
     const settings = store(value("--settings", path.join(DATA, "settings.json")));
-    const was = settings.get();
-    process.chdir(was.folder || (fs.mkdirSync(documents("Keyhole"), { recursive: true }), documents("Keyhole")));
+    // A folder the settings name that is not there now (its drive not plugged in) stays the setting; the tools begin in
+    // Documents' then, and the Start page says that folder is not there.
+    const was = settings.get(), there = was.folder && !settings.absent().some(a => a.key === "folder");
+    process.chdir(there ? was.folder : (fs.mkdirSync(documents("Keyhole"), { recursive: true }), documents("Keyhole")));
     // `fetch`: the app may ask GitHub for its latest release (app/host/updates.mjs), while its setting says so.
     more = { app: { repo: KEYHOLE, bash, settings, fetch, ...(shell && { dialog: shellDialog }) }, engine: `http://127.0.0.1:${was.port}`, log: path.join(KEYHOLE, "results", "cache", "code.log"), effort: was.effort };
 }

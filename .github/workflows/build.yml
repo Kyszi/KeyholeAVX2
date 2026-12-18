@@ -59,12 +59,37 @@ jobs:
         run: |
           export RUSTFLAGS="--remap-path-prefix=$HOME=~"
           cargo build --release --locked --manifest-path app/native/Cargo.toml --target-dir "$TARGET"
-      # `updates` drives the page in the Chrome or Edge these machines have; the others need no browser.
-      - name: The app's tests
+      # The app's checks find the engine and the window where a checkout's build puts them: `updates` runs Keyhole.exe,
+      # and on Windows the tools' commands and the dev servers run in the engine's jobs (`host`, `pane`).
+      - name: The app's tests find the build
+        id: built
         run: |
           mkdir -p engine/target/release && cp "$TARGET"/release/keyhole-engine* engine/target/release/
           mkdir -p app/native/target/release && cp "$TARGET"/release/Keyhole* app/native/target/release/
-          for test in own cli bench models opencode shell side skills app updates; do echo "== $test"; node "app/tests/$test.mjs" || exit 1; done
+      # Each suite runs, whatever an earlier one did, and the step fails at the end with the names of those that failed.
+      - name: The app's tests that need no browser
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          failed=""
+          for test in own cli bench models opencode shell side skills app host claude-tools; do
+            echo "== $test"; s=$SECONDS
+            node "app/tests/$test.mjs" || failed="$failed $test"
+            echo "== $test: $((SECONDS - s)) s"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      # These drive the page in the Chrome or Edge these machines have.
+      - name: The app's tests in a browser
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          failed=""
+          for test in updates look pane page app-page; do
+            echo "== $test"; s=$SECONDS
+            node "app/tests/$test.mjs" || failed="$failed $test"
+            echo "== $test: $((SECONDS - s)) s"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
       - name: The documents' links
         run: node docs/check-links.mjs
       - name: The Linux release's folder

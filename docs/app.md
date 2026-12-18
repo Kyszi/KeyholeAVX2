@@ -37,9 +37,12 @@ The window opens at once on the Start page, with no engine running yet. Closing 
 clone, and shows the host's page. The host tells it the page's address on its standard output and asks there for
 Windows' folder and file dialogs, which the window opens in front of itself (in the Edge window the host opens them
 through PowerShell 7). When the window closes, `Keyhole.exe` ends the host's standard input; the host stops the engine
-and ends, and `Keyhole.exe` after it. A link in a reply opens in the default browser. `Keyhole.exe` runs once at a time:
-started again, it brings its window to the front; started while the first one still stops its engine, it waits for
-that one to end (up to 40 s). If the host ends before the window can show it, the end of `results\cache\app.log` says why.
+and ends, and `Keyhole.exe` after it, which ends the host if it has not ended 30 s later. While Claude Code's terminal
+keeps the engine ("Claude Code", below), the host says so, and `Keyhole.exe` waits for it with no limit until that
+terminal is closed. A link in a reply opens in the default browser. `Keyhole.exe` runs once at a time: started again, it
+brings its window to the front; started while the first one still stops its engine, it waits for that one to end (up to
+40 s); started while the first one waits for Claude Code's terminal, it says so and ends. If the host ends before the
+window can show it, the end of `results\cache\app.log` says why.
 
 What the window costs (`results/client.md`, "What the app's window and host take"): 7 processes and 124 MB of private
 memory on the Start page, 188 MB while a long reply streams, and no GPU memory; the Edge window was 9 processes, 168 to
@@ -80,7 +83,8 @@ beside a message's time copies the message.
 ## The Start page
 
 With no engine running, the Engine screen is the Start page. A notice of a newer release, where there is one, is at its
-top ("Updates").
+top ("Updates"), and under it a line where the settings' file could not be taken whole, with where it is kept as it was
+("Settings").
 
 - **What to start.** **Model** lists the model files on this PC by their published names, under their models' names
   (Qwen4-35B-A3B, Qwen4-35B-A3B-Uncensored, Qwen3.8-Flash-Next). Under it: the file's size, what its weights are packed
@@ -93,10 +97,11 @@ top ("Updates").
 - **What the start lacks**, in a line under the modes: the extras it would go without (the drafting head: replies come
   slower; the vision file: the model does not see pictures) with **Download them**; for Qwen4-35B-A3B's files with 4-
   and 5-bit experts, that the head's 4-bit copy would draft faster, with **Make it** (a few seconds); an earlier
-  release of a file it uses, with **Update it**. A start that cannot run (a file made on this PC that is gone) says
-  why, and **Start** waits.
+  release of a file it uses, with **Update it**. A start that cannot run (a file made on this PC that is gone, a LoRA
+  adapter on a drive that is not plugged in) says why, and **Start** waits.
 - **No models detected**, in place of the choices, when no model file the engine can start is here: the folder it
-  looked in, and **Go to Models**.
+  looked in, and **Go to Models**. Where the folder **Model files** names is not there (its drive not plugged in), the
+  card says so instead.
 - **Use own model**, under the choices: a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next that is not in the
   catalog, a fine-tune most often. **Model** (its first part, where it is split), **N-gram table** (the n-gram, engram
   or PLE table, which a fine-tune's file often leaves out: a file of the table alone, unsloth's
@@ -124,7 +129,10 @@ top ("Updates").
 **Start** waits for the rig if another job holds it (the page says who, with **Stop waiting**), checks that the engine's
 port is free, and starts the engine as `chat.sh` would (`node app/engine/modes.mjs WORD` prints the command). The chat
 opens when the engine answers: about 25 s, or as long as this PC's last load took. If the engine ends by itself, the
-Start page says why in its log's own words.
+Start page says why in its log's own words. A start that fails inside the app (the settings' file refused by an
+antivirus, a full drive, the engine's log that cannot be opened) says the error's own words there too, frees the rig,
+and the app goes on; before, the app's host ended and the page said only that it was gone. A failure that no part of
+the app waits for is a line of `app.log`, and the app goes on.
 
 ### Defaults from this PC
 
@@ -189,7 +197,9 @@ README's own measurement of that file on this PC in one click, UD-IQ4_XS first w
 engine's `run`, the file as the app starts it at a context of 32,768 with this PC's settings (its RAM, its folder, its
 switches; no LoRA adapter): the code prompt's reply of 3,000 tokens after its 1,354 tokens are read, then 1,200 tokens of
 an article read 300 at a time. An engine that serves is stopped first (the button says so), and the rig is held, as for a
-start. About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
+start. A measurement stopped (its Stop, the window closed, a restart) asks its engine to stop through its stop file, as the
+app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
+not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
 says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.15's, the README's),
 with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
@@ -227,7 +237,18 @@ already has here (two files' second parts that are one n-gram table, such as UD-
 link to it, not fetched again. One file downloads at a time; a file asked for meanwhile waits its turn. A download is
 refused at once where the drive lacks room for what is still to come of it and of the downloads before it, with 2 GB
 to spare. A connection that carries no byte for 60 s, or a server that sends more than a shard has, ends the download
-with an error that says so; **Retry** goes on from what came.
+with an error that says so; **Retry** goes on from what came. So does a drive that takes no more of it (full, gone in the
+middle, or a FAT32 drive, which takes no file of 4 GB or more): the error names the drive's own code, such as `ENOSPC`,
+and what came is kept.
+
+One downloader writes a shard's `NAME.part` at a time, the app or `keyhole-cli pull`: it holds `NAME.part.lock`, which
+names its process. The other is refused with that process's id, and its **Cancel** and **Delete** of that file are refused
+too, so that the part is neither written twice nor deleted under the one that writes it. A lock whose process has ended,
+or that has not been renewed for a minute, is no one's and is taken over.
+
+A models' folder on a drive that is not plugged in stays the setting: the screen says it is not there, and nothing is
+downloaded, made or started in its place until it is back or another folder is chosen. Before, the setting went back to
+`models` in Keyhole's folder, and the next downloads, tens of GB, went to that drive.
 
 **An earlier release.** A file may have a newer release at the same name and size (Qwen4-35B-A3B's drafting head:
 unsloth's of 2026-12-07). The app reads such a file once, while no engine runs, to learn which release it is, and keeps
@@ -256,11 +277,17 @@ only for some uses.
 
 ## Settings
 
-Every setting the app keeps, a card a group (Chat, Memory, Making room, Replies, Exact mode, Never waiting, Files and
-port, Further switches, Window, Updates). Each line has its control and two lines of what it does, with its default and
-range (all of it while it has the focus). The settings the chosen start's engine does not take fold under "N settings
-for other modes" at the end. **Find a setting**, the filter on top (`/` or Ctrl+F), shows the settings whose name or
-words hold every word typed; Enter goes to the first, Esc empties it.
+Every setting the app keeps, a card a group, the groups most used first: the MCP servers' card, then Chat, Memory, Files
+and port, Replies, Window and Updates. The groups few change (Exact mode, Making room, Never waiting, Further switches)
+are folded under **Advanced**, which is open while one of their settings is changed. The cards stand in two columns
+where the screen is wide (the window's first size with the engine's panel folded), in one otherwise. Each line has the
+setting's name, its control (the fields end at one edge, their units after them, numbers to the right), and the first
+sentence of what it does; **more** (a click, or Enter or Space on it) shows the rest: the flags, the numbers, the
+default and the range. A setting that waits for the engine's next start has the tag **next start** beside its name. A
+changed setting has a thin mark in the accent at its left, and beside its name its default and **reset**. The settings
+the chosen start's engine does not take fold under "N settings for other modes" at the end. **Find a setting**, the
+filter on top (`/` or Ctrl+F), shows the settings whose name or words hold every word typed, the words marked, under
+Advanced too (which opens while it holds one); Enter goes to the first, Esc empties it.
 
 The start's file, mode, effort, context and folder are chosen on the Start page and kept here too, and so are the models
 of one's own ("Use own model" above) and the one chosen. The rest, with the
@@ -291,8 +318,15 @@ default and the range that `app/settings.mjs` checks:
 | Look | dark | dark, light, or the system's | |
 | Check for updates | on | on or off | "Updates" below |
 
-A change is kept at once and checked by its rule; one the rule refuses is said under its row. **N changed · reset** puts
-every setting back to its default at a second click. The look, the questions and the check for updates change at
+A change is kept at once and checked by its rule; one the rule refuses is said under its row. The file is written under
+another name, flushed to the drive, and then renamed, so that a power cut leaves the settings as they were or as they
+are, never half written. A folder or a file a setting names that is not there when the app opens (a drive not plugged in:
+the working folder, **Model files**, a LoRA adapter) is kept as it was, marked **not there**; a start that needs it says
+so, and it is used again once it is back. A settings file that cannot be read or is damaged gives every default; one
+written by a later version of Keyhole gives the settings this version knows; a value this version does not take (a port
+written as text) gives that setting's default. In each case the file as it was is kept beside it, as `settings.json.bad`
+(`settings.json.v3` for a later version's form 3), before anything is written over it, and the Start page says so. A row's **reset** puts
+that setting back to its default; **N changed · reset**, in the screen's head, puts every setting back at a second click. The look, the questions and the check for updates change at
 once; Show, skills and the MCP servers at the next message (a server switched on starts at once, and one switched off
 ends at once); the rest at the engine's next start.
 
@@ -302,16 +336,22 @@ The model works in the folder chosen on the Start page (at the first start, `Doc
 another folder at a start forgets what the session allowed and begins a new conversation; the old one is kept. The
 system text the model gets names the folder, the day and how to work there (`app/host/folder.mjs`).
 
+A conversation is written at each step of a turn. A write that fails (a full drive, the file held by an antivirus or a
+backup program) is a note in the conversation, once until a write succeeds again: the conversation stays whole while
+the app is open and is written at its next change, and the turn goes on and ends as it would. A conversation's file
+that is not in the form the app writes (damaged, or edited by hand) is not opened; the app says so and leaves the file
+as it is.
+
 ### What the model can do
 
 | Tool | What it does | Limits |
 |---|---|---|
-| Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call at the least, up to five times that ("How much a call gives" below), a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures |
-| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again |
-| Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all" |
+| Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call at the least, up to five times that ("How much a call gives" below), a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures; only a file that is one: not a FIFO, a named pipe or a device, whose read would wait until something wrote to it |
+| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again; the content of a refused call is kept for a file of its name in the same conversation, and goes to no other; nothing is appended to a file that is not UTF-8 |
+| Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all"; a file that is not UTF-8 (Windows-1252, UTF-16) is left as it is, and the model is told to ask you, since an edit would turn every character of it that is not ASCII into `�` |
 | Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; a command that fails is told the folder it ran in, since each one starts in the working folder; with `background`, it runs on ("Background commands" below) |
 | Stop | ends a background command by its job's number, with all it started | this conversation's jobs |
-| Glob, Grep | lists files by a pattern; finds lines by a regular expression, with up to 10 lines around each where the model asks for them | 200 files; 100 matches, 400 lines with those around them; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
+| Glob, Grep | lists files by a pattern; finds lines by a regular expression, with up to 10 lines around each where the model asks for them | 200 files; 100 matches, 400 lines with those around them; a pattern of Glob of 256 characters at most; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
 | WebSearch | a search's first 8 results (DuckDuckGo's HTML page) | may be refused by the search engine |
 | WebFetch | a web page as text | 6,000 characters a call at the least, up to five times that; http and https only |
 | Show | puts a file of the folder in the preview pane: as it is, its text, or its changes; or a page of a server on this PC, by its address (`http://localhost:PORT/...`), in the server's own tab | a file inside the working folder, never asked; a page of the folder's own server unasked, of another server on this PC asked about by its port, as for Look; nothing at a port where nothing answers, and no port of the app's own; once a reply; offered while **Let the model open the preview** is on; of a page the model is told what you will see wrong: files named from its site's root, which the preview shows it without, and what went wrong as the page loaded ("What the model sees of a page" below) |
@@ -354,7 +394,7 @@ next tool result while it works, else with your next message. No turn starts by 
 | The model wants to | By default |
 |---|---|
 | read, list or search inside the working folder | it does, without asking |
-| read outside the working folder, or through a link that leads out of it | you are asked (except the output of this conversation's background commands) |
+| read outside the working folder, or through a link that leads out of it | you are asked, with the file's whole path and where a link on the way leads (except the output of this conversation's background commands) |
 | create or change a file inside the working folder | you are asked once in a session, with the folder named |
 | write outside the working folder, through a link out of it, or into `.git` or `.claude` (by any of their names, such as Windows' short name `GIT~1`) | never, whatever you allowed |
 | run a command | you are asked, every time, with the command shown |
@@ -387,7 +427,10 @@ first half second, so that a click on its way elsewhere answers nothing. The ans
   unasked); for a tool of an MCP server, the same tool with the same text of arguments; for a site, every page of it
   (`example.com` is not `www.example.com`; a redirect to another site is not followed, and is asked as a new site); for
   a server on this PC that Look is asked about, every page at that port; for
-  reading outside, that folder; for writing, every file in the working folder.
+  reading outside, that folder, which the button names whole; for writing, every file in the working folder. Reading
+  outside has no answer for the session where that folder, or the one a link on the way leads to, is too wide (as for
+  "Wide folders" below: your home folder, a drive, Windows', where programs keep their settings): one click meant for
+  `~/.gitconfig` would let the model read all of the home folder, `~/.ssh` with it. The question says why.
 - **In this chat**, for a tool of an MCP server: that tool, with any arguments, for the rest of this conversation. No
   other tool of its server: one reached through `call_tool` is allowed by its own name. Kept nowhere.
 - **Always**, for a tool of an MCP server: that tool in every conversation, kept in the settings, until **ask again** on
@@ -404,9 +447,12 @@ and its network by the address a name leads to when they look; a name that chang
 and the request would get through, a known limit (`app/tools/web.mjs`).
 
 **Wide folders.** If the working folder is your home folder, holds it, is a whole drive, belongs to Windows or to
-installed programs, or holds Keyhole itself, a file there can be something that runs later (by Windows, a shell, or
-Keyhole's launchers). There every read and every write is asked, one at a time, with no answer for the session, and the
-Start page says why.
+installed programs, holds Keyhole itself, or is where programs keep their settings (`%APPDATA%`, `%LOCALAPPDATA%` and
+Keyhole's own folder there, or a folder that holds them; `~/.config` and `~/.local/share` on Linux), a file there can be
+something that runs later (by Windows, a shell, or Keyhole's launchers) or a setting a program obeys at its next start
+(Keyhole's `settings.json` says whether you are asked). There every read and every write is asked, one at a time, with
+no answer for the session, and the Start page says why. The folder of temporary files inside `%LOCALAPPDATA%` is not
+wide.
 
 **Undo.** Before every write and edit the host keeps the file as it was, and after it the file as it became (texts up
 to 1 MB). The call's row has **Undo**: it puts the file back if the file is still as that call left it; a file changed
@@ -452,7 +498,9 @@ whole (as many as **Steps left whole** says, and only as many as leave 4,096 tok
 A skill is a folder of instructions for a kind of task, with a `SKILL.md`, as Claude Code reads them: the skills of the
 Claude Code plugins its settings enable, yours in `~/.claude/skills`, and the working folder's in `.claude/skills`, each
 taking the place of one of the same name before it (`app/host/skills.mjs`). A skill installed for Claude Code is one
-here too.
+here too. A skill of the working folder that is a link to a file outside its `.claude/skills` (its folder, its
+`SKILL.md`, or `.claude/skills` itself) is passed over: the model loads a skill without asking, and a Read of that file
+would be asked. Your own skills and your plugins' may be links.
 
 - **`/NAME` at the start of a message** sends that skill's instructions with the message. Typing `/` opens a list of
   the skills; Up and Down move in it, Enter or Tab takes one.
@@ -623,7 +671,8 @@ What the model writes can be seen beside the chat, in the preview pane, as it is
   script of the package it runs, in order (`predev`, `dev`, `postdev`). **Start it** runs what was shown and nothing
   else: a package changed since is refused, and shown again. It runs as the model's commands run, in the package's
   folder, with `BROWSER=none`; it has 60 s to write its address at localhost, its tab says **Started here**, and
-  **Stop** ends it (else it ends with the app). Nothing is installed. The list is on Windows only.
+  **Stop** ends it with npm and all it started (else it ends with the app, which ends once it has). Nothing is
+  installed. The list is on Windows only.
 - **What the model sees of a page.** The model does not see the pane. Its tool Look loads the page anew in a browser
   of the host's own, without a window (this PC's Edge or Chrome, headless; `app/host/browser.mjs`), and reads the
   pictures of it: a page of the folder from the preview's server, sandboxed as in the pane and under the same
@@ -696,7 +745,8 @@ log and the app's state, takes no clicks:
 **Open in Claude Code** opens a terminal of its own in the working folder, on the engine that runs (`code.sh` with
 `KEYHOLE_SERVED=1`: no second server, the engine's own context, and the MCP servers switched on passed on). One client at
 a time on one context: while that terminal is open, the chat sends nothing and says so over the message box. If the
-window is closed while the terminal is open, the engine stays until the terminal is closed. It needs Git for Windows.
+window is closed while the terminal is open, the engine stays until the terminal is closed, and is stopped then; Keyhole
+started again meanwhile says that it still runs for Claude Code, and opens no second window. It needs Git for Windows.
 
 ## Updates
 
@@ -754,14 +804,14 @@ rights ([SECURITY.md](../SECURITY.md), "Downloads").
 | a conversation's pictures | beside its file, in `ID.pictures\` | the pictures you sent and the ones a tool gave the model (a file read, a page looked at), each a file named by its content, written once |
 | a conversation's engine log | beside its file, `ID.log` | the engine's lines of its turns, each engine start's own lines first, and the host's line of each turn: counts and seconds, never what was said; `python -I lab/logparts.py` reads it |
 | background commands' output | `%LOCALAPPDATA%\Keyhole\jobs\ID\N.log` | what each job wrote, 10 MB at most a job |
-| the settings | `%LOCALAPPDATA%\Keyhole\settings.json` | the last start's choices, the folders started in, the settings |
+| the settings | `%LOCALAPPDATA%\Keyhole\settings.json` | the last start's choices, the folders started in, the settings; beside it `settings.json.bad` (or `.v3`, ...) where a file the app could not take whole was kept as it was |
 | this PC's loads | `%LOCALAPPDATA%\Keyhole\loads.json` | the last load's line for each mode and context: experts in VRAM and RAM, the VRAM budget, seconds, the drive's rate |
 | model files' releases | `%LOCALAPPDATA%\Keyhole\sums.json` | the SHA-256 read of files that have an earlier release, by path, size and time of writing |
 | the release dismissed | `%LOCALAPPDATA%\Keyhole\updates.json` | the version whose notice was dismissed |
 | the GPU's resets told | `%LOCALAPPDATA%\Keyhole\resets.json` | the time of the last look at Windows' logs, and the reports told |
 | the window's data | `%LOCALAPPDATA%\Keyhole\window\` (`Keyhole.exe`) and `chat-window\` (the Edge window) | the page's storage (the pane's width, Wrap, Unified or Side by side, the right bar's tab, the folds) and cache; no extensions, no account |
 | the host's browser | `%LOCALAPPDATA%\Keyhole\browser\` | while it runs, the profile of the browser without a window that Look and Show use, in a folder of each start's own, removed when the browser has ended; what a page stored goes with each look |
-| the models' files | `models\` in Keyhole's folder, or the folder **Model files** names | each model in a folder of its own, as its repository names it |
+| the models' files | `models\` in Keyhole's folder, or the folder **Model files** names | each model in a folder of its own, as its repository names it; while a shard comes, `NAME.part` and its lock `NAME.part.lock` (the downloader's process id) |
 | the engine's log | `results\cache\code.log` in Keyhole's folder | counts and seconds of each request, never what was said; emptied at each start of the engine, the last one first copied to `results\cache\logs\code-DATE-TIME.log` (the newest 40 kept) |
 | the app's log | `results\cache\app.log` in Keyhole's folder | the host's lines: counts of requests, tokens and calls by kind, the seconds of each start and stop; never what was said, a command or a path of yours (the line of a failed update or make carries the error's own words, which may name a file of Keyhole's folder or of the temporary folder); emptied at each start of the app, the last one first copied to `results\cache\logs\app-DATE-TIME.log` (the newest 40 kept) |
 
@@ -852,21 +902,22 @@ window", has these rules whole. Besides:
 ### Checking it
 
 ```
-node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands
+node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, a dev server started and ended by its Stop and by the quit
 node app/tests/mcp.mjs           # MCP servers: where they come from, ${VAR}, a pasted snippet; the client by stdio, streamable HTTP and SSE, of each revision; the offer and its search; several in a host; the server for Claude Code
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
-node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine
+node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine, and its make ended with a host ended hard
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
-node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, a measurement with the scripted engine (done, refused, failed, stopped, saved)
+node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved), its host ended hard (no engine left, the rig freed)
 node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; an MCP tool's question
 node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
-node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends
+node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends, no request outside the PC (through a stand-in proxy that refuses each)
+node app/tests/native.mjs [--exe PATH]   # Keyhole.exe with a stand-in host: its window closed while Claude Code's terminal keeps the engine (it waits past its 30 s, and a second start says why it does not open); Windows, about 45 s
 node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a release made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
 node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]   # pictures of every screen in both looks at 1240 by 860, 760 by 860 and 480 by 560, and at a zoom of 125%; flags text under 4.5:1, a cut with no sign, a control past the window's edge
 node app/tests/measure-app.mjs [--native app/native/target/release/Keyhole.exe]   # what the window and the host take of memory and the GPU

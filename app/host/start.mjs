@@ -28,7 +28,7 @@ import { previewServer } from "./preview.mjs";
 import { routes } from "./routes.mjs";
 import { serve } from "./server.mjs";
 import { serversOf } from "./servers.mjs";
-import { shellClose } from "./shell.mjs";
+import { shellClose, shellWaits } from "./shell.mjs";
 import { listed, sent, skills } from "./skills.mjs";
 import { reader } from "./status.mjs";
 import { tell as pageEvents } from "./tell.mjs";
@@ -237,12 +237,19 @@ export async function start(opts) {
         h.preview.close();
         watch.stop();
         looks?.end(); // the host's own browser, if it runs
-        h.dev.end(); // the dev servers started from the pane, where no job ends them
-        h.jobs.end(); // the background commands, as every command ends with the app
+        const trees = [h.dev.end(), h.jobs.end()]; // the dev servers started from the pane, and the background commands, as every command ends with the app
         h.env.job?.end(); // what the commands left running ends now (tools/job.mjs)
+        // While Claude Code's terminal is open, the engine stays for it (app.mjs, `end`): Keyhole.exe, whose window has
+        // closed, is told so, and waits for this host for as long as that terminal is open (docs/app.md, "Claude Code").
+        let claude = null;
+        if (h.app?.claudeOpen()) {
+            shellWaits(true);
+            claude = setInterval(() => { if (!h.app.claudeOpen()) { clearInterval(claude); shellWaits(false); } }, 250);
+            claude.unref();
+        }
         // The app's engine is stopped and the rig free before the host ends (after Claude Code's terminal, if one is open),
-        // and the MCP servers have ended.
-        Promise.all([h.app?.end(), mcp.close()]).then(() => ended());
+        // the MCP servers have ended, and so have the dev servers and the background commands with all they started.
+        Promise.all([h.app?.end(), mcp.close(), ...trees]).then(() => { clearInterval(claude); ended(); });
     }
     h.log(`chat host: listening on 127.0.0.1:${server.address().port}; effort ${opts.effort}; ${h.chats.length} conversations kept`);
     return { url: `http://127.0.0.1:${server.address().port}`, token: h.token, quit, ended: whenEnded };

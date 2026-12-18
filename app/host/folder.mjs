@@ -3,18 +3,33 @@
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { KEYHOLE, SHELL, WINDOWS, fold, slash, under } from "../common.mjs";
+import { DATA, KEYHOLE, SHELL, WINDOWS, fold, slash, under } from "../common.mjs";
 
 /** Why a folder is too wide to be one project's, or "": the home folder, one that holds it (a whole drive
- *  does), one of the system's, or one that holds this program (`own`: Keyhole's folder, the one app/ is in). In such a folder
- *  a file can be something that runs later (by Windows, by a shell, or Keyhole's own launchers and tools at
- *  the next start), so no read and no write there goes unasked. A folder inside Keyhole's is not wide. */
-export function wide(root, home = os.homedir(), own = KEYHOLE) {
+ *  does), one of the system's, one that holds this program (`own`: Keyhole's folder, the one app/ is in), or one where
+ *  programs keep their settings (`kept`), Keyhole's among them, or that holds such a folder. In such a folder a file can
+ *  be something that runs later (by Windows, by a shell, or Keyhole's own launchers and tools at the next start), or a
+ *  setting that a program obeys at its next start (Keyhole's own settings.json says whether the model's calls are asked
+ *  about), so no read and no write there goes unasked. A folder inside Keyhole's is not wide, nor one inside the system's
+ *  folder of temporary files. */
+export function wide(root, home = os.homedir(), own = KEYHOLE, kept = settingsFolders()) {
     if (under(home, root)) return fold(home) === fold(root) ? "it is your home folder" : "it holds your home folder";
     if (path.parse(root).root === root) return "it is a whole drive";
     if (under(own, root)) return "it holds Keyhole itself, whose files run when it is launched";
     const system = [process.env.SystemRoot, process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramData];
-    return system.some(dir => dir && under(root, dir)) ? "it belongs to Windows or to installed programs" : "";
+    if (system.some(dir => dir && under(root, dir))) return "it belongs to Windows or to installed programs";
+    const temp = kept.temp && kept.folders.some(dir => under(kept.temp, dir) && fold(kept.temp) !== fold(dir)) ? kept.temp : ""; // Windows': %LOCALAPPDATA%\Temp
+    return kept.folders.some(dir => under(root, dir) || under(dir, root)) && !(temp && under(root, temp)) ? "programs keep their settings there, Keyhole's among them" : "";
+}
+
+/** Where programs keep their settings and data for this user, as `wide` takes them: on Windows %APPDATA% (Roaming, where
+ *  the Startup folder is too) and %LOCALAPPDATA%; on Linux ~/.config (where autostart is) and ~/.local/share, or where
+ *  XDG_CONFIG_HOME and XDG_DATA_HOME say; and Keyhole's own folder of them (DATA) wherever it is. `temp`: the folder of
+ *  temporary files, which on Windows is inside %LOCALAPPDATA% and is no program's settings. */
+export function settingsFolders(env = process.env, home = os.homedir()) {
+    const xdg = (name, rest) => (path.isAbsolute(env[name] ?? "") ? env[name] : path.join(home, ...rest));
+    const folders = WINDOWS ? [env.APPDATA, env.LOCALAPPDATA] : [xdg("XDG_CONFIG_HOME", [".config"]), xdg("XDG_DATA_HOME", [".local", "share"])];
+    return { folders: [...folders, DATA].filter(dir => dir && path.isAbsolute(dir)), temp: os.tmpdir() };
 }
 
 /** Where git stops looking for a repository above the working folder, or "": Keyhole's own folder (`own`: the one

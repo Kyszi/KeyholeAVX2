@@ -2,11 +2,14 @@
 // request: a server of its own on 127.0.0.1 stands in for the repositories, and small files of random bytes for the
 // models, in a folder of their own under the system's temporary one.
 import assert from "node:assert";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { APP } from "../common.mjs";
 import { downloads, free, httpGet } from "../models/download.mjs";
 import { maker } from "../models/make.mjs";
 
@@ -191,6 +194,41 @@ try {
         assert.match(roomy.view()[0].job.error, /the server answered 404 for x\.gguf/);
     }
 
+    // 5b. A write that fails in the middle (a full drive, a drive gone, a file past what a FAT32 drive takes): the download
+    // ends with the drive's words, what came is kept, the process goes on, and the next start goes on from there.
+    fs.rmSync(models, { recursive: true, force: true });
+    const [write, writev] = [fs.write, fs.writev], full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+    let roomLeft = 1 << 20;
+    fs.write = function (fd, buffer, ...rest) { if ((roomLeft -= buffer.length) < 0) return process.nextTick(rest.at(-1), full); return write.call(fs, fd, buffer, ...rest); };
+    fs.writev = function (fd, buffers, ...rest) { if ((roomLeft -= buffers.reduce((n, b) => n + b.length, 0)) < 0) return process.nextTick(rest.at(-1), full); return writev.call(fs, fd, buffers, ...rest); };
+    try { await d.start("m"); } finally { [fs.write, fs.writev] = [write, writev]; }
+    const filled = state().job, cameBefore = fs.statSync(path.join(dir, "a.gguf.part")).size;
+    assert.deepStrictEqual([filled.state, filled.error, cameBefore > 0 && cameBefore <= 1 << 20, fs.existsSync(path.join(dir, "a.gguf.part.lock"))],
+        ["error", "a.gguf could not be written to the drive (ENOSPC): what came of it is kept, and a start again goes on from there once the drive has room.", true, false]);
+    asked.length = 0;
+    await d.start("m");
+    assert.deepStrictEqual([state().here, asked[0], fs.readFileSync(path.join(dir, "a.gguf")).equals(big)], [true, ["a.gguf", `bytes=${cameBefore}-`], true]);
+
+    // 5c. Two downloaders of one file at once, as the app and `keyhole-cli pull` are: the second is refused while the first
+    // writes the part (its lock, NAME.part.lock), and its cancel or delete takes nothing of it; the first's file comes
+    // whole. A lock whose process has ended is no one's, and is taken over.
+    fs.rmSync(models, { recursive: true, force: true });
+    slow = 30;
+    const cli = downloads({ folder: () => models, tell: () => {}, get, catalog });
+    const going = d.start("m");
+    await until(() => state().job?.got > 1 << 20, "a part of the file");
+    const theirs = e => e.status === 409 && e.message === `a.gguf is being downloaded by another of Keyhole's programs, the app or keyhole-cli (process ${process.pid}): wait for it to end, or stop it there`;
+    for (const step of ["start", "cancel", "remove"]) assert.throws(() => cli[step]("m"), theirs, step);
+    slow = 0;
+    await going;
+    assert.deepStrictEqual([state().here, fs.readFileSync(path.join(dir, "a.gguf")).equals(big), fs.readdirSync(dir).sort()], [true, true, ["a.gguf", "mmproj-a.gguf"]]);
+    fs.rmSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const gonePid = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+    fs.writeFileSync(path.join(dir, "a.gguf.part.lock"), `${gonePid} left behind`);
+    await cli.start("m");
+    assert.deepStrictEqual([cli.view()[0].here, fs.readdirSync(dir).sort()], [true, ["a.gguf", "mmproj-a.gguf"]]);
+
     // 6. A file made on this PC: the engine (here a stand-in that writes its input backwards) writes its first shard
     // into a .part, which takes its name once its SHA-256 is the catalog's; the second shard is the source's own,
     // linked. Refused while the engine runs, and without its source; a make whose bytes are not the catalog's leaves
@@ -200,6 +238,7 @@ try {
     const script = path.join(home, "engine.mjs");
     fs.writeFileSync(script, `import fs from "node:fs";
 const [, , , recipe, input, output] = process.argv;
+if (process.env.MAKE_PIDS) fs.appendFileSync(process.env.MAKE_PIDS, process.pid + "\\n");
 if (recipe === "slow") await new Promise(resolve => setTimeout(resolve, 60000));
 const data = Buffer.from(fs.readFileSync(input)).reverse();
 console.log("[1/2] first"); console.log("[2/2] second");
@@ -229,6 +268,35 @@ console.log("made 2 tensors, " + data.length + " bytes");
     await mk.stop();
     assert.deepStrictEqual([mk.view().state, mk.view().error, fs.readdirSync(made).sort(), fs.existsSync(path.join(root, "results", "cache", "rig.lock"))],
         ["error", "stopped: nothing of it was kept", ["t-1.gguf", "t-2.gguf"], false]);
+    // The app's host gone in the middle of a make (ended hard, as by the Task Manager): the make's watcher ends the engine's
+    // make, which would otherwise run on alone on every CPU thread beside the next start's engine, and frees the rig. The
+    // host here is a process of its own.
+    {
+        const pids = path.join(home, "make-pids.txt"), runner = path.join(home, "make-host.mjs"), lock = path.join(root, "results", "cache", "rig.lock");
+        fs.writeFileSync(path.join(home, "makes.json"), JSON.stringify(makes));
+        fs.writeFileSync(runner, `import fs from "node:fs";
+import { maker } from ${JSON.stringify(pathToFileURL(path.join(APP, "models", "make.mjs")).href)};
+const [models, root, script, catalog] = process.argv.slice(2);
+maker({ folder: () => models, root, engine: [process.execPath, script], tell: () => {}, running: () => false, catalog: JSON.parse(fs.readFileSync(catalog, "utf8")) }).start("slow");
+setInterval(() => {}, 1000);
+`);
+        const env = { ...process.env, MAKE_PIDS: pids };
+        delete env.KEYHOLE_RIG_HELD;
+        const host = spawn(process.execPath, [runner, models, root, script, path.join(home, "makes.json")], { env, stdio: "ignore", windowsHide: true });
+        const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+        let engine = 0;
+        try {
+            for (let i = 0; i < 200 && !(engine && fs.existsSync(path.join(lock, "who"))); i++) { await sleep(50); engine = +(fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim() : 0); }
+            assert.ok(engine && alive(engine) && fs.existsSync(path.join(lock, "who")), "the make under way, the rig held");
+            const killed = Date.now();
+            host.kill();
+            for (let i = 0; i < 200 && (alive(engine) || fs.existsSync(lock)); i++) await sleep(50);
+            assert.deepStrictEqual([alive(engine), fs.existsSync(lock)], [false, false], `${(Date.now() - killed) / 1000} s after the host was ended: its make runs on, or the rig is held`);
+        } finally {
+            host.kill();
+            if (engine && alive(engine)) process.kill(engine);
+        }
+    }
     // 7. An earlier release here (a shard's `older`): read once while no engine runs, its SHA-256 kept in `sums` (another
     // start of the app knows it without reading it), updated by its download over it (refused while the engine runs) and
     // told as an update; a check does not name it as bad; a file made from it is made again over its own earlier release.

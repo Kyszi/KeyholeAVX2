@@ -1,4 +1,4 @@
-// The Keyhole app's settings: one file in the per-user data folder, written whole under another name and
+// The Keyhole app's settings: one file in the per-user data folder, written whole under another name, flushed and
 // then renamed, as conversations are, so that none is left half. A value is data: each setting has a check that
 // takes it or refuses it (it is never mended into something else), and what reaches the engine reaches it as one
 // argument or one variable of a process the app starts, never as text in a command line.
@@ -208,7 +208,7 @@ export const ADVANCED = {
         says: "Such an expert is waited for only if its weight among the ten picked is at least this (--wait-share)." },
     port: { group: "Files and port", label: "The engine's port", min: 1024, max: 65535, default: 8080, plain: true, restart: true, check: whole(1024, 65535, "the port"),
         says: "Where the engine answers, on 127.0.0.1. Another program on the port stops a start." },
-    lan: { group: "Files and port", label: "Other devices on the network", kind: "bool", default: false, restart: true, check: yes("other devices on the network"),
+    lan: { group: "Files and port", label: "Other devices on the network", kind: "bool", default: false, check: yes("other devices on the network"),
         says: "Programs on your network's other devices may use the model too, with a key: the Engine screen shows this PC's address there, the key and each program's settings, under \"Use it from other programs\", which has this switch too (KEYHOLE_LAN_KEY). The engine that runs takes it at once, its model and context kept. Windows may ask once whether keyhole-engine may be reached: allow it on private networks. Nothing is encrypted on the way, so use it in a network you trust. Off: this PC's programs only." },
     models: { group: "Files and port", label: "Model files", kind: "folder", by: "models beside the scripts", restart: true, check: v => (v === "" ? v : folder(v)),
         says: "The folder that holds the model folders (Qwen3.8-Flash-Next-GGUF and the others)." },
@@ -251,33 +251,118 @@ export function launch(set, word) {
 /** The advanced settings as the page shows them: everything but the checks. */
 export const described = () => Object.entries(ADVANCED).map(([key, { check, ...item }]) => ({ key, ...item }));
 
-/** The settings kept in `file`. A file that cannot be read, or holds a value its check refuses, gives that
- *  setting's default (a folder that is gone, for instance); the file is written again at the next change. */
+/** The settings that name a folder or a file of this PC, by `folder`'s and `file`'s checks. */
+const PATHS = ["folder", "models", "lora", "lora35"];
+/** A whole path by its form alone, as those checks take one. */
+const formed = v => typeof v === "string" && !!v && v.length <= 1000 && path.isAbsolute(v) && !/[\0\r\n]/.test(v);
+/** The form of the settings' file this version writes (`v`); a file of a later form is a later version's. */
+const FORM = 2;
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+/** `text` written to `to`: flushed to the drive under another name first, then given the name, so that a power cut
+ *  leaves the file as it was or as it is now, never half written or read as zeros. A rename refused for a moment (on
+ *  Windows, an antivirus or a backup program that has the file open) is tried again for half a second. */
+function written(to, text) {
+    const part = to + ".part", out = fs.openSync(part, "w");
+    try {
+        fs.writeSync(out, text);
+        fs.fsyncSync(out);
+    } finally {
+        fs.closeSync(out);
+    }
+    for (let tries = 0; ; tries++) {
+        try { return fs.renameSync(part, to); } catch (e) {
+            if (tries === 10 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+            Atomics.wait(PAUSE, 0, 0, 50);
+        }
+    }
+}
+
+/** The settings kept in `file`. A value its check refuses gives that setting's default; a folder or a file that is not
+ *  there as the file is read (a drive not plugged in, a share not reached) is kept as it was written, by its form alone,
+ *  and is said to be absent (`absent`): put back to its default, the next downloads of tens of GB would go to Keyhole's
+ *  own drive. A file that cannot be read or is damaged gives every default; one of a later version gives the settings
+ *  this version knows. Such a file, and one that held a value refused, is kept as it was under another name beside it
+ *  (settings.json.bad, or settings.json.v3 for a later version's) before anything is written over it, and `trouble` says
+ *  so. Every write is flushed before it takes the file's name. */
 export function store(file) {
     const defaults = () => Object.fromEntries(Object.entries(ALL).map(([key, s]) => [key, s.default]));
-    let held = { ...defaults(), recent: [] };
-    try {
-        const was = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (was?.v === 1 || was?.v === 2) {
+    let held = { ...defaults(), recent: [] }, trouble = null, text = null;
+    try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") trouble = { why: `it could not be read (${e.code ?? e.message})`, as: "bad", all: true }; }
+    if (text !== null) {
+        let was = null;
+        try { was = JSON.parse(text); } catch {}
+        const form = was !== null && typeof was === "object" && !Array.isArray(was) && Number.isInteger(was.v) && was.v >= 1 ? was.v : 0;
+        if (!form) trouble = { why: "it was damaged", as: "bad", all: true };
+        else {
             // A file of the first form kept every default as a value, RAM's 24 GB too: that is the scripts' own choice
             // now, the same 24 for every word of then.
             if (was.v === 1 && was.ramGb === 24) delete was.ramGb;
             // The MCP server was one name ("" for none) until several could be switched on.
             if (typeof was.mcp === "string") was.mcp = was.mcp ? [was.mcp] : [];
-            for (const [key, s] of Object.entries(ALL)) try { if (key in was) held[key] = s.check(was[key]); } catch {}
+            const refused = [];
+            for (const [key, s] of Object.entries(ALL)) {
+                if (!(key in was) || key === "own") continue;
+                if (was[key] === s.default) { held[key] = s.default; continue; } // a setting not set is written as its default (null: the scripts' own choice)
+                try { held[key] = s.check(was[key]); } catch {
+                    if (PATHS.includes(key) && formed(was[key]) && !fs.existsSync(was[key])) held[key] = was[key]; // not there now: kept
+                    else refused.push((ADVANCED[key]?.label ?? key).replace(/^The /, "the "));
+                }
+            }
             // Each model of one's own by itself, its files by their form: one whose drive is not there now stays kept.
-            if (Array.isArray(was.own)) held.own = was.own.flatMap(p => { try { return [profile(p, false)]; } catch { return []; } }).slice(0, OWN_MOST);
+            if ("own" in was) {
+                const own = (Array.isArray(was.own) ? was.own : [null]).flatMap(p => { try { return [profile(p, false)]; } catch { return []; } });
+                held.own = own.slice(0, OWN_MOST);
+                if (held.own.length < (Array.isArray(was.own) ? was.own.length : 1)) refused.push("models of one's own");
+            }
             held.recent = (Array.isArray(was.recent) ? was.recent : []).flatMap(dir => { try { return [folder(dir)]; } catch { return []; } }).slice(0, 6);
+            if (form > FORM) trouble = { why: `it was written by a later version of Keyhole (its form ${form}), and only the settings this version knows were read`, as: `v${form}` };
+            else if (refused.length) trouble = { why: `it held values this version of Keyhole does not take (${refused.join(", ")}), which have their defaults now`, as: "bad" };
         }
-    } catch {}
+    }
+    // The file as it was, under a name of its own beside it: the first free one, or one that holds these bytes already
+    // (each start that reads the same file finds its copy). A file that could not be read is copied once it can be.
+    let aside = null;
+    if (trouble) {
+        for (let n = 1; !aside; n++) {
+            const name = `${file}.${trouble.as}${n > 1 ? `-${n}` : ""}`;
+            let had = null;
+            try { had = fs.readFileSync(name, "utf8"); } catch {}
+            if (had === null || (text !== null && had === text) || n === 20) aside = name;
+        }
+        trouble.kept = aside;
+    }
+    let owed = !!trouble; // the copy is still to be made
+    const keepAside = () => {
+        if (!owed) return;
+        let bytes = text;
+        if (bytes === null) {
+            try { bytes = fs.readFileSync(file, "utf8"); } catch (e) {
+                if (e.code === "ENOENT") return void (owed = false);
+                throw Object.assign(new Error(`the settings could not be written: ${path.basename(file)} could not be read (${e.code ?? e.message}), and it is not written over before it is kept`), { status: 500 });
+            }
+        }
+        let had = null;
+        try { had = fs.readFileSync(aside, "utf8"); } catch {}
+        if (had !== bytes) written(aside, bytes);
+        owed = false;
+    };
+    try { keepAside(); } catch {} // else before the first write
     const save = () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file + ".part", JSON.stringify({ v: 2, ...held }, null, 1));
-        fs.renameSync(file + ".part", file);
+        keepAside();
+        written(file, JSON.stringify({ v: FORM, ...held }, null, 1));
     };
+    /** Whether a setting's folder or file is there now. */
+    const there = key => { try { ALL[key].check(held[key]); return true; } catch { return false; } };
     return {
         file,
         get: () => structuredClone(held),
+        /** The settings that name a folder or a file which is not there now, each by its key and its path as kept. */
+        absent: () => PATHS.filter(key => held[key] && !there(key)).map(key => ({ key, path: held[key] })),
+        /** What was wrong with the file as it was read, and where it is kept as it was; null where nothing was. */
+        trouble: () => trouble && { why: trouble.why, kept: trouble.kept,
+            says: `The settings file could not be taken whole: ${trouble.why}${trouble.all ? ", so Keyhole started with its default settings" : ""}. `
+                + (owed ? `It is kept as ${trouble.kept} before anything is written over it.` : `The file as it was is kept as ${trouble.kept}.`) },
         /** Changes the settings `patch` names, each by its check; refuses the whole patch if one fails. `null` is the default. */
         set(patch) {
             if (typeof patch !== "object" || patch === null || Array.isArray(patch)) throw refuse("settings are given as names and values");

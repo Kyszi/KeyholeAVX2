@@ -78,6 +78,7 @@
 .fit.good { color: var(--good); }
 .fit.warm { color: var(--warm); }
 .tag.good { background: var(--good-soft); color: var(--good); text-transform: none; letter-spacing: 0; white-space: nowrap; } /* a fact of the records, read as words */
+.tag.away { white-space: nowrap; } /* a setting's folder or file that is not there now */
 .bad-words { color: var(--bad); }
 
 /* The shelf: where the experts will sit, one scale for the three tiers: the rows share their columns (a subgrid), so

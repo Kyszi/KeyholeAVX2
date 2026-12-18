@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { take } from "../engine/rig.mjs";
+import { watched } from "../engine/serve.mjs";
 import { ITEMS, where } from "./catalog.mjs";
 import { free, present } from "./download.mjs";
 import { sha256 } from "./hash.mjs";
@@ -62,7 +63,7 @@ export function maker({ folder, root, engine, tell, running, done = () => {}, sa
             fs.rmSync(part, { force: true });
             Object.assign(job, { state: "making", got: 0, of: 0, since: Date.now() });
             tell();
-            await make(item.recipe, at(from, from.shards[0]), part, abort.signal);
+            await make(item.recipe, at(from, from.shards[0]), part, abort.signal, rig);
             Object.assign(job, { state: "checking", got: 0, of: first.size });
             tell();
             let last = 0;
@@ -93,10 +94,13 @@ export function maker({ folder, root, engine, tell, running, done = () => {}, sa
     }
 
     /** The engine's command, its progress read from its lines ("[i/n] name"), ended if the make is stopped. Resolves when
-     *  it has ended well; otherwise rejects with its last line of errors. */
-    function make(recipe, input, output, signal) {
+     *  it has ended well; otherwise rejects with its last line of errors. A make uses no GPU, so it is ended at once,
+     *  with no stop file; its watcher (engine/watch.mjs) ends it if this process is gone, and frees the rig held for it
+     *  (`rig`), so that it never runs on alone on every CPU thread beside the next start's engine. */
+    function make(recipe, input, output, signal, rig) {
         return new Promise((resolve, reject) => {
             const child = spawn(engine[0], [...engine.slice(1), "make", recipe, input, output], { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+            watched(child, "", rig);
             let err = "", out = "", last = 0;
             const stop = () => child.kill();
             signal.addEventListener("abort", stop, { once: true });

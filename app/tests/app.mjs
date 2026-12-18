@@ -14,7 +14,7 @@ import { shellEnv } from "../app.mjs";
 import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
-import { take } from "../engine/rig.mjs";
+import { began, take } from "../engine/rig.mjs";
 import { fit, ramMost } from "../fit.mjs";
 import { FILES, STARTS } from "../models/catalog.mjs";
 import { start } from "../host/start.mjs";
@@ -32,7 +32,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const { home, repo, work, other, port: free, log, lock, starts, alive, engine } = await scratch("keyhole-app-");
 
 process.chdir(work);
-const settings = store(path.join(home, "settings", "settings.json"));
+// The settings, and a switch that has their file refused (as an antivirus or a backup program that holds it refuses a
+// rename): what the app does with a start that fails inside it.
+const keptSettings = store(path.join(home, "settings", "settings.json"));
+let refusing = false;
+const settings = { ...keptSettings, set: patch => { if (refusing) throw Object.assign(new Error("EPERM: operation not permitted, rename 'settings.json.part' -> 'settings.json'"), { code: "EPERM" }); return keptSettings.set(patch); } };
 // Claude Code's terminal, without a window: Git's bash runs code.sh, with a scripted `claude` first on the PATH, which
 // notes its arguments, its folder and the variables it was given, and ends when the check says so.
 const bin = path.join(home, "bin"), claudeSaw = path.join(home, "claude-saw.json");
@@ -211,6 +215,68 @@ try {
     for (const word of [...state.app.modes.map(m => m.word), ""]) assert.deepStrictEqual(await dry(word, { KEYHOLE_MCP: "fake" }), await dry(word), word || "no word");
     assert.deepStrictEqual(await dry("qwen"), ["bash code.sh models/Qwen3.8-Flash-Next-GGUF/Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf engine/fixtures/qwen-warm-wiki-1200.bin --ctx 32768 --ram-gb 24 --no-wait 0 --\n", "", 0]);
 
+    // 2c. A start that fails inside the app ends as a start that could not begin: its error is the page's words, the rig is
+    // free, and the host goes on. The settings' file refused at the start's first step; then the engine's log that cannot
+    // be opened, once the rig is taken.
+    refusing = true;
+    assert.deepStrictEqual(await post("/api/app/start", { mode: "qwen", folder: work }), { status: 200 });
+    await until(s => s.app.phase === "ended", "the failed start");
+    refusing = false;
+    assert.match(state.app.why, /^the app could not start the engine: EPERM: operation not permitted, rename/);
+    const logKept = fs.existsSync(log) && (fs.renameSync(log, log + ".kept"), true);
+    fs.mkdirSync(log, { recursive: true }); // a folder where the engine's log goes: it cannot be opened
+    assert.deepStrictEqual(await post("/api/app/start", { mode: "qwen", folder: work }), { status: 200 });
+    await until(s => s.app.phase === "ended" && /^the app could not start the engine: EISDIR/.test(s.app.why), "the start whose log cannot be opened");
+    assert.deepStrictEqual([fs.existsSync(lock), starts().length, (await post("/api/app/check")).status], [false, 0, 200]);
+    fs.rmdirSync(log);
+    if (logKept) fs.renameSync(log + ".kept", log);
+    // And a failure that nothing caught (a promise rejected with no one waiting for it) is the log's line, not the app's
+    // end: app/main.mjs turns that on (app/logs.mjs).
+    const steadied = spawnSync(process.execPath, ["--input-type=module", "-e", `import { steady } from ${JSON.stringify(new URL("../logs.mjs", import.meta.url).href)}; steady(); `
+        + `Promise.reject(new Error("nobody waited for this")); setTimeout(() => console.log("still here"), 100);`], { encoding: "utf8" });
+    assert.deepStrictEqual([steadied.status, steadied.stdout.trim(), /a failure that nothing caught; the app goes on: Error: nobody waited for this/.test(steadied.stderr)], [0, "still here", true], steadied.stderr);
+
+    // 2d. A folder or a file the settings name, on a drive that is not plugged in: the setting keeps it, the page is told it
+    // is not there, nothing is downloaded or started in its place, and it is used again once it is back.
+    const away = path.join(home, "external models");
+    fs.mkdirSync(away);
+    await post("/api/app/settings", { set: { models: away } });
+    fs.renameSync(away, away + " (unplugged)");
+    await post("/api/app/settings", { set: { look: "dark" } }); // any change: the settings are written, and the page told
+    await until(s => s.app.absent?.length === 1, "the folder said to be absent");
+    const awayWords = `${away} is not there: plug in its drive, or choose another folder for the models`;
+    assert.deepStrictEqual([state.app.absent, state.app.starts.qwen.error, await post("/api/app/download", { file: "Qwen3.8-Flash-Next-IQ4_NL" })],
+        [[{ key: "models", path: away }], `${away} is not there: plug in its drive, or choose another in the settings`, { status: 409, error: awayWords }]);
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(settings.file, "utf8")).models, store(settings.file).get().models, store(settings.file).absent()], [away, away, [{ key: "models", path: away }]]);
+    await post("/api/app/start", { mode: "qwen", folder: work });
+    await until(s => s.app.phase === "ended" && s.app.why.startsWith(away), "the start refused");
+    assert.strictEqual(starts().length, 0);
+    fs.renameSync(away + " (unplugged)", away);
+    await post("/api/app/settings", { set: { look: "dark" } });
+    await until(s => !s.app.absent.length && !s.app.starts.qwen.error, "the folder back");
+    await post("/api/app/settings", { set: { models: null } });
+    // The settings' file alone: the working folder and a LoRA adapter not there are kept too (a file of one's own was
+    // already). A file that is damaged, of a later version, or that held a value refused, is kept as it was beside it
+    // (the same copy at each read of the same file) before anything is written over it, and the page is told.
+    const box = path.join(home, "settings-box"), boxed = path.join(box, "settings.json"), gone = path.join(home, "gone");
+    fs.mkdirSync(box);
+    fs.writeFileSync(boxed, JSON.stringify({ v: 2, folder: gone, lora: path.join(gone, "a.gguf"), effort: "high" }));
+    assert.deepStrictEqual([store(boxed).get().folder, store(boxed).get().lora, store(boxed).absent().map(a => a.key), store(boxed).trouble()], [gone, path.join(gone, "a.gguf"), ["folder", "lora"], null]);
+    const good = { v: 2, mode: "qwen4-35b-iq4xs", effort: "high", port: 8099, lan: true, lanKey: "A".repeat(32) };
+    for (const [what, text, aside, said, read] of [
+        ["cut short", JSON.stringify(good).slice(0, 40), "settings.json.bad", /^The settings file could not be taken whole: it was damaged, so Keyhole started with its default settings\. The file as it was is kept as .*settings\.json\.bad\.$/, ["qwen", 8080]],
+        ["zeros", "\0".repeat(200), "settings.json.bad-2", /it was damaged/, ["qwen", 8080]],
+        ["a later version's", JSON.stringify({ ...good, v: 3, newer: { x: 1 } }), "settings.json.v3", /it was written by a later version of Keyhole \(its form 3\), and only the settings this version knows were read\./, ["qwen4-35b-iq4xs", 8099]],
+        ["a port as text", JSON.stringify({ ...good, port: "8099" }), "settings.json.bad-3", /it held values this version of Keyhole does not take \(the engine's port\), which have their defaults now/, ["qwen4-35b-iq4xs", 8080]],
+    ]) {
+        fs.writeFileSync(boxed, text);
+        const s1 = store(boxed);
+        assert.deepStrictEqual([s1.trouble().kept, said.test(s1.trouble().says), [s1.get().mode, s1.get().port], fs.readFileSync(path.join(box, aside), "utf8")], [path.join(box, aside), true, read, text], what);
+        assert.strictEqual(store(boxed).trouble().kept, path.join(box, aside), what); // read again: the same copy
+        s1.set({ look: "light" });
+        assert.deepStrictEqual([JSON.parse(fs.readFileSync(boxed, "utf8")).v, fs.readFileSync(path.join(box, aside), "utf8"), store(boxed).trouble(), fs.readdirSync(box).some(f => f.endsWith(".part"))], [2, text, null, false], what);
+    }
+
     // 3. A start: the scripts take the rig (the scratch copy's own lock), start the engine with the mode's flags and
     // the context as chat.sh has them, and the chat window works on it. The choices are kept for the next start.
     let t0 = Date.now();
@@ -322,17 +388,25 @@ try {
     await sleep(300);
     assert.deepStrictEqual([fs.readdirSync(path.join(repo, "results", "cache", "rig.queue")), fs.existsSync(path.join(lock, "who")), starts().length], [[], true, 5]);
     fs.rmSync(lock, { recursive: true });
-    // A holder ended with all it had started, or with the PC, frees nothing. Its line names its process: one that has been
-    // gone for a while (10 s, 0.3 s here) loses its lock to the next waiter, and one that runs keeps it.
-    const held = pid => { fs.mkdirSync(lock, { recursive: true }); fs.writeFileSync(path.join(lock, "who"), `owner, since 12:00:00: serve (process ${pid})\n`); };
+    // A holder ended with all it had started, or with the PC, frees nothing. Its line names its process and when that
+    // process began: one that has been gone for a while (10 s, 0.3 s here) loses its lock to the next waiter, and so does
+    // one whose id another process has now (one that began at another time, as after a reboot); one that runs keeps it,
+    // as does one whose line, written before the time was added, names its process alone.
+    const held = (pid, when) => { fs.mkdirSync(lock, { recursive: true }); fs.writeFileSync(path.join(lock, "who"), `owner, since 12:00:00: serve (process ${pid}${when ? `, began ${when}` : ""})\n`); };
     held(spawnSync(process.execPath, ["-e", ""]).pid);
-    const asked7 = Date.now(), rig = await take(repo, { gone: 300 });
-    assert.ok(Date.now() - asked7 >= 300 && rig.line.endsWith(`: serve (process ${process.pid})`), rig.line);
+    const asked7 = Date.now(), rig = await take(repo, { gone: 300 }), mine7 = await began(process.pid);
+    assert.ok(Date.now() - asked7 >= 300 && mine7 > 0 && rig.line.endsWith(`: serve (process ${process.pid}, began ${mine7})`), rig.line);
     rig.release();
     assert.strictEqual(fs.existsSync(lock), false);
-    held(process.pid);
-    assert.deepStrictEqual([await take(repo, { gone: 300, signal: AbortSignal.timeout(1500) }), fs.existsSync(path.join(lock, "who"))], [null, true]);
-    fs.rmSync(lock, { recursive: true });
+    held(process.pid, mine7 - 60000); // this process's id, under another start: not this process's lock
+    const reused7 = Date.now(), again7 = await take(repo, { gone: 300, signal: AbortSignal.timeout(5000) });
+    assert.ok(again7 && Date.now() - reused7 >= 300, "a lock under a process id that another process has now was not cleared");
+    again7.release();
+    for (const when of [mine7, 0]) {
+        held(process.pid, when);
+        assert.deepStrictEqual([await take(repo, { gone: 300, signal: AbortSignal.timeout(1500) }), fs.existsSync(path.join(lock, "who"))], [null, true], `began ${when}`);
+        fs.rmSync(lock, { recursive: true });
+    }
 
     // 7b. Settings. A further switch is a KEYHOLE_ variable the scripts or the engine know, with a value of plain
     // characters: nothing of the system's (PATH, NODE_OPTIONS, a loader's), nothing a control sets, nothing that a

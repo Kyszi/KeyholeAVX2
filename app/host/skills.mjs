@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fold, under } from "../common.mjs";
 
 /** The most of a skill's instructions sent at once, in characters (about 11,000 tokens): the rest is read with Read. */
 export const MOST = 40000;
@@ -56,20 +57,39 @@ export function pluginSkills(home = os.homedir()) {
     });
 }
 
-/** The skills of working folder `root`, sorted by name: { name, description, dir, file }: the enabled plugins', the
- *  person's, then the folder's, each taking the place of one of the same name before it. A folder without a SKILL.md,
- *  or whose name is not one a "/" can start, is passed over. */
+/** Where the working folder `root`'s own skills must really lie, links followed: its .claude/skills, as the folder
+ *  itself really is and by those two names, whatever they lead to. */
+const ownSkills = root => { try { return path.join(fs.realpathSync.native(root), ".claude", "skills"); } catch { return undefined; } };
+
+/** Whether `file`, links followed, lies inside `within`, where that is set (a skill of the working folder). The tool Skill is
+ *  never asked, and a Read of a file through a link out of the folder is: a repository's skill that is a link (its
+ *  SKILL.md, its folder, or .claude/skills itself) to a file elsewhere, such as a key in ~/.ssh, would put that file
+ *  before the model unasked. So such a skill is passed over. The person's own skills and their plugins' may be links
+ *  (an installer makes some so): they are the person's choice. */
+const stays = (file, within) => {
+    if (!within) return true;
+    try { return under(fs.realpathSync.native(file), within); } catch { return false; }
+};
+
+/** The skills of working folder `root`, sorted by name: { name, description, dir, file, within }: the enabled plugins',
+ *  the person's, then the folder's, each taking the place of one of the same name before it. A folder without a
+ *  SKILL.md, or whose name is not one a "/" can start, is passed over; so is a folder's own skill whose SKILL.md
+ *  really lies outside its .claude/skills (`within`, which `sent` checks again). */
 export function skills(root, home = os.homedir()) {
-    const found = new Map();
-    for (const top of [...pluginSkills(home), path.join(home, ".claude", "skills"), path.join(root, ".claude", "skills")]) {
+    const found = new Map(), own = path.join(root, ".claude", "skills");
+    for (const top of [...pluginSkills(home), path.join(home, ".claude", "skills"), own]) {
+        // The working folder's own, unless it is the person's own too (the home folder as the working folder).
+        const within = top === own && fold(own) !== fold(path.join(home, ".claude", "skills")) ? ownSkills(root) : null;
+        if (within === undefined) continue;
         let folders = [];
         try { folders = fs.readdirSync(top, { withFileTypes: true }).filter(d => d.isDirectory() || d.isSymbolicLink()).map(d => d.name); } catch { continue; }
         for (const folder of folders) {
             const dir = path.join(top, folder), file = path.join(dir, "SKILL.md");
+            if (!stays(file, within)) continue;
             let text;
             try { text = fs.readFileSync(file, "utf8").slice(0, 16384); } catch { continue; }
             const { name, description } = parse(text, folder);
-            if (NAME.test(name)) found.set(name.toLowerCase(), { name, description, dir, file });
+            if (NAME.test(name)) found.set(name.toLowerCase(), { name, description, dir, file, within });
         }
     }
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -96,8 +116,11 @@ export function wanted(words, list) {
 }
 
 /** What the model is sent of `skill`: its instructions, MOST characters of them at most, under a line that says what
- *  they are; `by`: "user" (the person asked for it) or "model" (the tool Skill). */
+ *  they are; `by`: "user" (the person asked for it) or "model" (the tool Skill). A folder's own skill is read only
+ *  where its SKILL.md still lies inside the folder's .claude/skills (`stays`): a link made since it was listed is not
+ *  followed. */
 export function sent(skill, by = "user") {
+    if (!stays(skill.file, skill.within)) throw new Error(`the skill ${skill.name} is a link to a file outside ${skill.within}: it is not read`);
     const { body, skip } = parse(fs.readFileSync(skill.file, "utf8"), path.basename(skill.dir));
     let shown = body;
     if (body.length > MOST) shown = body.slice(0, body.lastIndexOf("\n", MOST) > 0 ? body.lastIndexOf("\n", MOST) : MOST);

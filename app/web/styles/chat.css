@@ -153,6 +153,7 @@ details.tool img { max-width: 100%; max-height: 280px; border-radius: 6px; }
 @keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
 .ask-title { font-weight: 600; }
 .ask-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-buttons .btn { max-width: 100%; height: auto; min-height: 26px; padding-block: 3px; white-space: normal; overflow-wrap: anywhere; text-align: start; } /* a folder's whole path on a button wraps inside the box */
 .ask-buttons .btn.risky { color: var(--bad); border-color: transparent; }
 .ask-buttons .apart { margin-left: auto; } /* everything, apart from the answers about this one call */
 .ask-buttons.several { flex-direction: column; gap: 4px; }

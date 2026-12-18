@@ -66,13 +66,14 @@ function extrasLine(app, m) {
 
 export function drawModels(root) {
     const app = page.state.app, s = app.settings, lines = app.checks?.lines ?? [];
-    const key = [JSON.stringify(app.checks), s.models, app.phase, JSON.stringify(app.models), JSON.stringify(app.fits), JSON.stringify(app.make), said, sure,
+    const key = [JSON.stringify(app.checks), s.models, JSON.stringify(app.absent), app.phase, JSON.stringify(app.models), JSON.stringify(app.fits), JSON.stringify(app.make), said, sure,
         app.make?.state === "making" && Math.floor(Date.now() / 1000)].join("|");
     if (key === drawnFor && root.dataset.screen === "models") return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [key, "models"];
     const rest = lines.filter(l => !isFile(l));
     const folder = app.models?.[0]?.folder?.replace(/[\\/][^\\/]+$/, "") ?? (s.models || "models beside Keyhole");
     const here = (app.models ?? []).filter(i => i.here && (app.catalog ?? []).some(m => m.files.some(f => f.id === i.id)));
+    const away = (app.absent ?? []).find(a => a.key === "models"); // the settings' folder, on a drive not plugged in: kept, and nothing is written there
     drawn(root,
         head("Models", "The model files the engine reads: each checked by its SHA-256 when it comes, from its repository at the revision Keyhole was built with. The Start page lists those on this PC, with their modes.",
             el("button", { type: "button", class: "btn", "data-name": "pick-models", onclick: async () => {
@@ -81,6 +82,7 @@ export function drawModels(root) {
                 again(answer.status === 200 ? "" : `${answer.error}.`); // a dialog closed without a choice says nothing
             } }, "Change folder…")),
         el("p", { class: "models-folder" }, el("span", {}, "In"), el("code", { class: "path", title: folder }, folder), el("span", {}, `· ${here.length} ${here.length === 1 ? "file" : "files"} here, ${gb(here.reduce((n, i) => n + i.size, 0))}`)),
+        away && el("p", { class: "notice warm", "data-name": "models-away", role: "status" }, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder."),
         said && el("p", { class: "notice bad", role: "alert" }, said),
         (app.catalog ?? []).map(m => el("section", { class: "card model", "aria-label": m.name },
             el("div", { class: "card-head" }, el("h2", {}, m.name), el("span", { class: "card-note" }, `${m.files.length} files`)),

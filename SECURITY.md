@@ -79,7 +79,7 @@ search and fetch" and "A tool that writes a file", their "Not tested").
   `.claude` by any of their names (Windows' short names `GIT~1` and `CLAUDE~1`, a stream such as
   `.git::$INDEX_ALLOCATION`, a junction that leads there). Creating never overwrites a file from before the session (a file that the tool itself
   wrote in this session is written anew), and a replace that would drop more than half of a file is
-  refused and asked about.
+  refused and asked about. The content of a refused call is kept for a file of its name alone.
 - **`mcp__web__search`** sends the query to DuckDuckGo's HTML page and returns 8 results.
 - **`mcp__web__fetch`** fetches a page by `http` or `https` and returns it as text, 6,000 characters
   a call, marked as untrusted. It fetches nothing on this PC or its network: not an address written
@@ -117,7 +117,16 @@ folder it is started in. What follows is that file's own rules (its header, and 
   (whose pictures it also shows) and, for a project's own server, `http://localhost`.
 - **What the model may do, and what you are asked first:**
   - reading (Read, Glob, Grep) inside the working folder is free; outside it, or through a link that
-    leads out, it is asked, and an answer for the session allows that folder;
+    leads out, it is asked with the whole path and where a link on the way leads, and an answer for the
+    session allows that folder, which its button names whole; no such answer is offered where the folder,
+    by its name or where a link leads, is a wide one (below: your home folder or one that holds it, a
+    drive, Windows' and programs' folders, where programs keep their settings), so that one click cannot
+    free the home folder, `~/.ssh` with it;
+  - a skill (`.claude/skills/NAME/SKILL.md`) is sent to the model without a question: by `/NAME`, by its
+    name in a message, or by the tool Skill. One of the working folder is read only where its `SKILL.md`,
+    links followed, lies inside that folder's `.claude/skills`; one that leads elsewhere is passed over,
+    so a repository cannot have a file outside it read unasked through a skill. Your own skills
+    (`~/.claude/skills`) and your Claude Code plugins' may be links;
   - writing (Write, Edit) inside the folder is asked once a session; outside it, through a link out,
     or in `.git` or `.claude` by any of their names, never, whatever was allowed;
   - every shell command is shown and asked; an answer for the session allows that exact text; a
@@ -148,7 +157,11 @@ folder it is started in. What follows is that file's own rules (its header, and 
     pane, and while **Network** is off the browser's requests beyond this PC go to a proxy that is
     not there; a page that has gone to another address is not shown to the model;
   - in a folder that is your home folder, holds it, is a whole drive, belongs to Windows or to
-    installed programs, or holds Keyhole itself, every read and every write is asked, one at a time;
+    installed programs, holds Keyhole itself, or is where programs keep their settings or holds such a
+    folder (`%APPDATA%`, `%LOCALAPPDATA%` but its folder of temporary files, Keyhole's own folder of
+    them; `~/.config` and `~/.local/share` on Linux), every read and every write is asked, one at a time:
+    a file there can run later, or be a setting a program obeys at its next start (Keyhole's
+    `settings.json` says whether you are asked);
   - the page has a switch that stops all asking.
 - **`git` in a work folder inside Keyhole's own folder** finds no repository unless that folder has
   one of its own: the host sets `GIT_CEILING_DIRECTORIES` to Keyhole's folder for the commands it

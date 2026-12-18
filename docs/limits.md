@@ -48,7 +48,9 @@ of this page.
 - **End an engine through its script.** Ended in the middle of its GPU work (by bash's `kill`, for one), a writing
   engine made Windows reset the GPU's engine 2 times in 4; asked to stop first (`KEYHOLE_STOP`), as the scripts and the
   app do, 0 times in 10. Ctrl+C in a terminal asks the same way but was not measured (`results/qwen-vram.md`, "How an
-  engine ends").
+  engine ends"). On Windows an engine the app or `keyhole-cli` started ends with their process when that is ended
+  hard (in the Task Manager, for one), not asked: Windows ends what Node.js started with it. Elsewhere the engine's
+  watcher asks it.
 - **Locking RAM can fail** right after another engine or a large program ended: 2 of 6 loads in a release check, 3 of
   36 earlier session logs. The engine then takes less RAM, and a session with RAM not locked at all wrote its first
   reply at 26.3 tok/s where the records had 30.8 (`results/qwen-check.md`).

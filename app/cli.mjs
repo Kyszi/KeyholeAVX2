@@ -102,6 +102,9 @@ function progress(out = process.stderr) {
  *  already is left as it is. `get` and `engine`: the downloads' and the makes' own, or a check's stand-ins. */
 export async function pull(name, given, { engine = [engineExe()], get } = {}) {
     const start = startOf(name), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
+    // The app's models' folder on a drive that is not plugged in: nothing goes to another drive in its place.
+    const away = (given.absent ?? []).find(a => a.key === "models");
+    if (away && fold(path.resolve(away.path)) === fold(folder)) throw new Error(`${away.path}, the models' folder of the app's settings, is not there: plug in its drive, or name another with --models`);
     const running = () => !process.env.KEYHOLE_RIG_HELD && fs.existsSync(lock); // an engine may read the files, or a job holds this PC
     const show = progress(), item = id => ITEMS.find(i => i.id === id);
     let current = "", stopped = false;
@@ -171,9 +174,10 @@ export async function main(argv, own = {}) {
     }
     const [command, name, more] = words, run = { pull, serve }[command];
     if (more !== undefined || (command === "list" ? name !== undefined : !run || json) || (lan && command !== "serve")) { say(USAGE); return 2; }
-    const kept = store(path.join(DATA, "settings.json"));
+    const kept = store(path.join(DATA, "settings.json")), trouble = kept.trouble();
+    if (trouble) say(trouble.says);
     if (lan && !kept.get().lanKey) kept.set({ lanKey: null }); // one is made, and kept for the next start
-    const given = { flags, settings: { ...kept.get(), ...(lan && { lan }) }, pc: await parts() };
+    const given = { flags, settings: { ...kept.get(), ...(lan && { lan }) }, absent: kept.absent(), pc: await parts() };
     if (run) return run(name, given, own);
     const list = models(given), wide = Math.max(...list.models.map(m => m.name.length));
     if (json) console.log(JSON.stringify(list, null, 2));

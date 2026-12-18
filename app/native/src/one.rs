@@ -1,6 +1,8 @@
 //! One app at a time, and the message box. The first start holds a named mutex for as long as it runs, its host's end
 //! included. A second start brings the first one's window to the front and ends; if the first one has no window any
-//! more (it is closing, and its host is stopping the engine), the second waits for it to end, then starts.
+//! more (it is closing, and its host is stopping the engine), the second waits for it to end, then starts. If the first
+//! one's host waits for Claude Code's terminal, which keeps the engine until it is closed (`waits`), the second says so
+//! and ends.
 //!
 //! On Linux the same, without Windows' mutex and window class: the first start holds a lock file in the user's runtime
 //! folder for as long as it runs, and listens on a socket beside it; a second start says so on the socket, and the
@@ -8,6 +10,31 @@
 
 /// The window's class, by which a second start finds it (Windows; Linux has no window classes to find).
 pub const CLASS: &str = "Keyhole.App";
+
+/// What a second start says while the first one's host waits for Claude Code's terminal.
+const WAITS: &str = "Keyhole is still running for Claude Code: its window was closed while Claude Code's terminal was open, and the engine stays until that terminal is closed. Close the terminal, then start Keyhole again.";
+
+/// The mark of a host that waits for Claude Code's terminal: a file in the app's data folder, there while it waits.
+fn mark() -> std::path::PathBuf {
+    data().join("Keyhole").join("claude-waits")
+}
+
+/// Marks, or unmarks, that this program's host waits for Claude Code's terminal before it ends, for a second start to
+/// read. A mark left by a start that ended without removing it is removed by the next start that holds the app.
+pub fn waits(on: bool) {
+    let mark = mark();
+    if on {
+        let _ = mark.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(&mark, "");
+    } else {
+        let _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Whether the start that holds the app has marked that its host waits for Claude Code's terminal.
+fn waiting() -> bool {
+    mark().is_file()
+}
 
 #[cfg(windows)]
 pub use self::windows::*;
@@ -22,6 +49,7 @@ mod windows {
 
     const MUTEX: &str = "Local\\Keyhole.App";
     const ERROR_ALREADY_EXISTS: u32 = 183;
+    const WAIT_TIMEOUT: u32 = 0x102;
     const SW_RESTORE: i32 = 9;
 
     /// A start finds Keyhole's files missing.
@@ -55,12 +83,13 @@ mod windows {
     }
 
     /// Whether this start goes on: true once it holds the app, false when it has brought the first one's window to the
-    /// front. The mutex is never released: it goes with this process.
+    /// front, or said that the first one runs on for Claude Code. The mutex is never released: it goes with this process.
     pub fn hold() -> bool {
         // Safety: the strings are NUL-terminated UTF-16 that live through each call; the handles are the system's.
         unsafe {
             let mutex = CreateMutexW(null(), 1, wide(MUTEX).as_ptr());
             if mutex.is_null() || GetLastError() != ERROR_ALREADY_EXISTS {
+                super::waits(false);
                 return true;
             }
             let window = FindWindowW(wide(CLASS).as_ptr(), null());
@@ -71,8 +100,18 @@ mod windows {
                 SetForegroundWindow(window);
                 return false;
             }
-            // The first one is closing: it ends within crate::HOST_ENDS and a little more.
-            WaitForSingleObject(mutex, 40_000);
+            // The first one is closing: it ends within crate::HOST_ENDS and a little more, unless its host waits for
+            // Claude Code's terminal (marked a moment after its window closed: looked for while this one waits).
+            for _ in 0..200 {
+                if super::waiting() {
+                    say(super::WAITS);
+                    return false;
+                }
+                if WaitForSingleObject(mutex, 200) != WAIT_TIMEOUT {
+                    super::waits(false);
+                    return true;
+                }
+            }
             true
         }
     }
@@ -143,13 +182,15 @@ mod linux {
     }
 
     /// Whether this start goes on: true once it holds the app, false when the first one has been told to bring its
-    /// window to the front. If the first one has no window any more (it is closing), this one waits for it to end.
+    /// window to the front, or said to run on for Claude Code. If the first one has no window any more (it is closing),
+    /// this one waits for it to end.
     pub fn hold() -> bool {
         let Ok(file) = OpenOptions::new().create(true).truncate(false).write(true).open(lock_file()) else {
             return true; // no runtime folder to hold the app in: this one runs
         };
         if file.try_lock().is_ok() {
             let _ = HELD.set(file);
+            super::waits(false);
             return true;
         }
         if let Ok(mut first) = UnixStream::connect(socket()) {
@@ -159,12 +200,18 @@ mod linux {
                 return false; // the first one's window is in front now
             }
         }
-        // The first one is closing: it ends within crate::HOST_ENDS and a little more.
+        // The first one is closing: it ends within crate::HOST_ENDS and a little more, unless its host waits for Claude
+        // Code's terminal (marked a moment after its window closed: looked for while this one waits).
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(40) {
             if file.try_lock().is_ok() {
                 let _ = HELD.set(file);
+                super::waits(false);
                 return true;
+            }
+            if super::waiting() {
+                say(super::WAITS);
+                return false;
             }
             std::thread::sleep(Duration::from_millis(200));
         }

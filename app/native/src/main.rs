@@ -1,7 +1,8 @@
 //! Keyhole.exe: the Keyhole app in a window of its own. It starts the app's host (`node app/main.mjs --app --shell`,
 //! with the Node.js beside it in runtime\ or the one on the PATH) with no console, shows the host's page in a WebView2
 //! window, opens Windows' folder and file dialogs when the host asks for them, and, when the window is closed, lets go
-//! of the host, which then stops the engine and ends as it does when the Edge window it can open instead is closed.
+//! of the host, which then stops the engine and ends as it does when the Edge window it can open instead is closed. A
+//! host whose engine Claude Code's terminal still uses ends only once that terminal is closed, and this program with it.
 //! One app at a time: a second start brings the first one's window to the front. An update the PC cut short is
 //! finished before the host starts (update.rs).
 //!
@@ -21,7 +22,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{RunEvent, Url};
 
-/// How long a closed window waits for its host to stop the engine and end, before ending it.
+/// How long a closed window waits for its host to stop the engine and end, before ending it; counted again from the end
+/// of a wait for Claude Code's terminal, which has no limit (host.rs, `wait`).
 const HOST_ENDS: Duration = Duration::from_secs(30);
 
 fn main() {
@@ -84,6 +86,7 @@ fn main() {
             let (app, host) = (app.clone(), Arc::clone(host));
             std::thread::spawn(move || {
                 host.wait(HOST_ENDS);
+                one::waits(false);
                 app.exit(0);
             });
         }

@@ -225,13 +225,13 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 | Command | What it does |
 |---|---|
 | `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
-| `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error |
+| `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error. Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
 | `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
 
 A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
 that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
 files. `serve` ends with status 0 when it was asked to stop, and 1 when the engine ended by itself; ended hard, it leaves
-no engine behind: a watcher stops the engine about a second later.
+no engine behind: on Windows the engine ends with it, and elsewhere a watcher stops the engine about a second later.
 
 `list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
 

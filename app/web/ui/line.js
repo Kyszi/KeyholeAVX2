@@ -30,7 +30,7 @@ function doing(t) {
     if (asking) {
         const { kind, key, session } = asking.ask;
         return [kind === "command" ? "Asks to run a command" : kind === "tool" ? `Asks to call ${asking.ask.tool}` : kind === "site" ? `Asks to ${asking.name === "Look" ? "look at" : "read"} ${key}`
-            : kind === "read" ? (session ? "Asks to read outside the folder" : `Asks to read ${base(key)}`) : session ? "Asks to change files in this folder" : `Asks to write ${base(key)}`, true];
+            : kind === "read" ? (session || asking.ask.path ? "Asks to read outside the folder" : `Asks to read ${base(key)}`) : session ? "Asks to change files in this folder" : `Asks to write ${base(key)}`, true];
     }
     const room = mine.find(item => (item.kind === "compact" || item.kind === "shed") && item.state && item.state !== "done");
     if (room) return [room.state === "summarising" ? "Summarising the conversation" : t.reading ? `Reading ${number(t.reading)} tokens again` : "Reading the conversation again"];

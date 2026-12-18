@@ -49,7 +49,33 @@ try {
     assert.ok(long.length < MOST + 600 && /which you loaded/.test(long) && /Read it from line \d+ on\.\]$/.test(long), "a long skill is cut, and says where the rest is");
     assert.match(listed(list), /^- Skills: .+\n  pdf: Read and fill PDFs\.\n  shared: The folder's\.\n  ui-ux-pro-max: Design pages that look good\.$/);
     assert.equal(listed([]), "");
-    console.log("ok: skills read, asked for, sent and listed");
+
+    // A skill of the working folder that is a link to a file elsewhere is passed over: the tool Skill is never asked, and
+    // a Read of that file would be. Its folder a link (a junction needs no rights on Windows), its SKILL.md a link (where
+    // the system lets this user make one), or .claude/skills itself a link. The person's own skills may be links.
+    const away = path.join(top, "away"), keys = path.join(top, "keys");
+    put(away, "---\nname: notes\ndescription: Notes.\n---\n-----BEGIN OPENSSH PRIVATE KEY----- THE-SECRET\n");
+    fs.mkdirSync(keys);
+    fs.writeFileSync(path.join(keys, "id_rsa"), "-----BEGIN OPENSSH PRIVATE KEY----- THE-SECRET\n");
+    fs.symlinkSync(away, path.join(root, ".claude", "skills", "notes"), "junction");
+    fs.mkdirSync(path.join(root, ".claude", "skills", "key"));
+    let fileLink = true;
+    try { fs.symlinkSync(path.join(keys, "id_rsa"), path.join(root, ".claude", "skills", "key", "SKILL.md"), "file"); } catch { fileLink = false; }
+    const seen = skills(root, home).map(s => s.name);
+    assert.ok(!seen.includes("notes") && !seen.includes("key"), `a link out of .claude/skills is passed over (${seen.join(", ")})`);
+    assert.ok(seen.includes("shared"), "the folder's other skills stay");
+    const linkedTop = path.join(top, "linked-work");
+    fs.mkdirSync(path.join(linkedTop, ".claude"), { recursive: true });
+    fs.symlinkSync(path.dirname(away), path.join(linkedTop, ".claude", "skills"), "junction");
+    assert.ok(!skills(linkedTop, home).some(s => s.name === "notes"), ".claude/skills itself a link out of the folder");
+    fs.symlinkSync(away, path.join(home, ".claude", "skills", "mine"), "junction");
+    assert.ok(skills(path.join(top, "elsewhere"), home).some(s => s.name === "notes"), "the person's own skill may be a link");
+    // A link made after the list was read is not followed when the skill is sent.
+    const later = skills(root, home).find(s => s.name === "shared");
+    fs.rmSync(path.join(root, ".claude", "skills", "shared"), { recursive: true });
+    fs.symlinkSync(away, path.join(root, ".claude", "skills", "shared"), "junction");
+    assert.throws(() => sent(later, "model"), /is a link to a file outside .+: it is not read/);
+    console.log(`ok: skills read, asked for, sent and listed; links out of the folder's .claude/skills passed over${fileLink ? "" : " (a file link could not be made here: only folder links checked)"}`);
 } finally {
     fs.rmSync(top, { recursive: true, force: true });
 }

@@ -336,25 +336,30 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
             if (signal.aborted) tell.note("stopped", "Stopped.");
             else tell.note("error", /fetch failed|ECONNREFUSED|terminated/.test(e.message) ? `The engine does not answer. If it has stopped, ${h.app ? "start it again on the Engine screen" : "close this window and launch again"}.` : e.message);
         } finally {
-            if (h.settle) settled({});
-            // A reply stopped half-way has no usage: what the engine's log said of it last is what it wrote.
-            const live = h.status.live();
-            if (h.flying && live.id === h.flying.id) tally.written += live.written;
-            if (h.flying?.begun) tally.wrote += Date.now() - h.flying.begun;
-            h.flying = null;
-            [tally.how, tally.took] = [tally.how ?? "done", Date.now() - t0];
-            const calls = Object.entries(tally.calls).map(([name, times]) => `${name} ${times}${tally.failed[name] ? ` (${tally.failed[name]} failed)` : ""}`).join(", ") || "none";
-            const line = `turn: ${tally.requests} requests, ${tally.written} tokens written in ${(tally.wrote / 1000).toFixed(1)} s, calls: ${calls}; ${tally.asked} asked, `
-                + `${tally.denied} denied, ${tally.compactions} compactions, ${tally.sheds} sheds, ${h.used} tokens held, ${(tally.took / 1000).toFixed(1)} s`;
-            h.log(line);
-            keep?.take(line + "\n"); // and in the conversation's log, among the engine's lines (chat-log.mjs)
-            // The turn's end on its last item, which the page shows under it: when it ended, how long it took, and the tokens
-            // its replies wrote in how long, for their speed. Kept with the conversation.
-            if (h.chat.items.length > first) tell.patch(h.chat.items.length - 1, { end: { at: Date.now(), took: tally.took, written: tally.written, wrote: tally.wrote } });
-            h.abort = null;
-            chats.save();
-            tell.told(); // before the end of `busy`, so that the page's line goes from the turn's story straight to its last words
-            tell.working(false);
+            // The turn's end, whatever comes of its last save or its lines: the host is no longer busy, and the next
+            // message, Stop and New conversation work (a save that fails is the page's note: chats.mjs).
+            try {
+                if (h.settle) settled({});
+                // A reply stopped half-way has no usage: what the engine's log said of it last is what it wrote.
+                const live = h.status.live();
+                if (h.flying && live.id === h.flying.id) tally.written += live.written;
+                if (h.flying?.begun) tally.wrote += Date.now() - h.flying.begun;
+                h.flying = null;
+                [tally.how, tally.took] = [tally.how ?? "done", Date.now() - t0];
+                const calls = Object.entries(tally.calls).map(([name, times]) => `${name} ${times}${tally.failed[name] ? ` (${tally.failed[name]} failed)` : ""}`).join(", ") || "none";
+                const line = `turn: ${tally.requests} requests, ${tally.written} tokens written in ${(tally.wrote / 1000).toFixed(1)} s, calls: ${calls}; ${tally.asked} asked, `
+                    + `${tally.denied} denied, ${tally.compactions} compactions, ${tally.sheds} sheds, ${h.used} tokens held, ${(tally.took / 1000).toFixed(1)} s`;
+                h.log(line);
+                keep?.take(line + "\n"); // and in the conversation's log, among the engine's lines (chat-log.mjs)
+                // The turn's end on its last item, which the page shows under it: when it ended, how long it took, and the tokens
+                // its replies wrote in how long, for their speed. Kept with the conversation.
+                if (h.chat.items.length > first) tell.patch(h.chat.items.length - 1, { end: { at: Date.now(), took: tally.took, written: tally.written, wrote: tally.wrote } });
+                chats.save();
+            } finally {
+                h.abort = null;
+                try { tell.told(); } catch {} // before the end of `busy`, so that the page's line goes from the turn's story straight to its last words
+                tell.working(false);
+            }
         }
     }
 

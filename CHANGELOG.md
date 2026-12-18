@@ -4,6 +4,41 @@
 
 ### The app (`app/`)
 
+- **The Settings screen, easier to read.** The groups most used come first (MCP servers, Chat, Memory, Files and port,
+  Replies, Window, Updates); Exact mode, Making room, Never waiting and the further switches are folded under
+  **Advanced**, open while one of their settings is changed, and the filter finds settings there too. Group names are a
+  step larger and brighter, a setting's name is in the text's colour and medium weight, and what it does shows its first
+  sentence whole, the rest on **more** (by mouse or keyboard), where two lines were cut short before. A row that waits
+  for the engine's next start has a **next start** tag, so the screen's head says it in one line; a changed row has a
+  mark in the accent, its default and its own **reset**. Fields end at one edge with their units after them, numbers to
+  the right, every field and switch has a visible focus ring, and the cards stand in two columns only where the screen
+  is wide. No setting changed its meaning, default or rule. At the window's first size with the engine's panel open, the
+  screen is 1,701 pixels tall where it was 2,198, with nothing under Advanced changed ([docs/app.md](docs/app.md),
+  "Settings").
+- **The app survives the drive.** A start that fails inside the app (the settings' file refused by an antivirus or a
+  backup program, a full drive, the engine's log that cannot be opened) says the error's words on the Start page and
+  frees the rig; before, the app's host ended, and the page said only that it was gone. A failure that nothing waits for
+  is a line of `app.log`, and the app goes on. A download whose drive takes no more of it (full, gone in the middle, a
+  FAT32 drive past 4 GB) ends with the drive's own code, its part kept for the next start; before, it ended the app and
+  `keyhole-cli pull`. A conversation that cannot be saved is a note in it, once, and the turn ends as it would; before,
+  the app stayed busy until it was closed, refusing every message, Stop and New conversation
+  ([docs/app.md](docs/app.md), "The Start page", "Models", "A conversation").
+- **Nothing lost to an unplugged drive or a damaged settings file.** A folder or a file the settings name that is not
+  there when the app opens (the models' folder, the working folder, a LoRA adapter on a drive not plugged in) stays the
+  setting, marked **not there** on the page, and nothing is downloaded, made or started in its place; before, it went
+  back to its default, and the next downloads went to Keyhole's own drive. A settings file that is damaged, of a later
+  version, or holds a value this version does not take is kept as it was beside it (`settings.json.bad`, or
+  `settings.json.v3`) before anything is written over it, a later version's settings this version knows are read, and
+  the Start page says so; before, every setting went back to its default and the file was written over at the next
+  change. Every write of the settings is flushed to the drive before it takes the file's name ([docs/app.md](docs/app.md),
+  "Settings").
+- **One downloader a file.** The app and `keyhole-cli pull` downloading the same file wrote one part twice, and the next
+  start deleted it after a message that promised to go on from it. A shard's part is now held by its downloader
+  (`NAME.part.lock`, with its process id): the other is refused with that id, and so are its Cancel and Delete of the
+  file ([docs/app.md](docs/app.md), "Models").
+- **A damaged conversation is refused, not half opened.** A conversation's file that is not in the form the app writes
+  is not opened, the app says so, and the file stays as it is; before, opening one answered with an internal error, or
+  opened it and a message sent there was shown but never sent.
 - **MCP servers, several at once.** The setting **MCP servers** is a card of its own on the Settings screen: each server
   switched on or off, starting at once and ending at once, its tools offered from the next message. They come from the
   app's own list (a server added by a form, or by the `{"mcpServers": {...}}` snippet pasted from its README; kept beside
@@ -54,6 +89,45 @@
   among them, showed it on the Engine screen, and nothing could be done about it; the engine's log keeps its line.
 - **The notice of a new release has no Download button.** A small line under it leads to the release's page, the one way
   in a folder that is not a release's; it goes while an update is under way or waits for its restart.
+- **The tools do what was asked, and no more.** Each fix has a check that failed before it (`app/tests/host.mjs`,
+  `skills.mjs`, `page.mjs`):
+  - a skill of the working folder that is a link to a file outside its `.claude/skills` is passed over. The model loads
+    a skill without asking, while a Read of that file is asked: a repository's skill linked to `~/.ssh/id_rsa` put the
+    key before the model unasked. The person's own skills may still be links;
+  - Edit, and Write's mode "append", leave a file that is not UTF-8 (Windows-1252, UTF-16) as it is and tell the model
+    to ask. One Edit of one line of such a file turned every character of it that is not ASCII into `�`, with no undo;
+  - the content of a refused Write is kept for a file of its name, in its own conversation, and for no other: it went
+    into the next empty file made (an empty `__init__.py`);
+  - a read outside the folder shows the file's whole path, and where a link on the way leads, and **Allow reading in
+    ... for the session** names the folder whole; there is none for a folder too wide (the home folder, a drive,
+    Windows', where programs keep their settings), and the question says why. A read of `~/.gitconfig` offered "Allow
+    reading in NAME for the session", which freed the whole home folder;
+  - a working folder where programs keep their settings (`%APPDATA%`, `%LOCALAPPDATA%` and Keyhole's own folder there,
+    or one that holds them; `~/.config` and `~/.local/share` on Linux) is wide: each read and write there is asked;
+  - Glob, the preview's probe of a page and Show's look for files named from a site's root take time in proportion to
+    what they read. A pattern of 14 stars over a name of 44 characters, and the probe of a page of 1 MB of tags not
+    closed, each take under a millisecond on the reference PC, where neither had ended after 20 s and either held the
+    app, Stop included (`app/tests/host.mjs` checks each against a second). A pattern of Glob has 256 characters at most;
+  - Read reads only a file that is one: a FIFO, a named pipe or a device held the app until something wrote to it.
+- **A dev server's Stop ends it.** A server started from the preview pane outlived its **Stop** and the app's quit on
+  Windows, with npm, and held its port, so the next start found the port taken: Git's bash handed `npm run dev` to a
+  process of its own that the stop no longer found. It now runs as the model's commands run, and its Stop and the quit end
+  it with all it started; the app ends only once they have.
+- **Closing the window while Claude Code's terminal is open keeps the engine.** `Keyhole.exe` ended its host 30 s after
+  its window closed, and the engine with it, though Claude Code still used it. It now waits for as long as that terminal
+  is open, then the engine is stopped as at any close; Keyhole started again meanwhile says why it does not open
+  ([docs/app.md](docs/app.md), "Claude Code").
+- **Measure this PC's engine is asked to stop.** Its Stop, the window closed or a restart ended its engine in the middle
+  of its GPU work, where an engine so ended had Windows reset the GPU 2 times in 4 ([docs/limits.md](docs/limits.md), "End
+  an engine through its script"); it is now asked first, through its stop file, as the app's engine is. A host that is
+  gone no longer leaves a measurement or a model file's make running on Linux, or the rig held until the next start
+  notices: a watcher ends their engine and frees the rig.
+- **The rig's lock knows a holder by when its process began.** A lock left by a process that ended without freeing it
+  was kept for 12 minutes after a reboot when another process had its id; the lock's line now holds when its holder
+  began, and a holder whose id another process has is taken for gone.
+- **More checks on every change.** The host's, the tools' for Claude Code, Look's, the preview pane's and the page's
+  checks run on GitHub's machines too, on Windows and Linux, each to its end whatever an earlier one did; the check of
+  the window's link to its host makes no request outside the PC, and shows it.
 
 ### The engine (`engine/`)
 

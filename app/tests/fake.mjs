@@ -188,9 +188,19 @@ if (process.argv[2] === "serve") {
 // the real engine's run prints that the app reads, for a prompt of the file's tokens (4 bytes each), --tokens written and
 // --batch: a line of its load's on stderr as it begins, its line "loaded in" once loaded, and the rest at its end, as the
 // real one prints nothing while it reads the prompt and writes; FAKE_RUN_MS: how long it takes, half of it the load;
-// FAKE_RUN_FAIL: it ends with status 1, as a load that fails does.
+// FAKE_RUN_FAIL: it ends with status 1, as a load that fails does. A stop is taken as the engine takes it (the file
+// KEYHOLE_STOP names appears: it ends with status 0), and said in the file FAKE_STOPPED names, where one is named, with
+// this process's id.
 if (process.argv[2] === "run") {
     const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
+    const stop = process.env.KEYHOLE_STOP;
+    if (stop) setInterval(() => {
+        if (!fs.existsSync(stop)) return;
+        if (process.env.FAKE_STOPPED) fs.appendFileSync(process.env.FAKE_STOPPED, `asked ${process.pid}\n`);
+        console.error("the engine stops as asked, in 0 ms: nothing of the GPU's was left waiting");
+        process.exit(0);
+    }, 50).unref();
+    if (process.env.FAKE_PIDS) fs.appendFileSync(process.env.FAKE_PIDS, `${process.pid}\n`);
     console.error("  RAM: 16.0 GB locked of the 16.0 asked for, after 3.1 s of asking: the PC had no more free at first");
     await sleep(+(process.env.FAKE_RUN_MS ?? 0) / 2);
     if (process.env.FAKE_RUN_FAIL) { console.error("the model's file could not be read"); process.exit(1); }

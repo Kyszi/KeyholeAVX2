@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { WINDOWS, fail, under } from "../common.mjs";
 import { shellEnv } from "../tools/bash.mjs";
+import { endTree, exactly } from "../tools/run.mjs";
 
 const SCRIPTS = ["dev", "start", "serve"], WAIT_MS = 60000, KEEP = 16000; // the scripts tried, in order; how long its address is waited for; the output's characters kept
 const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g; // colours and links in a terminal's output
@@ -61,10 +62,15 @@ export function devServers(h) {
         if (!s.installed) throw fail(409, `the project's packages are not installed (it has no node_modules): ask the model to run \`${s.manager} install\`, then start it again`);
         const dir = path.join(h.root, s.dir), held = running.get(key(dir));
         if (held) return held.ready;
-        const env = { ...shellEnv(h.env), BROWSER: "none" }, job = WINDOWS && h.env.job;
-        const child = job ? spawn(job.exe, ["job", "run", job.name, h.env.bash, "-c", s.command], { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
-            : spawn(h.env.bash, ["-c", s.command], { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
-        const it = { dir: s.dir, command: s.command, port: 0, pid: child.pid, child, output: "", jobbed: !!job };
+        // As a command of the tools is run (tools/bash.mjs), `exactly`, so that the shell stays the process this one
+        // started: given one simple command with -c, Git's bash handed it to a new Windows process of its own and ended,
+        // and neither taskkill /T on it nor Git's `ps` found npm and the server any more, which then outlived their Stop
+        // and the app's quit.
+        const { args, env } = exactly(s.command, { ...shellEnv(h.env), BROWSER: "none" }), job = WINDOWS && h.env.job;
+        const child = job ? spawn(job.exe, ["job", "run", job.name, h.env.bash, ...args], { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
+            : spawn(h.env.bash, args, { cwd: dir, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], detached: !WINDOWS });
+        const it = { dir: s.dir, command: s.command, port: 0, pid: child.pid, child, output: "",
+            kill: () => endTree(child, { program: h.env.bash, env, shell: true, jobbed: !!job }) }; // with all it started (tools/run.mjs)
         running.set(key(dir), it);
         it.ready = new Promise((resolve, reject) => {
             const failed = why => { clearTimeout(timer); reject(fail(502, `${why}${it.output.trim() ? `; it wrote: ${it.output.trim().slice(-1500)}` : ""}`)); };
@@ -85,22 +91,23 @@ export function devServers(h) {
         return it.ready;
     }
 
+    /** Ends a server with all it started; resolves once that is done. */
     function stopIt(it) {
         running.delete(key(path.join(h.root, it.dir)));
-        if (it.child.exitCode !== null) return;
-        if (it.jobbed) it.child.kill(); // the runner's own job ends the command with all it started (engine/src/cli/job.rs)
-        else if (WINDOWS) spawn("taskkill", ["/F", "/T", "/PID", String(it.child.pid)], { stdio: "ignore", windowsHide: true });
-        else try { process.kill(-it.child.pid, "SIGTERM"); } catch {}
+        if (it.child.exitCode !== null || it.child.signalCode !== null) return Promise.resolve();
+        return it.kill();
     }
 
     return {
         start,
+        /** Stops the server at `port`; resolves once it is ended. */
         stop(port) {
             const it = [...running.values()].find(r => r.port && r.port === +port);
             if (!it) throw fail(404, "no dev server started here runs at that port");
-            stopIt(it);
+            return stopIt(it);
         },
         list: () => [...running.values()].filter(r => r.port).map(r => ({ port: r.port, pid: r.pid, dir: r.dir, command: r.command })),
-        end: () => { for (const it of [...running.values()]) stopIt(it); },
+        /** The app's quit: every server ends; resolves once they are ended. */
+        end: () => Promise.all([...running.values()].map(stopIt)),
     };
 }

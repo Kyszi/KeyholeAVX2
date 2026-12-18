@@ -35,7 +35,9 @@ export function told(seen, closed) {
  *  build tool's output does, Astro's or Vite's dist/index.html), or "": the preview's server has every file under an
  *  address of its own (host/preview.mjs), so the page shows without them, and the model, told only "shown", took it for
  *  seen as it meant it (a site built with Astro: its dev server stopped, then dist/index.html shown, without its styles).
- *  The page's first 256 KB are looked through for the tags that load a file; a link to another page is none. */
+ *  The page's first 256 KB are looked through for the tags that load a file; a link to another page is none. Each tag's
+ *  text is taken once, up to its ">", and its first such address looked for in it: time in proportion to the page's
+ *  length, also where its tags are not closed (a lazy [^>]*? from every tag took time that grew with the square of it). */
 export function rooted(target) {
     if (!/\.x?html?$/i.test(target)) return "";
     let text = "";
@@ -43,7 +45,7 @@ export function rooted(target) {
         const from = fs.openSync(target, "r"), bytes = Buffer.alloc(262144);
         try { text = bytes.toString("utf8", 0, fs.readSync(from, bytes, 0, bytes.length, 0)); } finally { fs.closeSync(from); }
     } catch { return ""; }
-    const named = [...new Set([...text.matchAll(/<(?:link|script|img|source|video|audio|iframe)\b[^>]*?\s(?:href|src)\s*=\s*["']?(\/(?!\/)[^"'\s>]+)/gi)].map(m => m[1]))];
+    const named = [...new Set([...text.matchAll(/<(?:link|script|img|source|video|audio|iframe)\b([^>]*)/gi)].flatMap(m => /\s(?:href|src)\s*=\s*["']?(\/(?!\/)[^"'\s>]+)/i.exec(m[1])?.[1] ?? []))];
     if (!named.length) return "";
     return `it names ${named.length === 1 ? "a file" : `${named.length} files`} from its site's root (${named.slice(0, 2).join(", ")}${named.length > 2 ? ", ..." : ""}), which the preview has `
         + "only from the site's own server: the user sees the page without them. Give the page by its server's address while that runs (url: http://localhost:PORT/), or name the files by relative addresses";

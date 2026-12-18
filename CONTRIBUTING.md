@@ -25,6 +25,13 @@ cargo test --release --manifest-path engine/Cargo.toml        # about 10 s there
 `test result:` line must say `0 failed`. The lab is Python 3.12 with torch and numpy
 (`docs/setup.md`, step 3); run its scripts with `python -I`.
 
+Every push and pull request is built on GitHub's machines, on Windows and on Linux
+(`.github/workflows/build.yml`): the engine and its tests that need no GPU, the app's window, the
+app's checks (`app/tests/`: first those that need no browser, then those that drive the page in the
+Chrome or Edge those machines have; each runs to its end, and the step names those that failed), and
+the documents' links. Before you send a change to the app, run the checks of what it touches:
+`node app/tests/NAME.mjs`; [docs/app.md](docs/app.md), "Checking it", says what each covers.
+
 Only one engine fits in the PC's memory, and a build or a run beside a measurement makes the
 measurement wrong: run one thing at a time. `bash rig.sh WHO SECONDS COMMAND ...` queues jobs so
 that they do: it waits up to 4 minutes for its turn, runs the command for at most SECONDS (180 at

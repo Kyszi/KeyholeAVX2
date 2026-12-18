@@ -1,10 +1,10 @@
 /* The settings (screens/settings.js, screens/setting-row.js): a setting a line, its name on the left and its control on
-   the right, what it does under them; on the Settings screen, a card a group in two columns where the middle has room,
+   the right, what it does under them; on the Settings screen, a card a group in two columns where the screen is wide,
    under a filter. */
 
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; min-height: 32px; padding: 3px 0; border-top: 1px solid var(--line); }
 .setting-name { color: var(--second); font-size: var(--small); }
-.setting-name .reset { margin-left: 6px; font-size: var(--tiny); }
+.form .unit:empty { display: none; } /* the Start page's fields: no column of units to keep */
 .setting-control { display: inline-flex; align-items: center; gap: 6px; justify-self: end; min-width: 0; }
 .setting input[type="number"] { width: 96px; height: 26px; font-size: 12px; }
 .setting input[type="text"] { height: 26px; font-size: 12px; }
@@ -30,22 +30,65 @@
 .settings-find kbd { flex: none; }
 .settings-for { flex: 1 1 260px; text-align: right; overflow-wrap: anywhere; }
 .settings-for b { color: var(--second); font-weight: 500; }
-/* A card a group, flowing down two columns where each has 380 pixels, one otherwise. */
-.setting-cards { columns: 2 380px; column-gap: 14px; }
-.setting-cards > .card { break-inside: avoid; gap: 0; margin-bottom: 14px; padding: 10px 16px 8px; }
-.setting-group h2 { margin-bottom: 2px; }
+.settings-find:focus-within { box-shadow: 0 0 0 1px var(--accent); } /* with its border, a ring as wide as the fields' */
+/* A card a group, flowing down two columns where the screen has 880 pixels (the window's first size with the engine's
+   panel folded), one otherwise. */
+.setting-cards { columns: 1; column-gap: 14px; }
+@container (min-width: 880px) { .setting-cards { columns: 2; } }
+.setting-cards > .card { break-inside: avoid; gap: 0; margin-bottom: 14px; padding: 10px 16px 6px; }
+/* A group's name: a step over the screen's other card names, brighter, with the accent's tick, so that each group reads
+   as a block. */
+.settings-screen .setting-group h2 { color: var(--second); font-size: var(--small); letter-spacing: 0.07em; }
+.settings-screen .setting-group > h2 { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
+.settings-screen .setting-group > h2::before { content: ""; flex: none; width: 3px; height: 12px; border-radius: 2px; background: var(--accent); }
 .setting-group .setting.lead { border-top: 0; } /* the group's first row in view */
-/* Two lines of what a setting does, an ellipsis where it goes on; all of it while the setting holds the focus, and
-   while the filter is in use, the words it found marked. */
-.settings-screen .setting-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: 0; margin-bottom: 5px; }
-.settings-screen :is(.setting:focus-within, .filtering .setting) .setting-says { display: block; -webkit-line-clamp: none; overflow: visible; }
+
+/* A row: its name in the text's colour and medium weight, its tag and, where it is changed, its default and reset after
+   it; the fields end at one edge, their units in a column after them, numbers to the right. */
+.settings-screen .setting { position: relative; gap: 0 12px; min-height: 0; padding: 5px 0 4px; }
+.settings-screen .setting-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; min-width: 0; color: var(--text); font-size: var(--size); }
+.settings-screen .setting-label { font-weight: 500; }
+.settings-screen .setting-control .unit { min-width: 44px; }
+.settings-screen .setting-control .switch { gap: 6px; }
+.settings-screen .setting-control .switch span { min-width: 44px; }
+.settings-screen .setting-control input[type="number"] { text-align: right; }
+.settings-screen .setting-control .path { max-width: 210px; }
+/* A setting that waits for the engine's next start (and the same tag in the screen's head, where it is said once). */
+.next-start { display: inline-block; padding: 0 5px; border: 1px solid var(--edge); border-radius: 5px; color: var(--faint); font-size: var(--tiny); font-weight: 400; line-height: 16px; letter-spacing: 0; white-space: nowrap; }
+/* A changed setting: a thin mark in the accent in the card's margin, so that nothing moves, and its default and reset. */
+.settings-screen .setting.changed::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: -10px; width: 2px; border-radius: 2px; background: var(--accent); }
+.setting-was { display: inline-flex; align-items: baseline; gap: 8px; color: var(--faint); font-size: var(--tiny); font-weight: 400; white-space: nowrap; }
+.setting-was .reset { font-size: var(--tiny); }
+/* What it does: the first sentence whole, the rest on "more"; while the filter is in use, the rest where a word was
+   found only there, and the words it found marked. */
+.setting-about { grid-column: 1 / -1; color: var(--faint); font-size: var(--small); line-height: 1.4; overflow-wrap: anywhere; }
+.settings-screen .setting .setting-about > .setting-says { display: inline; padding: 0; color: inherit; font-size: inherit; }
+.says-rest { display: none; }
+.setting-about:is(.open, .found) .says-rest { display: inline; }
+.setting-about .more { font-size: var(--tiny); white-space: nowrap; }
+.setting-about.found .more { display: none; }
+.settings-screen .setting :is(input:not([type="checkbox"]), select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .settings-screen mark { padding: 0 1px; border-radius: 3px; background: var(--warm-soft); color: var(--text); }
 .settings-none { padding: 4px 2px; }
-details.others { padding-top: 10px; border-top: 1px solid var(--line); }
-details.others > summary { display: inline-flex; gap: 6px; padding: 2px; color: var(--link); font-size: var(--small); cursor: pointer; }
-details.others > summary::before { content: "›"; display: inline-block; width: 8px; transition: transform 0.15s; }
-details.others[open] > summary::before { transform: rotate(90deg); }
-details.others > .setting-cards { margin-top: 10px; }
+/* Where the screen is narrow, a file's or a folder's row puts its path and button on a line of their own. */
+@container (max-width: 560px) {
+    .settings-screen .setting:is(.kind-file, .kind-folder) { grid-template-columns: minmax(0, 1fr); }
+    .settings-screen .setting:is(.kind-file, .kind-folder) .setting-control { justify-self: stretch; }
+    .settings-screen .setting:is(.kind-file, .kind-folder) .path { flex: 1 1 auto; max-width: none; }
+}
+
+/* The folds under the groups: Advanced (the groups few change), and the settings for other modes. */
+details.fold { padding-top: 10px; border-top: 1px solid var(--line); }
+details.fold > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; padding: 2px; cursor: pointer; }
+details.fold > summary .fold-name::before { content: "›"; display: inline-block; width: 8px; margin-right: 6px; text-align: center; transition: transform 0.15s; }
+details.fold[open] > summary .fold-name::before { transform: rotate(90deg); }
+details.advanced > summary .fold-name { color: var(--text); font-weight: 600; }
+details.others > summary .fold-name { color: var(--link); font-size: var(--small); }
+.fold-note { color: var(--faint); font-size: var(--small); }
+details.fold > .setting-cards { margin-top: 10px; }
+/* The MCP servers' card keeps its two lines of what it does, all of it while it holds the focus or the filter is used. */
+.settings-screen .mcp-card .setting-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: 0; }
+.settings-screen :is(.mcp-card .setting:focus-within, .filtering .mcp-card .setting) .setting-says { display: block; -webkit-line-clamp: none; overflow: visible; }
 
 /* The MCP servers (screens/mcp.js): a card over the groups, folded until opened where none is switched on. A server a
    line: its switch, its name and where it comes from, how it stands, and what can be done with it; under it its tools,

@@ -4,13 +4,15 @@
 //! answered on its standard input (`{"id": N, "path": PATH, or "" if it was cancelled}`). After the window's close
 //! button has asked the page (window.rs), it says `{"closing": "asking"}` while the person is asked about an edit not
 //! saved, and `{"close": true}` when the window may close. When its standard input ends, the host quits: it stops the
-//! engine and ends (app/host/shell.mjs).
+//! engine and ends (app/host/shell.mjs). While Claude Code's terminal keeps the engine, the host says
+//! `{"waiting": "claude"}` before it ends, and `{"waiting": ""}` once that terminal is closed.
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Url};
@@ -38,6 +40,8 @@ pub struct Host {
     child: Mutex<Child>,
     input: Mutex<Option<ChildStdin>>,
     output: Mutex<Option<ChildStdout>>,
+    /// Whether the host waits for Claude Code's terminal before it ends (`{"waiting": "claude"}`).
+    waiting: AtomicBool,
 }
 
 /// Keyhole's folder: the one this program is in, or in a clone the nearest above it that holds app\main.mjs (the
@@ -62,7 +66,7 @@ impl Host {
         command.creation_flags(CREATE_NO_WINDOW);
         let mut child = command.spawn().map_err(|e| format!("Keyhole could not start Node.js ({}): {e}. {NO_NODE}", node.display()))?;
         let (input, output) = (child.stdin.take(), child.stdout.take());
-        Ok(Arc::new(Host { child: Mutex::new(child), input: Mutex::new(input), output: Mutex::new(output) }))
+        Ok(Arc::new(Host { child: Mutex::new(child), input: Mutex::new(input), output: Mutex::new(output), waiting: AtomicBool::new(false) }))
     }
 
     /// Writes a line to the host's standard input, unless it has been let go of.
@@ -77,12 +81,15 @@ impl Host {
         self.input.lock().unwrap().take();
     }
 
-    /// Waits for the host to end, at most `limit`, and ends it if it is still there (the engine's watcher,
-    /// app/engine/watch.mjs, then stops the engine).
+    /// Waits for the host to end, and ends it if it is still there `limit` after it was let go of, or after it last said
+    /// that it waits for Claude Code (its engine then ends with it). While it waits for Claude Code's terminal, which
+    /// keeps the engine until it is closed (docs/app.md, "Claude Code"), there is no limit.
     pub fn wait(&self, limit: Duration) {
-        let t0 = Instant::now();
+        let mut t0 = Instant::now();
         while matches!(self.child.lock().unwrap().try_wait(), Ok(None)) {
-            if t0.elapsed() > limit {
+            if self.waiting.load(SeqCst) {
+                t0 = Instant::now();
+            } else if t0.elapsed() > limit {
                 let _ = self.child.lock().unwrap().kill();
                 return;
             }
@@ -106,6 +113,9 @@ pub fn follow(app: AppHandle, host: Arc<Host>) {
             crate::window::release(&app);
         } else if said["closing"] == "asking" {
             crate::window::heard();
+        } else if let Some(what) = said["waiting"].as_str() {
+            host.waiting.store(what == "claude", SeqCst);
+            crate::one::waits(what == "claude"); // a second start says why it does not start (one.rs)
         } else if let Some(kind) = said["dialog"].as_str() {
             let (app, host, file, id, from) = (app.clone(), Arc::clone(&host), kind == "file", said["id"].clone(), said["from"].as_str().unwrap_or("").to_string());
             // A dialog waits for the person: on a thread of its own, so that the host's other lines are read meanwhile.

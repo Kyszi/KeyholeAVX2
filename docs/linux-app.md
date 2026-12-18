@@ -122,5 +122,6 @@ The app also has **Measure this PC** on its Engine screen: it benchmarks a downl
 - **The GPU's figures** need the amdgpu driver; other drivers show none.
 - **Locked RAM** needs RLIMIT_MEMLOCK raised (above); without it the load says "(NOT locked)".
 - **Untested:** Open in Claude Code's terminal, the folder chooser, Show in folder and Open in browser.
-- **The app's tests:** `host` needs `npm`; `page`, `app-page` and `pane` need Chrome, Chromium or Edge.
+- **The app's tests:** `host` needs `npm`; `page`, `app-page`, `pane` and `look` need Chrome, Chromium or Edge. Every
+  change runs them on GitHub's Ubuntu machines, with the others that need no GPU.
 - Some of the page's words still name Windows (above).

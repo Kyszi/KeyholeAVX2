@@ -158,14 +158,18 @@ async function start(app) {
 }
 const again = () => { drawnFor = []; redraw.screens(); };
 
-/** No model file on this PC: where to get one. */
+/** No model file on this PC: where to get one; or the models' folder the settings name is not there (a drive not plugged
+ *  in), which the settings keep. */
 function none(app) {
-    const folder = app.models?.[0]?.folder?.replace(/[\\/][^\\/]+$/, "") || app.settings.models || "";
-    return card("No models detected", null,
-        el("p", { class: "muted" }, "Keyhole found no model file it can start in ", el("code", { class: "path", title: folder }, folder || "the models' folder"),
-            ". Download one on the Models screen, or name there the folder your model files are in."),
+    const folder = app.models?.[0]?.folder?.replace(/[\\/][^\\/]+$/, "") || app.settings.models || "", away = (app.absent ?? []).find(a => a.key === "models");
+    return card(away ? "The models' folder is not there" : "No models detected", null,
+        away ? el("p", {}, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder on the Models screen.")
+            : el("p", { class: "muted" }, "Keyhole found no model file it can start in ", el("code", { class: "path", title: folder }, folder || "the models' folder"),
+                ". Download one on the Models screen, or name there the folder your model files are in."),
         el("p", {}, el("button", { type: "button", class: "btn primary", "data-name": "go-models", onclick: () => redraw.go("models") }, "Go to Models")));
 }
+/** What was wrong with the settings' file as the app read it, and where it is kept as it was (app/settings.mjs, `trouble`). */
+const troubleNotice = app => app.trouble && el("p", { class: "notice warm", "data-name": "settings-trouble", role: "status" }, app.trouble.says);
 
 /** The file to start, from those on this PC, and its mode: each mode the file has, with what it does. Another file
  *  chosen keeps the mode's name where it has that mode, else takes its mode for daily use. */
@@ -303,7 +307,7 @@ export function drawEngine(root) {
     // typed in, would be taken away by a drawing: while one of the screen's fields has the focus, only a change of the
     // first kind draws it.
     const chosen = [app.phase, JSON.stringify(draft), wide.why, said, choosing, app.why, app.holder, JSON.stringify(app.load), app.modes?.length, JSON.stringify(app.loads), JSON.stringify(app.checks),
-        JSON.stringify(settings), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
+        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
     const moving = [JSON.stringify(s), JSON.stringify(app.models), JSON.stringify(app.starts), JSON.stringify(app.make), JSON.stringify(app.tail), JSON.stringify(app.usage), JSON.stringify(app.hw), JSON.stringify(app.pc), st.chat.items.length, loading && Math.floor(Date.now() / 1000)].join("|");
     const typing = root.contains(document.activeElement) && document.activeElement.matches("select, textarea, input:not([type=checkbox], [type=button])");
     if (root.dataset.screen === "engine" && chosen === drawnFor[0] && (moving === drawnFor[1] || typing)) return; // drawn already, and the screen is still this one
@@ -313,6 +317,7 @@ export function drawEngine(root) {
         return drawn(root,
             head(running(app) ? "Restart with other choices" : "Start the engine", firstRun && files?.length ? lede(app) : null),
             updateNotice(app),
+            troubleNotice(app),
             app.phase === "ended" && el("p", { class: "notice bad", role: "alert" }, el("b", {}, "The engine stopped by itself. "), "Its log's last word: ", el("span", { class: "said-words" }, app.why), ".",
                 app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]),
             choices(app),
