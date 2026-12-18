@@ -47,15 +47,18 @@ const real = p => { try { return actual(p); } catch { return p; } };
  *    server on this PC, by its address: as a Look at it, since the person's pane loads that page and the model is told
  *    what went wrong as it loaded.
  *  - In a wide folder (`wide`) every read and write is asked, once at a time.
- *  - "MCP", a tool of the MCP server (`a`: its server, its tool and the arguments), by its own name or through
+ *  - "MCP", a tool of an MCP server (`a`: its server, its tool and the arguments), by its own name or through
  *    call_tool: every call is asked, as a command is; for the session, that exact call (the same tool with the same
- *    text of arguments). Its search and its descriptions call nothing and are not asked.
+ *    text of arguments); "in this chat", that tool with any arguments in this conversation (`s.tools`); "always",
+ *    that tool in every conversation, until the person takes it back (`s.always`, the app's setting). Each by the
+ *    server's tool itself: an answer about one tool reached through call_tool allows no other tool of its server.
+ *    The search of their tools and their descriptions call nothing and are not asked.
  *  - `s.all`, the page's switch: nothing is asked. */
 export function decide(name, a, s) {
     const ask = (kind, key, session = true, more) => (s.all ? null : { kind, key, session, ...more });
     if (name === "MCP") {
-        const key = `${a.server} ${a.tool} ${JSON.stringify(a.arguments ?? {})}`;
-        return s.calls?.has(key) ? null : ask("tool", key, true, { server: a.server, tool: a.tool, text: JSON.stringify(a.arguments ?? {}, null, 2) });
+        const key = `${a.server} ${a.tool} ${JSON.stringify(a.arguments ?? {})}`, each = `${a.server}/${a.tool}`;
+        return s.calls?.has(key) || s.tools?.has(each) || s.always?.includes(each) ? null : ask("tool", key, true, { server: a.server, tool: a.tool, text: JSON.stringify(a.arguments ?? {}, null, 2), each });
     }
     if (name === "Bash") {
         if (endsTheApp(a.command)) throw new Error("this command ends programs by their name, and Keyhole's own host is one of them (a node.exe): it was not run. End the server you started by its process id, "

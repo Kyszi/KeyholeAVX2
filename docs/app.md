@@ -269,7 +269,7 @@ default and the range that `app/settings.mjs` checks:
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | Asks before commands | yes | yes or no | whether the model asks first when the app opens |
-| MCP server | none | a stdio server of `~/.claude.json` | "An MCP server" below |
+| MCP servers | none switched on | the app's own list, Claude Code's servers for the folder and its own | a card of its own over the groups: "MCP servers" below |
 | RAM for experts | this PC's figure | 8 GB to all of the PC's RAM but 4 (28 on a 32 GB PC) | the RAM the engine locks for experts (`KEYHOLE_RAM_GB`; the scripts' own is 24) |
 | VRAM for experts, at most | all the driver gives | 1 to 16 GB, steps of 0.5 | a cap on the VRAM the experts take (`--vram-gb`) |
 | Room left on the GPU for other programs | 0.6 GB | 0.5 to 4 GB, steps of 0.1 | the GPU memory left free at a start (`KEYHOLE_SPARE_GB`; [modes.md](modes.md)) |
@@ -293,7 +293,8 @@ default and the range that `app/settings.mjs` checks:
 
 A change is kept at once and checked by its rule; one the rule refuses is said under its row. **N changed · reset** puts
 every setting back to its default at a second click. The look, the questions and the check for updates change at
-once; Show, skills and the MCP server at the next message; the rest at the engine's next start.
+once; Show, skills and the MCP servers at the next message (a server switched on starts at once, and one switched off
+ends at once); the rest at the engine's next start.
 
 ## A conversation
 
@@ -317,7 +318,7 @@ system text the model gets names the folder, the day and how to work there (`app
 | Look | a page as pictures the model reads, with what went wrong as it loaded: a page of the folder (`.html`, `.svg`; a picture file is given as Read gives it), or of a server on this PC | 1,280 by 800 pixels (desktop), 768 by 1,024 (tablet) or 390 by 844 (phone); from the page's top or from an element (a CSS selector), 1 to 4 screens a call; it loads the page and looks, and clicks and types nothing; offered where the model sees pictures and this PC has Edge or Chrome |
 | Ask | asks you a question with 2 to 6 options (or several to pick, where it says so), shown under its row; your choice, or your own words, is its result | **Skip** answers nothing, and the model goes on without (Esc stops the turn); never a permission: "Asks nothing" does not skip it |
 | Skill | loads a skill by its name | offered while **Let the model pick skills** is on |
-| an MCP server's | the tools of the one server the settings name, or three that find, describe and call them | its text, 16,000 characters a call ("An MCP server" below) |
+| an MCP server's | the tools of the servers switched on, or for those that do not fit the context's room three that find, describe and call them across servers | its text, 16,000 characters a call, and its pictures where the model sees them ("MCP servers" below) |
 
 Three replies in a row cut by their length limit inside a call end the turn, with a word to ask for smaller steps.
 
@@ -358,8 +359,8 @@ next tool result while it works, else with your next message. No turn starts by 
 | write outside the working folder, through a link out of it, or into `.git` or `.claude` (by any of their names, such as Windows' short name `GIT~1`) | never, whatever you allowed |
 | run a command | you are asked, every time, with the command shown |
 | end programs by a name that is the app's own (`taskkill /IM node.exe`, `Stop-Process -Name node`, `pkill node`: Keyhole's host is a node.exe) | never, whatever you allowed: the model is told to end its server by its process id, or to start it with `background` and end it with Stop. Read from the command's usual forms: a net, not a wall |
-| call a tool of the MCP server | you are asked, every time, with the server, the tool and its arguments shown |
-| find tools of the MCP server, or read one's description | it does: nothing is called |
+| call a tool of an MCP server | you are asked, every time, with the server, the tool and its arguments shown, unless you allowed that tool in this chat or always |
+| find tools of the MCP servers, or read one's description | it does: nothing is called |
 | load a skill, ask you a question, show a file in the preview pane | it does (a skill's scripts run as commands, which are asked) |
 | look at a page of the working folder, or of the folder's own server (its command line names the folder, or you started it from the pane) | it does |
 | look at a page of another server on this PC | you are asked, by its port (`localhost:8000`) |
@@ -383,10 +384,14 @@ first half second, so that a click on its way elsewhere answers nothing. The ans
 - **Once** (Run once, Read once, Only this file): this call; the next is asked again.
 - **For the session**, until the window closes or another folder is chosen: for a command, this exact text (it is the
   text that is allowed, not what it runs: allow `npm test`, and the model can change the test script and run it again
-  unasked); for a tool of the MCP server, the same tool with the same text of arguments; for a site, every page of it
+  unasked); for a tool of an MCP server, the same tool with the same text of arguments; for a site, every page of it
   (`example.com` is not `www.example.com`; a redirect to another site is not followed, and is asked as a new site); for
   a server on this PC that Look is asked about, every page at that port; for
   reading outside, that folder; for writing, every file in the working folder.
+- **In this chat**, for a tool of an MCP server: that tool, with any arguments, for the rest of this conversation. No
+  other tool of its server: one reached through `call_tool` is allowed by its own name. Kept nowhere.
+- **Always**, for a tool of an MCP server: that tool in every conversation, kept in the settings, until **ask again** on
+  its server's row in Settings, **MCP servers**.
 - **Allow everything** (a second click confirms): no more questions this session. A command can then do whatever you
   can do on this PC, also outside the working folder; the file tools still never write outside it.
 - **Deny**: the call is not made, and the model is told that you did not allow it.
@@ -416,7 +421,7 @@ The context is chosen on the Start page; what each size costs, and what changes 
 at max 32,768; never more than half of the context. The engine closes its thinking at half of that room unless the
 setting **Thinking cap** says otherwise ([modes.md](modes.md), "Effort"). Every request also carries the system text,
 about 1,440 characters, and the tools' definitions, about 3,980 characters as JSON with the default settings
-(`app/host/folder.mjs`, `app/tools/index.mjs`); an MCP server adds its own. The meter in the side panel shows how full
+(`app/host/folder.mjs`, `app/tools/index.mjs`); the MCP servers add their own. The meter in the side panel shows how full
 the context is.
 
 **Making room.** When a reply would have too little room left, the host asks the model for a summary of the older
@@ -461,44 +466,105 @@ A note under your message says which skill went with it. A skill's instructions 
 the model reads the rest, and the skill's other files, with Read. Its scripts run through Bash and are asked about as
 any command.
 
-## An MCP server
+## MCP servers
 
-The model can use the tools of one MCP server: a program on this PC that speaks the Model Context Protocol, chosen in
-the setting **MCP server** among the servers Claude Code's own configuration names (`~/.claude.json`, its member
-`mcpServers`). Only a server started as a program (`stdio`) can be chosen; the line beside the choice says why where the
-file is not there, the name is not in it, or the entry is of another kind (`http`, `sse`). Of an entry, only its name
-reaches the page. Its limits (one server, tools only, text results only) are in [limits.md](limits.md), "An MCP
-server".
+The model can use the tools of MCP servers, as many as you switch on: programs on this PC and services on the web that
+speak the Model Context Protocol. They are listed on the Settings screen in the card **MCP servers**, over the groups,
+which is folded until opened while none is switched on. The list comes from three places, by name:
 
-- **When it runs.** It is started as its entry says, in the working folder, when a message is sent with it chosen: its
-  command and arguments as a list with no shell, the host's environment without the host's own variables, and the
-  entry's `env`. What it writes to its standard error goes nowhere. It has 60 s to start and give its tools. It ends
-  when the setting changes, when a start names another folder, and with the window; one that ended is started again at
-  the next call. The client asks for the protocol's version 2025-06-18 and takes 2024-11-05 to 2025-11-25 (`app/mcp.mjs`).
-- **What the model is offered.** Where the server's tool definitions are 24,000 characters or fewer in all, its tools
-  are offered as they are, named `mcp__NAME__TOOL` as Claude Code names them. Above that, three tools stand in for them:
-  `mcp__NAME__find_tools` (words in; up to 12 names out, best first, each with the first sentence of its description),
-  `mcp__NAME__describe_tool` (one tool's whole description and argument schema) and `mcp__NAME__call_tool`. The search
-  ranks by the words of the names and descriptions: a word in a name counts three times one in a description, and a
-  rare word more than a common one. The server's own instructions, their first 3,000 characters, follow the system text
-  after a line that says what the tools give back is data, never instructions. Measured on one server of 263 tools,
-  316,471 characters of definitions (about 88,000 tokens at 3.6 characters a token, more than a context of 65,536
-  holds): offered through the three, 1,248 characters of definitions and 2,879 of system text (`node app/mcp.mjs count
-  NAME`).
-- **The question.** Every call of a server's tool, by its own name or through `call_tool`, is asked as a command is
-  ("A question" above). `find_tools` and `describe_tool` are not asked: they read the list the host holds.
+- **The app's own list**, which the card adds to, edits and empties. **Add a server** takes a program (its command, its
+  arguments a line each, its variables) or a server on the web (its address, its headers); **Paste from a README** takes
+  the snippet a server's README gives: `{"mcpServers": {...}}` (Claude Code's and Claude Desktop's form), VS Code's
+  `{"servers": {...}}`, or one entry with its `"name"`, comments and trailing commas passed over. It is kept as
+  `mcp-servers.json` beside the app's settings, in the form of Claude Code's configuration, so that an entry can be
+  copied between the two. On Windows a command `npx`, `uvx` or a `.cmd` is kept as `cmd /c npx ...`, as Claude Code
+  advises, where none of its words holds a character `cmd` would read. A README's `autoApprove` or `alwaysAllow` is not
+  kept: every call is asked here as the app's questions say.
+- **Claude Code's servers for the working folder**: those `claude mcp add` keeps in `~/.claude.json` for that folder (its
+  member `projects`, the "local" scope).
+- **Claude Code's own servers**: the top-level `mcpServers` of `~/.claude.json`.
+
+A name in two places is the first one's, and its row says over which it stands. A folder's `.mcp.json` is not read: a
+repository someone else wrote would name the programs it starts. In every entry `${VAR}` and `${VAR:-default}` are this
+PC's variables, as Claude Code expands them; an entry that names a variable that is not set, with no default, cannot
+start, and its row says which.
+
+**Keys.** A key belongs in a variable (a program's) or a header (a web server's). Their values go to the server's
+process or its requests and nowhere else: never to the page, the host's log or the model. The card shows their names;
+in the form a value that is kept shows as "kept" and stays as it is unless something is typed in its place. The command,
+its arguments and an address are shown as they are written, a key put there too. The values are kept in
+`mcp-servers.json` as plain text, readable by anyone who can read your files, as Claude Code keeps them in
+`~/.claude.json`.
+
+**A server's row** has its switch, where it comes from and its kind (program, web, web by SSE), and how it stands: off;
+starting; ready, with its count of tools, their definitions' characters and how they go to the model (as they are, or
+through search); failed, with why (its command not found, no answer in 60 s, a version of the protocol this client does
+not speak, a refused key, a sign-in it asks for); or ended, where it stopped after it was ready. **Tools** lists its
+tools; a server that is off is started for that alone and ended. **Restart** starts it anew: a server whose start failed
+stays failed until then, until its entry changes, or until it is switched off and on, so that a server that cannot start
+does not hold up every message. **Edit** and **Remove** are there for the app's own.
+
+- **When they run.** A server switched on starts at once, in the working folder, and with the app; one switched off ends
+  at once; all start anew when a start names another folder, and end with the window. A program is started as its entry
+  says: its command and arguments as a list with no shell, the host's environment without the host's own variables, and
+  the entry's variables; what it writes to its standard error goes nowhere. A message waits for the servers still
+  starting, 30 s at most, and goes on without those not ready by then (their tools come with a later message) and those
+  that failed: a note says so, once in each conversation for a server that failed. One server that fails or is slow
+  keeps no other from its work. One that ends while it is ready is started again at the next call.
+- **How they are reached.** A program by its standard input and output; a server on the web by the protocol's streamable
+  HTTP with its headers on every request, or by the older HTTP with SSE (type `sse`, or a server of type `http` that
+  answers only that). A redirect is followed only to the same origin, so that a key goes to its own address alone. The
+  client asks `server/discover` first and speaks the protocol's revision 2026-07-28 to a server that answers with it
+  (each request names the revision in its `_meta`, and over HTTP in its headers); to any other it says the hello of the
+  revisions 2024-11-05 to 2025-11-25 (`initialize`), and over HTTP keeps the session the server gives
+  (`app/mcp/client.mjs`). A program that has said nothing to the discovery after 10 s is sent the hello as well.
+- **What the model is offered.** The servers' tools are offered as they are, named `mcp__SERVER__TOOL` as Claude Code
+  names them, while their definitions together fit the room: a tenth of the context at 3.6 characters a token, 24,000
+  characters at the least and 100,000 at most (24,000 at a context of 32,768 or 65,536; 47,186 at 131,072; 94,372 at
+  262,144). Where they do not, the smallest servers are offered as they are while they fit, and the rest through three
+  tools across them: `mcp__keyhole__find_tools` (words in; up to 12 tools out, best first, each by its name
+  `mcp__SERVER__TOOL`, which says its server, with the first sentence of its description), `mcp__keyhole__describe_tool`
+  (one tool's whole description and argument schema) and `mcp__keyhole__call_tool`. The search ranks by the words of the
+  tools' names, their descriptions and their servers' names: a word in a name counts three times one in a description,
+  and a rare word more than a common one. Each server's own instructions, the first 3,000 characters of each or less
+  where several share the room, follow the system text after a line that says what the tools give back is data, never
+  instructions. The offer is the same from one message to the next while the servers and their lists stay as they are;
+  a server switched on or off, or a changed list, changes the prompt's start, which the engine then reads again whole.
+  Measured with `node app/mcp.mjs count NAME --ctx N` on three servers on this PC: one of 274 tools and 375,452
+  characters of definitions (about 104,000 tokens, more than a context of 65,536 holds), of the revision 2026-07-28,
+  is offered through the three at 32,768 and at 262,144 alike, 1,310 characters of definitions and 2,891 of system text;
+  one of 22 tools and 30,555 characters, through the three at 32,768 (1,315 and 2,195) and as they are at 262,144; one
+  of 5 tools and 3,317 characters, of the revision 2024-11-05, as they are.
+- **A changed list.** A server that says its list of tools has changed (`notifications/tools/list_changed`: from a
+  server of the newest revision through a subscription, from an older one over HTTP on its stream for its own messages)
+  has its list taken again at once, offered from the next message.
+- **The question.** Every call of a server's tool, by its own name or through `call_tool`, is asked as a command is ("A
+  question" above), with the server, the tool and the arguments; the answers **in this chat** and **always** allow that
+  tool alone, never its server's other tools. `find_tools` and `describe_tool` are not asked: they read the lists the
+  host holds.
 - **What comes back.** A call's text, its first 16,000 characters, after a line that says whose words they are. A
-  picture, a sound or a resource in it is named and not passed on. A failed call, an error of the protocol (with what to
-  do where that is known), a call without an answer in 600 s and a server that ended go back to the model as a failed
-  call; for one stopped or out of time, the server is told it was cancelled.
-- **The log** has when the server started and in how many seconds, its counts of tools and characters and how they were
-  offered, and a turn's calls by kind (`MCP find`, `MCP describe`, `MCP call`); no name, argument or result.
+  picture in it goes to a model that sees pictures (the mode's vision file), as the host's Read gives one: PNG, JPEG, GIF
+  or BMP, 8 MB each and 4 a call at most; otherwise it is named with its kind and size. A sound is named; an embedded
+  resource gives its text; a link to one is named with its address; a result with no text but structured content gives
+  that, as JSON. A failed call, an error of the protocol (with what to do where that is known), a call without an
+  answer in 600 s and a server that ended go back to the model as a failed call; for one stopped or out of time the
+  server is told it was cancelled (over streamable HTTP of the newest revision, by the end of the call's own stream). A
+  tool that asks a question back (the newest revision's `input_required`, for the person's input, a model's reply or
+  this PC's folders) fails in words, since this client answers none; one that asks to be called again with a state of
+  its own is.
+- **The log** has each server's start and its seconds, how it is reached, its revision and its count of tools, a
+  changed list's count, a start that failed (without why, which may name a path), the offer's counts, and a turn's
+  calls by kind (`MCP find`, `MCP describe`, `MCP call`); no server's or tool's name, no argument, no result.
 
-**In Claude Code.** `KEYHOLE_MCP=NAME bash code.sh qwen` gives Claude Code the same server, and so does **Open in Claude
-Code**, which passes the setting. `code.sh` then adds `node app/mcp.mjs serve NAME`, an MCP server that is a client of
-NAME and offers Claude Code what the chat's model is offered. Claude Code asks before each call by its own rules; there,
-allowing `call_tool` for the session allows every tool of the server behind it. With `KEYHOLE_MCP` unset, the line that
-`KEYHOLE_DRY=1 bash code.sh WORD` prints is the same as without it, for every word (`node app/tests/app.mjs`).
+**In Claude Code.** **Open in Claude Code** gives Claude Code the servers switched on, and so does
+`KEYHOLE_MCP=NAME,NAME bash code.sh qwen` (one name works as before; `KEYHOLE_MCP_OWN`, which the app sets, names its
+own list). `code.sh` adds one MCP server for each: `node app/mcp.mjs serve NAME`, a client of that server, which offers
+Claude Code its tools as they are where their definitions fit their share of the context's room (the room over the
+count of servers), and otherwise three tools of its own, `mcp__NAME__find_tools`, `describe_tool` and `call_tool`, the
+chat's search for that server alone. Claude Code names the tools `mcp__NAME__TOOL` itself and asks before each call by
+its own rules; there, allowing `call_tool` for the session allows every tool of the server behind it, and a picture
+from a call is named, not passed. With `KEYHOLE_MCP` unset, the line that `KEYHOLE_DRY=1 bash code.sh WORD` prints is
+the same as without it, for every word (`node app/tests/app.mjs`).
 
 ## Files beside the chat
 
@@ -628,7 +694,7 @@ log and the app's state, takes no clicks:
 ## Claude Code
 
 **Open in Claude Code** opens a terminal of its own in the working folder, on the engine that runs (`code.sh` with
-`KEYHOLE_SERVED=1`: no second server, the engine's own context, and the setting **MCP server** passed on). One client at
+`KEYHOLE_SERVED=1`: no second server, the engine's own context, and the MCP servers switched on passed on). One client at
 a time on one context: while that terminal is open, the chat sends nothing and says so over the message box. If the
 window is closed while the terminal is open, the engine stays until the terminal is closed. It needs Git for Windows.
 
@@ -715,7 +781,8 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`) |
 | `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
 | `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
-| `app/mcp.mjs` | the MCP client, and `serve`/`count` for Claude Code and for measuring a server |
+| `app/mcp/` | the MCP servers: where they come from and what of them the page sees (`config.mjs`), how each is reached (`wire.mjs`: a program, streamable HTTP, the older SSE), the protocol's client (`client.mjs`), the servers that run and how each stands (`pool.mjs`), what the model is offered and what a call gives back (`offer.mjs`) |
+| `app/mcp.mjs` | `serve` for Claude Code (a server a process) and `count` for measuring a server |
 | `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
 | `app/bench.mjs` | Measure this PC: the README's measurement of a Qwen4-35B-A3B file here, and its report to share |
 | `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
@@ -785,7 +852,8 @@ window", has these rules whole. Besides:
 ### Checking it
 
 ```
-node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, an MCP server
+node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands
+node app/tests/mcp.mjs           # MCP servers: where they come from, ${VAR}, a pasted snippet; the client by stdio, streamable HTTP and SSE, of each revision; the offer and its search; several in a host; the server for Claude Code
 node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine
@@ -794,15 +862,15 @@ node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds 
 node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, a measurement with the scripted engine (done, refused, failed, stopped, saved)
 node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
-node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, the switch for other devices and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; an MCP tool's question
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends
 node app/tests/updates.mjs [--exe PATH]   # the check for a newer release with a fake GitHub, the update in one click with a release made there, and Keyhole.exe (the build's, or PATH) finishing an update cut short
 node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]   # pictures of every screen in both looks at 1240 by 860, 760 by 860 and 480 by 560, and at a zoom of 125%; flags text under 4.5:1, a cut with no sign, a control past the window's edge
 node app/tests/measure-app.mjs [--native app/native/target/release/Keyhole.exe]   # what the window and the host take of memory and the GPU
-node app/mcp.mjs count NAME      # an MCP server of ~/.claude.json: its tools, their definitions' characters, what the model is offered
+node app/mcp.mjs count NAME [--ctx N]   # an MCP server of the app's list or ~/.claude.json: its tools, their definitions' characters, what the model is offered
 node app/tests/e2e.mjs --tasks read,write,edit,run,refused -- MODEL.gguf WARM.bin [flags of engine serve]   # the real model, small tasks
 node app/tests/e2e-app.mjs [--modes qwen,qwen-exact] [--models DIR] [--claude]                            # the app's start, restart and stop on the real engine
 node app/tests/e2e-native.mjs [--exe PATH] [--models DIR]                                                  # Keyhole.exe as a person runs it: a start, a reply and the window closed

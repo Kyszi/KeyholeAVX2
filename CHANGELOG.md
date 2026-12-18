@@ -4,6 +4,22 @@
 
 ### The app (`app/`)
 
+- **MCP servers, several at once.** The setting **MCP servers** is a card of its own on the Settings screen: each server
+  switched on or off, starting at once and ending at once, its tools offered from the next message. They come from the
+  app's own list (a server added by a form, or by the `{"mcpServers": {...}}` snippet pasted from its README; kept beside
+  the settings, keys in variables and headers whose values the page never sees), Claude Code's servers for the working
+  folder, and its own; `${VAR}` and `${VAR:-default}` are expanded as Claude Code expands them. A server may be a
+  program or a server on the web, by streamable HTTP with its headers or by the older SSE; signing in (OAuth) is not
+  offered. Each row says how the server stands (starting, ready with its tools, failed with why, ended), lists its
+  tools, and starts it again. The servers' tools are offered as they are while together they fit a tenth of the context
+  (24,000 to 100,000 characters), the smallest first; the rest through one search across servers
+  (`mcp__keyhole__find_tools`, `describe_tool`, `call_tool`), which names each tool's server. A server that fails or is
+  slow leaves the others and the message alone. The client speaks the protocol's revision 2026-07-28 to a server that
+  answers `server/discover`, and the hello of 2024-11-05 to 2025-11-25 otherwise; a server's changed list is taken at
+  once; a picture from a call reaches a model that sees pictures. A call is asked as before, and may now be allowed for
+  that tool in this chat, or always (Settings, **MCP servers**, takes it back). **Open in Claude Code** and
+  `KEYHOLE_MCP=a,b,c` give Claude Code the same servers, one `app/mcp.mjs serve` each ([docs/app.md](docs/app.md), "MCP
+  servers"; [docs/limits.md](docs/limits.md), "MCP servers").
 - **Other devices on the network, switched on where their address is, and at once.** The Engine screen's card **Use it
   from other programs** has the setting's switch, with a line of what it does, and the engine that runs takes it at
   once, the model loaded and the conversation's context kept (`POST /keyhole/lan` below): the card shows the address and

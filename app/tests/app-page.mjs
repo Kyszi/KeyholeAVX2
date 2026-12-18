@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
 import { start } from "../host/start.mjs";
@@ -482,6 +483,72 @@ try {
     await page.run(`${field("reset-all")}.click()`);
     await page.until(`!${field("reset-all")}`, "the defaults");
     assert.deepStrictEqual((({ ramGb, port, models }) => [ramGb ?? null, port, models])(JSON.parse(fs.readFileSync(box.settings, "utf8"))), [null, 8080, ""]);
+
+    // 6b. The MCP servers (screens/mcp.js): a card over the settings' groups, folded where none is switched on, its line
+    // saying how many there are. Claude Code's configuration (a scratch one) names a scripted server and one on the web;
+    // switched on, the first starts at once and its row says its tools, which Tools lists. A server added by the form, and
+    // one by a snippet pasted from a README, join the list as the app's own; the form shows no value of a variable, and a
+    // value left empty keeps the one kept. The card's words keep their contrast in both looks.
+    const fakeMcp = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-mcp.mjs"), ownFile = path.join(path.dirname(box.settings), "mcp-servers.json");
+    fs.writeFileSync(path.join(box.home, "claude.json"), JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fakeMcp, "small"] }, web: { type: "http", url: "https://example.com/mcp" } } }));
+    assert.strictEqual(await asHost("/api/app/settings", { set: { mcp: [] } }), 200); // the page is told the servers anew
+    await page.until(`document.querySelectorAll(".mcp-server").length === 2`, "the MCP card's servers");
+    const ROWS = `[...document.querySelectorAll(".mcp-server")].map(r => [r.dataset.server, r.querySelector(".mcp-where").textContent, r.querySelector(".mcp-state").textContent])`;
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".mcp-card").open, document.querySelector(".mcp-card .card-note").textContent, ${ROWS}]`),
+        [false, "0 of 2 on", [["fake", "Claude Code · program", "off"], ["web", "Claude Code · web", "off"]]]);
+    await page.run(`document.querySelector(".mcp-card > summary").click()`);
+    await page.run(`${field("mcp-on-fake")}.click()`);
+    await page.until(`document.querySelector('.mcp-server[data-server="fake"]')?.classList.contains("ready")`, "the server switched on, ready");
+    assert.strictEqual(await page.run(`document.querySelector(".mcp-card .card-note").textContent`), "1 of 2 on, 1 ready");
+    assert.match(await page.run(`document.querySelector('.mcp-server[data-server="fake"] .mcp-state').textContent`), /^10 tools, [\d,]+ characters · offered as they are$/);
+    await page.run(`${field("mcp-tools-fake")}.click()`);
+    await page.until(`document.querySelectorAll(".mcp-tool-list li").length === 10`, "its tools listed");
+    assert.match(await page.run(`document.querySelector(".mcp-tool-list li").textContent`), /^echo Give the text back\.$/);
+    // Added by the form: a program with a variable whose value the page keeps only while it is typed.
+    const type = (name, value) => page.run(`(() => { const f = ${field(name)}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event("input")); })()`);
+    await page.run(`${field("mcp-add")}.click()`);
+    await page.until(`${field("mcp-form")}`, "the form");
+    await type("mcp-name", "mine");
+    await type("mcp-command", process.execPath);
+    await type("mcp-args", `${fakeMcp}\nsmall`);
+    await page.run(`${field("mcp-env-add")}.click()`);
+    await type("mcp-env-name-0", "FAKE_MCP_SECRET");
+    await type("mcp-env-value-0", "typed-secret");
+    await page.run(`${field("mcp-save")}.click()`);
+    await page.until(`document.querySelector('.mcp-server[data-server="mine"]')`, "the server added");
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers.mine, await page.run(`document.querySelector(".mcp-said").textContent`)],
+        [{ type: "stdio", command: process.execPath, args: [fakeMcp, "small"], env: { FAKE_MCP_SECRET: "typed-secret" } }, "mine added: switch it on to use it."]);
+    await page.run(`${field("mcp-edit-mine")}.click()`);
+    await page.until(`${field("mcp-env-value-0")}`, "the form of a server of the app's own");
+    assert.deepStrictEqual(await page.run(`[${field("mcp-env-name-0")}.value, ${field("mcp-env-value-0")}.value, ${field("mcp-env-value-0")}.placeholder, ${field("mcp-env-value-0")}.type, document.body.innerHTML.includes("typed-secret")]`),
+        ["FAKE_MCP_SECRET", "", "kept; type to change", "password", false]);
+    await type("mcp-name", "mine2");
+    await page.run(`${field("mcp-save")}.click()`);
+    await page.until(`document.querySelector('.mcp-server[data-server="mine2"]')`, "the server renamed");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers.mine2.env, { FAKE_MCP_SECRET: "typed-secret" });
+    // Pasted from a README: the servers taken, and the one refused with why.
+    await page.run(`${field("mcp-paste-open")}.click()`);
+    await page.until(`${field("mcp-paste")}`, "the box to paste in");
+    await type("mcp-paste", '{"mcpServers": {"fetch": {"command": "uvx", "args": ["mcp-server-fetch"]}, "keyhole": {"command": "x"}}}');
+    await page.run(`${field("mcp-paste-add")}.click()`);
+    await page.until(`document.querySelector('.mcp-server[data-server="fetch"]')`, "the pasted server");
+    assert.strictEqual(await page.run(`document.querySelector(".mcp-said").textContent`), "Added fetch: switch it on to use it. Not added: keyhole (the name keyhole is the app's own: name the server otherwise).");
+    const MCP = [".mcp-card h2", ".mcp-card .card-note", ".mcp-card .setting-says", ".mcp-name", ".mcp-where", ".mcp-state", ".mcp-state .muted", ".mcp-acts .link", ".mcp-acts .danger-link", ".mcp-tool-list li", ".mcp-said", ".mcp-add .btn"];
+    for (const which of ["dark", "light"]) {
+        await look(which);
+        assert.deepStrictEqual(await page.run(contrast(MCP)), [], which);
+        await shot(`8e-settings-mcp-${which}`);
+    }
+    await look("dark");
+    await page.run(`${field("mcp-on-fake")}.click()`);
+    await page.until(`document.querySelector('.mcp-server[data-server="fake"]')?.classList.contains("off")`, "the server switched off");
+    for (const name of ["mine2", "fetch"]) {
+        await page.run(`${field("mcp-remove-" + name)}.click()`);
+        await page.until(`${field("mcp-remove-" + name)}.textContent === "Remove?"`, "the second click's question");
+        await page.run(`${field("mcp-remove-" + name)}.click()`);
+        await page.until(`!document.querySelector('.mcp-server[data-server="${name}"]')`, "the server removed");
+    }
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers, {});
     await page.run(clickText(".place", "Engine"));
 
     // 7. A setting the chosen mode's engine does not take is said under the mode; Qwen4-35B-A3B's figures are the records'.

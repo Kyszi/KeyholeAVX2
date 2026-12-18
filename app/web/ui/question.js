@@ -6,6 +6,7 @@ import { page, post, redraw } from "./page.js";
 // A question is known by its conversation and its call's id: the engine numbers its calls anew at each start, so the
 // same id in another conversation is another question, whose subject has not been shown and whose buttons wait.
 const shown = new Set(); // the questions whose subject has been shown whole
+const cut = name => (String(name).length > 40 ? String(name).slice(0, 39) + "…" : String(name)); // a tool's name on a button
 const asked = new Map(); // when each question came to the page
 
 // What the person has picked and typed of a question of the model's, kept while its row is drawn again.
@@ -106,9 +107,12 @@ export function question(item, how = {}) {
             button(once, "once", "primary"),
             button("Deny", "deny", "deny"),
             session && button(forSession, "session"),
+            // An MCP server's tool, with any arguments: in this conversation, or in every one until it is taken back.
+            kind === "tool" && button(`Allow ${cut(item.ask.tool)} in this chat`, "chat"),
+            kind === "tool" && button(`Always allow ${cut(item.ask.tool)}`, "always"),
             kind !== "write" && kind !== "server" && button("Allow everything", "all", "risky apart")),
         kind === "command" && el("p", { class: "ask-why" }, "“For the session” allows this exact text again, whatever the files it runs hold by then. “Allow everything” stops all questions: a command can do anything you can do on this PC."),
-        kind === "tool" && el("p", { class: "ask-why" }, "“For the session” allows this tool again with these exact arguments. The server's tool does whatever the server does with them, on this PC and beyond it. “Allow everything” stops all questions, also those before commands."),
+        kind === "tool" && el("p", { class: "ask-why" }, "“For the session” allows this tool again with these exact arguments; “in this chat”, with any arguments in this conversation; “always”, in every conversation, until Settings, MCP servers, asks again. No other tool of the server is allowed by it. The server's tool does whatever the server does with them, on this PC and beyond it. “Allow everything” stops all questions, also those before commands."),
         kind === "server" && el("p", { class: "ask-why" }, "It runs as the model's commands run, in the package's folder, and ends with the app or with Stop. The package manager runs the scripts listed under its command, in that order, with the package's own programs and settings (node_modules, .npmrc), whatever those files hold by then."),
         kind === "site" && item.name === "Look" && el("p", { class: "ask-why" }, "Nothing says that this server on this PC is this folder's own (its command line does not name the folder): the model gets its page as a picture."),
         kind === "site" && item.name === "Show" && el("p", { class: "ask-why" }, "Nothing says that this server on this PC is this folder's own (its command line does not name the folder): its page is loaded beside the chat, and the model is told what went wrong as it loaded."),

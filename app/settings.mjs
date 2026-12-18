@@ -103,9 +103,20 @@ export const PLAIN = {
     // The key that other devices' programs send (the setting `lan`): made the first time it is needed, and anew at a patch of
     // null (`store`). Kept while `lan` is off, so that the devices set up with it work again once it is on.
     lanKey: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{16,200}$/.test(v))) throw refuse("the key for other devices is 16 to 200 letters, digits, - and _"); return v; } },
-    // The MCP server whose tools the model may call (app/mcp.mjs), by its name in Claude Code's configuration; "" for
-    // none. Only the name's form is checked here: whether the entry is there and on stdio is said where it is chosen.
-    mcp: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{1,64}$/.test(v))) throw refuse("an MCP server is named as in Claude Code's configuration: letters, digits, _ and - only"); return v; } },
+    // The MCP servers switched on, whose tools the model may call (app/mcp/config.mjs), by their names in the app's own
+    // list or Claude Code's configuration. Only the names' form is checked here: whether each is there and can start is
+    // said where it is switched on.
+    mcp: { default: [], check: v => {
+        if (!Array.isArray(v) || v.length > 64 || v.some(n => typeof n !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(n)) || new Set(v).size !== v.length)
+            throw refuse("the MCP servers switched on are a list of 64 names at most, each once, of letters, digits, _ and - only");
+        return v;
+    } },
+    // The MCP servers' tools that are never asked about, by "SERVER/TOOL": the person's answer "always" to a call of one.
+    mcpAlways: { default: [], check: v => {
+        if (!Array.isArray(v) || v.length > 1024 || v.some(k => typeof k !== "string" || !/^[A-Za-z0-9_-]{1,64}\/[^\n]{1,256}$/.test(k)) || new Set(v).size !== v.length)
+            throw refuse("the MCP tools always allowed are a list of SERVER/TOOL, each once");
+        return v;
+    } },
     // The models of one's own (`profile`), and the one a start of the mode `own` runs, by its id ("": none chosen).
     own: { default: [], check: profiles },
     ownId: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(v))) throw refuse("a model of one's own is chosen by its id"); return v; } },
@@ -251,6 +262,8 @@ export function store(file) {
             // A file of the first form kept every default as a value, RAM's 24 GB too: that is the scripts' own choice
             // now, the same 24 for every word of then.
             if (was.v === 1 && was.ramGb === 24) delete was.ramGb;
+            // The MCP server was one name ("" for none) until several could be switched on.
+            if (typeof was.mcp === "string") was.mcp = was.mcp ? [was.mcp] : [];
             for (const [key, s] of Object.entries(ALL)) try { if (key in was) held[key] = s.check(was[key]); } catch {}
             // Each model of one's own by itself, its files by their form: one whose drive is not there now stays kept.
             if (Array.isArray(was.own)) held.own = was.own.flatMap(p => { try { return [profile(p, false)]; } catch { return []; } }).slice(0, OWN_MOST);

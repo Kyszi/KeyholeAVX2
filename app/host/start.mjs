@@ -2,8 +2,8 @@
 // sends it to the engine's Messages API, runs the tools the model calls in the working folder (the directory it is
 // started in), asks the person before anything that could do harm, and streams it all to the page (app/web).
 //
-// What the model may do, and what the person is asked first, is in allow.mjs. The app's setting "MCP server" adds the
-// tools of one server of Claude Code's configuration (mcp-link.mjs), each call asked as a command is. What is written to
+// What the model may do, and what the person is asked first, is in allow.mjs. The app's setting "MCP servers" adds the
+// tools of the servers it switches on (mcp-link.mjs), each call asked as a command is. What is written to
 // the terminal is counts and seconds, never what was said, a command or a path. Conversations are files under
 // the app data directory's chats, written by the host alone (chats.mjs).
 //
@@ -157,7 +157,7 @@ export async function start(opts) {
     // tools then work there, what the session allowed is forgotten, and a conversation of the old folder is kept
     // and a new one begun. A new engine's log is read from its start; when the engine is gone, the host waits for
     // the next one to answer.
-    h.app = opts.app && owner({ ...opts.app, updates, claudeConfig: opts.claudeConfig, log: opts.log, hooks: {
+    h.app = opts.app && owner({ ...opts.app, updates, log: opts.log, hooks: {
         emit(e) { tell.emit(e); tell.status(); }, // and the status with it, which follows the app's state: the page never shows the one without the other
         move(dir) {
             if (fold(dir) === fold(h.root)) return;
@@ -168,14 +168,14 @@ export async function start(opts) {
             watch.follow();
             Object.assign(h.allowed, { write: false, commands: new Set(), sites: new Set(), folders: [], calls: new Set(), wide: wide(h.root) });
             h.env.ceiling = ceiling(h.root);
-            mcp.unserve(); // the MCP server runs in the working folder: the next turn starts it in this one
+            mcp.sync(); // the MCP servers run in the working folder, and the folder's own may be others: they start anew here
             if (h.chat.items.length) Object.assign(h, { chat: fresh(h.root), used: 0, notes: [], tally: null });
             else h.chat.folder = h.root; // one with nothing said yet moves with the tools: it is held where its first message is sent
             tell.emit(tell.snapshot());
         },
         effort(word) { if (opts.effort !== word) { opts.effort = word; tell.emit(tell.snapshot()); } },
         settings(now) {
-            if (h.mcp && now.mcp !== h.mcp.name) mcp.unserve(); // another MCP server, or none: this one ends now
+            mcp.sync(); // the MCP servers switched on start now, those switched off end now
             h.resystem(now.showPreview !== false, now.pickSkills === true); // the tool Show, and the skills' list
             updates?.changed(); // "Check for updates" turned on asks now if this launch has not, off takes the notice away
         },
@@ -187,10 +187,12 @@ export async function start(opts) {
         wide: dir => wide(dir),
         note() { try { h.status.poll(); } catch {} return h.status.view().note; },
         say: line => h.log(line),
+        mcp: () => mcp.view(), // the MCP servers as the page shows them
     } });
+    if (h.app) mcp.sync(); // the MCP servers switched on start with the app, so that the first message finds them ready
 
     h.system = instructions(root, undefined, h.showing());
-    const server = await serve(h.token, routes(h, { tell, chats, turns, changes: files }), h.preview.origin);
+    const server = await serve(h.token, routes(h, { tell, chats, turns, changes: files, mcp }), h.preview.origin);
     h.allowed.ports.push(server.address().port);
     h.appOrigin = `http://127.0.0.1:${server.address().port}`;
 
@@ -239,8 +241,8 @@ export async function start(opts) {
         h.jobs.end(); // the background commands, as every command ends with the app
         h.env.job?.end(); // what the commands left running ends now (tools/job.mjs)
         // The app's engine is stopped and the rig free before the host ends (after Claude Code's terminal, if one is open),
-        // and the MCP server has ended.
-        Promise.all([h.app?.end(), h.mcp?.kept.close()]).then(() => ended());
+        // and the MCP servers have ended.
+        Promise.all([h.app?.end(), mcp.close()]).then(() => ended());
     }
     h.log(`chat host: listening on 127.0.0.1:${server.address().port}; effort ${opts.effort}; ${h.chats.length} conversations kept`);
     return { url: `http://127.0.0.1:${server.address().port}`, token: h.token, quit, ended: whenEnded };

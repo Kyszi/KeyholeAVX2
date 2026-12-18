@@ -46,3 +46,45 @@ details.others > summary { display: inline-flex; gap: 6px; padding: 2px; color: 
 details.others > summary::before { content: "›"; display: inline-block; width: 8px; transition: transform 0.15s; }
 details.others[open] > summary::before { transform: rotate(90deg); }
 details.others > .setting-cards { margin-top: 10px; }
+
+/* The MCP servers (screens/mcp.js): a card over the groups, folded until opened where none is switched on. A server a
+   line: its switch, its name and where it comes from, how it stands, and what can be done with it; under it its tools,
+   the tools never asked about, or its form. Two lines a server where the screen is narrow. */
+.mcp-card { padding: 10px 16px 8px; } /* the screen's column spaces it from the cards under it */
+.mcp-card:not([open]) { gap: 0; padding-bottom: 10px; } /* folded: its one line, with no room for what it holds */
+.mcp-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mcp-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
+.mcp-card[open] > summary h2::before { transform: rotate(90deg); }
+.mcp-card .setting { display: block; border-top: 0; padding: 4px 0 0; }
+.mcp-card .setting-says { margin: 0 0 6px; }
+.mcp-servers { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.mcp-server { display: grid; grid-template-columns: auto minmax(110px, 1fr) minmax(150px, 1.5fr) auto; grid-template-areas: "on head state acts"; align-items: center; gap: 3px 12px; padding: 5px 0; border-top: 1px solid var(--line); font-size: var(--small); }
+.mcp-server > .switch { grid-area: on; }
+.mcp-head { grid-area: head; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
+.mcp-name { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.mcp-where { color: var(--faint); font-size: var(--tiny); }
+.mcp-state { grid-area: state; display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--second); overflow-wrap: anywhere; }
+.mcp-state .lamp { margin: 0 2px; }
+.mcp-why { color: var(--warm); }
+.mcp-server.failed .mcp-why { color: var(--bad); }
+.mcp-acts { grid-area: acts; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 10px; }
+.mcp-always, .mcp-tools, .mcp-server > .mcp-form { grid-column: 2 / -1; margin: 0; }
+.mcp-tools > p { margin: 2px 0; }
+.mcp-tool-list { max-height: 220px; overflow-y: auto; margin: 2px 0 4px; padding: 6px 10px; border-radius: 6px; background: var(--well); list-style: none; }
+.mcp-tool-list li { padding: 1px 0; overflow-wrap: anywhere; }
+.mcp-tool-list code { color: var(--code); }
+.mcp-add { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
+.mcp-form { gap: 8px; margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.mcp-form .field-row { grid-template-columns: 76px minmax(0, 1fr); }
+.mcp-form .segments { justify-self: start; }
+.mcp-form textarea { width: 100%; min-height: 56px; font: var(--small)/1.45 var(--mono); }
+.mcp-form input[type="text"], .mcp-form input[type="password"] { height: 26px; font-size: var(--small); }
+.mcp-pair-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.mcp-pair { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mcp-pair input { width: 150px; }
+.mcp-said { margin: 6px 0 2px; color: var(--second); }
+.danger-link { color: var(--bad); }
+@media (max-width: 620px) {
+    .mcp-server { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "on head acts" ". state state"; }
+    .mcp-form .field-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

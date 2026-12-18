@@ -31,7 +31,6 @@ import { take } from "./engine/rig.mjs";
 import { answers, launch as launchEngine } from "./engine/serve.mjs";
 import { downloads, httpGet, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
-import { servers } from "./mcp.mjs";
 import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
 import { AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
@@ -53,7 +52,7 @@ const EVERY = 500, POINTS = 120;
  *  starter of bash adds them), without what would send the scripts elsewhere or give Claude Code an MCP server that
  *  the settings do not name, and with `more`. */
 export function shellEnv(bash, more = {}) {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^KEYHOLE_(CLAUDE_IN|ENGINE|COMMAND|DRY|CLIENT|SERVED|MCP)$/i.test(name)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^KEYHOLE_(CLAUDE_IN|ENGINE|COMMAND|DRY|CLIENT|SERVED|MCP|MCP_OWN)$/i.test(name)));
     if (WINDOWS && bash) {
         const git = path.resolve(bash, "..", "..", ".."), name = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
         env[name] = [path.join(git, "mingw64", "bin"), path.join(git, "usr", "bin"), env[name]].join(path.delimiter);
@@ -192,11 +191,11 @@ export function linuxTerminal({ starter, script, effort, folder, env }) {
  *  the store (app/settings.mjs); `log`: the engine's log; `engine`: the engine's command (its exe, or a stand-in's
  *  [node, script] in the checks); `hooks`: what the host does for it (`emit`, `move` to another folder, `effort`,
  *  `started` when a new engine's log begins, `gone` when it has ended, `busy`, `abort` a turn, `wide`, `note`: the
- *  log's last error, `say`: a line of the host's log, `settings` when they have changed); `claudeConfig`: Claude Code's
- *  configuration, whose MCP servers the settings choose from; `dialog`: the folder and file dialog (`pick`, or the
+ *  log's last error, `say`: a line of the host's log, `settings` when they have changed, `mcp`: the MCP servers as the
+ *  page shows them, host/mcp-link.mjs); `dialog`: the folder and file dialog (`pick`, or the
  *  native window's, app/host/shell.mjs); `events`: Windows' event logs as resets.mjs reads them (the checks give their own);
  *  `updates`: the check for a newer release of Keyhole (host/updates.mjs), whose finding the page is told. */
-export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, updates, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil }) {
+export function owner({ repo, bash, settings, log, hooks, opens, updates, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil }) {
     let phase = "idle"; // idle, waiting (for the rig), starting, loading, ready, stopping, ended
     let child = null, winpid = 0, holder = "", why = "", since = 0, ran = null, said = [], next = null, attempt = null;
     const modes = WORDS; // the words a start takes, and what each is
@@ -299,11 +298,11 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
             tell();
         }
     }
-    // `stale`: the settings have changed since the engine running now was started with them. `mcp`: the names of the
-    // stdio servers in Claude Code's configuration, and why the chosen one cannot be used (nothing else of an entry).
+    // `stale`: the settings have changed since the engine running now was started with them. `mcp`: the MCP servers, how
+    // each stands and whether it is switched on (host/mcp-link.mjs; no value of a variable or a header).
     const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: servers(settings.get().mcp, claudeConfig), models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     let lan = null; // where the network's other devices reach the engine started last, and the key they need (engine/lan.mjs)
     let startedWith = null; // the settings the engine running now was started with, for what has changed since (`changedSince`)
@@ -401,7 +400,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
      *  terminal is a new console that cmd's `start /wait` opens and waits for, so the host knows when it is closed.
      *  On that command line stand only Git's bash and code.sh, by their whole paths (Keyhole's own, checked to hold
      *  no character cmd would read), and the effort's word; the folder is the process's working folder, and the
-     *  rest are variables of its environment: KEYHOLE_MCP, the setting "MCP server", gives Claude Code that server. */
+     *  rest are variables of its environment: KEYHOLE_MCP, the MCP servers the setting "MCP servers" switches on (their
+     *  names, with commas between them), gives Claude Code those servers, and KEYHOLE_MCP_OWN is where the app keeps its
+     *  own list of them. */
     function claudeCode() {
         if (!claudeAt) throw refuse(409, "Claude Code's command was not found on this PC");
         if (terminal) throw refuse(409, "Claude Code is open already");
@@ -410,7 +411,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, claudeConfig, u
         const starter = WINDOWS ? path.resolve(bash, "..", "..", "..", "bin", "bash.exe") : bash || "/bin/bash", script = path.join(repo, "code.sh"), folder = process.cwd();
         if ([starter, script].some(p => /["%^&|<>!\r\n]/.test(p))) throw refuse(409, "Keyhole's folder or Git's has a character in its path that a terminal's command line would read: start Claude Code from a terminal with code.sh (docs/setup.md)");
         const { effort, mcp } = settings.get(), port = launch(settings.get()).env.KEYHOLE_PORT ?? "8080";
-        const child = (opens ?? terminalOf)({ starter, script, effort, folder, env: env({ KEYHOLE_SERVED: "1", KEYHOLE_PORT: port, KEYHOLE_CLAUDE_IN: folder, KEYHOLE_NODE: process.execPath, ...(mcp && { KEYHOLE_MCP: mcp }) }) });
+        const servers = mcp.length ? { KEYHOLE_MCP: mcp.join(","), KEYHOLE_MCP_OWN: path.join(path.dirname(settings.file), "mcp-servers.json") } : {};
+        const child = (opens ?? terminalOf)({ starter, script, effort, folder, env: env({ KEYHOLE_SERVED: "1", KEYHOLE_PORT: port, KEYHOLE_CLAUDE_IN: folder, KEYHOLE_NODE: process.execPath, ...servers }) });
         terminal = { child, folder, since: Date.now() };
         child.on("error", () => {});
         child.on("exit", () => { hooks.say(`app: Claude Code's terminal was closed after ${((Date.now() - terminal.since) / 1000).toFixed(0)} s`); terminal = null; for (const resolve of closed.splice(0)) resolve(); tell(); });

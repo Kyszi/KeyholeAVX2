@@ -10,9 +10,9 @@ import { serversOf } from "./servers.mjs";
 import { sent, skills, wanted } from "./skills.mjs";
 import { shellClose } from "./shell.mjs";
 
-/** The calls of the host's state `h` (start.mjs), with its parts: the page's events, the conversations' files, the turns
- *  and the record of what the calls did to files. */
-export function routes(h, { tell, chats, turns, changes }) {
+/** The calls of the host's state `h` (start.mjs), with its parts: the page's events, the conversations' files, the turns,
+ *  the record of what the calls did to files, and the MCP servers. */
+export function routes(h, { tell, chats, turns, changes, mcp }) {
     const idle = () => { if (h.busy) throw fail(409, "a reply is being written: stop it first"); };
     // A turn is a conversation's: with another conversation the status line starts quiet.
     const begin = chat => { Object.assign(h, { chat, used: 0, notes: [], tally: null }); tell.emit(tell.snapshot()); };
@@ -88,7 +88,9 @@ export function routes(h, { tell, chats, turns, changes }) {
         // Keyhole.exe's window may close: the page has asked about an edit not saved (app/web/main.js, `keyholeClosing`).
         "POST /api/close": b => ({ closed: shellClose(b.asking === true) }),
         "POST /api/answer": b => {
-            if (!["once", "session", "all", "deny"].includes(b.choice) || !h.asks.has(b.id)) throw fail(400, "no such question");
+            // "chat" and "always" allow an MCP server's tool, in this conversation or in every one (allow.mjs).
+            const tool = h.chat.items.find(i => i.id === b.id)?.ask?.kind === "tool";
+            if (!(["once", "session", "all", "deny"].includes(b.choice) || (tool && ["chat", "always"].includes(b.choice))) || !h.asks.has(b.id)) throw fail(400, "no such question");
             h.asks.get(b.id)(b.choice);
             return {};
         },
@@ -132,5 +134,5 @@ export function routes(h, { tell, chats, turns, changes }) {
             return {};
         },
     };
-    return h.app ? { ...api, ...h.app.routes } : api;
+    return h.app ? { ...api, ...mcp?.routes, ...h.app.routes } : api;
 }

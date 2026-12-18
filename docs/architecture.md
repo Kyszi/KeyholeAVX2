@@ -373,8 +373,10 @@ the model's calls.
   (`app/engine/watch.mjs`). The host holds the conversation, talks to the Messages API, runs the model's tool calls
   (`app/tools/`; [SECURITY.md](../SECURITY.md) says what it asks first) in Windows jobs that end with the app (`engine
   job`, `engine/src/cli/job.rs`), and summarises a conversation when a reply would have too little room
-  (`app/host/turn.mjs`). Its page is `app/web`. A release updates itself in place (`app/host/updates.mjs`,
-  `update-install.mjs`).
+  (`app/host/turn.mjs`). The MCP servers switched on in its settings add their tools (`app/mcp/`: where they come from
+  `config.mjs`, how each is reached `wire.mjs`, the protocol's client `client.mjs`, the servers that run `pool.mjs`,
+  what the model is offered `offer.mjs`; the host's link `app/host/mcp-link.mjs`). Its page is `app/web`. A release
+  updates itself in place (`app/host/updates.mjs`, `update-install.mjs`).
 - **`chat.sh`** turns a mode's word into the engine's files and flags for the terminal (`bash chat.sh models`), takes the
   lock that keeps one engine running at a time (`.git/rig.lock`), and starts the engine: a context of 32,768 unless
   `KEYHOLE_CTX` says more, RAM by file (24 GB for Flash-Next), the vision part when serving.
@@ -383,7 +385,8 @@ the model's calls.
   engine itself").
 - **`code.sh`** starts the server, then Claude Code with `--bare` (no plugins, hooks, memory or long system prompt), the
   tools Bash, Edit and Read, and `app/claude/tools-server.mjs`'s `mcp__files__write`, `mcp__web__search` and
-  `mcp__web__fetch` (`code-mcp.json`). With `KEYHOLE_SERVED=1` it starts only Claude Code, on the app's engine.
+  `mcp__web__fetch` (`code-mcp.json`), and with `KEYHOLE_MCP` the MCP servers it names, each through `app/mcp.mjs
+  serve`. With `KEYHOLE_SERVED=1` it starts only Claude Code, on the app's engine.
 - **Stopping.** The app and the scripts ask an engine to end first: once the file `KEYHOLE_STOP` names is there, it ends
   between its GPU submissions; ended in the middle of one, it made Windows reset the GPU (`gpu.rs`;
   `results/qwen-vram.md`).

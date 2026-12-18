@@ -2,10 +2,12 @@
 // is wide enough; a setting a line, with what it does under it (two lines of it, all of it while the setting holds the
 // focus). A filter on top finds a setting by its name or its words (Ctrl+F or / puts the focus in it, Enter goes to the
 // first setting found, Esc empties it). The settings the chosen start's engine does not take are folded at the end. All
-// but the look and the questions take effect at the engine's next start. The Start page shows the few a start needs.
+// but the look, the questions and the MCP servers take effect at the engine's next start. The Start page shows the few
+// a start needs. The MCP servers have a card of their own over the groups (mcp.js).
 import { el, sign } from "../ui/dom.js";
 import { page, redraw } from "../ui/page.js";
 import { changedNotice } from "./engine.js";
+import { mcpCard, typing } from "./mcp.js";
 import { drawn, head } from "./parts.js";
 import { about, again, changed, scope, set, settingRow, settingsVersion, takes } from "./setting-row.js";
 
@@ -16,13 +18,7 @@ const UPDATES = { key: "updates", label: "Check for updates", kind: "bool", defa
     says: "Once at each launch of the app, ask GitHub for Keyhole's latest release, and say on the Start page when a newer one is out. Nothing about you is sent. It changes at once." };
 const LOOK = { key: "look", label: "Look", kind: "choice", default: "dark", choices: [["dark", "Dark"], ["light", "Light"], ["system", "The system's"]],
     says: "The window's look: dark (the app's own), light, or the system's. It changes at once." };
-/** The MCP server whose tools the model may call, by its name among the stdio servers of Claude Code's configuration. */
-function mcpItem(app, s) {
-    const m = app.mcp ?? { names: [], why: "" }, names = s.mcp && !m.names.includes(s.mcp) ? [...m.names, s.mcp] : m.names;
-    return { key: "mcp", label: "MCP server", kind: "choice", default: "", choices: [["", "none"], ...names.map(name => [name, name])], note: m.why ? `${m.why}.` : "",
-        says: "A server of Claude Code's own (~/.claude.json), by its name. Its tools go to the model in the chat, each call asked first, and to Claude Code opened from the app." };
-}
-let query = "", sure = false, others = false, drawnFor = "";
+let query = "", sure = false, others = false, drawnFor = "", servers = "";
 const words = () => query.toLowerCase().split(/\s+/).filter(Boolean);
 const filterBox = () => document.querySelector(".screen [data-name=settings-filter]");
 
@@ -56,6 +52,7 @@ function filter(root) {
     for (const group of root.querySelectorAll(".setting-group")) {
         const lead = group.querySelector(".setting:not([hidden])");
         group.hidden = !lead;
+        if (group.tagName === "DETAILS" && find.length && lead) group.open = true; // a card that folds (the MCP servers'), opened on what the filter found
         for (const row of group.querySelectorAll(".setting")) row.classList.toggle("lead", row === lead);
     }
     const fold = root.querySelector("details.others");
@@ -85,10 +82,12 @@ function block([group, items], at) {
 export function drawSettings(root, word) {
     const app = page.state.app, s = app.settings, schema = app.schema ?? [], at = scope(app, word);
     const running = ["waiting", "starting", "loading", "ready"].includes(app.phase), pick = (app.modes ?? []).find(m => m.word === word);
-    const key = JSON.stringify([s, schema, word, settingsVersion(), app.fits?.byFile, app.mcp, app.switches, app.stale, running, sure, pick?.file]);
+    // The MCP servers' states move by themselves: while a field of their card is typed in, they wait for its end.
+    if (!typing()) servers = JSON.stringify(app.mcp);
+    const key = JSON.stringify([s, schema, word, settingsVersion(), app.fits?.byFile, servers, app.switches, app.stale, running, sure, pick?.file]);
     if (root.dataset.screen === "settings" && key === drawnFor) return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [key, "settings"];
-    const groups = [["Chat", [ASKS, mcpItem(app, s)]], ...GROUPS.map(group => [group, schema.filter(item => item.group === group)]), ["Window", [LOOK]], ["Updates", [UPDATES]]];
+    const groups = [["Chat", [ASKS]], ...GROUPS.map(group => [group, schema.filter(item => item.group === group)]), ["Window", [LOOK]], ["Updates", [UPDATES]]];
     const loose = schema.filter(item => !GROUPS.includes(item.group));
     if (loose.length) groups.splice(1, 0, ["Model files", loose]);
     const mine = groups.map(([group, items]) => [group, items.filter(item => takes(item, word))]).filter(([, items]) => items.length);
@@ -101,7 +100,7 @@ export function drawSettings(root, word) {
             if (e.key === "Enter") { e.preventDefault(); root.querySelector(".setting:not([hidden]) :is(input, select, button)")?.focus(); }
         } });
     drawn(root,
-        head("Settings", "Kept at once, each by its rule. All but the look, the questions and the check for updates take effect at the engine's next start.",
+        head("Settings", "Kept at once, each by its rule. All but the look, the questions, the MCP servers and the check for updates take effect at the engine's next start.",
             n > 0 && el("button", { type: "button", class: "btn", "data-name": "reset-all", onclick: () => {
                 if (!sure) { sure = true; again(); return setTimeout(() => { sure = false; again(); }, 3000); }
                 sure = false;
@@ -113,6 +112,7 @@ export function drawSettings(root, word) {
             el("span", { class: "settings-count small muted", "aria-live": "polite" }),
             pick && el("span", { class: "settings-for small muted" }, "For ", el("b", {}, `${pick.file}, ${pick.mode.toLowerCase()}`), " · ",
                 el("button", { type: "button", class: "link", title: "Choose another start on the Engine screen", onclick: () => redraw.go("engine") }, "another start"))),
+        mcpCard(app, again),
         el("div", { class: "setting-cards" }, mine.map(g => block(g, at))),
         theirs.length > 0 && el("details", { class: "others", open: others, ontoggle: e => { if (!words().length) others = e.target.open; } },
             el("summary", {}, `${theirs.reduce((k, [, items]) => k + items.length, 0)} settings for other modes`),

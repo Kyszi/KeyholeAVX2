@@ -25,7 +25,7 @@
 #
 # What --bare leaves and what is added back (measured, results/client.md "Tuned for a local model"):
 # three tools, Bash, Edit and Read (867 tokens; other tool names are ignored under --bare); no MCP server
-# but those named in code-mcp.json beside this script and the one KEYHOLE_MCP names (below), if it is set
+# but those named in code-mcp.json beside this script and those KEYHOLE_MCP names (below), if it is set
 # (code-mcp.json as shipped: app/claude/tools-server.mjs twice, for web search
 # and fetch and for writing a file, 3 tools; each server costs its tools' descriptions in every session:
 # a third-party MCP server of 5 tools was about 880 tokens); and the user's status line, if their
@@ -74,17 +74,6 @@ mcp=$PWD/code-mcp.json
 # runtime/), else the PATH's. code-mcp.json names it as ${KEYHOLE_NODE}, which Claude Code fills in from this.
 export KEYHOLE_NODE=${KEYHOLE_NODE:-node}
 home=$(cygpath -m "$PWD" 2>/dev/null || echo "$PWD") # this directory as Windows writes it: code-mcp.json's ${KEYHOLE_HOME}
-# KEYHOLE_MCP=NAME: Claude Code is given one MCP server more, the stdio server NAME of Claude Code's own configuration
-# (~/.claude.json), through app/mcp.mjs: a client of that server, which offers Claude Code its tools as they are where
-# their definitions are small, and three tools that find, describe and call them where they are not (one of 263 tools
-# has 316,471 characters of them, about 88,000 tokens at 3.6 a token; docs/app.md, "An MCP server"). The app sets it from its
-# setting "MCP server" when it opens Claude Code. Claude Code asks before the calls by its own rules. Unset, Claude
-# Code is started as it was.
-more=
-if [ -n "${KEYHOLE_MCP:-}" ]; then
-    case "$KEYHOLE_MCP" in *[!A-Za-z0-9_-]*) echo "KEYHOLE_MCP names a server as ~/.claude.json does: letters, digits, _ and - only" >&2; exit 1 ;; esac
-    more=$("$KEYHOLE_NODE" -e 'console.log(JSON.stringify({ mcpServers: { [process.argv[1]]: { command: process.execPath, args: [process.argv[2], "serve", process.argv[1]] } } }))' "$KEYHOLE_MCP" "$home/app/mcp.mjs")
-fi
 # The user's status line as a --settings value, if their settings have one (--bare runs it when given so).
 hud=$("$KEYHOLE_NODE" -e 'try { const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).statusLine; if (s) console.log(JSON.stringify({ statusLine: s })) } catch {}' "${USERPROFILE:-$HOME}/.claude/settings.json" 2>/dev/null)
 serve=()
@@ -100,6 +89,20 @@ else
         read -n 1 -s -r -p 'Press a key to close this window.'
         exit 1
     fi
+fi
+# KEYHOLE_MCP=NAME or NAME,NAME...: Claude Code is given these MCP servers more, of the app's own list (the file
+# KEYHOLE_MCP_OWN names, which the app sets) or of Claude Code's own configuration (~/.claude.json: its user's servers
+# and those it keeps for this folder), each through `node app/mcp.mjs serve NAME`: a client of that server, which offers
+# Claude Code its tools as they are where their definitions fit its share of what the context offers as they are, and
+# three tools that find, describe and call them where they do not (one of 274 tools has 375,452 characters of them,
+# about 104,000 tokens at 3.6 a token; docs/app.md, "MCP servers"). The app sets both from its setting "MCP servers" when
+# it opens Claude Code. Claude Code asks before the calls by its own rules. Unset, Claude Code is started as it was.
+more=
+if [ -n "${KEYHOLE_MCP:-}" ]; then
+    case "$KEYHOLE_MCP" in *[!A-Za-z0-9_,-]* | ,* | *, | *,,*) echo "KEYHOLE_MCP names servers as ~/.claude.json does, with commas between them: letters, digits, _ and - only" >&2; exit 1 ;; esac
+    more=$("$KEYHOLE_NODE" -e 'const [names, script, ctx, own] = process.argv.slice(1), list = names.split(",");
+console.log(JSON.stringify({ mcpServers: Object.fromEntries(list.map(name => [name, { command: process.execPath, args: [script, "serve", name, "--ctx", ctx, "--of", String(list.length), ...(own ? ["--own", own] : [])] }])) }))' \
+        "$KEYHOLE_MCP" "$home/app/mcp.mjs" "$ctx" "${KEYHOLE_MCP_OWN:-}")
 fi
 # The reply Claude Code asks for at most: a quarter of the context (32768: 8192; 16384: 4096).
 # The engine keeps that much of the context free, so a conversation compacts that much sooner.

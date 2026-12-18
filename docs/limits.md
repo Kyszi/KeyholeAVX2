@@ -142,23 +142,34 @@ of this page.
   2,000 anywhere else end the reply with `length`. The guard was checked on token sequences and on 71,157 tokens of
   honest text, never on a real model caught in a loop; `KEYHOLE_LOOP_GUARD=0` turns it off.
 
-## An MCP server
+## MCP servers
 
-The chat window's model, and Claude Code through `code.sh` with `KEYHOLE_MCP`, can use the tools of one MCP server of
-Claude Code's configuration (`docs/app.md`, "An MCP server"). Within limits:
+The chat window's model, and Claude Code through `code.sh` with `KEYHOLE_MCP`, can use the tools of the MCP servers
+switched on (`docs/app.md`, "MCP servers"). Within limits:
 
-- **One server at a time**, chosen by its name in `~/.claude.json` (its top-level `mcpServers`; a project's own servers
-  there are not offered), and used as its entry is written: nothing in it such as `${VAR}` is expanded.
-- **stdio only.** A server of type `http` or `sse` cannot be chosen: the setting says so.
-- **Tools only.** The server's prompts and resources are not asked for, and the client offers it nothing of its own: no
-  sampling, no roots, no questions to the person. A list of tools that the server changes later is taken only when the
-  server is started again.
-- **Text results only.** Of a call's result the model gets its text, the first 16,000 characters; a picture, a sound or
-  a resource in it is named and left out. A call has 600 s.
-- **The search of a large server is plain**: it ranks by the words of the tools' names and descriptions, with no sense
-  of what they mean. A tool it does not find by the words the model chose is not offered.
-- In Claude Code, allowing `call_tool` for the session allows every tool of a large server behind it, since Claude Code
-  asks by the tool it sees.
+- **Where they come from**: the app's own list and Claude Code's `~/.claude.json` (its own servers and those it keeps
+  for the working folder). A folder's `.mcp.json`, and Claude Desktop's and VS Code's configurations, are not read; their
+  entries can be pasted into the app's own list.
+- **No sign-in.** A server on the web that asks for one (OAuth, HTTP 401) cannot be used: a key in a header can, where
+  the server takes one. Its row says so.
+- **Tools only.** The servers' prompts and resources are not asked for, and the client offers a server nothing of its
+  own: no sampling, no roots, no questions to the person. A tool that asks a question back fails in words.
+- **Pictures** reach the chat's model where it sees pictures: PNG, JPEG, GIF or BMP, four a call. Other kinds, sounds and
+  resources that are not text are named and left out; in Claude Code every picture is.
+- **The search across servers is plain**: it ranks by the words of the tools' names, their descriptions and their
+  servers' names, with no sense of what they mean. A tool it does not find by the words the model chose is not offered.
+- **A server whose start failed stays failed** until Restart, a change of its entry, or a switch off and on: it is not
+  tried again at each message. A message waits 30 s at most for a server still starting; a slower one joins a later
+  message.
+- **A server switched on or off, or a changed list,** changes the prompt's start: the engine reads the conversation
+  again whole at the next message.
+- **The revision 2026-07-28** is spoken where a server answers `server/discover` with it, for tools alone: a tool's
+  `input_required` with questions is not answered, and the revision's tasks are not used. An answer's stream broken
+  before its end is asked for again only from a server of the revision 2025-11-25, which numbers its events.
+- **In Claude Code** each server goes through its own `serve`, offered by its share of the context's room, so a search
+  there is of one server, not across them; allowing `call_tool` for the session allows every tool of a large server
+  behind it, since Claude Code asks by the tool it sees.
+- **Keys are kept as plain text** in the app's `mcp-servers.json`, as Claude Code keeps them in `~/.claude.json`.
 
 ## What a full context costs
 

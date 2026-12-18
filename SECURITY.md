@@ -92,11 +92,11 @@ search and fetch" and "A tool that writes a file", their "Not tested").
   reads the web, or remove the `web` server from `code-mcp.json`.
 - **The status line**: `code.sh` gives Claude Code the `statusLine` of your
   `~/.claude/settings.json`, if it has one; that is your own script, run by Claude Code.
-- **An MCP server of your own** (`KEYHOLE_MCP=NAME`, which the app sets from its setting): `code.sh`
-  adds `node app/mcp.mjs serve NAME`, a client of the stdio server NAME of `~/.claude.json`,
-  started with that entry's command, arguments and env. Its tools do whatever that server does.
-  Claude Code asks by its own rules; allowing `call_tool` of a large server for the session allows
-  every tool behind it.
+- **MCP servers of your own** (`KEYHOLE_MCP=NAME,NAME`, which the app sets from its setting): `code.sh`
+  adds `node app/mcp.mjs serve NAME` for each, a client of the server NAME of `~/.claude.json` or of
+  the app's own list, started with that entry's command, arguments and variables, or reached at its
+  address with its headers. Their tools do whatever those servers do. Claude Code asks by its own
+  rules; allowing `call_tool` of a large server for the session allows every tool behind it.
 
 ## The chat window
 
@@ -123,9 +123,14 @@ folder it is started in. What follows is that file's own rules (its header, and 
   - every shell command is shown and asked; an answer for the session allows that exact text; a
     project's dev server started from the preview pane is shown and asked too, with every script of
     its package that the start runs, and runs only while the package says what was shown;
-  - every call of a tool of the MCP server the settings name is shown (the server, the tool, the
-    arguments) and asked; an answer for the session allows that exact call; the search of its
-    tools and their descriptions call nothing and are free;
+  - every call of a tool of an MCP server switched on in the settings is shown (the server, the
+    tool, the arguments) and asked; an answer for the session allows that exact call, one "in this
+    chat" that tool with any arguments in that conversation, one "always" that tool until its
+    server's row in the settings asks again; none allows another tool of the server, a tool reached
+    through the search across servers being asked by its own name; the search of their tools and
+    their descriptions call nothing and are free. A key of a server (the value of a variable or a
+    header) goes to that server alone: the page, the host's log and the model never see it, and a
+    web server's redirect to another origin is not followed;
   - a fetch from the web is asked once a site; no address of this PC or its network is fetched,
     written as such or by a name that leads there, and no site on the port of the engine, the host
     or the preview; a web search is free;

@@ -37,7 +37,7 @@ const settings = store(path.join(home, "settings", "settings.json"));
 // notes its arguments, its folder and the variables it was given, and ends when the check says so.
 const bin = path.join(home, "bin"), claudeSaw = path.join(home, "claude-saw.json");
 fs.mkdirSync(bin);
-fs.writeFileSync(path.join(bin, "claude"), `#!/usr/bin/env node\nconst fs = require("fs");\nfs.writeFileSync(${JSON.stringify(claudeSaw)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL, CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, KEYHOLE_MCP: process.env.KEYHOLE_MCP } }));\nconst t = setInterval(() => { if (fs.existsSync(${JSON.stringify(claudeSaw + ".done")}) || Date.now() - ${Date.now()} > 120000) { clearInterval(t); } }, 100);\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(bin, "claude"), `#!/usr/bin/env node\nconst fs = require("fs");\nfs.writeFileSync(${JSON.stringify(claudeSaw)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL, CLAUDE_CODE_MAX_OUTPUT_TOKENS: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, KEYHOLE_MCP: process.env.KEYHOLE_MCP, KEYHOLE_MCP_OWN: process.env.KEYHOLE_MCP_OWN } }));\nconst t = setInterval(() => { if (fs.existsSync(${JSON.stringify(claudeSaw + ".done")}) || Date.now() - ${Date.now()} > 120000) { clearInterval(t); } }, 100);\n`, { mode: 0o755 });
 process.env.PATH = bin + path.delimiter + (process.env.PATH ?? ""); // the app finds this one, on a PC without Claude Code too
 const opens = ({ script, effort, folder, env }) => {
     const name = Object.keys(env).find(key => key.toUpperCase() === "PATH");
@@ -463,36 +463,68 @@ try {
     assert.deepStrictEqual(await post("/api/send", { text: "hello again" }), { status: 200 });
     await until(s => !s.busy && s.chat.items.at(-1)?.t === "text", "the reply");
 
-    // 7e. The setting "MCP server": a stdio server of Claude Code's configuration (here a scratch one) by its name, which
-    // has a form of its own; the page is told the names and why the chosen one cannot be used. The server is started
-    // when a turn needs it and ended when the setting changes. Claude Code's terminal gets it as KEYHOLE_MCP, and code.sh
-    // gives Claude Code one --mcp-config more: app/mcp.mjs as a client of that server.
-    for (const mcp of ["a b", "$(touch x)", 5, "x".repeat(65), ["fake"]]) assert.strictEqual((await post("/api/app/settings", { set: { mcp } })).status, 400, JSON.stringify(mcp));
-    assert.deepStrictEqual([state.app.settings.mcp, state.app.mcp], ["", { names: ["fake"], why: "" }]);
-    await post("/api/app/settings", { set: { mcp: "web" } });
-    await until(s => s.app.settings.mcp === "web", "the setting");
-    assert.deepStrictEqual(state.app.mcp, { names: ["fake"], why: "web is an MCP server of type http: only stdio servers are taken" });
-    await post("/api/app/settings", { set: { mcp: "nothing" } });
-    await until(s => s.app.mcp.why === "nothing is not among the MCP servers of ~/.claude.json", "the line on a server that is not there");
-    await post("/api/app/settings", { set: { mcp: "fake" } });
-    await until(s => s.app.settings.mcp === "fake" && s.app.mcp.why === "", "the setting");
-    assert.deepStrictEqual(pidsOf(), []); // not started before a turn needs it
-    await post("/api/send", { text: "with a server" });
-    await until(s => !s.busy && s.chat.items.at(-2)?.text === "with a server", "the reply");
-    const [served] = pidsOf(), alive1 = pid => { try { process.kill(pid, 0); return true; } catch { return false; } }; // a look, not a kill
-    assert.ok(alive1(served), "started for the turn");
-    await post("/api/app/settings", { set: { mcp: "" } });
+    // 7e. The setting "MCP servers": a list of names, of the app's own list or of Claude Code's configuration (here a
+    // scratch one), each started as soon as it is switched on and ended as soon as it is switched off. The page is told
+    // each server's place, kind and state, and of one of the app's own its command and the names of its variables and
+    // headers, never their values. The app's own list: a server added by the page's form, by a snippet pasted from a
+    // README, edited (a value left empty keeps the one kept), and removed (its switch with it). Claude Code's terminal
+    // gets the servers switched on as KEYHOLE_MCP and the app's own list as KEYHOLE_MCP_OWN, and code.sh gives Claude
+    // Code one --mcp-config more: app/mcp.mjs `serve` for each server.
+    const ownFile = path.join(home, "settings", "mcp-servers.json"), fakeMcp = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-mcp.mjs");
+    const server = name => state.app.mcp.servers.find(s => s.name === name), alive1 = pid => { try { process.kill(pid, 0); return true; } catch { return false; } }; // a look, not a kill
+    for (const mcp of ["fake", ["a b"], ["$(touch x)"], [5], ["x".repeat(65)], ["fake", "fake"]]) assert.strictEqual((await post("/api/app/settings", { set: { mcp } })).status, 400, JSON.stringify(mcp));
+    assert.deepStrictEqual([state.app.settings.mcp, state.app.mcp.servers.map(s => [s.name, s.source, s.kind, s.on, s.state])], [[], [["fake", "claude", "stdio", false, "off"], ["web", "claude", "http", false, "off"]]]);
+    assert.deepStrictEqual(pidsOf(), []); // none started while none is switched on
+    await post("/api/app/settings", { set: { mcp: ["fake"] } });
+    await until(s => s.app.mcp?.servers.find(x => x.name === "fake")?.state === "ready", "the server switched on, ready");
+    const [served] = pidsOf();
+    assert.ok(alive1(served), "started at once");
+    assert.deepStrictEqual([server("fake").tools, server("fake").offered, server("fake").size > 0], [10, "as is", true]);
+    const listed = await post("/api/mcp/tools", { name: "fake" });
+    assert.deepStrictEqual([listed.status, listed.tools.length, listed.tools[0].name, listed.tools[0].about], [200, 10, "echo", "Give the text back."]);
+    // The app's own list, by the page's form: a program with its variables, kept in the app's data folder beside the
+    // settings; the page sees their names alone.
+    const added = await post("/api/mcp/save", { server: { name: "own1", kind: "stdio", command: process.execPath, args: [fakeMcp, "small"], env: [{ name: "FAKE_MCP_SECRET", value: "s3cret-value" }, { name: "FAKE_MCP_PIDS", value: pids }] } });
+    assert.deepStrictEqual(added, { status: 200, name: "own1" });
+    await until(s => s.app.mcp.servers.some(x => x.name === "own1"), "the server added");
+    assert.deepStrictEqual([server("own1").source, server("own1").env, server("own1").command, server("own1").on], ["app", ["FAKE_MCP_SECRET", "FAKE_MCP_PIDS"], process.execPath, false]);
+    assert.ok(!JSON.stringify(state).includes("s3cret-value"), "no value of a variable reaches the page");
+    assert.strictEqual(JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers.own1.env.FAKE_MCP_SECRET, "s3cret-value");
+    assert.strictEqual((await post("/api/mcp/save", { server: { name: "fake", kind: "stdio", command: "x" } })).status, 200); // the app's own may take a name of Claude Code's: it comes first
+    await until(s => s.app.mcp.servers.find(x => x.name === "fake")?.source === "app", "the app's own fake, over Claude Code's");
+    assert.deepStrictEqual(server("fake").hides, ["claude"]);
+    assert.strictEqual((await post("/api/mcp/remove", { name: "fake" })).status, 200);
+    await until(s => s.app.mcp.servers.find(x => x.name === "fake")?.source === "claude" && !s.app.settings.mcp.includes("fake"), "Claude Code's fake again, switched off with the one removed");
+    await post("/api/app/settings", { set: { mcp: ["fake", "own1"] } });
+    // Edited: renamed, its variable's value left empty, which keeps it; its switch follows the new name.
+    assert.deepStrictEqual(await post("/api/mcp/save", { was: "own1", server: { name: "own2", kind: "stdio", command: process.execPath, args: [fakeMcp, "small"], env: [{ name: "FAKE_MCP_SECRET" }, { name: "FAKE_MCP_PIDS" }] } }), { status: 200, name: "own2" });
+    await until(s => s.app.settings.mcp.includes("own2") && s.app.mcp.servers.find(x => x.name === "own2")?.state === "ready", "the server renamed, switched on and ready");
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers.own2.env, { FAKE_MCP_SECRET: "s3cret-value", FAKE_MCP_PIDS: pids });
+    assert.strictEqual((await post("/api/mcp/save", { was: "own2", server: { name: "own2", kind: "stdio", command: "x", env: [{ name: "NEW" }] } })).error, "the variable NEW has no value");
+    // A snippet pasted from a README: each server taken or refused with why.
+    const pasted = await post("/api/mcp/paste", { text: '// from the README\n{"mcpServers": {"pasted": {"command": "node", "args": ["server.js"], "autoApprove": ["all"]}, "keyhole": {"command": "x"},}}' });
+    assert.deepStrictEqual(pasted, { status: 200, added: [{ name: "pasted", replaced: false }], refused: [{ name: "keyhole", why: "the name keyhole is the app's own: name the server otherwise" }] });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(ownFile, "utf8")).mcpServers.pasted, { type: "stdio", command: "node", args: ["server.js"] }); // autoApprove is not kept: every call is asked
+    assert.strictEqual((await post("/api/mcp/paste", { text: "{}" })).status, 400);
+    // A message with servers switched on: their tools offered; switched off, the server ends at once.
+    await post("/api/send", { text: "with servers" });
+    await until(s => !s.busy && s.chat.items.at(-2)?.text === "with servers", "the reply");
+    await post("/api/app/settings", { set: { mcp: ["own2"] } });
     for (let i = 0; i < 100 && alive1(served); i++) await sleep(50);
-    assert.strictEqual(alive1(served), false, "ended when the setting changed");
-    await post("/api/app/settings", { set: { mcp: "fake" } });
+    assert.strictEqual(alive1(served), false, "ended when it was switched off");
+    await until(s => server("fake")?.state === "off", "the page told");
+    await post("/api/app/settings", { set: { mcp: ["fake", "own2"] } });
     saw = await claude();
-    assert.deepStrictEqual([saw.env.KEYHOLE_MCP, configs(saw.args).length, JSON.parse(configs(saw.args)[1]).mcpServers.fake.command, JSON.parse(configs(saw.args)[1]).mcpServers.fake.args.slice(1)], ["fake", 2, process.execPath, ["serve", "fake"]]); // the app's own Node.js, by its whole path
-    assert.match(JSON.parse(configs(saw.args)[1]).mcpServers.fake.args[0], /^([A-Z]:)?\/.*\/Key hole\/app\/mcp\.mjs$/i); // this checkout's, as Windows writes it
+    const passed = configs(saw.args)[1] && JSON.parse(configs(saw.args)[1]).mcpServers;
+    assert.deepStrictEqual([saw.env.KEYHOLE_MCP, saw.env.KEYHOLE_MCP_OWN, configs(saw.args).length, Object.keys(passed), passed.fake.command, passed.fake.args.slice(1, 3), passed.own2.args.slice(-4)],
+        ["fake,own2", ownFile, 2, ["fake", "own2"], process.execPath, ["serve", "fake"], ["--of", "2", "--own", ownFile]]); // the app's own Node.js, by its whole path
+    assert.match(passed.fake.args[0], /^([A-Z]:)?[\\/].*[\\/]Key hole[\\/]app[\\/]mcp\.mjs$/i); // this checkout's
     await closed();
+    await until(s => s.app.mcp.servers.find(x => x.name === "fake")?.state === "ready", "the server switched on again, ready");
     await post("/api/send", { text: "the server again" });
     await until(s => !s.busy && s.chat.items.at(-2)?.text === "the server again", "the reply");
     const again = pidsOf().at(-1);
-    assert.ok(again !== served && alive1(again), "started again for the next turn");
+    assert.ok(again !== served && alive1(again), "started again when switched on again");
     await post("/api/app/stop");
     await until(s => s.app.phase === "idle", "the stop");
 

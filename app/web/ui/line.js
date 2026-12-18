@@ -36,7 +36,10 @@ function doing(t) {
     if (room) return [room.state === "summarising" ? "Summarising the conversation" : t.reading ? `Reading ${number(t.reading)} tokens again` : "Reading the conversation again"];
     const running = mine.find(item => item.t === "tool" && item.state === "running"), a = running?.input ?? {};
     if (running?.name === "Bash") return ["Running a command"];
-    if (running?.name.startsWith("mcp__")) return [`Calling ${String((/__call_tool$/.test(running.name) ? a.name : running.name.split("__").slice(2).join("__")) ?? "a tool")}`.slice(0, 80)]; // an MCP server's tool, by its own name
+    if (running?.name.startsWith("mcp__")) { // an MCP server's tool, by its own name: through call_tool, the one it names
+        const named = String((/__call_tool$/.test(running.name) ? a.name : running.name) ?? "");
+        return [`Calling ${(named.startsWith("mcp__") ? named.split("__").slice(2).join("__") : named) || "a tool"}`.slice(0, 80)];
+    }
     if (running?.name === "WebSearch") return ["Searching the web"];
     if (running?.name === "Look") return ["Looking at a page"];
     if (running?.name === "WebFetch") return [`Reading ${URL.canParse(a.url) ? new URL(a.url).hostname : "a web page"}`];
