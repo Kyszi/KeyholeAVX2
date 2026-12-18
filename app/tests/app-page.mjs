@@ -108,7 +108,7 @@ try {
     sparse(models, MODEL_FILES);
     assert.strictEqual(await asHost("/api/app/settings", { set: { models } }), 200);
     await page.run(clickText(".pc-sum .link", "look again"));
-    await page.until(`/^This PC: \\d+ of \\d+ fine · look again$/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "a look with every file there");
+    await page.until(`((t) => /^This PC: \\d+ of \\d+ fine(; not fine: [^·]*)? · look again$/.test(t) && !/the model('s file| files)/.test(t))(document.querySelector(".pc-sum")?.textContent ?? "")`, "a look with every file there");
     await page.until(`${field("file")} && ${field("start")}`, "the files on this PC");
     assert.deepStrictEqual(await page.run(`[${LISTED}, ${field("file")}.value, ${MODES}, ${CHOSEN}.value, document.querySelector(".file-facts .muted").textContent, document.querySelector(".segments [aria-pressed=true]").textContent,
         /tok\\/s/.test(document.querySelector(".choose").textContent), / \\(longest exact\\)$/.test(document.querySelector("[data-name=context]").selectedOptions[0]?.textContent ?? "")]`),
@@ -368,10 +368,10 @@ try {
     await page.click("Stop");
     await page.until(`document.querySelector(".top-state .state").textContent === "Not running" && ${field("start")}?.textContent === "Start"`, "the stop");
     // The load is kept for this PC: the next Start page shows it for the same choices. The drive's slow figure is not
-    // called a fault: every line of this PC stays fine.
+    // called a fault: the model's file and the model files stay fine (RAM and the GPU are this PC's own).
     assert.match(await page.run(`document.querySelector(".source").textContent`), /^VRAM: this PC's last load under these choices, /);
     assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(path.dirname(box.settings), "loads.json"), "utf8"))), ["qwen 32768"]);
-    await page.until(`/^This PC: \\d+ of \\d+ fine · look again$/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "this PC's lines after the load");
+    await page.until(`((t) => /^This PC: \\d+ of \\d+ fine(; not fine: [^·]*)? · look again$/.test(t) && !/the model('s file| files)/.test(t))(document.querySelector(".pc-sum")?.textContent ?? "")`, "this PC's lines after the load");
     assert.deepStrictEqual(await page.run(`[document.querySelectorAll(".screen-head .lede").length, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`), [0, true]); // no opening sentence for a returning person; Start in view
     await page.run(clickText(".place", "Models"));
     // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
@@ -430,13 +430,14 @@ try {
     // the first one found, Esc empties it and a second Esc goes back to the chat); the look follows its setting; what a
     // setting does is its title, and two lines under it, all of it while it holds the focus; all back to defaults takes
     // a second click.
-    await pick("ramGb", 20);
-    await page.until(`${field("ramGb")}?.value === "20" && ${field("reset-ramGb")}`, "RAM kept at 20");
-    assert.strictEqual(JSON.parse(fs.readFileSync(box.settings, "utf8")).ramGb, 20);
-    const most = ramMost(os.totalmem()); // all of this PC's RAM but 4 GB: 28 on a 32 GB PC
+    const most = ramMost(os.totalmem()); // all of this PC's RAM but 4 GB: 28 on a 32 GB PC, 12 on a 16 GB one
+    const kept = most >= 20 ? 20 : 9; // a figure this PC takes: 20 where it may, and 9 on a PC of less RAM, as GitHub's runners are
+    await pick("ramGb", kept);
+    await page.until(`${field("ramGb")}?.value === "${kept}" && ${field("reset-ramGb")}`, `RAM kept at ${kept}`);
+    assert.strictEqual(JSON.parse(fs.readFileSync(box.settings, "utf8")).ramGb, kept);
     await pick("ramGb", most + 2);
     await page.until(`document.querySelector(".setting-wrong")`, "the refusal");
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), [`Not changed: the RAM is a whole number from 8 to ${most}.`, "20", true]);
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".setting-wrong").textContent, ${field("ramGb")}.value, !!${field("ramGb")}.closest(".form")]`), [`Not changed: the RAM is a whole number from 8 to ${most}.`, String(kept), true]);
     await page.run(clickText(".place", "Settings"));
     await page.until(`document.querySelector(".settings-screen") && document.activeElement === document.querySelector(".screen")`, "the Settings screen");
     await page.key("/", "/");

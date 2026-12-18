@@ -214,7 +214,6 @@ try {
     await post("/api/preview-network", { on: "yes" });
     await until(() => state.network === false, "the switch off again");
     assert.strictEqual((await fetch(base + "site/")).headers.get("content-security-policy"), policy);
-    stop.abort();
 
     // 2. The page.
     fs.writeFileSync("styles.css", ".cards {\n  display: grid;\n  gap: 12px;\n}\n");
@@ -228,6 +227,9 @@ try {
     await page.until(`document.querySelector(".strip")?.textContent.includes("already taken")`, "the page without a key");
     await page.run(`sessionStorage.setItem("keyhole", ${JSON.stringify(claimed.token)}); setTimeout(() => location.reload(), 50); 1`);
     await page.until(`document.querySelector(".top-state .state")?.textContent === "Ready" && document.querySelectorAll(".tool").length > 4`, "the page with the conversation");
+    // The check's own stream of events is let go only now that the page listens: a host with a window quits when no page
+    // has listened for 5 seconds, and a browser can take longer than that to start (a CI runner's, on Windows).
+    stop.abort();
     // The side bar's switch: Engine and Files with its count; the Files tab lists them, newest first.
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".side-tab")].map(t => [t.textContent, t.getAttribute("aria-selected")])`), [["Engine", "true"], ["Files3", "false"]]);
     await page.run(`document.querySelector("#side-tab-files").click()`);

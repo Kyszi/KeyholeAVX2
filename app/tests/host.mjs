@@ -317,7 +317,7 @@ try {
     await run("Bash", { command: `git init -q "${keyhole.replaceAll("\\", "/")}" && git init -q "${path.join(keyhole, "own").replaceAll("\\", "/")}"` });
     assert.deepStrictEqual([ceiling(path.join(keyhole, "work"), keyhole), ceiling(path.join(keyhole, "work", "deep"), keyhole), ceiling(keyhole, keyhole), ceiling(home, keyhole), ceiling(path.join(home, "Key hole 2"), keyhole)],
         [keyhole.replaceAll("\\", "/"), keyhole.replaceAll("\\", "/"), "", "", ""]); // set inside it only: not for the folder itself, one that holds it, or one beside it
-    const top = fs.realpathSync(keyhole).replaceAll("\\", "/"), under = { ceiling: ceiling(path.join(keyhole, "work"), keyhole) };
+    const top = fs.realpathSync.native(keyhole).replaceAll("\\", "/"), under = { ceiling: ceiling(path.join(keyhole, "work"), keyhole) };
     assert.strictEqual((await run("Bash", { command: from(path.join(keyhole, "work")) })).trim(), top); // without it, git in the folder inside finds the repository above
     await assert.rejects(run("Bash", { command: from(path.join(keyhole, "work")) }, under), /not a git repository/);
     await assert.rejects(run("Bash", { command: from(path.join(keyhole, "work", "deep")) }, under), /not a git repository/);
@@ -441,6 +441,14 @@ try {
     for (const dir of settingsFolders().folders) assert.strictEqual(wide(path.join(dir, "Some", "Program")), settings, dir); // this PC's, Keyhole's DATA among them
     assert.ok(settingsFolders().folders.length >= 3);
     assert.strictEqual(wide(path.join(os.tmpdir(), "project")), "");
+    // A settings folder by its short name (RUNNER~1 is runneradmin, where the drive makes short names), and a folder not
+    // made yet inside it: still where programs keep their settings.
+    {
+        const above = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-host-")), named = path.join(above, "Settings Of Programs"), short = path.join(above, "SETTIN~1");
+        fs.mkdirSync(named);
+        if (fs.existsSync(short)) assert.deepStrictEqual([short, path.join(short, "Some", "Program")].map(dir => wide(dir, mine, undefined, { folders: [fs.realpathSync.native(named)], temp: "" })), [settings, settings]);
+        fs.rmSync(above, { recursive: true, force: true });
+    }
 
     // 3. The host answers its own page and nobody else.
     const host = await begin();
