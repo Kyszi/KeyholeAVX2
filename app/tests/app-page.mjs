@@ -81,12 +81,13 @@ try {
     // 1. No engine runs and no model file is on this PC: the Start page is what the window shows, its place in the left
     // bar marked, the right bar folded away and the top bar saying so; in place of the choices, "No models detected" and
     // a way to the Models screen, with the card of a model of one's own under it; this PC in one line; no opening
-    // sentence and no Start of the catalog's.
+    // sentence and no Start of the catalog's. Of what is not fine, only the model files are checked: the rest (RAM, the GPU)
+    // is this PC's own, and a CI runner's 16 GB of RAM is not fine where a PC of 32 GB is.
     await page.until(`document.querySelector(".screen:not([hidden]) h1")?.textContent === "Start the engine" && ${field("go-models")}`, "the Start page");
     await page.until(`/^This PC: \\d+ of \\d+ fine/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "the look at this PC");
     assert.deepStrictEqual(await page.run(`[${PLACES}, document.querySelector(".place[aria-current=page]").textContent, document.querySelector(".top-state .state").textContent, document.querySelector(".top-state .lamp").className,
         document.body.classList.contains("no-side"), getComputedStyle(document.querySelector(".side")).display, [...document.querySelectorAll(".screen h2")].map(h => h.textContent), ${field("go-models")}.textContent,
-        !!${field("start")}, !!${field("file")}, document.querySelectorAll(".screen-head .lede").length, document.querySelector(".pc-sum").textContent.replace(/\\d+ of \\d+/, "N of M")]`),
+        !!${field("start")}, !!${field("file")}, document.querySelectorAll(".screen-head .lede").length, document.querySelector(".pc-sum").textContent.replace(/\\d+ of \\d+/, "N of M").replace(/not fine: [^·]*·/, m => m.includes("the model files") ? "not fine: the model files ·" : m)]`),
         [["Chat", "Engine", "Models", "Settings"], "Engine", "Not running", "lamp idle", true, "none", ["No models detected", "Use own model"], "Go to Models", false, false, 0, "This PC: N of M fine; not fine: the model files · look again"]);
     assert.deepStrictEqual(await page.run(contrast(NONE)), []);
     await shot("1-start-none-dark");
