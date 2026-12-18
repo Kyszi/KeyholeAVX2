@@ -746,8 +746,13 @@ try {
     assert.strictEqual(await Promise.race([host.ended.then(() => "ended"), sleep(12000).then(() => "still there")]), "ended");
     // No engine of the scratch copy's is left (asked by its command line: a process id alone may by now be another
     // program's), and the rig is free.
-    const left = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('keyhole-engine.exe') -and $_.CommandLine.Contains($env:CHECK_PORT) } | ForEach-Object { $_.ProcessId }"],
-        { encoding: "utf8", env: { ...process.env, CHECK_PORT: `--port ${box.port} ` } }).stdout.trim(); // the scratch copy's engines are started on its own port
+    const port = `--port ${box.port} `; // the scratch copy's engines are started on its own port
+    const left = WINDOWS
+        ? spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('keyhole-engine.exe') -and $_.CommandLine.Contains($env:CHECK_PORT) } | ForEach-Object { $_.ProcessId }"],
+            { encoding: "utf8", env: { ...process.env, CHECK_PORT: port } }).stdout.trim()
+        : fs.readdirSync("/proc").filter(pid => /^\d+$/.test(pid) && (() => { // Linux: each process's command line, its words split by NULs
+            try { const line = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ") + " "; return line.includes("keyhole-engine") && line.includes(port); } catch { return false; }
+        })()).join(" ");
     assert.deepStrictEqual([left, fs.existsSync(box.lock)], ["", false], "no engine is left, and the rig is free");
     console.log("ok" + (shots ? `: pictures in ${shots}` : ""));
 } finally {
