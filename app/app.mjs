@@ -318,13 +318,21 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     if (crashed) hooks.say(`app: the app's last run ended without closing${crashed.log ? `; its log is kept as ${path.relative(repo, crashed.log)}` : ""}`);
     const trouble = settings.trouble?.() ?? null;
     if (trouble) hooks.say(`app: the settings file could not be taken whole: ${trouble.why}; it is kept as ${path.basename(trouble.kept)}`);
-    const view = () => ({ phase, holder, why, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
+    const view = () => ({ phase, holder, why, lanNear, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
         mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     // Where the network's other devices reach the engine started last, the key they need, and this PC's addresses they
     // are let in on and those left closed to them (engine/lan.mjs); `lanTold`, the addresses that engine was last given.
     let lan = null, lanTold = "", lanBusy = Promise.resolve();
+    // This PC's addresses for the network's other devices while the setting `lan` is on, the engine running or not
+    // (engine/lan.mjs: those open to them, those left closed, and the one they reach it by), so that the card can say
+    // before a start where they will reach it; null while the setting is off.
+    let lanNear = null;
+    async function lookNear() {
+        const found = settings.get().lan ? addresses(nics()) : null, next = found && { ...found, address: await address(found) };
+        if (JSON.stringify(next) !== JSON.stringify(lanNear)) { lanNear = next; tell(); }
+    }
     let startedWith = null; // the settings the engine running now was started with, for what has changed since (`changedSince`)
     /** A start's variables and flags in one order, so that two of the same compare the same however they were made. */
     const same = given => JSON.stringify({ env: Object.fromEntries(Object.entries(given.env ?? {}).sort()), flags: given.flags ?? [] });
@@ -366,7 +374,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
             tell();
         }).catch(() => {}));
     }
-    setInterval(() => switchLan(true), 3000).unref();
+    setInterval(() => { switchLan(true); lookNear().catch(() => {}); }, 3000).unref();
+    lookNear().catch(() => {});
     /** `lan` for an engine at `port` that lets other devices in with `key` on the open addresses of `found` (lan.mjs,
      *  `addresses`), where it did not refuse them (`refused`, its answer's "ADDRESS:PORT: why"). */
     const lanOf = async (port, key, found, refused = []) => {
@@ -722,7 +731,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
             "POST /api/app/settings": async b => {
                 const now = settings.set(b.set ?? {});
                 hooks.settings?.(now);
-                if ("lan" in (b.set ?? {}) || "lanKey" in (b.set ?? {})) await switchLan(); // at once, where the engine runs
+                if ("lan" in (b.set ?? {}) || "lanKey" in (b.set ?? {})) { await switchLan(); await lookNear().catch(() => {}); } // at once, where the engine runs
                 tell();
                 return { settings: settings.get() };
             },

@@ -201,7 +201,8 @@ that runs takes at once, the model and its context kept (an engine of a release 
 and the card says so with **Restart now**), and with it on, under it, this PC's addresses other devices are let in at,
 each with its adapter's name, and those left closed (a VPN's, a virtual machine's), with why, followed as they change
 (`app/engine/lan.mjs`; [other-tools.md](other-tools.md), "Which of this PC's addresses"), and **On another device**, the
-address and key for the network's other devices; and the log's last lines, folded, with **Open the logs** (the folder of
+address and key for the network's other devices, on the Start page too, before a start, with the word that they work
+once the engine runs; and the log's last lines, folded, with **Open the logs** (the folder of
 the engine's and the app's logs, the engine's selected). Where settings changed since the start, a line says which, from what to
 what, with **Restart now**, which starts the engine again with them, the same model and mode. The Start page's
 **Use own model** is folded until opened, unless a model of one's own was saved.

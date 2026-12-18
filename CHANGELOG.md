@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.20 (2026-12-19)
+
+For Windows and Linux.
 
 ### The app (`app/`)
 
@@ -98,7 +100,8 @@
   VMware's, Docker's, WireGuard's, Tailscale's or OpenVPN's), where before every address of the PC was opened, a VPN's
   included, and with a VPN up the address shown could be the VPN's. Under the switch, the card says the addresses they
   are let in at, each with its adapter's name, and those left closed, with why ([docs/other-tools.md](docs/other-tools.md),
-  "From another device on the network").
+  "From another device on the network"). The Start page's card has **On another device** too, before a start: the
+  address and the key the engine will have, with the word that other devices can use them once it runs.
 - **Changed settings say what changed, and restart at once.** Where settings changed since the engine started, the line
   that says so names each, from what to what ("Drafts a pass: 3 → 5"), with **Restart now**, which starts the engine
   again with them and the same model and mode; before, it led to the Start page, which did not say what had changed.

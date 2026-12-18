@@ -13,7 +13,7 @@ import { page, post, redraw } from "../ui/page.js";
 import { speedFigures, speedGraphs, speedTable } from "../ui/speeds.js";
 import { coming, fitMark, gb, itemOf, making, tagsOf } from "./files.js";
 import { benchCard } from "./bench.js";
-import { connectCard } from "./connect.js";
+import { connectCard, nearLan } from "./connect.js";
 import { ownCard } from "./own.js";
 import { card, checkSummary, drawn, head } from "./parts.js";
 import { changed, scope, settingRow, settingsVersion, takes } from "./setting-row.js";
@@ -338,7 +338,7 @@ export function drawEngine(root) {
             choices(app),
             ownCard(app, draft, again, running(app)),
             benchCard(app, running(app), again),
-            !running(app) && files?.length > 0 && connectCard({ url: `http://127.0.0.1:${app.settings?.port ?? 8080}`, id: fileOf(app, draft.mode)?.id ?? "", ctx: ctxOf(app, draft.mode, draft.context) }, again, app, () => restartNow(app)),
+            !running(app) && files?.length > 0 && connectCard({ url: `http://127.0.0.1:${app.settings?.port ?? 8080}`, id: fileOf(app, draft.mode)?.id ?? "", ctx: ctxOf(app, draft.mode, draft.context), lan: nearLan(app) }, again, app, () => restartNow(app)),
             el("div", { class: "grid start" }, files?.length > 0 && shelf(app),
                 card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files"))));
     }

@@ -11,7 +11,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
-import { parts } from "../pc.mjs";
 import { start } from "../host/start.mjs";
 import { LATEST } from "../host/updates.mjs";
 import { store } from "../settings.mjs";
@@ -428,6 +427,20 @@ try {
     assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(path.dirname(box.settings), "loads.json"), "utf8"))), ["qwen 32768"]);
     await page.until(`((t) => /^This PC: \\d+ of \\d+ fine(; not fine: [^·]*)? · look again$/.test(t) && !/the model('s file| files)/.test(t))(document.querySelector(".pc-sum")?.textContent ?? "")`, "this PC's lines after the load");
     assert.deepStrictEqual(await page.run(`[document.querySelectorAll(".screen-head .lede").length, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`), [0, true]); // no opening sentence for a returning person; Start in view
+    // Before a start, with the switch on, the card says where the network's other devices will reach the engine (app.mjs,
+    // `lanNear`): this PC's address in its network and the key, with a word that they may use them once the engine runs.
+    await page.until(`!!document.querySelector('[data-name="connect-there"]')`, "the other devices' place before a start");
+    assert.strictEqual(await page.run(`document.querySelector('[data-name="connect-lan-at"]').textContent`),
+        "Let in at 192.168.1.23 (Ethernet) once the engine runs; not at 172.24.32.1 (a virtual machine's network), or 100.101.102.103 (a VPN's).");
+    await page.run(`document.querySelector('[data-name="connect-there"]').click()`);
+    await page.until(`!!document.querySelector('[data-name="connect-away-note"]')`, "the other devices' place, chosen");
+    const planned = `http://192.168.1.23:${JSON.parse(fs.readFileSync(box.settings, "utf8")).port ?? 8080}`, [, before] = await told();
+    assert.deepStrictEqual([before[0], before[1], before[4] === JSON.parse(fs.readFileSync(box.settings, "utf8")).lanKey,
+        await page.run(`document.querySelector('[data-name="connect-away-note"]').textContent.startsWith("Other devices can use these once the engine runs. Whoever has the key")`)],
+        [`${planned}/v1`, planned, true, true]);
+    assert.deepStrictEqual(await page.run(contrast([".connect-card .segments button", ".connect-card .small", ".connect-card .fact dd"])), []);
+    await shot("6g-start-other-device-dark");
+    await page.run(`document.querySelector('[data-name="connect-here"]').click()`);
     await page.run(clickText(".place", "Models"));
     // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
     await page.until(`document.querySelectorAll(".model h2").length === 3`, "the models' screen");
@@ -544,7 +557,15 @@ try {
     // setting says, where this PC has a GPU the app reads (pc.mjs); where it has none, as GitHub's runners, the VRAM's
     // default is none and its field empty. What a setting does shows its first sentence; the rest opens on "more", by
     // the keyboard too, and closes again.
-    const card = (await parts()).gpu?.bytes > 0;
+    // This PC's GPU as the app read it (app.mjs, `pc`, in the first line of its stream of events), not read again here: a
+    // second look can answer otherwise (on Linux the engine's look at the GPU can outlast its 10 s on a busy runner).
+    const card = await page.run(`(async () => {
+        const r = await fetch("/api/events", { headers: { authorization: "Bearer " + sessionStorage.getItem("keyhole") } }), reader = r.body.getReader(), words = new TextDecoder();
+        let text = "";
+        while (!text.includes("\\n")) { const { value, done } = await reader.read(); if (done) break; text += words.decode(value, { stream: true }); }
+        reader.cancel();
+        return JSON.parse(text.slice(0, text.indexOf("\\n"))).app?.pc?.gpu?.bytes > 0;
+    })()`);
     assert.deepStrictEqual(await page.run(`[${SAYS}.textContent.replace(/Auto on this PC: [\\d.]+ GB/, "Auto on this PC: N GB"), ${field("vramGb")}.getAttribute("aria-describedby"), ${field("vramGb")}.closest(".setting").title === ${SAYS}.textContent,
         /^\\d+$/.test(${field("ramGb")}.value) && (${card} ? /^[\\d.]+$/.test(${field("vramGb")}.value) && ${field("vramGb")}.classList.contains("is-default")
             : ${field("vramGb")}.value === "" && ${field("vramGb")}.placeholder === "none (all the driver gives)"),

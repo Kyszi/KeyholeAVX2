@@ -94,14 +94,22 @@ const and = list => list.length < 2 ? list.join("") : `${list.slice(0, -1).join(
 function lanAddresses(lan) {
     const open = lan.open ?? [], why = Object.keys(CLOSED).map(w => [w, (lan.closed ?? []).filter(a => a.why === w)]).filter(([, list]) => list.length);
     return el("p", { class: "small muted connect-lan-at", "data-name": "connect-lan-at" },
-        open.length ? `Let in at ${and(open.map(a => `${a.address} (${a.name})`))}` : "No address of this PC is in a home or office network now: other devices are let in once one is",
+        open.length ? `Let in at ${and(open.map(a => `${a.address} (${a.name})`))}${lan.later ? " once the engine runs" : ""}` : "No address of this PC is in a home or office network now: other devices are let in once one is",
         why.length ? `; not at ${why.map(([w, list]) => `${and(list.map(a => a.address))} (${CLOSED[w][list.length > 1 ? 1 : 0]})`).join(", or ")}.` : ".",
         (lan.refused ?? []).map(r => ` ${r.address} could not be opened: ${r.why}.`).join(""));
 }
 
+/** Where the network's other devices will reach the engine that the Start page starts, while the setting `lan` is on
+ *  (the app's `lanNear`, app/engine/lan.mjs): this PC's address in its network at the setting's port, the key, and the
+ *  addresses open and closed to them; `later`, as nothing answers them before the start. */
+export const nearLan = app => app.settings?.lan && app.settings?.lanKey && app.lanNear
+    ? { url: `http://${app.lanNear.address}:${app.settings?.port ?? 8080}`, key: app.settings.lanKey, open: app.lanNear.open, closed: app.lanNear.closed, refused: [], later: true }
+    : undefined;
+
 /** The switch of the setting `lan`, a line of what it does, the addresses other devices are let in at while the engine
- *  that runs lets them in (`lan`), and where it could not take the setting at once (the app's `stale`: settings changed
- *  since the start), that it is taken at the next start, with Restart now (`restart`). */
+ *  that runs lets them in (`lan`), or will at its start (`lan.later`, the Start page's), and where it could not take the
+ *  setting at once (the app's `stale`: settings changed since the start), that it is taken at the next start, with
+ *  Restart now (`restart`). */
 function lanRow(app, lan, restart) {
     const wanted = !!app.settings?.lan, runs = !!lan;
     return [
@@ -136,7 +144,7 @@ export function connectCard(status, again, app, restart) {
             fact("Model", served.id || "–", served.id),
             fact("Context", `${number(served.ctx)} tokens; replies up to ${number(out)}`, ""),
             away ? fact("API key", served.key) : fact("API key", "none; where a program asks for one, any text", "")),
-        away && el("p", { class: "small muted" }, "Whoever has the key can use the model. ",
+        away && el("p", { class: "small muted", "data-name": "connect-away-note" }, lan.later ? "Other devices can use these once the engine runs. " : "", "Whoever has the key can use the model. ",
             el("button", { type: "button", class: "link", "data-name": "connect-newkey", onclick: () => post("/api/app/settings", { set: { lanKey: null } }) }, "Make a new key"),
             " to shut the others out at once."),
         el("div", { class: "segments connect-tools", role: "group", "aria-label": "Program" },
