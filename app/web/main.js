@@ -108,7 +108,7 @@ window.keyholeClosing = async () => {
 // An event the page fails to draw is said in its console, and the stream goes on: the next one may draw.
 const taken = e => { try { on(e); } catch (error) { console.error(error); } };
 if (page.token) listen("", page.token, taken).catch(() => {}).then(() => {
-    page.gone = "The connection to Keyhole is gone: its host has ended. Close this window and open Keyhole again.";
+    page.gone = "The connection to Keyhole is gone: its host has ended. Close this window and open Keyhole again: its Start page then offers the log of what happened.";
     Object.assign(page.state, { busy: false });
     page.state.status.ready = false;
     drawHead(); drawComposer(); drawTop(); drawSide(); drawLine();

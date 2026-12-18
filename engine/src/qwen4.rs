@@ -496,6 +496,7 @@ mod cpu_part; // a layer's experts on the CPU, the read rule
 mod draft; // the head's drafts and their checking run
 pub mod mtp; // which head a start writes with: --head, --mtp default|off|FILE, --no-mtp
 pub mod fit; // packings repacked in Q8_0 where the load has no product for a file's
+pub mod shape; // what a model file must hold for the load, checked before it
 mod lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places

@@ -35,14 +35,22 @@ function nameOf(device) {
 
 let shares = false; // the GPU is an integrated one: its memory is the PC's RAM, in the kernel's words GTT beside a little VRAM
 
+/** The engine's answer to `gpu` (engine/src/cli/tools.rs: { name, bytes, budget, integrated, simd }, or { error, simd }
+ *  where it found no GPU), or null where it could not be asked. `program`: its command, [the exe] or a stand-in's
+ *  [node, script]. */
+export const said = (program = [engineExe()]) => new Promise(resolve => execFile(program[0], [...program.slice(1), "gpu"], { timeout: 10000 }, (e, out) => {
+    try { resolve(JSON.parse(String(out).trim().split(/\r?\n/).filter(l => l.startsWith("{")).at(-1))); } catch { resolve(null); }
+}));
+
 /** The GPU the engine takes, as the engine says it: { name, bytes, integrated }. The kernel knows no NVIDIA card's memory,
  *  and of an integrated GPU's only the part the BIOS set aside (1 GB of the 50 that a Radeon 890M may use in a PC of
- *  96). Where the engine cannot be asked, the card with the most memory by the kernel's files, or null. */
-export async function gpu(engine = engineExe()) {
-    const said = await new Promise(resolve => execFile(engine, ["gpu"], { timeout: 10000 }, (e, out) => { try { resolve(e ? null : JSON.parse(out)); } catch { resolve(null); } }));
-    if (said?.bytes > 0) {
-        shares = said.integrated === true;
-        return { name: String(said.name).replace(/ \(RADV [^)]*\)$/, ""), bytes: said.bytes, ...(shares && { integrated: true }) };
+ *  96): an integrated GPU's bytes are the engine's budget of the RAM it may use, what a start can hold there. Where the
+ *  engine cannot be asked, the card with the most memory by the kernel's files, or null. */
+export async function gpu(program = [engineExe()]) {
+    const told = await said(program);
+    if (told?.bytes > 0) {
+        shares = told.integrated === true;
+        return { name: String(told.name).replace(/ \(RADV [^)]*\)$/, ""), bytes: shares ? told.budget || told.bytes : told.bytes, ...(shares && { integrated: true }) };
     }
     const best = cards().filter(c => c.bytes > 0).sort((a, b) => b.bytes - a.bytes)[0];
     return best ? { name: nameOf(best.device), bytes: best.bytes } : null;

@@ -140,9 +140,30 @@ pub fn qwen_pieces_each(text: &str, each: &mut dyn FnMut(&str)) {
     }
 }
 
+/// The pre-tokenizers the engine cuts text as (`Tokenizer::new`): the file's `tokenizer.ggml.pre`, and whether it keeps a
+/// run of letters and marks whole (qwen4).
+const PRE: [&str; 2] = ["qwen35", "qwen4"];
+
+/// Whether `Tokenizer::new` can make the tokenizer of the model in `g`: a vocabulary and its merges, and a pre-tokenizer
+/// the engine knows (`PRE`). Said in words where not, before anything loads: `new` panics on such a file, and a server
+/// makes it only after the load.
+pub fn check(g: &Gguf) -> Result<(), String> {
+    if g.tokens.is_empty() || g.merges.is_empty() {
+        return Err("the model file has no vocabulary or no merges (tokenizer.ggml.tokens, tokenizer.ggml.merges): it is not a complete model file".into());
+    }
+    match g.strings.get("tokenizer.ggml.pre").map(String::as_str) {
+        Some(pre) if PRE.contains(&pre) => Ok(()),
+        Some(pre) => Err(format!("the model file's pre-tokenizer (tokenizer.ggml.pre) is \"{pre}\", which the engine does not know: it cuts text as {} (Qwen4-35B-A3B's and Qwen3.8-Flash-Next's)", PRE.join(" or "))),
+        None => Err(format!("the model file names no pre-tokenizer (tokenizer.ggml.pre): the engine cuts text as {} (Qwen4-35B-A3B's and Qwen3.8-Flash-Next's)", PRE.join(" or "))),
+    }
+}
+
 impl Tokenizer {
+    /// The tokenizer of the model in `g`; a file that `check` refuses is a panic with its words.
     pub fn new(g: &Gguf) -> Tokenizer {
-        assert!(!g.tokens.is_empty() && !g.merges.is_empty(), "the model file has no vocabulary or merges");
+        if let Err(e) = check(g) {
+            panic!("{e}");
+        }
         let ids = g.tokens.iter().enumerate().map(|(i, t)| (t.clone(), i as u32)).collect();
         let ranks = g.merges.iter().enumerate().map(|(i, m)| (m.clone(), i as u32)).collect();
         let mut special: Vec<_> = g.tokens.iter().zip(&g.token_types).enumerate().filter(|(_, (_, &t))| t == 3 || t == 4).map(|(i, (t, _))| (t.clone(), i as u32)).collect();
@@ -150,7 +171,7 @@ impl Tokenizer {
         let (pre, whole) = match g.strings.get("tokenizer.ggml.pre").map(String::as_str) {
             Some("qwen35") => (qwen_pieces_each as fn(&str, &mut dyn FnMut(&str)), false),
             Some("qwen4") => (qwen_pieces_each as fn(&str, &mut dyn FnMut(&str)), true),
-            other => panic!("the model file's pre-tokenizer {other:?} is not one the engine knows (qwen35, qwen4)"),
+            _ => unreachable!("`check` takes no other pre-tokenizer"),
         };
         let longest = g.tokens.iter().map(|t| t.chars().count()).max().unwrap_or(1); // a vocabulary character is a byte
         Tokenizer { ids, ranks, special, pre, whole, kept: Mutex::new(Kept::default()), longest, most_text: usize::MAX }
@@ -335,6 +356,23 @@ pub fn today() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file whose pre-tokenizer the engine does not know, or that has no vocabulary, is said by `check` in words, before
+    /// a load: `new` panicked on it, and a server makes its tokenizer after the load.
+    #[test]
+    fn an_unknown_pre_tokenizer_is_said_before_the_load() {
+        let mut g = Gguf { ints: Default::default(), floats: Default::default(), strings: Default::default(), arrays: Default::default(), tokens: vec!["a".into(), "b".into()], merges: vec!["a b".into()], token_types: vec![1, 1], tensors: Default::default(), taken: Default::default(), lora: None, promoted: Default::default(), converted: Default::default() };
+        for pre in PRE {
+            g.strings.insert("tokenizer.ggml.pre".into(), pre.into());
+            assert_eq!(check(&g), Ok(()));
+        }
+        g.strings.insert("tokenizer.ggml.pre".into(), "llama-bpe".into());
+        assert_eq!(check(&g).unwrap_err(), "the model file's pre-tokenizer (tokenizer.ggml.pre) is \"llama-bpe\", which the engine does not know: it cuts text as qwen35 or qwen4 (Qwen4-35B-A3B's and Qwen3.8-Flash-Next's)");
+        g.strings.remove("tokenizer.ggml.pre");
+        assert!(check(&g).unwrap_err().starts_with("the model file names no pre-tokenizer"));
+        g.merges.clear();
+        assert!(check(&g).unwrap_err().starts_with("the model file has no vocabulary or no merges"));
+    }
 
     #[test]
     fn qwen_rule() {

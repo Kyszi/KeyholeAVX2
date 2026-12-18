@@ -41,7 +41,8 @@ const CACHE = 81920, KV16 = 20480; // positions; bytes a position takes of the t
 const BESIDE = 5248;
 
 /** This PC's defaults for `file` (a catalog file) at a context of `ctx` positions (0 or none: `context`, the auto one),
- *  given `pc` ({ ram, gpu: { bytes, integrated } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`), `need` the GB that
+ *  given `pc` ({ ram, gpu: { bytes, integrated } }, null where not read): `ram` the GB to lock (whole, 8 to `ramMost`; less on
+ *  an integrated GPU that holds every expert, where only what the load needs beside them is locked), `need` the GB that
  *  hold every expert VRAM does not once the context is full, `room` what this PC leaves the engine, `fits` (every expert
  *  in VRAM or RAM), `drive` the GB of experts held nowhere, read from the drive when a token picks them (exact mode waits
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
@@ -66,9 +67,27 @@ export function fit(file, pc, ctx = 0) {
     const loaded = Math.max(0, Math.round(f.vram + (card ? (card - CARD) / f.slot : 0)));
     const inVram = Math.max(0, loaded - Math.ceil(keys / f.slot)), left = Math.max(0, f.experts - inVram) * f.slot + pool;
     const need = Math.ceil(left / GB + 1); // and 1 GB more: the slots' pages, and a few experts more than a load's count
-    const ram = Math.max(8, Math.min(room, need));
+    // An integrated GPU whose memory holds every expert, a full context's keys beside them: RAM's copies of experts would
+    // serve nothing, so a start asks only for what the load needs of RAM whatever VRAM holds, the old positions' keys and
+    // values past 131,072 (`pool`) and two layers' experts (a batch's layer and the next one's, read ahead:
+    // engine/src/qwen4/open.rs refuses less), and 1 GB more. Not run on such a PC: a figure too small is refused at the
+    // load in words (the engine's "RAM for N experts is too little"), not a crash.
+    const layer = f.experts / (flash ? 48 : 40), all = pc.gpu?.integrated && inVram >= f.experts;
+    const ram = all ? Math.min(room, Math.max(need, Math.ceil((pool + 2 * layer * f.slot) / GB) + 1)) : Math.max(8, Math.min(room, need));
     return { ram, need, room, fits: !f.drive && need <= room, more: Math.max(0, 8 - free), drive: !f.drive && need <= room ? 0 : Math.max(1, Math.round((left - ram * GB) / GB)),
         context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100 };
+}
+
+/** The context and the RAM that the app's first open settled into the settings before this version, from the file of the
+ *  mode the settings had then, before any file was chosen: Flash-Next's, the default mode then. They stayed for whatever
+ *  file was started later: 21 GB of RAM locked on a PC of 32 GB with a 16 GB card, where UD-IQ4_XS takes 14, and a
+ *  context of 65,536 on an 8 GB card, where 49,152 fits. Settings `s` that still hold that pair as this PC `pc` gives it
+ *  get both back to auto ({ context: 0, ramGb: null }), so that each start reckons them from its own file, as a first
+ *  start does now; other settings, or a PC not read, give null. A start of Flash-Next reckons the same pair again. */
+export function earlierFigures(s, pc) {
+    const flash = FILES.find(f => f.id === "Qwen3.8-Flash-Next-IQ4_NL"), context = fit(flash, pc).context;
+    if (!context || s.context !== context || s.ramGb == null || s.ramGb !== fit(flash, pc, context).ram) return null;
+    return { context: 0, ramGb: null };
 }
 
 /** Of Qwen4-35B-A3B's files that fit this PC at a context of `ctx` (0: auto), the one that `better` puts first. */

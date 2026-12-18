@@ -1,6 +1,8 @@
 // "Measure this PC", on the Engine page: the README's measurement of a Qwen4-35B-A3B file on this PC (app/bench.mjs),
-// its numbers beside the reference PC's, and its report to share: Share opens GitHub's form for a new issue with it filled
-// in (the person reads it and sends it there; the app sends nothing), Copy gives its Markdown, Save writes it as a file.
+// the verdict on it (its main limit, and one change where the numbers back one), what the last measurement of the file
+// gave and what changed since, its numbers beside the reference PC's, where the time goes (folded), and its report to
+// share: Share opens GitHub's form for a new issue with it filled in (the person reads it and sends it there; the app
+// sends nothing), Copy gives its Markdown, Save writes it as a file.
 import { copyButton } from "../ui/copy.js";
 import { el, number } from "../ui/dom.js";
 import { post } from "../ui/page.js";
@@ -25,11 +27,16 @@ const doing = job => {
 const two = (mine, theirs, places = 1) => [el("td", { class: "num" }, el("b", {}, mine == null ? "–" : places ? mine.toFixed(places) : number(mine))),
     el("td", { class: "num muted" }, theirs == null ? "–" : places ? theirs.toFixed(places) : number(theirs))];
 
-/** A measurement's numbers beside the reference PC's, and its report's Share, Copy and Save. */
+/** A measurement's verdict and what changed since the last one, its numbers beside the reference PC's, where the time
+ *  goes (folded; the verdict's own line is above it), and its report's Share, Copy and Save. */
 function results(job, again) {
     const g = job.got, r = job.ref ?? {};
     const save = async () => { const a = await post("/api/app/bench-save"); said = a.status === 200 ? "" : `Not saved: ${a.error}.`; again(); };
+    const where = (job.where ?? []).filter(line => !line.startsWith("As the app reads these"));
+    const news = !!(job.changed?.driver || job.changed?.version);
     return [
+        job.verdict?.line && el("p", { class: "bench-verdict", "data-name": "bench-verdict" }, job.verdict.line),
+        job.lastTime && el("p", { class: `small bench-last${news ? " bench-news" : ""}`, "data-name": "bench-last" }, job.lastTime),
         el("table", { class: "bench-table" },
             el("thead", {}, el("tr", {}, el("th", {}, ""), el("th", { class: "num" }, "This PC"), el("th", { class: "num" }, "The reference PC"))),
             el("tbody", {},
@@ -38,6 +45,8 @@ function results(job, again) {
                 el("tr", {}, el("td", {}, "Reading the prompt, tok/s"), ...two(g.prompt, r.prompt)),
                 el("tr", {}, el("td", {}, "A tool's result, tok/s"), ...two(g.tool, r.tool)),
                 el("tr", {}, el("td", {}, "Experts in VRAM"), ...two(g.vram, r.vram, 0)))),
+        where.length > 0 && el("details", { class: "bench-where", "data-name": "bench-where" }, el("summary", {}, "Where the time goes"),
+            el("ul", {}, where.map(line => el("li", {}, line)))),
         el("div", { class: "connect-act" },
             el("a", { class: "btn primary", href: job.report.url, target: "_blank", rel: "noopener noreferrer", "data-name": "bench-share", title: "GitHub's form for a new issue, filled in: you read it and send it" }, "Share on GitHub"),
             copyButton({ label: "Copy the report", words: true, text: () => `# ${job.report.title}\n\n${job.report.text}` }),
@@ -55,6 +64,7 @@ export function benchCard(app, serving, again) {
     if (!b?.files?.length) return null;
     const job = b.job, files = b.files, under = job && STEPS[job.state];
     const pick = files.find(f => f.word === chosen) ?? files.find(f => f.reference) ?? files[0];
+    const last = job?.state === "done" && job.word === pick.word ? null : b.last?.[pick.word]; // the card says it after a measurement
     const measure = async () => {
         [open, said] = [true, ""];
         const a = await post("/api/app/bench", { word: pick.word, stop: serving });
@@ -64,13 +74,14 @@ export function benchCard(app, serving, again) {
     return el("details", { class: "card bench-card", "data-name": "bench", open: open || !!under, ontoggle: e => { open = e.target.open; } },
         el("summary", {}, el("h2", {}, "Measure this PC"), el("span", { class: "card-note" }, "the README's test, about a minute, and a report to share")),
         el("div", { class: "connect-act" },
-            files.length > 1 ? el("select", { "data-name": "bench-file", "aria-label": "The file to measure", disabled: !!under, onchange: e => { chosen = e.target.value; } },
+            files.length > 1 ? el("select", { "data-name": "bench-file", "aria-label": "The file to measure", disabled: !!under, onchange: e => { chosen = e.target.value; again(); } },
                 files.map(f => el("option", { value: f.word, selected: f.word === pick.word }, f.file)))
                 : el("span", { class: "mono" }, pick.file),
             under ? el("button", { type: "button", class: "btn", "data-name": "bench-stop", onclick: () => post("/api/app/bench-stop") }, "Stop")
                 : el("button", { type: "button", class: "btn primary", "data-name": "bench-go", onclick: measure }, serving ? "Stop the engine and measure" : "Measure")),
         el("p", { class: "small connect-where" }, "Two runs of the engine on the file, as the app starts it at a context of 32,768: the code prompt's reply of "
             + "3,000 tokens, and a tool's result read 300 tokens at a time. The engine does not serve meanwhile."),
+        last?.line && el("p", { class: "small bench-last", "data-name": "bench-kept" }, last.line),
         under && el("p", { class: "small", role: "status" }, doing(job)),
         said && el("p", { class: "notice bad" }, said),
         job?.state === "error" && el("p", { class: "notice bad" }, `The measurement failed: ${job.error}.`),

@@ -289,7 +289,9 @@ impl Server {
         if width != m.d {
             return Err(io::Error::other(format!("{}: its rows are {width} wide and the model's are {}: the vision part of another model", file.display(), m.d)));
         }
-        assert!(self.tok.special("<|image_pad|>") == m.image_token, "the picture's token is not the tokenizer's <|image_pad|>");
+        if self.tok.id("<|image_pad|>") != Some(m.image_token) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the model's picture token is not its vocabulary's <|image_pad|>: the model file does not take pictures as the engine gives them"));
+        }
         self.eyes = Some(Eyes::new(file.to_path_buf(), cap));
         Ok(())
     }

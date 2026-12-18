@@ -57,6 +57,10 @@ export const MODELS = [
             { id: "mmproj-F16", what: "the vision file", kind: "vision", about: VISION, lack: BLIND, folder: "Qwen4-35B-A3B-GGUF", ...UNSLOTH, shards: [{ name: "mmproj-F16.gguf", size: 899283200, sha256: "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6" }] },
         ],
         files: [
+            // The first file the Models screen lists and the Start page offers: the fastest, and the app's default mode.
+            { id: "Qwen4-35B-A3B-UD-IQ4_XS", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", quant: "experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K",
+                shards: ud("UD-IQ4_XS", [20516282464, 11520258240], ["513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-iq4xs")], fit: { experts: N35, slot: 1703936, vram: 6159, kl: 1.77e-2, tps: 134.91 } },
             { id: "Qwen4-35B-A3B-Q8_0", folder: "Qwen4-35B-A3B-GGUF", ...UNSLOTH, kind: "q35-8bit", quant: "every matrix Q8_0",
                 shards: ud("Q8_0", [38232743776, 21760487616], ["f39d36937454185d1b29cd90efba3a00ab83ff99e21dccd63df153948a8909f8", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
                 modes: [EXACT("qwen4-35b-exact"), NEVER("qwen4-35b")], fit: { experts: N35, slot: 3342336, vram: 2680, kl: 0 } },
@@ -73,9 +77,6 @@ export const MODELS = [
                 shards: [{ name: "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL-00001-of-00002.gguf", size: 21723963232, sha256: "216a378946c5bd49c14f0da25df02e9c0d517d7b6b2e49779d7366453b8ad145" },
                     { name: "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL-00002-of-00002.gguf", size: 21760487616, sha256: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e" }],
                 modes: [EXACT("qwen4-35b-q4")], fit: { experts: N35, slot: 1769472, vram: 5400, kl: 1.37e-2, tps: 133.87 } },
-            { id: "Qwen4-35B-A3B-UD-IQ4_XS", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", quant: "experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K",
-                shards: ud("UD-IQ4_XS", [20516282464, 11520258240], ["513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
-                modes: [EXACT("qwen4-35b-iq4xs")], fit: { experts: N35, slot: 1703936, vram: 6159, kl: 1.77e-2, tps: 134.91 } },
                         // unsloth's XL files (results/quants.md, "The XL files"): each second part is the same bytes as another file's.
             { id: "Qwen4-35B-A3B-UD-Q4_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", ram: 16, quant: "experts Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
                 shards: ud("UD-Q4_K_XL", [24719106144, 11520258240], ["c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),

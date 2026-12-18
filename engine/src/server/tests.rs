@@ -235,23 +235,66 @@ fn the_door_answers_while_the_model_loads_and_works() {
 }
 
 /// The network's other devices let in and shut out while the engine runs (`POST /keyhole/lan`), by this PC's own programs
-/// alone: a key too short is refused, an address of this PC's own (127.0.0.2) opens nothing, and a key of "" shuts them out.
+/// alone, and on this PC's addresses as they change: a key too short is refused; each address named gets a listener at
+/// the door's port, one no longer named has its listener ended and its port freed (the app names this PC's addresses
+/// again as they change: before, a listener once opened stayed until the switch was turned off, and one opened for an
+/// address that had gone could not be ended); an answer without "at" keeps them; a key of "" shuts them all. This PC's
+/// own addresses 127.0.0.2 and 127.0.0.3 stand in for a network's, since another device's cannot be made here.
 #[test]
-fn other_devices_are_let_in_and_shut_out_while_the_engine_runs() {
+fn other_devices_are_let_in_on_this_pcs_addresses_as_they_change() {
     use super::door::Door;
-    use std::net::TcpListener;
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::time::Duration;
     let door = Door::open(TcpListener::bind("127.0.0.1:0").unwrap(), String::new()).unwrap();
     let at = door.at;
     let lan = |body: &str| ask(at, &format!("POST /keyhole/lan HTTP/1.1\r\nHost: {at}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
+    let (two, three): (SocketAddr, SocketAddr) = (format!("127.0.0.2:{}", at.port()).parse().unwrap(), format!("127.0.0.3:{}", at.port()).parse().unwrap());
+    let open = |a: SocketAddr| TcpStream::connect_timeout(&a, Duration::from_millis(500)).is_ok();
     let short = lan(r#"{"key": "short"}"#);
     assert!(short.starts_with("HTTP/1.1 400 ") && short.contains("16 characters"), "{short}");
     assert!(lan(r#"{"at": []}"#).starts_with("HTTP/1.1 400 "));
-    let on = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2", "not an address"]}"#);
-    assert!(on.starts_with("HTTP/1.1 200 ") && on.ends_with(r#"{"lan":true,"at":[],"refused":[]}"#), "{on}");
+    assert!(!open(two) && !open(three));
+    let on = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2", "not an address", "0.0.0.0", "127.0.0.2"]}"#);
+    assert!(on.starts_with("HTTP/1.1 200 ") && on.ends_with(&format!(r#"{{"lan":true,"at":["{two}"],"refused":[]}}"#)), "{on}");
+    assert!(open(two) && !open(three));
+    door.loaded("the model".into());
+    assert!(ask(two, &format!("GET /health HTTP/1.1\r\nHost: {at}\r\n\r\n")).starts_with("HTTP/1.1 200 "));
+    // The address changes: the old listener is ended at once, and its port is free again.
+    let moved = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.3"]}"#);
+    assert!(moved.ends_with(&format!(r#"{{"lan":true,"at":["{three}"],"refused":[]}}"#)), "{moved}");
+    assert!(!open(two) && open(three));
+    let held = TcpListener::bind(two).expect("the ended listener's port is free");
+    // An address another program holds the port of is refused, with why, and the others are let in.
+    let both = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2", "127.0.0.3"]}"#);
+    assert!(both.contains(&format!(r#""at":["{three}"],"refused":["{two}: "#)), "{both}");
+    drop(held);
+    // A new key alone keeps the addresses; none at all ends every listener.
+    let key = lan(r#"{"key": "a-new-key-of-twenty-chars"}"#);
+    assert!(key.ends_with(&format!(r#"{{"lan":true,"at":["{three}"],"refused":[]}}"#)), "{key}");
+    let none = lan(r#"{"key": "a-new-key-of-twenty-chars", "at": []}"#);
+    assert!(none.ends_with(r#"{"lan":true,"at":[],"refused":[]}"#) && !open(three), "{none}");
+    lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2"]}"#);
     let off = lan(r#"{"key": ""}"#);
     assert!(off.starts_with("HTTP/1.1 200 ") && off.ends_with(r#"{"lan":false,"at":[],"refused":[]}"#), "{off}");
-    door.loaded("the model".into());
+    assert!(!open(two) && !open(three));
     assert!(ask(at, &format!("GET /health HTTP/1.1\r\nHost: {at}\r\n\r\n")).starts_with("HTTP/1.1 200 "));
+}
+
+/// Which connections of the network's other devices reach the door at all, before the key is asked: on a door that takes
+/// every address of this PC (a start with KEYHOLE_LAN_KEY), those to an address the app named (KEYHOLE_LAN_AT, then
+/// `POST /keyhole/lan`), and every one where none was named; this PC's own programs always. The addresses named are
+/// taken as IP addresses, each once, 0.0.0.0 and :: left out.
+#[test]
+fn other_devices_reach_only_the_addresses_named() {
+    use super::door::{addresses, lets_in};
+    use std::net::IpAddr;
+    let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+    let (home, vpn, here) = (ip("192.168.1.23"), ip("100.101.102.103"), ip("127.0.0.1"));
+    let named = addresses(["192.168.1.23", " 192.168.1.23", "not an address", "0.0.0.0", "::", "fd00::1", ""].into_iter());
+    assert_eq!(named, [home, ip("fd00::1")]);
+    assert!(lets_in(None, ip("192.168.1.50"), vpn) && lets_in(Some(&named), ip("192.168.1.50"), home));
+    assert!(!lets_in(Some(&named), ip("100.64.0.9"), vpn) && !lets_in(Some(&[]), ip("192.168.1.50"), home));
+    assert!(lets_in(Some(&[]), here, vpn) && lets_in(Some(&named), ip("::1"), vpn));
 }
 
 /// A request that comes a byte at a time is refused once its head's or its body's time is up, however often the

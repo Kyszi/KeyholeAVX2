@@ -11,9 +11,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WINDOWS } from "../common.mjs";
 import { ramMost } from "../fit.mjs";
+import { parts } from "../pc.mjs";
 import { start } from "../host/start.mjs";
 import { LATEST } from "../host/updates.mjs";
-import { address } from "../engine/lan.mjs";
 import { store } from "../settings.mjs";
 import { gitBash } from "../tools/run.mjs";
 import { open } from "./browser.mjs";
@@ -67,8 +67,19 @@ const fetch = async (url, init) => {
         assets: [{ name: "Keyhole-9.9.9-linux-x64.tar.gz", browser_download_url: "https://github.com/iTroy0/Keyhole/releases/download/v9.9.9/Keyhole-9.9.9-linux-x64.tar.gz", size: 10 }] };
     return new Response(JSON.stringify(WINDOWS ? r : [r]), { status: 200 });
 };
+// This PC's network adapters as the app reads them (app/engine/lan.mjs), scratch ones: a home network's cable, Hyper-V's
+// switch for WSL and a VPN's tunnel, so that the pictures show the addresses other devices are let in at, and not.
+const nic = (address, mac) => ({ address, netmask: "255.255.255.0", family: "IPv4", mac, internal: false, cidr: `${address}/24` });
+const nics = () => ({ Ethernet: [nic("192.168.1.23", "9c:6b:00:01:02:03")], "vEthernet (WSL (Hyper-V firewall))": [nic("172.24.32.1", "00:15:5d:01:02:03")],
+    Tailscale: [nic("100.101.102.103", "00:00:00:00:00:00")] });
+// The app's last run, as one that did not close leaves it (app/logs.mjs, `lastRun`): its log kept under results/cache/logs.
+// What the page opens on this PC is noted here, in place of Explorer.
+const crashLog = path.join(box.repo, "results", "cache", "logs", "app-2026-12-18-120000.log"), shownLogs = [];
+fs.mkdirSync(path.dirname(crashLog), { recursive: true });
+fs.writeFileSync(crashLog, "app: the host ends on a failure that nothing caught\n");
 const host = await start({ engine: `http://127.0.0.1:${box.port}`, ctx: 0, effort: "medium", log: box.log, bash: gitBash(), chats: path.join(box.home, "chats"), quiet: true, window: true,
-    claudeConfig: path.join(box.home, "claude.json"), app: { repo: box.repo, bash: gitBash(), settings: store(box.settings), engine: box.engine, fetch } }); // no Claude Code configuration: no MCP server to choose
+    claudeConfig: path.join(box.home, "claude.json"), app: { repo: box.repo, bash: gitBash(), settings: store(box.settings), engine: box.engine, fetch, nics,
+        crashed: { since: Date.now() - 3600e3, log: crashLog }, shows: (target, file) => shownLogs.push([target, file]) } }); // no Claude Code configuration: no MCP server to choose
 const page = await open(host.url + "/", box.home, { width: 1240, height: 900 });
 const shot = async name => { if (shots) await page.shot(path.join(shots, name + ".png")); };
 const look = async which => { await page.run(`document.documentElement.dataset.theme = "${which}"`); await sleep(350); };
@@ -85,6 +96,21 @@ try {
     // is this PC's own, and a CI runner's 16 GB of RAM is not fine where a PC of 32 GB is.
     await page.until(`document.querySelector(".screen:not([hidden]) h1")?.textContent === "Start the engine" && ${field("go-models")}`, "the Start page");
     await page.until(`/^This PC: \\d+ of \\d+ fine/.test(document.querySelector(".pc-sum")?.textContent ?? "")`, "the look at this PC");
+    // 0. The app's last run ended without closing: the Start page says so at its top, with where its log is kept, Open the
+    // log (which opens that file on this PC) and Dismiss, which puts the notice away.
+    assert.match(await page.run(`${field("crashed")}.textContent`), /^Keyhole ended last time without closing \(it had started .+\)\. Its log is kept as results[\\/]cache[\\/]logs[\\/]app-2026-12-18-120000\.log\. Open the log Dismiss$/);
+    assert.deepStrictEqual(await page.run(contrast(['[data-name="crashed"]', '[data-name="crashed"] .link', '[data-name="crashed"] code'])), []);
+    await shot("0-start-crashed-dark");
+    await look("light");
+    assert.deepStrictEqual(await page.run(contrast(['[data-name="crashed"]', '[data-name="crashed"] .link', '[data-name="crashed"] code'])), []);
+    await shot("0b-start-crashed-light");
+    await look("dark");
+    await page.run(`${field("open-last-log")}.click()`);
+    await page.until(`true`, "a moment");
+    for (let i = 0; i < 40 && !shownLogs.length; i++) await sleep(50);
+    assert.deepStrictEqual(shownLogs, [[crashLog, true]]);
+    await page.run(`${field("crash-seen")}.click()`);
+    await page.until(`!${field("crashed")}`, "the notice put away");
     assert.deepStrictEqual(await page.run(`[${PLACES}, document.querySelector(".place[aria-current=page]").textContent, document.querySelector(".top-state .state").textContent, document.querySelector(".top-state .lamp").className,
         document.body.classList.contains("no-side"), getComputedStyle(document.querySelector(".side")).display, [...document.querySelectorAll(".screen h2")].map(h => h.textContent), ${field("go-models")}.textContent,
         !!${field("start")}, !!${field("file")}, document.querySelectorAll(".screen-head .lede").length, document.querySelector(".pc-sum").textContent.replace(/\\d+ of \\d+/, "N of M").replace(/not fine: [^·]*·/, m => m.includes("the model files") ? "not fine: the model files ·" : m)]`),
@@ -110,42 +136,43 @@ try {
     await page.run(clickText(".pc-sum .link", "look again"));
     await page.until(`((t) => /^This PC: \\d+ of \\d+ fine(; not fine: [^·]*)? · look again$/.test(t) && !/the model('s file| files)/.test(t))(document.querySelector(".pc-sum")?.textContent ?? "")`, "a look with every file there");
     await page.until(`${field("file")} && ${field("start")}`, "the files on this PC");
-    assert.deepStrictEqual(await page.run(`[${LISTED}, ${field("file")}.value, ${MODES}, ${CHOSEN}.value, document.querySelector(".file-facts .muted").textContent, document.querySelector(".segments [aria-pressed=true]").textContent,
-        /tok\\/s/.test(document.querySelector(".choose").textContent), / \\(longest exact\\)$/.test(document.querySelector("[data-name=context]").selectedOptions[0]?.textContent ?? "")]`),
-        [[["Qwen4-35B-A3B", ["Qwen4-35B-A3B-UD-IQ4_XS"]], ["Qwen3.8-Flash-Next", ["Qwen3.8-Flash-Next-IQ4_NL"]]], "Qwen3.8-Flash-Next-IQ4_NL",
-            [["Never waiting", true, true], ["Exact", false, true]], "qwen", "102 GB · experts IQ4_NL, the rest Q8_0 and IQ4_NL", "medium", false, true]);
+    // The default mode is UD-IQ4_XS's (app/settings.mjs), its one mode said with no choice to make; the context "auto",
+    // this file's longest exact one on this PC, until a context is chosen (app.mjs: nothing is settled before a start).
+    assert.deepStrictEqual(await page.run(`[${LISTED}, ${field("file")}.value, ${MODES}, document.querySelectorAll("[data-name=mode] input").length, document.querySelector(".file-facts .muted").textContent, document.querySelector(".segments [aria-pressed=true]").textContent,
+        /tok\\/s/.test(document.querySelector(".choose").textContent), /^Auto: \\d+k tokens$/.test(document.querySelector("[data-name=context]").selectedOptions[0]?.textContent ?? "")]`),
+        [[["Qwen4-35B-A3B", ["Qwen4-35B-A3B-UD-IQ4_XS"]], ["Qwen3.8-Flash-Next", ["Qwen3.8-Flash-Next-IQ4_NL"]]], "Qwen4-35B-A3B-UD-IQ4_XS",
+            [["Exact", true, true]], 0, "32 GB · experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K", "medium", false, true]);
     // The file's mark by this PC's defaults (app/fit.mjs), and the two tags of the records where it has them.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".file-facts .fit")].every(m => /^(fits this PC|needs \\d+ GB more RAM|reads \\d+ GB from the drive)$/.test(m.textContent)), [...document.querySelectorAll(".file-facts .tag.good")].every(t => /^(fastest|nearest the 8-bit file)$/.test(t.textContent))]`), [true, true]);
     assert.deepStrictEqual((await page.run(SHELF)).map((t, i) => (i ? /^[\d,]+ (locked|on the drive)$/.test(t) : /^[\d,]+( to [\d,]+)? at the load$/.test(t))), [true, true, true]);
-    // The RAM's row beside the list, its field set to this PC's figure at the first run (app.mjs, `settleDefaults`), then
-    // pictures and the mode's LoRA adapter (Flash-Next's here); no other setting on the Start page, and a link to them all.
+    // The RAM's row beside the list, its field showing this PC's figure for the file while it is "auto", then pictures and
+    // the mode's LoRA adapter (Qwen4-35B-A3B's here); no other setting on the Start page, and a link to them all.
+    // The figure comes once this PC is read (pc.mjs), which on Linux asks the engine for its GPU and can take 10 s.
+    await page.until(`/^\\d+$/.test(${field("ramGb")}.value)`, "this PC's RAM in its field");
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".form .setting")].map(r => r.dataset.key), /^\\d+$/.test(${field("ramGb")}.value), ${field("ramGb")}.closest(".setting").querySelector(".setting-name").textContent,
-        document.querySelectorAll(".screen .setting-group, .screen .settings-card").length, ${field("all-settings")}.textContent]`), [["ramGb", "vision", "lora"], true, "RAM", 0, "All settings"]);
+        document.querySelectorAll(".screen .setting-group, .screen .settings-card").length, ${field("all-settings")}.textContent]`), [["ramGb", "vision", "lora35"], true, "RAM", 0, "All settings"]);
     // Before the first start (no load kept): one sentence of what the engine does with the chosen file on this PC.
     assert.match(await page.run(`[...document.querySelectorAll(".screen-head .lede")].map(l => l.textContent).join("|")`),
-        /^Qwen3\.8-Flash-Next-IQ4_NL is 102 GB( and this PC's card holds \d+ GB)?: the engine keeps the experts it uses most in VRAM, (more in RAM, and reads the rest from the drive when a token picks them|the others in RAM, so no token reads the drive)\.$/);
+        /^Qwen4-35B-A3B-UD-IQ4_XS is 32 GB( and this PC's card holds \d+ GB)?: the engine keeps the experts it uses most in VRAM, (more in RAM, and reads the rest from the drive when a token picks them|the others in RAM, so no token reads the drive)\.$/);
+    // Its start would go without the drafting head and the vision file, which this PC does not have: a line says what
+    // that costs, with a button that downloads them; Start stays in view.
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".start-lacks").textContent, ${field("get-extras")}.textContent, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`),
+        ["Starts without the drafting head (replies come slower) or the vision file (the model does not see pictures). Download them, 2.9 GB", "Download them, 2.9 GB", true]);
     // Start in view without scrolling, and every text readable, in both looks.
     assert.ok(await page.run(`${field("start")}.getBoundingClientRect().bottom <= innerHeight`), "Start is in view");
     assert.deepStrictEqual(await page.run(contrast(START)), []);
+    assert.deepStrictEqual(await page.run(contrast([".start-lacks", ".start-lacks .link"])), []);
     await shot("1-start-dark");
     await look("light");
     assert.deepStrictEqual(await page.run(contrast(START)), []);
     await shot("2-start-light");
     await look("dark");
-    // Another file: its one mode said, with no choice to make. Back to the first, the mode of the same name is kept.
-    await pick("file", "Qwen4-35B-A3B-UD-IQ4_XS");
-    await page.until(`${field("file")}.value === "Qwen4-35B-A3B-UD-IQ4_XS" && document.querySelectorAll("[data-name=mode] .mode-option").length === 1`, "the 35B file chosen");
-    assert.deepStrictEqual(await page.run(`[${MODES}, document.querySelectorAll("[data-name=mode] input").length, document.querySelector(".file-facts .muted").textContent]`),
-        [[["Exact", true, true]], 0, "32 GB · experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K"]);
-    // Its start would go without the drafting head and the vision file, which this PC does not have: a line says what
-    // that costs, with a button that downloads them; Start stays in view.
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".start-lacks").textContent, ${field("get-extras")}.textContent, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`),
-        ["Starts without the drafting head (replies come slower) or the vision file (the model does not see pictures). Download them, 2.9 GB", "Download them, 2.9 GB", true]);
-    assert.deepStrictEqual(await page.run(contrast([".start-lacks", ".start-lacks .link"])), []);
-    await shot("2b-start-35b-dark");
+    // Another file, Flash-Next's: its two modes, each with what it does; the mode of the same name as the one chosen is kept.
     await pick("file", "Qwen3.8-Flash-Next-IQ4_NL");
-    await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen again");
-    assert.strictEqual(await page.run(`${CHOSEN}.value`), "qwen-exact");
+    await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen");
+    assert.deepStrictEqual(await page.run(`[${MODES}, ${CHOSEN}.value, document.querySelector(".file-facts .muted").textContent]`),
+        [[["Never waiting", false, true], ["Exact", true, true]], "qwen-exact", "102 GB · experts IQ4_NL, the rest Q8_0 and IQ4_NL"]);
+    await shot("2b-start-flash-dark");
 
     // 2. Another mode and context: the figures follow the choice, "not measured" stands where no record has one, and the
     // Settings screen shows that mode's settings, the groups most used in view and those few change folded under Advanced
@@ -181,9 +208,11 @@ try {
     await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen again");
 
     // Measure this PC (app/bench.mjs), folded under the choices: the IQ4_XS file here, measured by the scripted engine's
-    // runs; the numbers beside the reference PC's (no drafting head here: no tokens a pass); Share opens GitHub's form,
-    // filled in; Save writes the report into the Downloads folder (here the scratch home's). While it runs, its line says
-    // what each run does as the engine says it: the model loading, then the run itself, with the seconds each has taken.
+    // runs; the verdict above the numbers, the numbers beside the reference PC's (no drafting head here: no tokens a
+    // pass), where the time goes folded under them; Share opens GitHub's form, filled in; Save writes the report into the
+    // Downloads folder (here the scratch home's). While it runs, its line says what each run does as the engine says it:
+    // the model loading, then the run itself, with the seconds each has taken. Measured again, the card says what the
+    // last measurement gave (kept beside the settings) and what changed since.
     const BENCH = `document.querySelector('[data-name="bench"]')`;
     assert.deepStrictEqual(await page.run(`[${BENCH}.open, ${BENCH}.querySelector(".mono")?.textContent, ${BENCH}.querySelector('[data-name="bench-go"]').textContent]`),
         [false, "Qwen4-35B-A3B-UD-IQ4_XS", "Measure"]);
@@ -199,6 +228,9 @@ try {
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
         [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"], ["Experts in VRAM", "6,305", "6,471"]]);
+    // The verdict's main limit depends on this PC's GPU and on what other programs hold of it: its headline does not.
+    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 91% of the reference PC\. /);
+    assert.deepStrictEqual(await page.run(`[${BENCH}.querySelector('[data-name="bench-where"]').open, ${BENCH}.querySelectorAll('[data-name="bench-where"] li').length >= 5, !!${BENCH}.querySelector('[data-name="bench-last"]')]`), [false, true, false]);
     const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
     assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 274.4 |")],
         ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
@@ -210,7 +242,23 @@ try {
     for (const [k, v] of Object.entries(homes)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     const benchFile = fs.readdirSync(path.join(box.home, "Downloads")).find(f => /^Keyhole-benchmark-.+\.md$/.test(f));
     assert.ok(benchFile && fs.readFileSync(path.join(box.home, "Downloads", benchFile), "utf8").startsWith("# Benchmark: "), benchFile);
-    await shot("2c-bench");
+    // Measured again: the last result kept, the same speed.
+    await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
+    await page.until(`/^Last time, .+: writing 250\\.0 tok\\/s \\(Keyhole [\\d.]+.*\\)\\. About the same now\\.$/.test(${BENCH}.querySelector('[data-name="bench-last"]')?.textContent ?? "")`, "the last measurement's line");
+    assert.ok(fs.existsSync(path.join(path.dirname(box.settings), "benchmarks.json")), "the results kept beside the settings");
+    // Its pictures with the card in view, in both looks, then with where the time goes unfolded; the screen's scroll as it was.
+    if (shots) {
+        const was = await page.run(`(() => { let el = ${BENCH}; while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement; const top = el?.scrollTop ?? 0; ${BENCH}.scrollIntoView({ block: "start" }); return top; })()`);
+        for (const [open, name] of [[false, "2c-bench"], [true, "2c-bench-where"]]) {
+            if (open) await page.run(`${BENCH}.querySelector('[data-name="bench-where"] summary').click()`);
+            await shot(name);
+            await look("light");
+            await shot(name + "-light");
+            await look("dark");
+        }
+        await page.run(`${BENCH}.querySelector('[data-name="bench-where"] summary').click()`);
+        await page.run(`(() => { let el = ${BENCH}; while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement; if (el) el.scrollTop = ${was}; })()`);
+    }
     await page.run(`${BENCH}.querySelector("summary").click()`);
 
     // 3. Start: the scripts run, the shelf fills while the model loads, and the load's own line ends it. In the chat
@@ -312,9 +360,16 @@ try {
     await page.until(`!!document.querySelector('[data-name="connect-there"]')`, "the card for the network's other devices, at once");
     assert.deepStrictEqual([JSON.parse(fs.readFileSync(box.settings, "utf8")).lan, await page.run(`[${LAN}.checked, !!${RESTART}, !!document.querySelector('[data-name="changed"]')]`)],
         [true, [true, false, false]]);
-    assert.deepStrictEqual(await page.run(contrast([".connect-lan .switch span", ".connect-lan .small"])), []);
+    // Under the switch, this PC's addresses other devices are let in at, and those left closed to them, with why.
+    assert.strictEqual(await page.run(`document.querySelector('[data-name="connect-lan-at"]').textContent`),
+        "Let in at 192.168.1.23 (Ethernet); not at 172.24.32.1 (a virtual machine's network), or 100.101.102.103 (a VPN's).");
+    assert.deepStrictEqual(await page.run(contrast([".connect-lan .switch span", ".connect-lan .small", ".connect-lan-at"])), []);
     await page.run(`document.querySelector('[data-name="connect"]').scrollIntoView()`);
     await shot("6d-engine-connect-on-dark");
+    await look("light");
+    assert.deepStrictEqual(await page.run(contrast([".connect-lan .switch span", ".connect-lan .small", ".connect-lan-at"])), []);
+    await shot("6d-engine-connect-on-light");
+    await look("dark");
     assert.deepStrictEqual(await page.run(`[${CONNECT}.open, ${LAN}.checked, !!${RESTART}]`), [true, true, false]);
     // The same for a program on another device: this PC's address in the network, and the key in every program's settings;
     // then this PC's again.
@@ -322,7 +377,7 @@ try {
     await page.until(`/apiKey/.test(document.querySelector('[data-name="connect"] figure.code code')?.textContent ?? "")`, "OpenCode's lines for another device");
     const [, away, [theirs]] = await told(), key = away[4];
     assert.deepStrictEqual([away[0], away[2], away[3], JSON.parse(theirs).provider.keyhole.options], [`${away[1]}/v1`, "scripted", dds[3], { baseURL: `${away[1]}/v1`, apiKey: key }]);
-    assert.deepStrictEqual([away[1], /^[A-Za-z0-9_-]{32}$/.test(key), await page.run(`!!document.querySelector('[data-name="opencode-set"]')`)], [`http://${await address()}:${box.port}`, true, false]);
+    assert.deepStrictEqual([away[1], /^[A-Za-z0-9_-]{32}$/.test(key), await page.run(`!!document.querySelector('[data-name="opencode-set"]')`)], [`http://192.168.1.23:${box.port}`, true, false]);
     for (const [name, has] of [["cline", `Base URL: ${away[1]}/v1\nAPI Key: ${key}\n`], ["continue", `    apiBase: ${away[1]}/v1\n    apiKey: ${key}\n`], ["aider", `$env:OPENAI_API_KEY = "${key}"`], ["claude", `$env:ANTHROPIC_API_KEY = "${key}"`]]) {
         await page.run(`document.querySelector('[data-name="connect-${name}"]').click()`);
         assert.ok((await told())[2][0].includes(has), name);
@@ -421,7 +476,8 @@ try {
     delete process.env.FAKE_END_MS;
     if (await page.run(`document.querySelector(".screen").hidden`)) await page.run(clickText(".place", "Engine"));
     await page.until(`document.querySelector(".notice.bad")`, "the Start page's word of the end");
-    assert.deepStrictEqual(await page.run(`[document.querySelector(".top-state .lamp").className, document.querySelector(".notice.bad").textContent]`), ["lamp stop", "The engine stopped by itself. Its log's last word: Error: the device was lost."]);
+    assert.deepStrictEqual(await page.run(`[document.querySelector(".top-state .lamp").className, document.querySelector(".notice.bad").textContent]`), ["lamp stop", "The engine stopped by itself. The GPU's driver reset the GPU while the engine ran, and the engine lost it: nothing is wrong with the model's files. "
+        + "Start again. If it happens again at the same point, update the GPU's driver, and close what else uses the GPU. Its log's last word: Error: the device was lost. Open the log"]);
     assert.deepStrictEqual(await page.run(contrast([".notice.bad", ".notice.bad .said-words", ".top-state .state"])), []);
     await shot("8-start-ended-dark");
 
@@ -484,13 +540,16 @@ try {
     await pick("look", "dark");
     await page.until(`document.documentElement.dataset.theme === "dark"`, "the dark look");
     const SAYS = `document.querySelector("#says-vramGb")`, MORE = field("more-vramGb"), REST = `getComputedStyle(document.querySelector("[data-key=vramGb] .says-rest")).display`;
-    // This PC's own values (app/fit.mjs): a number in the RAM's field (set at the first run), the VRAM's shown in its field
-    // and said in what the setting says. What a setting does shows its first sentence; the rest opens on "more", by the
-    // keyboard too, and closes again.
+    // This PC's own values (app/fit.mjs): a number in the RAM's field, the VRAM's shown in its field and said in what the
+    // setting says, where this PC has a GPU the app reads (pc.mjs); where it has none, as GitHub's runners, the VRAM's
+    // default is none and its field empty. What a setting does shows its first sentence; the rest opens on "more", by
+    // the keyboard too, and closes again.
+    const card = (await parts()).gpu?.bytes > 0;
     assert.deepStrictEqual(await page.run(`[${SAYS}.textContent.replace(/Auto on this PC: [\\d.]+ GB/, "Auto on this PC: N GB"), ${field("vramGb")}.getAttribute("aria-describedby"), ${field("vramGb")}.closest(".setting").title === ${SAYS}.textContent,
-        /^\\d+$/.test(${field("ramGb")}.value) && /^[\\d.]+$/.test(${field("vramGb")}.value) && ${field("vramGb")}.classList.contains("is-default"),
+        /^\\d+$/.test(${field("ramGb")}.value) && (${card} ? /^[\\d.]+$/.test(${field("vramGb")}.value) && ${field("vramGb")}.classList.contains("is-default")
+            : ${field("vramGb")}.value === "" && ${field("vramGb")}.placeholder === "none (all the driver gives)"),
         document.querySelector("[data-key=vramGb] .says-first").textContent, ${REST}, ${MORE}.getAttribute("aria-expanded")]`),
-        ["A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program. Auto on this PC: N GB; 1 to 16.", "says-vramGb", true, true,
+        [`A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255. Fewer experts in VRAM is slower; it leaves VRAM to another program. ${card ? "Auto on this PC: N GB" : "Default none (all the driver gives)"}; 1 to 16.`, "says-vramGb", true, true,
             "A cap on the VRAM the experts may take (--vram-gb): 9 GB hold 3,255.", "none", "false"]);
     await page.run(`${MORE}.focus()`);
     await page.key(" ", " ");
@@ -580,7 +639,7 @@ try {
     await pick("file", "Qwen4-35B-A3B-Q8_0");
     await page.until(`document.querySelector(".mode-left")`, "the line of what is left out");
     assert.deepStrictEqual(await page.run(`[${LISTED}, document.querySelector(".mode-left").textContent, ${CHOSEN}.value, ${CHOSEN}.closest("label").querySelector("b").textContent, !!document.querySelector(".expect")]`),
-        [[["Qwen4-35B-A3B", ["Qwen4-35B-A3B-Q8_0", "Qwen4-35B-A3B-UD-IQ4_XS"]], ["Qwen3.8-Flash-Next", ["Qwen3.8-Flash-Next-IQ4_NL"]]], "Left out for this mode: Drafts a pass (Exact modes only).", "qwen4-35b", "Never waiting", false]);
+        [[["Qwen4-35B-A3B", ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen4-35B-A3B-Q8_0"]], ["Qwen3.8-Flash-Next", ["Qwen3.8-Flash-Next-IQ4_NL"]]], "Left out for this mode: Drafts a pass (Exact modes only).", "qwen4-35b", "Never waiting", false]);
     assert.deepStrictEqual((await page.run(SHELF)).map((t, i) => i ? /^[\d,]+ (locked|on the drive)$/.test(t) : t), ["2,680 at the load", true, true]); // RAM: this PC's auto
     assert.ok(await page.run(`${field("start")}.getBoundingClientRect().bottom <= innerHeight`), "Start in view with qwen4-35b chosen");
     await shot("9-start-35b-dark");

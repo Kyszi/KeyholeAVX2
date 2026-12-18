@@ -89,13 +89,17 @@ T tokens a pass; M drafts made, K kept`, and a served reply's line says its pass
 ## Before a start: inspect
 
 ```
-engine inspect MODEL.gguf [--ple TABLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
+engine inspect MODEL.gguf [--ple TABLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]
 ```
 
 reads the files' headers alone (no GPU, no RAM held, a second or so) and says: the architecture and the packings, the
 model's shape and which model of the catalog it is of (`family`), where its n-gram table comes from or that it is
-missing, the tensors the load would repack, the head the flags choose or why each one tried does not fit, and whether a
-vision file is the model's. It ends with status 1 where a start would stop. With `--json` it is one object, for the app.
+missing, the tensors the load would repack, whether the file holds every setting and tensor the load reads in a packing
+it reads, its tokenizer (a pre-tokenizer the engine knows) and the chat format's special tokens, the head the flags
+choose or why each one tried does not fit, whether a vision file is the model's, whether a warm-up trace given with
+`--warm` is of this model, and the values of `serve`'s flags given after the model. It ends with status 1 where a start
+would stop. With `--json` it is one object, for the app. `serve` and `chat` make the same checks before they load, so a
+wrong input ends a start in a second, its file or flag named, not after the load.
 
 ## The server's name for the model
 

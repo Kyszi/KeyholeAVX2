@@ -314,6 +314,7 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_THINK` | the engine | a cap on a reply's thinking, in tokens; `0`: none | half of the reply's room ([modes.md](modes.md), "Effort") |
 | `KEYHOLE_PORT` | `code.sh`, the app | the engine's port | 8080 |
 | `KEYHOLE_LAN_KEY` | the engine (`engine serve`) | a key of 16 characters or more: the engine then also answers the programs of the network's other devices that send it, over plain HTTP ([other-tools.md](other-tools.md), "From another device on the network"); the app's setting and `keyhole-cli serve --lan` make one | unset: this PC's programs only |
+| `KEYHOLE_LAN_AT` | the engine (`engine serve`), with `KEYHOLE_LAN_KEY` | this PC's addresses, separated by commas, that the network's other devices are let in on; a connection to another of its addresses is closed unread. The app sets it to the addresses of the home or office network, and gives the engine the new ones as they change ([other-tools.md](other-tools.md), "Which of this PC's addresses") | unset: every address of the PC |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
 | `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed`, the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
@@ -478,10 +479,14 @@ or `LimitMEMLOCK` in a systemd unit); otherwise the load says "(NOT locked)" and
 integrated GPU's memory is the machine's RAM, so `--ram-gb` and the driver's VRAM budget are one
 pool there, and the load says so where the two are more than the RAM free. Linux's kernel names only the part of
 it the BIOS set aside (often 1 GB), so the app asks the engine, which has the GPU's real budget from the driver
-(`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, and whether it is integrated), and takes what the
-engine will use of it out of the RAM there is to lock. For a Radeon 890M in a PC with 96 GB (50.47 GB of them the
-GPU's budget) Automatic then means 8 GB for experts in RAM and a context of 131,072 tokens, where it meant 19 GB
-and 32,768.
+(`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, whether it is integrated, and the path the CPU's
+kernels take, `avx512`, `avx2` or `scalar`; where no GPU can be had, `{"error": ..., "simd": ...}` and status 1), and
+takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same where the registry
+gives the largest adapter under 4 GB. Where that budget holds every expert, a start locks only what the load needs
+beside them: two layers' experts and 1 GB, and past 131,072 the old positions' keys and values. For a Radeon 890M in a
+PC with 96 GB (50.47 GB of them the GPU's budget) Automatic then means 2 GB for experts in RAM at 131,072 tokens and
+11 GB at 524,288, where 0.1.19 meant 8 GB, and 0.1.18 19 GB and 32,768; the 2 GB were not yet run on such a PC, and
+a figure too small is refused at the load in words ("RAM for N experts is too little"), not a crash.
 
 Checked on one machine only: an AMD Ryzen AI 7 PRO 360 with a Radeon 890M (RADV), 60 GiB of RAM
 and ext4, Qwen3.8-Flash-Next at `--ram-gb 12 --vram-gb 12`. It served a night at a context of

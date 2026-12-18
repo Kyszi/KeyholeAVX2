@@ -1,18 +1,25 @@
 //! `inspect`: what a start of a model would find, from its files' headers alone, before anything loads (no GPU, no
 //! RAM locked): whether the engine runs it, its packings, its n-gram table, the tensors the load would repack in Q8_0
-//! (qwen4/fit.rs), the drafting head the flags choose (qwen4/mtp.rs), the vision file. The app's "Use own model"
-//! asks it of a file before a start (app/app.mjs, `inspect`), so that a file the engine would stop at is said there.
+//! (qwen4/fit.rs) and whether it holds every setting and tensor the load reads (qwen4/shape.rs), its tokenizer and the
+//! chat format's special tokens, the drafting head the flags choose (qwen4/mtp.rs), the vision file, a warm-up trace
+//! given with --warm, and the values of serve's flags given after the model. The app's "Use own model" asks it of a
+//! file before a start (app/app.mjs, `inspect`), so that a file the engine would stop at is said there.
 
+use super::chat::Loading;
+use super::flags::{count, flag, word};
+use super::serve::{vision_fits, Serving};
 use keyhole_engine::gguf;
 use keyhole_engine::json::{object, Json};
+use keyhole_engine::qwen4::shape::{self, Shape};
 use keyhole_engine::qwen4::{fit, mtp};
 use keyhole_engine::sources;
+use keyhole_engine::tiers::Trace;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-/// `engine inspect MODEL [--ple FILE] [--mtp ...|--head FILE|--no-mtp] [--vision MMPROJ] [--json]`; status 1 where a
-/// start would stop.
+/// `engine inspect MODEL [--ple FILE] [--mtp ...|--head FILE|--no-mtp] [--vision MMPROJ] [--warm WARM.bin] [serve's
+/// flags] [--json]`; status 1 where a start would stop.
 pub fn inspect(model: &Path, args: &[String]) -> io::Result<()> {
     let report = report(model, args);
     let ok = report.get("ok") == Some(&Json::Bool(true));
@@ -67,6 +74,15 @@ pub fn report(model: &Path, args: &[String]) -> Json {
     if let Err(e) = g.readable() {
         errors.push(e.to_string());
     }
+    // The tokenizer, and the special tokens the chat format writes and reads (a picture's too, with --vision).
+    let named = |e: String| format!("{}: {e}", model.display());
+    let vision_file = args.iter().position(|a| a == "--vision" || a == "--mmproj").map(|i| args.get(i + 1).map(String::as_str).unwrap_or(""));
+    if let Err(e) = keyhole_engine::tokenizer::check(&g) {
+        errors.push(named(e));
+    }
+    if let Err(e) = keyhole_engine::server::Format::of(&g).and_then(|format| format.check(&g, vision_file.is_some())) {
+        errors.push(named(e));
+    }
     // The n-gram table: in the model's file, from --ple, or missing.
     let table = g.tensors.get(sources::PLE).map(|t| (t.file.display().to_string(), gguf::type_name(t.typ)));
     let ple = match (sources::needs_table(&g), table, sources::ple()) {
@@ -86,6 +102,13 @@ pub fn report(model: &Path, args: &[String]) -> Json {
             parts.push(("repacked_q8_0", Json::Array(groups)));
             if fitted.tensors() > 0 {
                 warnings.push(fit::said(&fitted).unwrap_or_default().trim().to_string());
+            }
+            // Every setting and tensor the load reads, in the packings it reads them in once repacked (with the table
+            // there: one that is missing is said above).
+            if g.tensors.contains_key(sources::PLE) {
+                if let Err(e) = shape::check(&g, model) {
+                    errors.push(e.to_string());
+                }
             }
         }
         Err(e) => errors.push(e.to_string()),
@@ -110,28 +133,55 @@ pub fn report(model: &Path, args: &[String]) -> Json {
         }
     };
     parts.push(("mtp", head));
-    // The vision file.
-    if let Some(i) = args.iter().position(|a| a == "--vision" || a == "--mmproj") {
-        let file = args.get(i + 1).map(String::as_str).unwrap_or("");
-        let d = g.tensors.get("token_embd.weight").map_or(0, |t| t.dims[0] as usize);
-        let seen = match keyhole_engine::qwen4_vision::header(Path::new(file)) {
-            Ok(v) if keyhole_engine::qwen4_vision::width(&v) == d => object([("file", file.into()), ("fits", Json::Bool(true))]),
-            Ok(v) => {
-                errors.push(format!("{file}: its rows are {} wide, the model's {d}: another model's vision file", keyhole_engine::qwen4_vision::width(&v)));
-                object([("file", file.into()), ("fits", Json::Bool(false))])
-            }
-            Err(e) => {
-                errors.push(e.to_string());
-                object([("file", file.into()), ("fits", Json::Bool(false))])
-            }
+    // The vision file: its header against the model's (serve.rs `vision_fits`).
+    if let Some(file) = vision_file {
+        let file = if file.starts_with("--") { "" } else { file };
+        let fits = match file.is_empty() {
+            true => Err(io::Error::new(io::ErrorKind::InvalidInput, "--vision needs a file (the model's vision part, mmproj-*.gguf) after it")),
+            false => vision_fits(Path::new(file), model, &g),
         };
-        parts.push(("vision", seen));
+        if let Err(e) = &fits {
+            errors.push(e.to_string());
+        }
+        parts.push(("vision", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
+    }
+    // A warm-up trace, with --warm: whether it is this model's.
+    match word(args, "--warm", "a file (a warm-up trace, engine/fixtures/*-warm-*.bin)") {
+        Ok(None) => {}
+        Ok(Some(file)) => {
+            let fits = Trace::read(Path::new(file)).and_then(|trace| match Shape::of(&g) {
+                Some(shape) => shape.takes(&trace).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{file}: {e}"))),
+                None => Ok(()), // a file without the shape's settings is refused above
+            });
+            if let Err(e) = &fits {
+                errors.push(e.to_string());
+            }
+            parts.push(("warm", object([("file", file.into()), ("fits", Json::Bool(fits.is_ok()))])));
+        }
+        Err(e) => errors.push(e.to_string()),
+    }
+    // serve's flags given after the model: each value as a start reads it (main.rs, serve.rs `Serving`, chat.rs `Loading`).
+    for e in flags(args) {
+        errors.push(e.to_string());
     }
     finish(parts, errors, warnings)
 }
 
+/// What a start of `serve` with these flags would refuse of their values, each flag's error: the numbers main.rs reads,
+/// serve's own (`Serving`) and the load's (`Loading`; the head's file is said by `mtp` above).
+fn flags(args: &[String]) -> Vec<io::Error> {
+    let numbers = [count(args, "--port", 8080, 1, u16::MAX as usize).err(), count(args, "--ctx", 4096, 1, u32::MAX as usize).err(), flag(args, "--vram-gb", 0.0).err(), flag(args, "--ram-gb", 0.0).err()];
+    let own = [Serving::read(args).err(), Loading::flags(args).err()];
+    numbers.into_iter().chain(own).flatten().collect()
+}
+
 fn finish(mut parts: Vec<(&str, Json)>, errors: Vec<String>, warnings: Vec<String>) -> Json {
-    let list = |v: Vec<String>| Json::Array(v.into_iter().filter(|s| !s.is_empty()).map(Json::from).collect());
+    // Each said once: a flag's value can be found wrong by two checks (--vision's, by the vision part's and by serve's flags).
+    let list = |v: Vec<String>| {
+        let mut said: Vec<String> = vec![];
+        v.into_iter().filter(|s| !s.is_empty()).for_each(|s| if !said.contains(&s) { said.push(s) });
+        Json::Array(said.into_iter().map(Json::from).collect())
+    };
     let ok = errors.iter().all(String::is_empty);
     parts.insert(0, ("ok", Json::Bool(ok)));
     parts.push(("errors", list(errors)));

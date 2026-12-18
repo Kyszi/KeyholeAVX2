@@ -203,6 +203,11 @@ impl Qwen4 {
         if head.is_some() {
             super::draft::check_floors()?; // the head's floors as KEYHOLE_SURE and the others set them, or the variable named
         }
+        // What the load reads of the file, checked from its header before the RAM is locked and the GPU opened (shape.rs): a
+        // file that falls short is refused here, named with what it lacks, and not part way through the load. So is a
+        // warm-up trace of another model.
+        let shape = super::shape::check(&g, path)?;
+        shape.takes(warm).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let ram_given = ram_bytes;
         let ram_bytes = super::kvram::ram_left(&g, ctx, ram_bytes)?; // KEYHOLE_KVRAM: less the keys' pool
         let mut store = Store::open(path, ram_bytes, None)?;
@@ -211,29 +216,27 @@ impl Qwen4 {
         if store.slots < 2 * store.experts {
             return Err(io::Error::other(format!("RAM for {} experts is too little: a batch needs room for two layers' ({}, {:.2} GB)", store.slots, 2 * store.experts, (2 * store.experts * store.expert_bytes()) as f64 / 1e9)));
         }
-        let tensor = |name: &str| g.tensors.get(name).unwrap_or_else(|| panic!("the model file has no tensor {name}"));
+        // Every setting and tensor these read, and the shapes the kernels are written for (docs/qwen4exp.md section 3),
+        // `shape::check` has found in the file above: what they would panic at is not there to find.
+        let tensor = |name: &str| g.tensors.get(name).unwrap_or_else(|| panic!("the model file has no tensor {name}, which shape::check found"));
         let key = |name: &str| format!("qwen4exp.{name}");
-        let int = |name: &str| *g.ints.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}", key(name))) as usize;
-        let array = |name: &str| g.arrays.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}", key(name))).clone();
-        let float = |name: &str| *g.floats.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}", key(name)));
+        let int = |name: &str| *g.ints.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}, which shape::check found", key(name))) as usize;
+        let array = |name: &str| g.arrays.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}, which shape::check found", key(name))).clone();
+        let float = |name: &str| *g.floats.get(&key(name)).unwrap_or_else(|| panic!("the model file has no {}, which shape::check found", key(name)));
         let embd = tensor("token_embd.weight");
         let (d, vocab) = (embd.dims[0] as usize, embd.dims[1] as usize);
-        assert!(matches!(embd.typ, gguf::Q8_0 | gguf::IQ4_NL) || crate::kquants::Kq::of(embd.typ).is_some(), "the embedding table is not Q8_0, IQ4_NL or a K-quant");
         // A file that holds its drafting head as a last layer (Qwen4-35B-A3B's: `nextn_predict_layers` 1, its layer 40)
         // counts that layer among its blocks: it is not a layer of the model. Flash-Next's files have no such key.
-        let layers = int("block_count") - g.ints.get(&key("nextn_predict_layers")).map_or(0, |&n| n as usize);
-        assert!(layers > 0 && g.tensors.contains_key(&format!("blk.{}.ffn_gate_exps.weight", layers - 1)), "the model file's layers are not its blocks less its drafting layers");
+        let layers = shape.layers;
         let exps = &tensor("blk.0.ffn_gate_exps.weight").dims;
         let (ff, experts, used) = (exps[1] as usize, exps[2] as usize, int("expert_used_count"));
         let (heads, kv, dim) = (int("attention.head_count"), int("attention.head_count_kv"), int("attention.key_length"));
         let (keys, values, dk) = (int("ssm.group_count"), int("ssm.time_step_rank"), int("ssm.state_size"));
         let (streams, low) = (int("hyper_connection.count"), int("hyper_connection.low_rank"));
         let eps = float("attention.layer_norm_rms_epsilon");
-        // What the kernels are written for (docs/qwen4exp.md section 3).
-        assert!(streams == 4 && d % 256 == 0 && dk == 128 && dim == 256 && int("rope.dimension_count") == 64 && int("ssm.conv_kernel") == 4, "a qwen4exp of another shape");
-        assert!(experts <= 512 && used <= SLOTS && heads % kv == 0, "the router's kernel ranks at most 512 experts, and Routed holds 12");
-        assert!((store.layers, store.experts, store.per_token, store.cols, store.ff) == (layers, experts, used, d, ff), "the store reads the experts otherwise");
-        assert!(warm.layers == layers && warm.experts == experts && warm.used == used, "the warm-up trace is from another model");
+        if (store.layers, store.experts, store.per_token, store.cols, store.ff) != (layers, experts, used, d, ff) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: the experts' tensors are {} layers of {} experts, {} a token, {} by {}, and the file's settings and embedding say {layers} of {experts}, {used}, {d} by {ff}: it is not a complete Qwen4-35B-A3B or Qwen3.8-Flash-Next file", path.display(), store.layers, store.experts, store.per_token, store.cols, store.ff)));
+        }
         let ple_layer = array("ple.layers")[0] as usize;
         let rows_table = tensor("per_layer_token_embd.weight");
         if crate::sources::ple().is_some() {
@@ -249,9 +252,6 @@ impl Qwen4 {
             table: rows_table.offset,
             typ: rows_table.typ,
         };
-        assert!(int("ple.ngram_size") == 3 && ngram.per * 2 * ngram.width == d && int("ple.conv_kernel") == 4, "an n-gram layer of another shape");
-        assert!(ngram.multipliers.len() >= 3 && ngram.sizes.len() >= 2 * ngram.per && ngram.offsets.len() >= 2 * ngram.per, "the n-gram constants are short");
-        assert!(matches!(rows_table.typ, gguf::Q4_0 | gguf::Q8_0 | gguf::IQ4_NL | gguf::Q5_1) && rows_table.dims[0] as usize == ngram.width, "the n-gram table is not rows of Q4_0, IQ4_NL, Q5_1 or Q8_0 of a head's width");
         // The embedding's rows and the n-gram rows are read from their files: one file (Flash-Next's second), or two
         // (Qwen4-35B-A3B's n-gram table is its second file alone), each then with readers of its own.
         let row_reads = RowReads::new(&embd.file)?;
@@ -263,8 +263,6 @@ impl Qwen4 {
         // The indexer (section 7): 4 query heads and a key of 128, blocks of 4 positions, of which
         // it keeps the budget's (512 blocks); IDX_SELECT holds the scores of up to 12,288 blocks.
         let blocks = budget.unwrap_or(int("attention.indexer.top_k")) / 4;
-        let idx = &tensor("blk.3.indexer.q_proj.weight").dims;
-        assert!(idx[..] == [d as u64, 512] && tensor("blk.3.indexer.k_proj.weight").dims[1] == 128, "an indexer of another shape");
         if blocks == 0 {
             return Err(io::Error::other("the indexer's budget holds no block of 4 positions: --top-k 4 at least"));
         }
@@ -294,7 +292,10 @@ impl Qwen4 {
         if let Some(chosen) = crate::kquant_reads::choose(gpu.vendor, &store.kinds, &gpu.device.limits()).map_err(|e| io::Error::other(format!("KEYHOLE_READ_SHAPES: {e}")))? {
             println!("  a read's kernels that compute several rows from each fetch of the input (KEYHOLE_READ_SHAPES=0: as built): {chosen}");
         }
-        assert!(tensor("output.weight").bytes() as u64 <= gpu.device.limits().max_storage_buffer_binding_size as u64, "the output matrix does not fit one binding");
+        let (output, binding) = (tensor("output.weight").bytes() as u64, gpu.device.limits().max_storage_buffer_binding_size as u64);
+        if output > binding {
+            return Err(io::Error::other(format!("{}: its output matrix takes {output} bytes, and this GPU binds {binding} at most to a kernel: it cannot run this file", path.display())));
+        }
 
         // Pipelines.
         let (dd, inject) = (streams * d, streams);
@@ -1228,10 +1229,13 @@ impl Qwen4 {
                 let (raw, pooled) = (floats(head_ring * 128), floats(ctx.div_ceil(4) * 128));
                 // Its experts, all of them in VRAM, each packed as `pack` packs one: its router picks
                 // among them all, and the CPU has no part in the head.
-                let matrix = hg.tensor(&name("ffn_gate_exps.weight"), head_typ).bytes() / experts; // its own (Q4_0 or Q8_0), whatever the model's experts are
+                let matrix = hg.stored(&name("ffn_gate_exps.weight"), head_typ)?.bytes() / experts; // its own (Q4_0 or Q8_0), whatever the model's experts are
                 assert!((experts * 3 * matrix) as u64 <= gpu.device.limits().max_storage_buffer_binding_size as u64, "the head's experts do not fit one binding");
                 let hot = gpu.storage((experts * 3 * matrix) as u64);
-                let parts = ["gate", "up", "down"].map(|part| hg.tensor(&name(&format!("ffn_{part}_exps.weight")), head_typ).offset);
+                let mut parts = [0u64; 3];
+                for (at, part) in parts.iter_mut().zip(["gate", "up", "down"]) {
+                    *at = hg.stored(&name(&format!("ffn_{part}_exps.weight")), head_typ)?.offset;
+                }
                 let (mut stored, mut packed) = (vec![0u8; 16 * matrix], vec![0u8; 16 * 3 * matrix]);
                 for from in (0..experts).step_by(16) {
                     let count = 16.min(experts - from);
@@ -1611,7 +1615,11 @@ impl Qwen4 {
                     let need = (shared as u64 * keys) as f64;
                     let (budget, left) = before.map_or((0.0, 0.0), |(budget, used)| (budget as f64, (budget as f64 - used as f64 - margin).max(0.0)));
                     let fits = (left / (need / key_room(ctx) as f64)) as usize / 16384 * 16384;
-                    panic!("VRAM has no room for the context's keys and values: a context of {ctx} positions takes {:.2} GB of them, and VRAM has {:.2} GB for them: its budget of {:.2} GB less the model's other parts and {:.2} GB kept spare (the card refused {unmade} bytes of them after {tries} tries). Start with a shorter context: the keys of about {fits} positions fit", gb(need), gb(left), gb(budget), gb(margin));
+                    // An error, not a panic: the buffers made so far are given back first, as for a try with less.
+                    drop(buffers);
+                    gpu.wait();
+                    memories.into_iter().for_each(|memory| gpu.free(memory));
+                    return Err(io::Error::new(io::ErrorKind::OutOfMemory, format!("VRAM has no room for the context's keys and values: a context of {ctx} positions takes {:.2} GB of them, and VRAM has {:.2} GB for them: its budget of {:.2} GB less the model's other parts and {:.2} GB kept spare (the card refused {unmade} bytes of them after {tries} tries). Start with a shorter context: the keys of about {fits} positions fit", gb(need), gb(left), gb(budget), gb(margin))));
                 }
                 _ => break (hot, recent, slot, home, held, buffers, handles, at),
             }

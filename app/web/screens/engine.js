@@ -168,6 +168,21 @@ function none(app) {
                 ". Download one on the Models screen, or name there the folder your model files are in."),
         el("p", {}, el("button", { type: "button", class: "btn primary", "data-name": "go-models", onclick: () => redraw.go("models") }, "Go to Models")));
 }
+/** A log opened on this PC (app.mjs, "open-log": the engine's, the last run's, or their folder); a refusal is said by Start. */
+const openLog = async which => { const answer = await post("/api/app/open-log", { which }); if (answer.status !== 200) { said = `${answer.error}.`; again(); } };
+/** The app's last run, where it ended without closing (its host ended on a failure, the PC lost power): when, and its log
+ *  kept, with Open the log; Dismiss puts the notice away. */
+const crashNotice = app => app.crashed && el("p", { class: "notice warm", "data-name": "crashed", role: "status" },
+    el("b", {}, "Keyhole ended last time without closing"), app.crashed.since ? ` (it had started ${when(app.crashed.since)})` : "", ". ",
+    app.crashed.log ? ["Its log is kept as ", el("code", { class: "path", title: app.crashed.log }, app.crashed.log), ". ",
+        el("button", { type: "button", class: "link", "data-name": "open-last-log", onclick: () => openLog("last") }, "Open the log")] : "Its log was not kept.",
+    " ", el("button", { type: "button", class: "link", "data-name": "crash-seen", onclick: () => post("/api/app/crash-seen") }, "Dismiss"));
+/** The engine that ended by itself, or a start that could not begin: what to do where the app knows the cause
+ *  (app/engine/advice.mjs), the log's own words, and Open the log; and Windows' resets of the GPU since its start. */
+const endedNotice = app => el("p", { class: "notice bad", role: "alert", "data-name": "ended" }, el("b", {}, "The engine stopped by itself. "),
+    app.advice && [app.advice, " "], "Its log's last word: ", el("span", { class: "said-words" }, app.why), ". ",
+    el("button", { type: "button", class: "link", "data-name": "open-log", onclick: () => openLog("engine") }, "Open the log"),
+    app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]);
 /** What was wrong with the settings' file as the app read it, and where it is kept as it was (app/settings.mjs, `trouble`). */
 const troubleNotice = app => app.trouble && el("p", { class: "notice warm", "data-name": "settings-trouble", role: "status" }, app.trouble.says);
 
@@ -246,8 +261,8 @@ function choices(app) {
             el("div", { class: "field-row" }, el("span", {}, "Effort"), el("div", { class: "segments", role: "group", "aria-label": "Effort" },
                 F.EFFORTS.map(e => el("button", { type: "button", "data-name": "effort-" + e, "aria-pressed": String(draft.effort === e), onclick: () => set("effort", e) }, e)))),
             el("label", { class: "field-row" }, el("span", {}, "Context"), el("select", { "data-name": "context", onchange: e => set("context", Number(e.target.value)) },
-                // A context of 0 is this PC's own, until the app has read this PC and made it the setting (app.mjs, `settleDefaults`).
-                !draft.context && el("option", { value: "0", selected: true }, `${(auto.context ?? 32768) / 1024}k tokens (longest exact)`),
+                // A context of 0 is "auto": the chosen file's longest exact one on this PC, reckoned at each start (app/fit.mjs).
+                el("option", { value: "0", selected: !draft.context }, `Auto: ${(auto.context ?? 32768) / 1024}k tokens`),
                 contextsOf(app, draft.mode).map(n => el("option", { value: String(n), selected: draft.context === n },
                     `${n / 1024}k tokens` + (n === auto.context ? " (longest exact)" : n > 262144 ? " (16-bit keys, old ones in RAM)" : n > 131072 ? " (16-bit keys)" : ""))))),
             el("p", { class: "hint-line muted small" }, `${F.effort(draft.effort, ctx)}. ${F.context(ctx, draft.effort, draft.mode)}.`),
@@ -292,7 +307,7 @@ export function answered(app) {
 export function drawEngine(root) {
     const st = page.state, app = st.app, s = st.status, c = s.counts ?? {}, settings = app.settings;
     draft ??= { mode: settings.mode, effort: settings.effort, context: settings.context, folder: settings.folder || st.folder };
-    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // this PC's context, once the app has settled it
+    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // a context set since the page opened
     // A mode whose file is not on this PC gives way to the first file there, in its mode for daily use.
     const files = onPc(app);
     if (files?.length && !files.some(f => f.modes.some(m => m.word === draft.mode))) draft = { ...draft, mode: daily(files[0]) };
@@ -307,7 +322,7 @@ export function drawEngine(root) {
     // typed in, would be taken away by a drawing: while one of the screen's fields has the focus, only a change of the
     // first kind draws it.
     const chosen = [app.phase, JSON.stringify(draft), wide.why, said, choosing, app.why, app.holder, JSON.stringify(app.load), app.modes?.length, JSON.stringify(app.loads), JSON.stringify(app.checks),
-        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
+        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), JSON.stringify(app.crashed), app.advice, app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
     const moving = [JSON.stringify(s), JSON.stringify(app.models), JSON.stringify(app.starts), JSON.stringify(app.make), JSON.stringify(app.tail), JSON.stringify(app.usage), JSON.stringify(app.hw), JSON.stringify(app.pc), st.chat.items.length, loading && Math.floor(Date.now() / 1000)].join("|");
     const typing = root.contains(document.activeElement) && document.activeElement.matches("select, textarea, input:not([type=checkbox], [type=button])");
     if (root.dataset.screen === "engine" && chosen === drawnFor[0] && (moving === drawnFor[1] || typing)) return; // drawn already, and the screen is still this one
@@ -317,9 +332,9 @@ export function drawEngine(root) {
         return drawn(root,
             head(running(app) ? "Restart with other choices" : "Start the engine", firstRun && files?.length ? lede(app) : null),
             updateNotice(app),
+            crashNotice(app),
             troubleNotice(app),
-            app.phase === "ended" && el("p", { class: "notice bad", role: "alert" }, el("b", {}, "The engine stopped by itself. "), "Its log's last word: ", el("span", { class: "said-words" }, app.why), ".",
-                app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]),
+            app.phase === "ended" && endedNotice(app),
             choices(app),
             ownCard(app, draft, again, running(app)),
             benchCard(app, running(app), again),
@@ -360,6 +375,8 @@ export function drawEngine(root) {
         ready && connectCard(s.served, again, app, () => restartNow(app)),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
-            el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),
+            el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them"),
+                el("button", { type: "button", class: "link small", "data-name": "open-logs", title: "The folder of the engine's and the app's logs, the engine's selected",
+                    onclick: e => { e.preventDefault(); e.stopPropagation(); openLog("logs"); } }, "Open the logs")),
             el("pre", { class: "log-tail" }, app.tail.slice(-10).join("\n"))));
 }

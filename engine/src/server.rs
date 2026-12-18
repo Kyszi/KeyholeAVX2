@@ -25,7 +25,8 @@
 //! `Origin` header (a browser sends one with every POST to another site) or with a `Host` that is not
 //! 127.0.0.1, localhost or [::1] is refused with 403 (`foreign`). Programs send no `Origin` and name the
 //! address they connect to. Both attacks and the check of `Host` are known from other local servers
-//! (docs/prior-art.md). With `KEYHOLE_LAN_KEY` set (cli/serve.rs) the listener is every address's of this PC, and the
+//! (docs/prior-art.md). With `KEYHOLE_LAN_KEY` set (cli/serve.rs) the listener is every address's of this PC (other
+//! devices reach those `KEYHOLE_LAN_AT` names alone, where it is set: server/door.rs), and the
 //! programs of the network's other devices are answered if they send that key (`refused`), else with 401; this PC's
 //! need none, as before. The connection is plain HTTP: the key and the conversation cross the network as they are.
 //!

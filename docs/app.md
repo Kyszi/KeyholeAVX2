@@ -83,7 +83,9 @@ beside a message's time copies the message.
 ## The Start page
 
 With no engine running, the Engine screen is the Start page. A notice of a newer release, where there is one, is at its
-top ("Updates"), and under it a line where the settings' file could not be taken whole, with where it is kept as it was
+top ("Updates"); under it, where the app's last run ended without closing (its host ended on a failure, the PC lost
+power), a line that says so, with where that run's log is kept (`results/cache/logs/app-DATE.log`), **Open the log**
+and **Dismiss**; and a line where the settings' file could not be taken whole, with where it is kept as it was
 ("Settings").
 
 - **What to start.** **Model** lists the model files on this PC by their published names, under their models' names
@@ -92,8 +94,9 @@ top ("Updates"), and under it a line where the settings' file could not be taken
   exact mode waits for those experts; "needs N GB more RAM" where the engine could not load at all), and the tags
   **fastest** and **nearest the 8-bit file** ("Defaults from this PC"). Then **Mode**: each mode the file has, with a
   line of what it does ([modes.md](modes.md)); a file or mode for experiments is marked so. Each pair of a file and a
-  mode is a word of `chat.sh`'s (`qwen4-35b-q5km` is UD-Q5_K_M, exact). A mode kept from before whose file is not on
-  this PC gives way to the first file in the list.
+  mode is a word of `chat.sh`'s (`qwen4-35b-q5km` is UD-Q5_K_M, exact). The default is Qwen4-35B-A3B's UD-IQ4_XS,
+  exact (`qwen4-35b-iq4xs`), which the list and the Models screen put first; a mode chosen before stays chosen. A mode
+  whose file is not on this PC gives way to the first file in the list.
 - **What the start lacks**, in a line under the modes: the extras it would go without (the drafting head: replies come
   slower; the vision file: the model does not see pictures) with **Download them**; for Qwen4-35B-A3B's files with 4-
   and 5-bit experts, that the head's 4-bit copy would draft faster, with **Make it** (a few seconds); an earlier
@@ -129,7 +132,14 @@ top ("Updates"), and under it a line where the settings' file could not be taken
 **Start** waits for the rig if another job holds it (the page says who, with **Stop waiting**), checks that the engine's
 port is free, and starts the engine as `chat.sh` would (`node app/engine/modes.mjs WORD` prints the command). The chat
 opens when the engine answers: about 25 s, or as long as this PC's last load took. If the engine ends by itself, the
-Start page says why in its log's own words. A start that fails inside the app (the settings' file refused by an
+Start page says why in its log's own words, with **Open the log**; where the words name a cause the app knows, what to
+do comes first (`app/engine/advice.mjs`): out of the GPU's memory, "VRAM for experts" at a figure 1 GB under what the
+experts took, a shorter context, or the programs that use the GPU closed; the GPU lost (its driver reset it), a start
+again and, if it happens again, the driver updated; a model file, warm-up trace or vision file that is not the
+model's or is damaged, **Check** on the Models page; RAM refused, "RAM for experts" lower; no Vulkan GPU found, the
+driver (and on Linux the Vulkan loader and the render group). The engine checks every flag of a start, the model
+file's settings and tensors, its tokenizer and chat format, the warm-up trace and the vision file before it loads, so a
+wrong one is said in a second, not after the load. A start that fails inside the app (the settings' file refused by an
 antivirus, a full drive, the engine's log that cannot be opened) says the error's own words there too, frees the rig,
 and the app goes on; before, the app's host ended and the page said only that it was gone. A failure that no part of
 the app waits for is a line of `app.log`, and the app goes on.
@@ -138,11 +148,12 @@ the app waits for is a line of `app.log`, and the app goes on.
 
 The app reads this PC's RAM and its GPU's memory when it opens (`app/pc.mjs`) and reckons each file's defaults
 (`app/fit.mjs`) from the figures the catalog carries from the records (`app/models/catalog.mjs`: the file's experts,
-the bytes a slot of VRAM or RAM takes for one, the experts a 16 GB card held at the load). At the first run the
-context and the RAM it reckons for the chosen file become the settings themselves, so every field shows a number and
-nothing moves behind it afterwards; a setting put back to its default is reckoned again at the app's next start. A
-field not set shows the value it has then, as "auto on this PC: N GB"; the context's list marks its value "longest
-exact". Where the RAM set holds fewer experts than this PC could, the RAM's row says so and offers the figure: on the
+the bytes a slot of VRAM or RAM takes for one, the experts a 16 GB card held at the load). The context and the RAM stay
+"auto" until you set them: each start reckons them from its own file, so a start of another file takes that file's
+figures, and the Start page shows them for the file chosen there before it is started. A field not set shows the value
+it has then, as "auto on this PC: N GB"; the context's list says **Auto: N tokens** and marks the longest exact one.
+Versions before 0.1.20 wrote Flash-Next's figures into the settings at the first open, before any file was chosen, and
+kept them for every file: where the settings still hold that pair, the app puts both back to auto once. Where the RAM set holds fewer experts than this PC could, the RAM's row says so and offers the figure: on the
 Start page for the context chosen there, before it is started. Past 131,072 Qwen4-35B-A3B's old positions' keys and
 values take their part of the RAM first (3.69 GB at 262,144, 9.06 at 524,288), and past 262,144 the load reserves some
 5 KB of VRAM a position more; the figure counts both. On a PC of 32 GB with a 16 GB card, at 524,288: 21 GB for
@@ -153,7 +164,10 @@ leaves, so a few GB of their experts are read from the drive.
   scaled by this card's memory beside a 16 GB one, plus those the chosen context's keys and values take the room of,
   times a slot, and 1 GB more), within what Windows and the other programs leave: all but 12 GB of RAM, or all but three
   eighths of a smaller PC's; 8 GB at least, and at most all of the PC's RAM but 4 GB (28 on a 32 GB PC, 60 on a
-  64 GB one). On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
+  64 GB one). On an integrated GPU, whose memory is the PC's RAM and whose size is the engine's own budget of it (not the
+  part the BIOS sets aside), where it holds every expert the start locks only what the load needs beside them: two
+  layers' experts and 1 GB, and past 131,072 the old positions' keys and values (2 GB for UD-IQ4_XS at 131,072, 11 at
+  524,288). That figure was not yet run on such a PC. On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
   GB for UD-Q5_K_M, 15 for the IQ4_NL-experts file, 14 for UD-IQ4_XS, and 21 for the 8-bit files and Flash-Next (whose
   launch scripts lock 24); at 32,768: 16, 11 and 10.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
@@ -184,8 +198,11 @@ model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Cl
 the file as it was kept beside it, and **Undo** takes it out (`app/opencode.mjs`; no other program's settings are
 written); its switch **Other devices on the network**, the same setting as on the Settings screen, which the engine
 that runs takes at once, the model and its context kept (an engine of a release before it takes it at its next start,
-and the card says so with **Restart now**), and with it on **On another device**, the address and key for the network's
-other devices; and the log's last lines, folded. Where settings changed since the start, a line says which, from what to
+and the card says so with **Restart now**), and with it on, under it, this PC's addresses other devices are let in at,
+each with its adapter's name, and those left closed (a VPN's, a virtual machine's), with why, followed as they change
+(`app/engine/lan.mjs`; [other-tools.md](other-tools.md), "Which of this PC's addresses"), and **On another device**, the
+address and key for the network's other devices; and the log's last lines, folded, with **Open the logs** (the folder of
+the engine's and the app's logs, the engine's selected). Where settings changed since the start, a line says which, from what to
 what, with **Restart now**, which starts the engine again with them, the same model and mode. The Start page's
 **Use own model** is folded until opened, unless a model of one's own was saved.
 The screens and the side bar are not drawn again while you scroll them or anything in them, hold the mouse down in them
@@ -201,12 +218,58 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.15's, the README's),
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.19's, the README's),
 with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
 PC's GPU (its memory and driver), CPU, RAM, Windows, the RAM locked for experts and the settings beyond the app's own; no
 path and no name of the person's. From a terminal: `node app/bench.mjs [WORD] [--models DIR]`.
+
+The same two runs also say why this PC is as fast as it is, with nothing added to them: above the numbers, a line with
+the **verdict** (the main limit on this PC's writing and, where the numbers back one, one change); folded under them,
+**Where the time goes**, which the report carries too:
+
+- each run's token on the CPU's clock, as the engine prints it in every run (`ms per token`): the GPU's work and the
+  hand-offs, the CPU's own experts, reads of experts from the drive; and where the experts' picks were served from
+  (VRAM, RAM, the drive), with the picks a token read from the drive;
+- the drive's rate at the load;
+- the GPU's memory: what the engine used of the driver's budget at the load, its experts in VRAM, and the VRAM other
+  programs held, read once before the first run by the engine's `watch` (Windows' counters; the kernel's files on Linux);
+- the matrix units: on, or off and the load's reason (the load says why wherever they are wanted and not offered);
+- the kernels' shapes the card took: reading and writing, the card's own set or as built; the VRAM experts' as the load
+  says them.
+
+`KEYHOLE_TIMES`, which says the same on the GPU's own clock, is not set in the measured runs: on the reference PC it cost
+the prompt's read 1.6% (eight runs each way) and the pieces' read 2.4% (four each way), the writing nothing measurable
+(+0.9%, four each way): the measurement's own `engine run` commands with and without `KEYHOLE_TIMES=1`, in turn, A B B A.
+
+The verdict's rules (`app/bench/verdict.mjs`), on the written reply's split of a token's time on the CPU's clock, in
+order:
+
+1. Where the engine's VRAM at the load and the other programs' together pass the card less the 0.5 GB Windows keeps,
+   the GPU's memory is overfull (Windows keeps part of it in RAM): close them, or a lower **VRAM for experts, at most**.
+2. Where the CPU's experts and the drive's reads take 30% of a token or less, the GPU itself is the limit; no change.
+3. Where they take 40% or more, the larger of the two is the limit (the CPU, with the share of picks it computes; or the
+   drive, with its picks a token). The one change named is the first that holds: other programs hold 1 GB or more and
+   VRAM does not hold every expert (closing them lets about N more experts in, N from the experts a GB of RAM holds at
+   that load); **VRAM for experts, at most** leaves 1 GB or more of the budget unused (without it, about N more); the
+   drive is the limit and **RAM for experts** was set below this PC's default (at the default, about N more stay in RAM).
+   None holds: no change is named.
+4. Between 30% and 40%, no part stands out, and the line says the split alone.
+
+The CPU's clock counts the CPU's experts whole, where part of them run while the GPU computes VRAM's; the thresholds
+leave room for that: on the reference PC they were 23% of a token on the CPU's clock and the GPU waited for the CPU 10%
+of its time on its own clock, and on an RTX 3070 Laptop GPU both said 58%. The test (`app/tests/bench.mjs`) holds the
+rules to real runs' lines (`app/tests/bench-runs/`): the reference PC's own (the GPU itself, 93% of the README's figure on the
+day's driver), an RTX 3090's (the GPU itself, every expert in VRAM, 64%), an RTX 3090's whose load an engine that did
+not count other programs' VRAM filled (overfull: 2.25 GB of theirs beside its 23.72), and an RTX 3070 Laptop GPU's (the
+CPU computes 26.5% of the picks, 42% of a token, the drive 16% more; no change, as other programs held none of its VRAM).
+
+Each result is kept beside the settings (`benchmarks.json`: the date, the app's version, the file, the GPU and its driver,
+the numbers, the verdict's limit; the newest 200), and the card says what the last measurement of the file gave: before
+one, `Last measured 18 Dec: writing 274.4 tok/s (Keyhole 0.1.19, driver ...)`; after one, the same with the change of
+speed, and the driver's or the app's new version where either changed since, so that an update that moved the speed shows
+at once.
 
 **The GPU's resets.** When a GPU stops answering for longer than the display driver's limit (2 s unless the PC sets
 another), Windows resets it and the engine, which loses its device, ends. The app reads Windows' own record of that
@@ -271,8 +334,12 @@ A model whose starts would go without its drafting head or its vision file says 
 them**. The uncensored copy's starts use the stock model's head and vision file; its card says whether they are here.
 
 Under the models, **This PC**: every line of the app's look (`app/checks.mjs`: Node.js, Git for Windows, the engine,
-RAM, the GPU and what holds its memory, the GPU's timeouts, the rig, the engine's port, Claude Code, Poppler,
-PowerShell 7, the model files and the rate the drive last read one at), each fine, not fine with what to do, or needed
+RAM beside what the next start locks for experts (the setting, or this PC's figure for the chosen file), the GPU the
+engine finds through Vulkan and its memory for the engine (`keyhole-engine gpu`), whether the CPU has AVX-512 or AVX2,
+what other programs hold of the GPU's memory (`keyhole-engine watch --users`, Windows' counters by their English names,
+so on a Windows in any language), the GPU's timeouts, the rig, the engine's port, Claude Code, Poppler, PowerShell 7,
+the model files and the rate the drive last read one at; on Linux also the GPU's render node and whether this user may
+open it, the RAM it may lock (`RLIMIT_MEMLOCK`) and the Vulkan loader), each fine, not fine with what to do, or needed
 only for some uses.
 
 ## Settings
@@ -311,7 +378,7 @@ default and the range that `app/settings.mjs` checks:
 | Missing experts waited for (never waiting) | 1 | 0 to 10 | `--wait-heaviest` |
 | Least weight waited for (never waiting) | 0 | 0 to 1, steps of 0.01 | `--wait-share` |
 | The engine's port | 8080 | 1024 to 65535 | where the engine answers, on 127.0.0.1 (`KEYHOLE_PORT`) |
-| Other devices on the network | off | on or off | whether the programs of the network's other devices may use the model too, with a key the Engine screen shows; its switch is also on the Engine screen, under **Use it from other programs** (`KEYHOLE_LAN_KEY`; [other-tools.md](other-tools.md), "From another device on the network") |
+| Other devices on the network | off | on or off | whether the programs of the network's other devices may use the model too, with a key the Engine screen shows, on this PC's addresses in a home or office network as they change, not a VPN's or a virtual machine's; its switch is also on the Engine screen, under **Use it from other programs** (`KEYHOLE_LAN_KEY`, `KEYHOLE_LAN_AT`; [other-tools.md](other-tools.md), "From another device on the network") |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
 | Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
@@ -813,7 +880,7 @@ rights ([SECURITY.md](../SECURITY.md), "Downloads").
 | the host's browser | `%LOCALAPPDATA%\Keyhole\browser\` | while it runs, the profile of the browser without a window that Look and Show use, in a folder of each start's own, removed when the browser has ended; what a page stored goes with each look |
 | the models' files | `models\` in Keyhole's folder, or the folder **Model files** names | each model in a folder of its own, as its repository names it; while a shard comes, `NAME.part` and its lock `NAME.part.lock` (the downloader's process id) |
 | the engine's log | `results\cache\code.log` in Keyhole's folder | counts and seconds of each request, never what was said; emptied at each start of the engine, the last one first copied to `results\cache\logs\code-DATE-TIME.log` (the newest 40 kept) |
-| the app's log | `results\cache\app.log` in Keyhole's folder | the host's lines: counts of requests, tokens and calls by kind, the seconds of each start and stop; never what was said, a command or a path of yours (the line of a failed update or make carries the error's own words, which may name a file of Keyhole's folder or of the temporary folder); emptied at each start of the app, the last one first copied to `results\cache\logs\app-DATE-TIME.log` (the newest 40 kept) |
+| the app's log | `results\cache\app.log` in Keyhole's folder | the host's lines: counts of requests, tokens and calls by kind, the seconds of each start and stop; never what was said, a command or a path of yours (the line of a failed update or make, or the stack of a failure that ended the host, carries the error's own words, which may name a file of Keyhole's folder or of the temporary folder); your home folder is written as `~` in every line; emptied at each start of the app, the last one first copied to `results\cache\logs\app-DATE-TIME.log` (the newest 40 kept), and offered on the Start page where that run did not close |
 
 A conversation deleted on the page takes its log, its pictures and its jobs' output with it. Conversations are plain files, readable by
 anyone who can read your files, and are never put into Keyhole's folder. What "for the session" allowed is kept nowhere.
@@ -827,7 +894,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/main.mjs` | starts the host: `--app` (the Keyhole app), `--shell` (inside `Keyhole.exe`), `--detach` (`Keyhole.cmd`), or the chat window alone on an engine that runs (`code.sh`) |
 | `app/app.mjs` | the app's hold on the engine: starts, stops and restarts, the rig, Claude Code's terminal, what the page is told of it |
 | `app/settings.mjs`, `fit.mjs`, `pc.mjs`, `checks.mjs`, `resets.mjs` | the settings and their rules, this PC's defaults, its parts and loads, the look at this PC, the GPU's resets |
-| `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the rig's lock (`rig.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the key and the address for the network's other devices (`lan.mjs`) |
+| `app/engine/` | the launch table (`modes.mjs`: a word to the engine's files and flags, as `chat.sh` has them), the rig's lock (`rig.mjs`), the engine's process and log (`serve.mjs`, `load.mjs`), its watcher (`watch.mjs`), the key for the network's other devices, this PC's addresses they are let in on and those left closed, and the one shown (`lan.mjs`) |
 | `app/models/` | the catalog, downloads, SHA-256, files made on this PC (`make.mjs`) |
 | `app/host/` | the host: `start.mjs` wires the parts; `server.mjs` and `routes.mjs` the page's calls; `turn.mjs` a turn and making room; `allow.mjs` what is asked; `chats.mjs`, `chat-log.mjs` the conversations; `changes.mjs`, `preview.mjs`, `watch.mjs`, `dev-server.mjs`, `servers.mjs` the preview pane; `browser.mjs` the host's own browser without a window, for Look and Show; `jobs.mjs`, `skills.mjs`, `mcp-link.mjs`, `status.mjs` (the engine's log as the page shows it), `tell.mjs` (what the page is told), `updates.mjs`, `update-install.mjs`, `shell.mjs` (`Keyhole.exe`'s link), `window.mjs` (the Edge window) |
 | `app/tools/` | the model's tools, one a file; `index.mjs` declares them; `run.mjs` runs a program and ends it with all it started; `job.mjs` the Windows job they run in; `listening.mjs` the ports listened on; `loaded.mjs` what the model is told of a page beyond its picture |
@@ -835,6 +902,7 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/mcp.mjs` | `serve` for Claude Code (a server a process) and `count` for measuring a server |
 | `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
 | `app/bench.mjs` | Measure this PC: the README's measurement of a Qwen4-35B-A3B file here, and its report to share |
+| `app/bench/` | its parts: the runs' lines read (`lines.mjs`), the verdict (`verdict.mjs`), where the time goes (`where.mjs`), the results kept (`history.mjs`) |
 | `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
 | `app/claude/tools-server.mjs` | web search, web fetch and a file writer for Claude Code, through `code-mcp.json` |
 | `app/native/` | `Keyhole.exe` (Tauri 2) |
@@ -904,16 +972,16 @@ window", has these rules whole. Besides:
 ```
 node app/tests/host.mjs          # the host: tools, questions, the server's refusals, compaction, background commands, a dev server started and ended by its Stop and by the quit
 node app/tests/mcp.mjs           # MCP servers: where they come from, ${VAR}, a pasted snippet; the client by stdio, streamable HTTP and SSE, of each revision; the offer and its search; several in a host; the server for Claude Code
-node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets
+node app/tests/app.mjs           # the app's hold on the engine: starts, stops, restarts, the rig, the settings' rules, Claude Code's terminal, the GPU's resets, the addresses other devices are let in on as they change
 node app/tests/own.mjs           # a model of one's own: its settings, its flags beside the catalog's unchanged, the engine's check of its files, the host's calls, a start and a refused one, chat.sh's word own
 node app/tests/models.mjs        # downloads (a pause and its range, a shared shard linked, a file that differs, a server that sends too much or stops, a cancel, the queue, the room refused), a check, a delete, a file made by a stand-in of the engine, and its make ended with a host ended hard
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
-node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved), its host ended hard (no engine left, the rig freed)
+node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, the verdict and where the time goes on real runs' lines (app/tests/bench-runs), the results kept, other programs' VRAM read, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved, measured again after a driver's change), its host ended hard (no engine left, the rig freed)
 node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; an MCP tool's question
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices, its addresses and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends, no request outside the PC (through a stand-in proxy that refuses each)

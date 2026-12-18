@@ -4,6 +4,36 @@
 
 ### The app (`app/`)
 
+- **Qwen4-35B-A3B's UD-IQ4_XS is the default, and nothing is settled before a file is chosen.** The first open settled
+  the context and the RAM from Flash-Next's file, the default then, before any file was downloaded, and kept them for
+  every file started after: 21 GB of RAM locked on a PC of 32 GB with a 16 GB card, where UD-IQ4_XS takes 14, and a
+  context of 65,536 on an 8 GB card, where 49,152 fits. The default mode is now UD-IQ4_XS, exact, first on the Models
+  screen and in the Start page's list; a mode chosen before stays chosen. The context and the RAM stay "auto" until you
+  set them, each start reckoning them from its own file, and the settings an earlier version settled so are put back
+  to auto once ([docs/app.md](docs/app.md), "Defaults from this PC").
+- **What to do when the engine stops.** Where the engine's last words name a cause the app knows, the Start page says
+  what to do before them: out of the GPU's memory ("VRAM for experts" at a figure 1 GB under what the experts took), the
+  GPU lost to a driver's reset, a file that is not the model's or is damaged, RAM refused, no Vulkan GPU found; with
+  **Open the log**. The Engine screen's log card has **Open the logs**. Where the app's last run ended without closing,
+  the next start says so with **Open the log**, and the host's log writes your home folder as `~`
+  ([docs/app.md](docs/app.md), "The Start page").
+- **The look at this PC says what stops a start.** The RAM line is the RAM the next start locks (the setting, or this
+  PC's figure for the file), not a fixed 24 GB; new lines say the GPU the engine finds through Vulkan and the CPU's
+  AVX-512 or AVX2; on Linux the render node's rights, RLIMIT_MEMLOCK and the Vulkan loader; what other programs hold of
+  the GPU is read through the engine, by Windows' counters' English names, so a Windows in another language says it too
+  ([docs/app.md](docs/app.md), "Models").
+- **An integrated GPU that holds every expert locks little RAM.** Its memory is the PC's RAM and the engine's budget of
+  it is its size (not the part the BIOS sets aside, on Windows too); where it holds every expert a start locks only what
+  the load needs beside them (2 GB of UD-IQ4_XS at 131,072 on a Radeon 890M with 96 GB, where 0.1.19 locked 8 and
+  0.1.18 19), and "Measure this PC"'s report names that budget. Not yet run on such a PC ([docs/setup.md](docs/setup.md)).
+- **Measure this PC says why.** A verdict above the numbers names the main limit on this PC's writing (the GPU itself,
+  the CPU's experts, the drive's reads, or the GPU's memory overfull beside other programs') and one change where the
+  numbers back one (other programs' VRAM, **VRAM for experts, at most**, **RAM for experts**); **Where the time goes**,
+  folded under them and in the shared report, gives each run's token on the CPU's clock, where the experts' picks came
+  from, the drive's rate, the VRAM other programs held, the matrix units and the kernels' shapes, all from what the same
+  two runs print (no run added; `KEYHOLE_TIMES` stays off, as it cost a read 1.6 to 2.4%). Each result is kept beside the
+  settings, and the card says what the last one gave and what changed since: a new driver or app version shows at once.
+  The engine's load says why the matrix units are not taken on any card that does not offer them.
 - **The Settings screen, easier to read.** The groups most used come first (MCP servers, Chat, Memory, Files and port,
   Replies, Window, Updates); Exact mode, Making room, Never waiting and the further switches are folded under
   **Advanced**, open while one of their settings is changed, and the filter finds settings there too. Group names are a
@@ -60,6 +90,15 @@
   once, the model loaded and the conversation's context kept (`POST /keyhole/lan` below): the card shows the address and
   the key as soon as it is on, and a new key counts at once too. The switch stays on the Settings screen
   ([docs/other-tools.md](docs/other-tools.md), "From another device on the network").
+- **Other devices follow this PC's addresses, and not a VPN's.** While the switch is on, the app looks at this PC's
+  network addresses every 3 seconds and gives the engine that runs the new ones as they change (another Wi-Fi, a new
+  address from the router, a cable plugged in or out), with no start; before, other devices were shut out after such a
+  change until the switch was turned off and on. They are let in on the addresses of a home or office network alone (a
+  private address, of an adapter that is neither a VPN's nor a virtual machine's: not Hyper-V's or WSL's, VirtualBox's,
+  VMware's, Docker's, WireGuard's, Tailscale's or OpenVPN's), where before every address of the PC was opened, a VPN's
+  included, and with a VPN up the address shown could be the VPN's. Under the switch, the card says the addresses they
+  are let in at, each with its adapter's name, and those left closed, with why ([docs/other-tools.md](docs/other-tools.md),
+  "From another device on the network").
 - **Changed settings say what changed, and restart at once.** Where settings changed since the engine started, the line
   that says so names each, from what to what ("Drafts a pass: 3 → 5"), with **Restart now**, which starts the engine
   again with them and the same model and mode; before, it led to the Start page, which did not say what had changed.
@@ -131,9 +170,28 @@
 
 ### The engine (`engine/`)
 
+- **Wrong inputs are said before the load, in words.** `serve` and `chat` read and check every flag before anything
+  loads (`--vision` without a file, `--picture-tokens x`, `--shed many`, `--batch big`, `--head` with nothing after it...),
+  the model file's settings and every tensor the load reads in a packing it reads (`engine/src/qwen4/shape.rs`), its
+  tokenizer's pre-tokenizer and the chat format's special tokens, the warm-up trace against the model, and the vision
+  file's header: each ends the start in under 0.2 s with the file or flag named, where some ended after 11 to 12 s of
+  loading and others in a panic ("index out of bounds", "the warm-up trace is from another model"). `engine inspect`
+  makes the same checks, with `--warm FILE` and serve's flags. The VRAM that cannot hold a context's keys is an error,
+  not a panic.
+- **A lost GPU is one line.** Where the driver resets the GPU while the engine runs, the engine ends with `error: the GPU
+  stopped answering (ERROR_DEVICE_LOST) while ...: the driver reset it. Start the engine again`, where it ended on a
+  panic's "reading an event: ERROR_DEVICE_LOST".
+- **`keyhole-engine gpu`** also says the CPU kernels' path (`simd`: `avx512`, `avx2` or `scalar`), and where no GPU can
+  be had prints `{"error": ..., "simd": ...}` with status 1. **`keyhole-engine watch --users`**: every process's
+  dedicated VRAM, one JSON line, by Windows' counters' English names.
 - **`POST /keyhole/lan`**, from this PC's own programs alone: `{"key": KEY, "at": [ADDRESS, ...]}` lets the network's
-  other devices in with KEY on each ADDRESS of this PC at the engine's port, while it runs, and a KEY of "" shuts them out
-  again and closes what was opened for them (`engine/src/server/door.rs`). The log says neither the key nor an address.
+  other devices in with KEY on each ADDRESS of this PC at the engine's port, and on no other, while it runs; sent again
+  with other addresses, it closes those no longer named and opens the new ones; without `"at"`, the addresses stay; a
+  KEY of "" shuts them out again and closes what was opened for them (`engine/src/server/door.rs`). Its answer names the
+  addresses they are let in on and those that could not be opened, with why. The log says neither the key nor an address.
+- **`KEYHOLE_LAN_AT`**: with `KEYHOLE_LAN_KEY`, the addresses of this PC (separated by commas) that other devices are let
+  in on; a connection to another address of the PC is closed unread. The app sets it to the addresses of the home or
+  office network; unset, every address of the PC, as before ([docs/setup.md](docs/setup.md)).
 - **`keyhole-engine watch PID [EVERY_MS]`**: what a process puts on the PC and holds of it (the GPU's load by it, the
   CPU's, the drives' reads, its working set, its VRAM and the card's), a line of JSON every 500 ms, from Windows'
   performance counters, until the process ends or the command's input closes (`engine/src/cli/watch.rs`). A reply being

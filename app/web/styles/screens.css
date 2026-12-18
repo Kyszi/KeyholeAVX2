@@ -209,6 +209,7 @@
 .connect-act { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 8px; }
 .connect-act > span { min-width: 0; overflow-wrap: anywhere; }
 .connect-lan { margin: 10px 0 8px; }
+.connect-lan-at { margin: -4px 0 8px; overflow-wrap: anywhere; }
 .connect-card .notice { margin: 0 0 8px; }
 .connect-card figure.code { margin: 0 0 8px; }
 .connect-card figure.code pre { max-height: 240px; overflow-y: auto; }
@@ -219,6 +220,17 @@
 .bench-table th, .bench-table td { padding: 3px 14px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
 .bench-table th { color: var(--second); font-weight: 500; }
 .bench-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* The verdict above the numbers, what the last measurement gave (marked where the driver or the app changed since), and
+   where the time goes, folded under them. */
+.bench-verdict { margin: 8px 0 4px; font-size: var(--small); color: var(--text); }
+.bench-last { margin: 0 0 6px; color: var(--muted); }
+.bench-last.bench-news { color: var(--second); }
+.bench-where { margin: 0 0 10px; font-size: var(--small); color: var(--second); }
+.bench-where > summary { cursor: pointer; width: fit-content; }
+.bench-where > summary::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
+.bench-where[open] > summary::before { transform: rotate(90deg); }
+.bench-where ul { margin: 4px 0 0; padding-left: 18px; }
+.bench-where li { margin: 2px 0; overflow-wrap: anywhere; }
 
 /* The notice of a newer release (screens/update.js): a row of its version and its links, and the release's notes under
    it, drawn as a reply is, in a box of their own that scrolls. */

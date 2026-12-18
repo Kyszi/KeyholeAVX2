@@ -8,35 +8,92 @@ use keyhole_engine::server;
 use keyhole_engine::tokenizer::Tokenizer;
 use keyhole_engine::tiers::Trace;
 use keyhole_engine::gguf;
+use super::flags::{count, flag};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Qwen3.8-Flash-Next or Qwen4-35B-A3B for `serve` and `chat`, as qwen4.rs's commands open it, with --batch N
-/// (prompts in pieces of at most N; default 1024: each position of it takes 0.57 MB of the experts' VRAM) and
-/// --still.
-pub fn open_qwen(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize) -> io::Result<Qwen4> {
-    let args: Vec<String> = std::env::args().collect();
-    let batch = args.iter().position(|a| a == "--batch").map_or(1024, |i| args.get(i + 1).and_then(|v| v.parse().ok()).expect("--batch needs a number"));
-    let t0 = Instant::now();
-    // --head FILE [--draft K] [--sure P]: the head that drafts further tokens, and writing with it (qwen4.rs `write`).
-    let (head, sure) = keyhole_engine::qwen4::head_choice(&args, model)?;
-    let mut m = Qwen4::open_with(model, &Trace::read(warm)?, vram_gb * 1e9, (ram_gb * 1e9) as usize, ctx, batch, None, true, head.as_ref().map(|(file, draft, copied)| (file.as_path(), *draft, *copied)))?;
-    m.sure = sure;
-    m.still = args.iter().any(|a| a == "--still");
-    if let Some(i) = args.iter().position(|a| a == "--moves") {
-        m.moves = args.get(i + 1).and_then(|v| v.parse().ok()).expect("--moves needs a number"); // experts a written token moves into VRAM (qwen4.rs)
+/// What `open_qwen` takes from the command line beside the model and its sizes: --batch N (prompts in pieces of at most N;
+/// default 1024: each position of it takes 0.57 MB of the experts' VRAM), --still, --moves N, --trades N, the head's
+/// (--head, --mtp, --no-mtp, --draft, --sure: qwen4.rs `head_choice`), and never waiting for the SSD (--no-wait K, --wanted
+/// W, --stand S, --wait-heaviest H, --wait-share F: qwen4::command's flags, its module documentation). Each is read and
+/// checked by `read`, before anything loads.
+pub struct Loading {
+    pub(super) batch: usize,
+    pub(super) head: (Option<(PathBuf, usize, usize)>, f64),
+    pub(super) still: bool,
+    pub(super) moves: Option<usize>,
+    pub(super) trades: Option<usize>,
+    pub(super) never: Option<(usize, Option<u32>, Option<u32>, f32)>, // wanted, stand, wait, share
+}
+
+impl Loading {
+    pub fn read(args: &[String], model: &Path) -> io::Result<Loading> {
+        let mut loading = Loading::flags(args)?;
+        loading.head = keyhole_engine::qwen4::head_choice(args, model)?; // --head FILE [--draft K] [--sure P]: the head that drafts further tokens (qwen4.rs `write`)
+        Ok(loading)
     }
-    if let Some(i) = args.iter().position(|a| a == "--trades") {
-        m.trades = args.get(i + 1).and_then(|v| v.parse().ok()).expect("--trades needs a number"); // a piece of fewer positions trades no experts (qwen4.rs)
+
+    /// `read` but the head's file, which is not chosen (`engine inspect` says which it would be, mtp.rs `resolve`): its
+    /// flags' values are checked all the same.
+    pub fn flags(args: &[String]) -> io::Result<Loading> {
+        let head = keyhole_engine::qwen4::head_flags(args)?;
+        let number = |name: &str| count(args, name, 0, 0, u32::MAX as usize).map(|n| args.iter().any(|a| a == name).then_some(n as u32));
+        let (stand, wait, wanted) = (number("--stand")?, number("--wait-heaviest")?, number("--wanted")?);
+        let share = flag(args, "--wait-share", 0.0)?;
+        // Reading ahead within a token is not built (`Qwen4::never_wait`): --no-wait takes 0 alone.
+        let never = match args.iter().any(|a| a == "--no-wait") {
+            true if count(args, "--no-wait", 0, 0, u32::MAX as usize)? != 0 => return Err(io::Error::new(io::ErrorKind::InvalidInput, "--no-wait takes 0: reading ahead within a token is not built")),
+            true => Some((wanted.unwrap_or(1) as usize, stand, wait, share as f32)),
+            false => None,
+        };
+        let some = |name: &str| -> io::Result<Option<usize>> { Ok(args.iter().any(|a| a == name).then_some(count(args, name, 0, 0, usize::MAX)?)) };
+        Ok(Loading {
+            batch: count(args, "--batch", 1024, 0, usize::MAX)?,
+            head,
+            still: args.iter().any(|a| a == "--still"),
+            moves: some("--moves")?,   // experts a written token moves into VRAM (qwen4.rs)
+            trades: some("--trades")?, // a piece of fewer positions trades no experts (qwen4.rs)
+            never,
+        })
+    }
+}
+
+/// What a start of `serve` or `chat` checks before the model loads, from the files' headers, that the load would find
+/// only after it: the vocabulary and pre-tokenizer (tokenizer.rs `check`), the special tokens the chat format writes and
+/// reads (server::Format::check; with `pictures`, a picture's too), and that the warm-up trace `warm` is of this model.
+/// Gives the trace.
+pub fn before_load(model: &Path, g: &gguf::Gguf, format: server::Format, warm: &Path, pictures: bool) -> io::Result<Trace> {
+    let named = |e: String| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", model.display()));
+    keyhole_engine::tokenizer::check(g).map_err(named)?;
+    format.check(g, pictures).map_err(named)?;
+    let trace = Trace::read(warm)?;
+    if let Some(shape) = keyhole_engine::qwen4::shape::Shape::of(g) {
+        shape.takes(&trace).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {e}", warm.display())))?;
+    }
+    Ok(trace)
+}
+
+/// Qwen3.8-Flash-Next or Qwen4-35B-A3B for `serve` and `chat`, as qwen4.rs's commands open it, with what `loading` read of
+/// the command line.
+pub fn open_qwen(model: &Path, warm: &Trace, vram_gb: f64, ram_gb: f64, ctx: usize, loading: Loading) -> io::Result<Qwen4> {
+    let t0 = Instant::now();
+    let (head, sure) = loading.head;
+    let mut m = Qwen4::open_with(model, warm, vram_gb * 1e9, (ram_gb * 1e9) as usize, ctx, loading.batch, None, true, head.as_ref().map(|(file, draft, copied)| (file.as_path(), *draft, *copied)))?;
+    m.sure = sure;
+    m.still = loading.still;
+    if let Some(moves) = loading.moves {
+        m.moves = moves;
+    }
+    if let Some(trades) = loading.trades {
+        m.trades = trades;
     }
     // Never waiting for the SSD while writing, with qwen4::command's flags (its module documentation).
-    let never = args.iter().any(|a| a == "--no-wait");
-    if never {
-        let number = |name: &str, default: u32| args.iter().position(|a| a == name).map_or(default, |i| args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("{name} needs a number")));
-        m.never_wait(number("--no-wait", 0) as usize, number("--wanted", 1) as usize)?;
-        (m.stand, m.wait) = (number("--stand", m.stand), number("--wait-heaviest", m.wait));
-        m.share = args.iter().position(|a| a == "--wait-share").map_or(0.0, |i| args.get(i + 1).and_then(|v| v.parse().ok()).expect("--wait-share needs a number"));
+    let never = loading.never.is_some();
+    if let Some((wanted, stand, wait, share)) = loading.never {
+        m.never_wait(0, wanted)?;
+        (m.stand, m.wait) = (stand.unwrap_or(m.stand), wait.unwrap_or(m.wait));
+        m.share = share;
     }
     let (slots, locked) = m.ram();
     println!(
@@ -70,14 +127,18 @@ pub fn open_qwen(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usiz
 pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, effort: Option<&str>, limit: usize, show: bool, sampling: [Option<f64>; 3], seed: u64) -> io::Result<()> {
     use std::io::{BufRead, IsTerminal, Write};
     qwen::effort(effort).map_err(io::Error::other)?; // a word no template takes is refused before the load
+    let args: Vec<String> = std::env::args().collect();
+    let loading = Loading::read(&args, model)?; // every flag of the load's, checked before it
     let g = gguf::read(model)?;
-    let template = server::Format::of(&g).map_err(io::Error::other)?.template();
+    let format = server::Format::of(&g).map_err(|e| io::Error::other(format!("{}: {e}", model.display())))?;
+    let warm = before_load(model, &g, format, warm, false)?;
+    let template = format.template();
     let effort = qwen::effort_in(template, effort).map_err(io::Error::other)?;
     let tok = Tokenizer::new(&g);
     let (t, p, k) = server::sampling(&g);
     let mut sampler = Sampler::new(Some(sampling[0].unwrap_or(t)), Some(sampling[1].unwrap_or(p)), sampling[2].map_or(k, |k| (k >= 1.0).then_some(k as usize)), seed);
     let stops = [tok.special("<|im_end|>"), tok.special("<|endoftext|>")];
-    let mut m = open_qwen(model, warm, vram_gb, ram_gb, ctx)?;
+    let mut m = open_qwen(model, &warm, vram_gb, ram_gb, ctx, loading)?;
     m.sampled = (!sampler.greedy()).then_some(false); // no tools are declared: thinking and answers
     let (mut messages, mut held): (Vec<Message>, Vec<u32>) = (vec![], vec![]); // the conversation; the tokens the context holds
     let mut turns: Vec<(usize, usize)> = vec![]; // the model's turns: held[from..to], from the <|im_start|> of the prompt each answered

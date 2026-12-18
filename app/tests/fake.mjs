@@ -29,10 +29,12 @@ export async function engine(at = 0) {
             if (req.headers.origin || req.headers.host !== `127.0.0.1:${server.address().port}`) return res.writeHead(403).end();
             if (req.url === "/v1/models") return res.end(JSON.stringify({ object: "list", data: [{ id: "scripted", object: "model", created: 0, owned_by: "keyhole", keyhole: says }] }));
             // The network's other devices let in or shut out while it runs (engine/src/server/door.rs, POST /keyhole/lan): the
-            // key is kept, and said in the log as the engine says it, without the key.
+            // key is kept, and said in the log as the engine says it, without the key. Each such request is a JSON line of
+            // the file FAKE_LAN names, for the check to read: whether a key came, and the addresses.
             if (req.method === "POST" && req.url === "/keyhole/lan") {
                 const { key = null, at: where = [] } = JSON.parse(raw || "{}");
                 if (typeof key !== "string" || (key && key.length < 16)) return res.writeHead(400).end(JSON.stringify({ error: { message: "the key has 16 characters or more" } }));
+                if (process.env.FAKE_LAN) (await import("node:fs")).appendFileSync(process.env.FAKE_LAN, JSON.stringify({ key: !!key, at: where }) + "\n");
                 console.error(key ? `other devices of the network: let in on ${where.length} of this PC's addresses at port ${server.address().port}, with the key` : "other devices of the network: shut out");
                 return res.end(JSON.stringify({ lan: !!key, at: where.map(a => `${a}:${server.address().port}`), refused: [] }));
             }
@@ -187,7 +189,9 @@ if (process.argv[2] === "serve") {
 // The engine's `run` of a prompt file, for "Measure this PC" (app/bench.mjs, app/tests/bench.mjs, app-page.mjs): the lines
 // the real engine's run prints that the app reads, for a prompt of the file's tokens (4 bytes each), --tokens written and
 // --batch: a line of its load's on stderr as it begins, its line "loaded in" once loaded, and the rest at its end, as the
-// real one prints nothing while it reads the prompt and writes; FAKE_RUN_MS: how long it takes, half of it the load;
+// real one prints nothing while it reads the prompt and writes. Its load's and its parts' lines are those of a run of
+// UD-IQ4_XS on the reference PC (the drive, VRAM, the kernels' shapes; where a token's time went, where its experts' picks
+// came from), so that "Measure this PC" says where the time goes and its verdict; FAKE_RUN_MS: how long it takes, half of it the load;
 // FAKE_RUN_FAIL: it ends with status 1, as a load that fails does. A stop is taken as the engine takes it (the file
 // KEYHOLE_STOP names appears: it ends with status 0), and said in the file FAKE_STOPPED names, where one is named, with
 // this process's id.
@@ -205,11 +209,16 @@ if (process.argv[2] === "run") {
     await sleep(+(process.env.FAKE_RUN_MS ?? 0) / 2);
     if (process.env.FAKE_RUN_FAIL) { console.error("the model's file could not be read"); process.exit(1); }
     const tokens = Math.floor(fs.statSync(args[2]).size / 4), written = +(flag("--tokens") ?? 20), batch = +(flag("--batch") ?? tokens);
+    console.log("  the VRAM experts' kernels of this card's own shape (KEYHOLE_KQ_SHAPE=0: as built): gate and up in IQ4_XS 32x1g32, down in Q4_K 16x2");
+    console.log("  the drive: 11.97 GB read from the model's file of 20.52 GB in 2.94 s of reading: 4.07 GB/s");
     console.log(`loaded in 1.0 s: ${batch < tokens ? 6622 : 6305} experts in VRAM, room for 9322 in RAM (locked)`);
+    console.log(`  VRAM: 14.67 GB used of a budget of 15.24 GB, keys and values for 32768 positions, batches of up to ${Math.min(batch, tokens)}`);
     await sleep(+(process.env.FAKE_RUN_MS ?? 0) / 2);
     console.log(`written: [${Array.from({ length: 3 }, (_, i) => 100 + i).join(", ")}]`);
     console.log(`prompt, in batches of up to ${Math.min(batch, tokens)}: ${tokens} tokens in 1.4 s = ${(tokens / 1.4).toFixed(2)} tok/s`);
+    console.log("  expert reads: VRAM 96.3%, RAM 3.5%, SSD 0.2%\n  ms per token: GPU and hand-offs 0.7, SSD 0.2, CPU experts 0.2\n  per token: 0.7 picks of experts read from the SSD, 0.18 waited for while on their way");
     console.log(`written: ${written} tokens in 12.0 s = ${(written / 12).toFixed(2)} tok/s`);
+    console.log("  expert reads: VRAM 96.1%, RAM 3.8%, SSD 0.1%\n  ms per token: GPU and hand-offs 3.0, SSD 0.3, CPU experts 0.6\n  per token: 0.3 picks of experts read from the SSD, 0.00 waited for while on their way");
     if (flag("--head")) console.log(`  with the head: ${Math.round(written / 4.2)} passes, 4.20 tokens a pass; 10 drafts made, 8 kept`);
     process.exit(0);
 }
@@ -219,6 +228,20 @@ if (process.argv[2] === "run") {
 // fake's load line (15.06 GB) and the card's (WATCH below, which app/tests/app.mjs checks). With FAKE_LOG, whose
 // session's figures the panels show (assets/screenshots/src), every figure is null: none is that session's.
 export const WATCH = { ram: 21474836480, vram: 15060000000, card: 15900000000 };
+// `watch --users`: every process's dedicated GPU memory, once (engine/src/cli/watch.rs), for the look at this PC
+// (app/checks.mjs): the process that asked, with 2 GB, so that the look names a program by its process.
+if (process.argv[2] === "watch" && process.argv[3] === "--users") {
+    process.stdout.write(JSON.stringify({ users: [{ pid: process.ppid, bytes: 2e9 }, { pid: 4, bytes: 5e7 }] }) + "\n");
+    process.exit(0);
+}
+// The engine's `gpu` (engine/src/cli/tools.rs): the GPU it would open, its memory and the CPU's path, for the look at this
+// PC (app/checks.mjs). FAKE_GPU: the JSON it prints in place of a 16 GB card's, with status 1 where it has an error.
+export const GPU = { name: "AMD Radeon RX 7900 GRE", bytes: 17163091968, budget: 16911433728, integrated: false, simd: "avx512" };
+if (process.argv[2] === "gpu") {
+    const said = process.env.FAKE_GPU ? JSON.parse(process.env.FAKE_GPU) : GPU;
+    process.stdout.write(JSON.stringify(said) + "\n");
+    process.exit(said.error ? 1 : 0);
+}
 if (process.argv[2] === "watch") {
     const pid = +process.argv[3], every = +(process.argv[4] ?? 500), alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
     process.stdin.on("end", () => process.exit(0)).on("error", () => process.exit(0)).resume();

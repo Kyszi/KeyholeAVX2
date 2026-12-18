@@ -72,7 +72,8 @@ at 210.8 tok/s and read at 1,096), shown over a [scripted conversation](assets/s
 1. Download the zip (about 47 MB) from the [latest release](https://github.com/iTroy0/Keyhole/releases/latest) and
    unpack it anywhere.
 2. Run `Keyhole.exe`. Nothing is installed: it carries its own Node.js and the engine.
-3. On **Models**, download a file; UD-IQ4_XS (32 GB) is the fastest. Downloads pause and resume.
+3. On **Models**, download a file; UD-IQ4_XS (32 GB), the first one, is the fastest and the default. Downloads pause and
+   resume.
 4. On **Start**, pick the file, its mode and the folder to work in, and press **Start**. The chat opens in 20 to 35
    seconds.
 

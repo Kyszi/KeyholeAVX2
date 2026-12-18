@@ -27,7 +27,8 @@ pub enum Mode {
 
 /// The head's mode from the flags; None where none of --head, --mtp and --no-mtp is given (no head).
 pub fn mode(args: &[String]) -> io::Result<Option<Mode>> {
-    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{name} needs a value after it"))));
+    // A value is a word that is not another flag: `--head --ctx 4096` gives no file named --ctx.
+    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).filter(|v| !v.is_empty() && !v.starts_with("--")).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{name} needs a value after it"))));
     let head = value("--head").transpose()?;
     let mtp = value("--mtp").transpose()?;
     let off = args.iter().any(|a| a == "--no-mtp");

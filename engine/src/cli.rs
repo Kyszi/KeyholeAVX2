@@ -1,8 +1,10 @@
 //! The engine's commands, which main.rs reads from the command line and calls: the checks against
 //! a reference (checks.rs), `tokens` and `keep` (tools.rs), the chat (chat.rs), the server
-//! (serve.rs), and what a process puts on this PC for the app's panels (watch.rs).
+//! (serve.rs), and what a process puts on this PC for the app's panels (watch.rs); and their flags
+//! (flags.rs).
 
 pub mod chat;
+pub mod flags;
 pub mod inspect;
 pub mod checks;
 #[cfg(windows)]

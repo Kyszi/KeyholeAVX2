@@ -89,10 +89,14 @@ function profiles(v, kept = []) {
     return list;
 }
 
+/** The names of the changes made once to an earlier version's settings (the setting `fixed`). */
+export const FIXES = ["figures"];
 /** The plain settings: what the start screen asks for, and the look. `mode` is also checked against the words
  *  chat.sh knows, where it is used. */
 export const PLAIN = {
-    mode: { default: "qwen", check: v => { if (typeof v !== "string" || !/^[a-z0-9-]{1,32}$/.test(v)) throw refuse("a mode is one of the launch script's words"); return v; } },
+    // Qwen4-35B-A3B in unsloth's UD-IQ4_XS, exact: the fastest file, whose experts fit 32 GB of RAM and a 16 GB card.
+    // A mode kept in the settings stays theirs; a mode whose file is not on this PC gives way on the Start page.
+    mode: { default: "qwen4-35b-iq4xs", check: v => { if (typeof v !== "string" || !/^[a-z0-9-]{1,32}$/.test(v)) throw refuse("a mode is one of the launch script's words"); return v; } },
     effort: { default: "medium", check: one(["low", "medium", "high", "xhigh", "max"], "the effort") },
     context: { default: AUTO, check: one([AUTO, ...CONTEXTS], "the context") },
     folder: { default: "", check: v => (v === "" ? v : folder(v)) },
@@ -120,6 +124,12 @@ export const PLAIN = {
     // The models of one's own (`profile`), and the one a start of the mode `own` runs, by its id ("": none chosen).
     own: { default: [], check: profiles },
     ownId: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(v))) throw refuse("a model of one's own is chosen by its id"); return v; } },
+    // The changes made once to the settings an earlier version left, by name (`FIXES`), so that each is made once only:
+    // "figures", the context and the RAM that the first open settled from Flash-Next's file (app/fit.mjs, `earlierFigures`).
+    fixed: { default: [], check: v => {
+        if (!Array.isArray(v) || v.some(n => !FIXES.includes(n)) || new Set(v).size !== v.length) throw refuse(`the changes made once are a list of ${FIXES.join(", ")}, each once`);
+        return v;
+    } },
 };
 /** The launch scripts' words that a setting reaches, where not every word's engine takes it (chat.sh's words, `bash chat.sh
  *  models`): the note the screens show beside the setting, and the rule `launch` follows. A setting or a further switch

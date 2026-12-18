@@ -31,6 +31,9 @@ engine or the page differs.
   foot, wezterm, xfce4-terminal, xterm that is there.
 - Optional: Chrome or Chromium for Open in browser; `xdg-open` (xdg-utils) for Show in folder.
 
+The app's look at this PC (the Models screen's **This PC**) checks the GPU through Vulkan, the render node's rights,
+RLIMIT_MEMLOCK against the RAM the next start locks, and the Vulkan loader, each with what to do where it is not fine.
+
 ## The release
 
 Unpack `Keyhole-VERSION-linux-x64.tar.gz` into a folder you can write (your home folder: the models and the app's

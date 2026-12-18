@@ -5,8 +5,11 @@
 // reply of 3,000 tokens, after the prompt's 1,354 tokens are read (the README's writing), then a tool's result: 1,200
 // tokens of an article read in pieces of 300 (the README's "150 to 300 tokens at a time"). The engine must not serve
 // meanwhile, and the rig is held, as for a start. The report gives this PC's parts, the app's version, the file and
-// each number beside the reference PC's; it holds no path and no name of the person's, and the app sends it nowhere:
-// Share opens GitHub's form for a new issue with it filled in, for the person to read and send.
+// each number beside the reference PC's, then where the time goes (app/bench/where.mjs) and the verdict: the main limit on
+// this PC and one change where the numbers back one (app/bench/verdict.mjs), from what the same runs print and the VRAM
+// other programs held before them. It holds no path and no name of the person's, and the app sends it nowhere: Share
+// opens GitHub's form for a new issue with it filled in, for the person to read and send. Each result is kept on this PC
+// (app/bench/history.mjs), and the card says what the last one gave and what changed since.
 //
 //   node app/bench.mjs [WORD] [--models DIR]    the same from a terminal (WORD: qwen4-35b-iq4xs unless another is
 //                                               given; DIR: Keyhole's models folder unless another is given)
@@ -15,13 +18,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { KEYHOLE, engineExe, fold } from "./common.mjs";
+import { DATA, KEYHOLE, engineExe, fold } from "./common.mjs";
 import { take } from "./engine/rig.mjs";
 import { plan } from "./engine/modes.mjs";
 import { ask, stopFile, watched } from "./engine/serve.mjs";
+import { history, since } from "./bench/history.mjs";
+import { detail } from "./bench/lines.mjs";
+import { verdict } from "./bench/verdict.mjs";
+import { where } from "./bench/where.mjs";
 import { fit } from "./fit.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
+import { watch } from "./pc.mjs";
 import { VERSION } from "./version.mjs";
 
 export const CTX = 32768, WRITTEN = 3000, PIECE = 300;
@@ -88,9 +96,10 @@ export const pcLine = pc => [pc?.gpu ? `${pc.gpu.name}, ${pc.gpu.integrated ? "i
     pc?.cpu ? `${pc.cpu.name} (${pc.cpu.threads} threads)` : "CPU not read", pc?.ram ? `${gb(pc.ram)} GB of RAM` : "RAM not read", platformLine()].join("; ");
 
 /** The report of a measurement `got` ({ writing, pass, prompt, vram, tool }) of the start `word` on this PC `pc`, with
- *  the RAM it locked for experts (`ram`, GB) and `extra` (the settings it ran with beyond the app's own): its title, its
- *  text in Markdown, and the link that opens GitHub's form for a new issue with both filled in. */
-export function report({ word, got, pc, ram = null, extra = [] }) {
+ *  the RAM it locked for experts (`ram`, GB), `extra` (the settings it ran with beyond the app's own) and `why` (the lines
+ *  of where the time goes, app/bench/where.mjs): its title, its text in Markdown, and the link that opens GitHub's form for
+ *  a new issue with both filled in. */
+export function report({ word, got, pc, ram = null, extra = [], why = [] }) {
     const start = STARTS.find(s => s.word === word), ref = REFERENCE.words[word], file = start?.file.id ?? word;
     const short = file.replace(/^Qwen4-35B-A3B-(UD-)?/, "");
     const title = `Benchmark: ${pc?.gpu?.name ?? "a PC"}, ${short}, Keyhole ${VERSION}`;
@@ -110,23 +119,55 @@ export function report({ word, got, pc, ram = null, extra = [] }) {
         `- This PC: ${pcLine(pc)}${ram ? `; ${ram} GB of RAM locked for experts` : ""}`,
         `- Settings beyond the app's own: ${extra.length ? extra.join(", ") : "none"}`,
         `- The reference PC: ${REFERENCE.pc}, Keyhole ${REFERENCE.version} (README.md, "Benchmarks")`,
+        ...(why.length ? ["", "**Where the time goes**, from the same runs:", "", ...why.map(line => `- ${line}`)] : []),
     ].join("\n");
     return { title, text, url: `${ISSUES}?${new URLSearchParams({ template: "benchmark.md", title, body: text })}` };
 }
 
+/** The VRAM other programs hold now, in bytes: what every program holds of the GPU, less what this process holds, from one
+ *  sample of the engine's `watch` (`engine`: its command; app/pc.mjs: Windows' counters, or the kernel's files on Linux).
+ *  Taken before a measurement's first engine starts, so that the engine's own is not in it. Null where it cannot be read
+ *  within 3 s. */
+export function othersNow(engine) {
+    return new Promise(resolve => {
+        let stop = null, done = false;
+        const end = bytes => { if (done) return; done = true; clearTimeout(timer); stop?.(); resolve(bytes); };
+        const timer = setTimeout(() => end(null), 3000);
+        stop = watch(process.pid, engine, s => { if (s.card != null) end(Math.max(0, s.card - (s.vram ?? 0))); }, 100);
+        if (done) stop();
+    });
+}
+
+/** The start's memory settings the verdict may name, from its engine arguments (`args`) and its variables (`v`): the RAM
+ *  locked for experts, this PC's default for it and whether it was set by hand, and "VRAM for experts, at most". */
+const limitsOf = (args, v) => {
+    const at = flag => (args.includes(flag) ? +args[args.indexOf(flag) + 1] : null);
+    return { ram: at("--ram-gb"), ramDefault: v.ramDefault ?? null, ramSet: !!v.ramSet, vram: at("--vram-gb") };
+};
+
 /** Measuring: `root` Keyhole's folder (the rig, the prompts), `engine` the engine's command ([the exe], or a stand-in's
  *  [node, script]), `folder()` the models' folder, `vars(word)` the start's variables and flags as the app would start
- *  it at a context of 32,768 ({ env, flags, extra }), `env(vars)` the process's environment for them, `pc()` this PC's
- *  parts (app/pc.mjs), `running()` whether the engine serves now; `tell()` and `say(line)` as the app's. */
-export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, vars, env = v => ({ ...process.env, ...v }), pc = () => null, running = () => false, tell = () => {}, say = () => {} }) {
-    // job: { word, file, state, since, step, stepSince, error, got, report, saved, abort }. While a run is under way
+ *  it at a context of 32,768 ({ env, flags, extra, ramDefault, ramSet }), `env(vars)` the process's environment for them,
+ *  `pc()` this PC's parts (app/pc.mjs), `running()` whether the engine serves now, `others()` the VRAM other programs
+ *  hold now (`othersNow`), `kept` the file the results are kept in (null: none kept); `tell()` and `say(line)` as the
+ *  app's. */
+export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, vars, env = v => ({ ...process.env, ...v }), pc = () => null, running = () => false, others = () => othersNow(engine), kept = null, tell = () => {}, say = () => {} }) {
+    // job: { word, file, state, since, step, stepSince, error, got, report, saved, verdict, where, before, changed, abort }:
+    // `verdict` the verdict ({ limit, line, change }), `where` the lines of where the time goes, `before` the result kept
+    // last for the same start before this one, `changed` what changed since it (history.mjs `since`). While a run is under way
     // (state "writing" or "reading"), `step` says what its engine does, as far as what it prints says: "loading" the
     // model until its line "loaded in", then "running" (the prompt read, and the reply written), and `stepSince` when
     // that began. The engine's run prints nothing more until its end.
     let job = null, under = Promise.resolve();
+    const results = history(kept);
     const busy = () => !!job && UNDER_WAY.includes(job.state);
-    const view = () => ({ files: measurable(folder()), job: job && { word: job.word, file: job.file, state: job.state, since: job.since, step: job.step, stepSince: job.stepSince, error: job.error, got: job.got,
-        ref: REFERENCE.words[job.word] ?? null, report: job.report, saved: job.saved } });
+    // `last`: the result kept last for each file that can be measured, for the card before a measurement.
+    const view = () => {
+        const files = measurable(folder());
+        return { files, last: Object.fromEntries(files.map(f => [f.word, results.last(f.word)]).filter(([, e]) => e).map(([w, e]) => [w, { ...e, line: keptLine(e) }])),
+            job: job && { word: job.word, file: job.file, state: job.state, since: job.since, step: job.step, stepSince: job.stepSince, error: job.error, got: job.got,
+                ref: REFERENCE.words[job.word] ?? null, report: job.report, saved: job.saved, verdict: job.verdict, where: job.where, before: job.before, changed: job.changed, lastTime: lastTime(job) } };
+    };
 
     /** Begins a measurement of `word`: refused while one is under way, while the engine serves, or where its files are
      *  not here. What follows is told to the page. */
@@ -137,7 +178,7 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
         if (running()) throw refuse(409, "the engine is running: stop it first");
         if (!measurable(folder()).some(m => m.word === word)) throw refuse(409, `${s.file.id} is not downloaded`);
         const abort = new AbortController();
-        job = { word, file: s.file.id, state: "waiting", since: Date.now(), step: "", stepSince: 0, error: "", got: null, report: null, saved: "", abort };
+        job = { word, file: s.file.id, state: "waiting", since: Date.now(), step: "", stepSince: 0, error: "", got: null, report: null, saved: "", verdict: null, where: [], before: null, changed: null, abort };
         tell();
         under = run(word, abort);
         return under;
@@ -155,19 +196,29 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             if (made.error) throw new Error(made.error);
             rig = await take(root, { signal: abort.signal, what: "measure this PC" });
             if (!rig) throw new Error("stopped");
-            say(`bench: ${job.file}, the code reply of ${WRITTEN} tokens, then a tool's result in pieces of ${PIECE}`);
+            // Other programs' VRAM, read once before the first engine starts (a fraction of a second): not in the runs.
+            const otherVram = await Promise.resolve(others()).catch(() => null);
+            if (abort.signal.aborted) throw new Error("stopped");
+            say(`bench: ${job.file}, the code reply of ${WRITTEN} tokens, then a tool's result in pieces of ${PIECE}${otherVram != null ? `; other programs hold ${(otherVram / 1e9).toFixed(1)} GB of VRAM` : ""}`);
             [job.state, job.since] = ["writing", Date.now()];
             step("loading");
-            const a = parse(await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), env({ ...v.env, ...made.env }), abort.signal, rig, heard));
+            const runEnv = env({ ...v.env, ...made.env });
+            const first = await engineRun(runArgs(made.args, path.join(root, PROMPT), WRITTEN), runEnv, abort.signal, rig, heard), a = parse(first);
             if (!a.written || !a.prompt) throw new Error("the engine's run did not say how fast it wrote");
             [job.state, job.since] = ["reading", Date.now()];
             step("loading");
-            const b = parse(await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), env({ ...v.env, ...made.env }), abort.signal, rig, heard));
+            const second = await engineRun(runArgs(made.args, path.join(root, TOOL), 32, PIECE), runEnv, abort.signal, rig, heard), b = parse(second);
             if (!b.prompt) throw new Error("the engine's run did not say how fast it read");
             const got = { writing: a.written.rate, pass: a.pass, prompt: a.prompt.rate, vram: a.vram, tool: b.prompt.rate };
-            const ram = made.args.includes("--ram-gb") ? +made.args[made.args.indexOf("--ram-gb") + 1] : null;
-            Object.assign(job, { state: "done", since: Date.now(), step: "", got, report: report({ word, got, pc: pc(), ram, extra: v.extra ?? [] }) });
-            say(`bench: ${job.file} wrote ${got.writing} tok/s (${got.pass ?? "?"} tokens a pass), read the prompt at ${got.prompt}, the pieces at ${got.tool}; ${got.vram} experts in VRAM`);
+            const limits = limitsOf(made.args, v), parts = pc(), card = parts?.gpu?.bytes ?? null, write = detail(first), read = detail(second);
+            const told = verdict({ got, ref: REFERENCE.words[word] ?? null, write, card, others: otherVram, limits });
+            const why = where({ write, read, others: otherVram, card, env: { ...v.env, ...made.env }, verdict: told.line });
+            const entry = { at: new Date().toISOString(), version: VERSION, word, file: job.file, gpu: parts?.gpu?.name ?? null, driver: parts?.gpu?.driver || null, ctx: CTX, got, limit: told.limit };
+            const before = results.last(word);
+            try { results.add(entry); } catch (e) { say(`bench: the result was not kept (${e.code ?? e.message})`); }
+            Object.assign(job, { state: "done", since: Date.now(), step: "", got, verdict: told, where: why, before, changed: since(entry, before),
+                report: report({ word, got, pc: parts, ram: limits.ram, extra: v.extra ?? [], why }) });
+            say(`bench: ${job.file} wrote ${got.writing} tok/s (${got.pass ?? "?"} tokens a pass), read the prompt at ${got.prompt}, the pieces at ${got.tool}; ${got.vram} experts in VRAM. ${told.line}`);
         } catch (e) {
             Object.assign(job, { state: abort.signal.aborted ? "stopped" : "error", since: Date.now(), step: "", error: abort.signal.aborted ? "" : e.message });
             say(`bench: ${abort.signal.aborted ? "stopped" : `failed: ${e.message}`}`);
@@ -195,7 +246,8 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             const lines = () => { let part = ""; return chunk => { const all = (part + chunk).split(/\r?\n/); part = all.pop(); for (const line of all) heard(line); }; };
             const [outLine, errLine] = [lines(), lines()];
             child.stdout.setEncoding("utf8").on("data", chunk => { out += chunk; outLine(chunk); });
-            child.stderr.setEncoding("utf8").on("data", chunk => { err = (err + chunk).slice(-8192); errLine(chunk); });
+            // Its errors' stream whole up to 1 MB: the load's lines on it (the matrix units) come first.
+            child.stderr.setEncoding("utf8").on("data", chunk => { err = (err + chunk).slice(-(1 << 20)); errLine(chunk); });
             child.on("error", e => { signal.removeEventListener("abort", stop); reject(new Error(`the engine could not be started (${e.code ?? e.message})`)); });
             child.on("close", code => {
                 signal.removeEventListener("abort", stop);
@@ -223,13 +275,27 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
     return { view, start, stop, busy, save };
 }
 
+const day = at => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+/** A result kept (history.mjs), in a sentence: the card's line before a measurement. */
+export const keptLine = e => `Last measured ${day(e.at)}: writing ${e.got.writing.toFixed(1)} tok/s (Keyhole ${e.version}${e.driver ? `, driver ${e.driver}` : ""}).`;
+
+/** The last result kept for the same file before this measurement and what changed since, in a sentence (the card's line
+ *  after it, and the terminal's); "" where none was kept. */
+export function lastTime(job) {
+    const b = job?.before, c = job?.changed;
+    if (!b) return "";
+    const moved = c?.writing == null ? "" : Math.abs(c.writing) < 0.01 ? " About the same now." : ` Now ${Math.abs(100 * c.writing).toFixed(1)}% ${c.writing > 0 ? "faster" : "slower"}.`;
+    const news = [c?.version && `Keyhole ${c.version.from} then, ${c.version.to} now`, c?.driver && `the GPU's driver ${c.driver.from} then, ${c.driver.to} now`].filter(Boolean);
+    return `Last time, ${day(b.at)}: writing ${b.got.writing.toFixed(1)} tok/s (Keyhole ${b.version}${b.driver ? `, driver ${b.driver}` : ""}).${moved}${news.length ? ` Since: ${news.join("; ")}.` : ""}`;
+}
+
 if (process.argv[1] && fold(fs.realpathSync(process.argv[1])) === fold(fileURLToPath(import.meta.url))) {
     const args = process.argv.slice(2), at = args.indexOf("--models"), models = at >= 0 ? path.resolve(args[at + 1]) : path.join(KEYHOLE, "models");
     const word = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--models") ?? "qwen4-35b-iq4xs";
     const { parts } = await import("./pc.mjs"), found = await parts().catch(() => null);
     const file = STARTS.find(s => s.word === word)?.file, ram = fit(file, found, CTX).ram;
-    const b = bencher({ folder: () => models, pc: () => found, say: line => console.error(line),
-        vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: String(CTX), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }) }, flags: [], extra: [] }) });
+    const b = bencher({ folder: () => models, pc: () => found, say: line => console.error(line), kept: path.join(DATA, "benchmarks.json"),
+        vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: String(CTX), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }) }, flags: [], extra: [], ramDefault: ram, ramSet: false }) });
     try {
         await b.start(word);
     } catch (e) {
@@ -238,5 +304,5 @@ if (process.argv[1] && fold(fs.realpathSync(process.argv[1])) === fold(fileURLTo
     }
     const job = b.view().job;
     if (job.state !== "done") { console.error(job.error || job.state); process.exit(1); }
-    console.log(`# ${job.report.title}\n\n${job.report.text}\n\nTo share it: ${ISSUES}?template=benchmark.md (or open the link the app's Share button opens)`);
+    console.log(`# ${job.report.title}\n\n${job.report.text}\n\n${lastTime(job) ? `${lastTime(job)}\n\n` : ""}To share it: ${ISSUES}?template=benchmark.md (or open the link the app's Share button opens)`);
 }

@@ -57,6 +57,25 @@ every one of their requests must carry a key.
   the next start has the same one.
 - **From the launch scripts**: `KEYHOLE_LAN_KEY` with a key of your own, 16 characters or more ([setup.md](setup.md)).
 
+**Which of this PC's addresses.** A PC has an address in each network it is in, and some of those networks are not
+the home's. The app lets other devices in on the addresses of a home or office network alone: a private address
+(192.168.x.x, 10.x.x.x, 172.16.x.x to 172.31.x.x) of an adapter that is neither a VPN's nor a virtual machine's. It
+leaves closed the addresses of Hyper-V's and WSL's switches, VirtualBox's, VMware's, Parallels', QEMU's and Docker's
+adapters, of VPNs (WireGuard, Tailscale, ZeroTier, OpenVPN and the VPN apps' own adapters, and Tailscale's range,
+100.64.0.0/10), an address Windows gave an adapter that no network answered (169.254.x.x), and a public address,
+which the internet may reach. The adapters are told apart by their names and by the first half of their MAC addresses
+(`app/engine/lan.mjs`); a VPN whose adapter passes for a network card, with another name and a private address, is not,
+so the card shows every address with its adapter's name: under the switch, the addresses other devices are let in at,
+and those left closed, with why. While the switch is on, the app looks at the addresses every 3 seconds and gives the
+engine that runs the new ones as they change: on another Wi-Fi, with a new address from the router, a cable plugged in
+or out, a VPN turned on or off, other devices reach the engine again within seconds, at the address the card then
+shows, with no start. With no address of a home network (the cable out, the Wi-Fi off), the card says so, and they are
+let in again once there is one. IPv6 addresses are left out.
+
+`keyhole-cli serve --lan` and `KEYHOLE_LAN_KEY` alone let them in on every address of the PC, a VPN's too, and stay so
+whatever changes; `KEYHOLE_LAN_AT=ADDRESS,...` beside the key names the addresses instead (a VPN's, to use the model
+through it, or a home network's alone). The engine's log names no address in any case.
+
 A program gives the key as its API key. It is taken as either API sends it (`Authorization: Bearer KEY` or
 `x-api-key: KEY`); without it the answer is 401. This PC's own programs need none, as before.
 

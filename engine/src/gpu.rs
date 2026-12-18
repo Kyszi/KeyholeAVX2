@@ -47,8 +47,8 @@ impl Dma {
     pub unsafe fn copy(&self, regions: &[(vk::Buffer, u64, vk::Buffer, u64, u64)], event: Option<vk::Event>) -> Copying {
         let pool = self.pool.lock().unwrap();
         let info = vk::CommandBufferAllocateInfo::default().command_pool(*pool).level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(1);
-        let commands = self.raw.allocate_command_buffers(&info).expect("work for the copy engine")[0];
-        self.raw.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).expect("recording copies");
+        let commands = self.raw.allocate_command_buffers(&info).unwrap_or_else(|e| stop::fatal("making work for the copy engine", e))[0];
+        self.raw.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT)).unwrap_or_else(|e| stop::fatal("recording copies", e));
         let transfer = vk::PipelineStageFlags::TRANSFER;
         let after = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::TRANSFER_READ | vk::AccessFlags::TRANSFER_WRITE);
         self.raw.cmd_pipeline_barrier(commands, transfer, transfer, vk::DependencyFlags::empty(), &[after], &[], &[]);
@@ -60,17 +60,17 @@ impl Dma {
             self.raw.cmd_pipeline_barrier(commands, transfer, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[seen], &[], &[]);
             self.raw.cmd_set_event(commands, event, transfer);
         }
-        self.raw.end_command_buffer(commands).expect("recording copies");
-        let fence = self.raw.create_fence(&vk::FenceCreateInfo::default(), None).expect("a fence for copies");
+        self.raw.end_command_buffer(commands).unwrap_or_else(|e| stop::fatal("recording copies", e));
+        let fence = self.raw.create_fence(&vk::FenceCreateInfo::default(), None).unwrap_or_else(|e| stop::fatal("making a fence for copies", e));
         wrote_host(); // what the CPU packed into RAM, which the copies read
-        self.raw.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&[commands])], fence).expect("giving the copy engine its copies");
+        self.raw.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&[commands])], fence).unwrap_or_else(|e| stop::fatal("giving the copy engine its copies", e));
         Copying { commands, fence }
     }
 
     /// Waits until the copies of `copy` are done, and frees their work.
     pub fn wait(&self, work: Copying) {
         unsafe {
-            self.raw.wait_for_fences(&[work.fence], true, u64::MAX).expect("waiting for the copy engine");
+            self.raw.wait_for_fences(&[work.fence], true, u64::MAX).unwrap_or_else(|e| stop::fatal("waiting for the copy engine", e));
             self.raw.destroy_fence(work.fence, None);
             self.raw.free_command_buffers(*self.pool.lock().unwrap(), &[work.commands]);
         }
@@ -258,6 +258,27 @@ pub mod stop {
         (a_second > 0).then(|| std::time::UNIX_EPOCH + Duration::from_secs(boot) + Duration::from_secs_f64(ticks as f64 / a_second as f64))
     }
 
+    /// A Vulkan call of the engine's own that the driver refused, while doing `what`: an event's, the copy engine's.
+    /// Where the device is lost (ERROR_DEVICE_LOST: the driver reset the GPU, which Windows does to a GPU that hung), nothing
+    /// the process holds of the GPU works any more. One line on standard error says so (`fatal_line`), and the process
+    /// ends at once with status 1 (TerminateProcess, as a stop ends it: no destructor runs in a driver whose device is
+    /// gone), where it ended on a panic's lines.
+    #[cold]
+    #[inline(never)]
+    pub fn fatal(what: &str, e: vk::Result) -> ! {
+        eprintln!("{}", fatal_line(what, e));
+        unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+        std::process::exit(1) // not reached: TerminateProcess has ended the process
+    }
+
+    /// `fatal`'s line: what the driver said, by its Vulkan name, and what to do.
+    pub fn fatal_line(what: &str, e: vk::Result) -> String {
+        match e {
+            vk::Result::ERROR_DEVICE_LOST => format!("error: the GPU stopped answering (ERROR_DEVICE_LOST) while {what}: the driver reset it. Start the engine again"),
+            e => format!("error: the GPU stopped answering ({e:?}) while {what}. Start the engine again"),
+        }
+    }
+
     /// Whether a stop has begun: from then on events stay set (`Gpu::reset`).
     pub fn stopping() -> bool {
         STOPPING.load(SeqCst)
@@ -326,6 +347,22 @@ pub mod stop {
                 unsafe { TerminateProcess(GetCurrentProcess(), 0) };
             });
         });
+    }
+
+    #[cfg(test)]
+    mod said {
+        use ash::vk;
+
+        /// A lost device's line (a driver's reset) and another refusal's, each by its Vulkan name: they ended in a panic's
+        /// "reading an event: ERROR_DEVICE_LOST".
+        #[test]
+        fn a_lost_device_is_said_in_one_line() {
+            let lost = super::fatal_line("reading an event", vk::Result::ERROR_DEVICE_LOST);
+            assert_eq!(lost, "error: the GPU stopped answering (ERROR_DEVICE_LOST) while reading an event: the driver reset it. Start the engine again");
+            let other = super::fatal_line("setting an event", vk::Result::ERROR_OUT_OF_DEVICE_MEMORY);
+            assert_eq!(other, "error: the GPU stopped answering (ERROR_OUT_OF_DEVICE_MEMORY) while setting an event. Start the engine again");
+            assert!(!lost.contains('\n') && !other.contains('\n'));
+        }
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -529,8 +566,9 @@ impl Gpu {
             eprintln!("the matrix units stay off: {}", mma::refused().unwrap_or_default());
             gpu.mma = false;
         }
-        // Where KEYHOLE_MMA asked for the units by name and the device did not offer them, the load says why.
-        if !offered && mma::asked() {
+        // Where the device did not offer the units, the load says why, unless KEYHOLE_MMA=0 turned them off: the app's
+        // "Measure this PC" puts it in its report (app/bench/lines.mjs), so that a card without them says what it lacks.
+        if !offered && mma::wanted() {
             eprintln!("the matrix units are not taken: {}", mma::refused().unwrap_or_else(|| "the device was opened without them".into()));
         }
         gpu.unrolled = match std::env::var("KEYHOLE_UNROLL").ok().as_deref() {
@@ -1206,7 +1244,7 @@ impl Gpu {
     /// Every one is kept in `events`, so that a stop can set them all (`stop::release`).
     // shortcut: never destroyed, like the host buffers' memory.
     pub fn event(&self) -> vk::Event {
-        let event = unsafe { self.raw.create_event(&vk::EventCreateInfo::default(), None) }.expect("creating an event");
+        let event = unsafe { self.raw.create_event(&vk::EventCreateInfo::default(), None) }.unwrap_or_else(|e| stop::fatal("creating an event", e));
         self.events.lock().unwrap().push(event);
         event
     }
@@ -1215,25 +1253,25 @@ impl Gpu {
     /// what this thread just wrote into a host buffer: `wrote_host` first.
     pub fn set(&self, event: vk::Event) {
         wrote_host();
-        unsafe { self.raw.set_event(event) }.expect("setting an event")
+        unsafe { self.raw.set_event(event) }.unwrap_or_else(|e| stop::fatal("setting an event", e))
     }
 
     /// Once the process is stopping (`stop`), events are no longer reset: what the GPU waits on stays set.
     pub fn reset(&self, event: vk::Event) {
         if !stop::stopping() {
-            unsafe { self.raw.reset_event(event) }.expect("resetting an event")
+            unsafe { self.raw.reset_event(event) }.unwrap_or_else(|e| stop::fatal("resetting an event", e))
         }
     }
 
     /// Whether `event` is set.
     pub fn is_set(&self, event: vk::Event) -> bool {
-        unsafe { self.raw.get_event_status(event) }.expect("reading an event")
+        unsafe { self.raw.get_event_status(event) }.unwrap_or_else(|e| stop::fatal("reading an event", e))
     }
 
     /// `is_set` of one event, as a check that needs nothing else of the Gpu (`Store::copies_from`).
     pub fn watcher(&self, event: vk::Event) -> Box<dyn Fn() -> bool> {
         let raw = self.raw.clone();
-        Box::new(move || unsafe { raw.get_event_status(event) }.expect("reading an event"))
+        Box::new(move || unsafe { raw.get_event_status(event) }.unwrap_or_else(|e| stop::fatal("reading an event", e)))
     }
 
     /// Waits, spinning, until the GPU sets `event` (`signal_cpu`).
@@ -1244,7 +1282,9 @@ impl Gpu {
     /// never asked for). The thread then waits for the watcher instead, which ends the process
     /// once the GPU is idle, or after 2 s.
     pub fn wait_for_gpu(&self, event: vk::Event) {
-        while !unsafe { self.raw.get_event_status(event) }.expect("reading an event") {
+        // A lost device (the driver reset the GPU) ends the process with a line that says so (`stop::fatal`), off the
+        // loop's own path.
+        while !unsafe { self.raw.get_event_status(event) }.unwrap_or_else(|e| stop::fatal("reading an event", e)) {
             std::hint::spin_loop();
         }
         if stop::stopping() {

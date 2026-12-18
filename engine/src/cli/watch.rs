@@ -9,6 +9,11 @@
 //!   vram   PID's dedicated VRAM in bytes, on every card it uses
 //!   card   the dedicated VRAM of all programs on the card that holds the most, in bytes
 //!
+//! `engine watch --users` instead prints one line and ends: every process's dedicated VRAM, summed over the cards, as
+//! `{"users":[{"pid":1234,"bytes":5678},...]}` (those that hold none left out), for the app's look at what else holds the
+//! GPU before a start (app/checks.mjs). It reads the counter by its English name, as the lines do: a PowerShell
+//! `Get-Counter` takes the names of Windows' own language, which a Windows in another one does not know.
+//!
 //! A figure Windows does not give is null. The figures are Windows' own counters, by their English names, so that a
 //! Windows in another language gives them too, read in this process as typeperf reads them; a rate is over the time
 //! between two lines. The counters are taken anew at each line, so that a process that opens the GPU after this command
@@ -60,7 +65,35 @@ const COUNTERS: [&str; 5] = [
 
 /// Whether a counter's instance, "pid_1234_luid_0x00000000_0x0000D3A2_phys_0_eng_3_engtype_Copy", is process `pid`'s.
 fn of(instance: &str, pid: u32) -> bool {
-    instance.strip_prefix("pid_").and_then(|rest| rest.split_once('_')).is_some_and(|(n, _)| n.parse() == Ok(pid))
+    pid_of(instance) == Some(pid)
+}
+
+/// The process of a counter's instance, "pid_1234_luid_...": 1234.
+fn pid_of(instance: &str) -> Option<u32> {
+    instance.strip_prefix("pid_").and_then(|rest| rest.split_once('_')).and_then(|(n, _)| n.parse().ok())
+}
+
+/// `engine watch --users`' line: each process's dedicated VRAM, from the counter's instances (one a card it uses), summed
+/// by process, those that hold none left out, in the order of their numbers.
+fn users_line(instances: &[(String, i64)]) -> String {
+    let mut by: std::collections::BTreeMap<u32, i64> = Default::default();
+    for (name, bytes) in instances {
+        if let Some(pid) = pid_of(name) {
+            *by.entry(pid).or_default() += bytes;
+        }
+    }
+    let users: Vec<String> = by.into_iter().filter(|&(_, bytes)| bytes > 0).map(|(pid, bytes)| format!("{{\"pid\":{pid},\"bytes\":{bytes}}}")).collect();
+    format!("{{\"users\":[{}]}}", users.join(","))
+}
+
+/// `engine watch --users` (the module's documentation).
+fn users() -> io::Result<()> {
+    let query = Query::new(&[COUNTERS[3]]).ok_or_else(|| io::Error::other("Windows' counter of the GPU's memory by process (GPU Process Memory) could not be opened"))?;
+    if !query.collect() {
+        return Err(io::Error::other("Windows' counter of the GPU's memory by process (GPU Process Memory) could not be read"));
+    }
+    println!("{}", users_line(&query.read(0)));
+    Ok(())
 }
 
 /// One line's figures (the module's documentation).
@@ -105,7 +138,13 @@ impl Sample {
 }
 
 pub fn watch(args: &[String]) -> io::Result<()> {
-    let wrong = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("{what}: engine watch PID [EVERY_MS]"));
+    if args.get(1).map(String::as_str) == Some("--users") {
+        return match args.len() {
+            2 => users(),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "engine watch --users takes nothing more")),
+        };
+    }
+    let wrong = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, format!("{what}: engine watch PID [EVERY_MS] | engine watch --users"));
     let pid: u32 = args.get(1).and_then(|a| a.parse().ok()).ok_or_else(|| wrong("PID is a process's number"))?;
     let every = match args.get(2) {
         None => 500,
@@ -155,6 +194,24 @@ mod tests {
         assert!(!of("pid_12345_luid_0x00000000_0x0000D3A2_phys_0", 1234));
         assert!(!of("pid_123_luid_0x00000000_0x0000D3A2_phys_0", 1234));
         assert!(!of("luid_0x00000000_0x0000D3A2_phys_0", 1234));
+    }
+
+    #[test]
+    fn the_users_are_each_process_s_vram_summed() {
+        let instances = [("pid_1234_luid_0x00000000_0x0000D3A2_phys_0", 5_000_000_000), ("pid_1234_luid_0x00000000_0x0000E0F1_phys_0", 678), ("pid_88_luid_0x00000000_0x0000D3A2_phys_0", 0), ("pid_7_luid_0x00000000_0x0000D3A2_phys_0", 300_000_000), ("_Total", 9)].map(|(n, b)| (n.to_string(), b));
+        assert_eq!(users_line(&instances), "{\"users\":[{\"pid\":7,\"bytes\":300000000},{\"pid\":1234,\"bytes\":5000000678}]}");
+        assert_eq!(users_line(&[]), "{\"users\":[]}");
+        assert_eq!(pid_of("pid_42_luid_0x0"), Some(42));
+    }
+
+    /// The command on this PC: one JSON line, its processes each with a number and bytes.
+    #[test]
+    fn the_users_are_read_from_windows_counter() {
+        let query = Query::new(&[COUNTERS[3]]).expect("Windows' GPU Process Memory counter");
+        assert!(query.collect());
+        let line = users_line(&query.read(0));
+        let parsed = keyhole_engine::json::Json::parse(&line).unwrap();
+        assert!(matches!(parsed.get("users"), Some(keyhole_engine::json::Json::Array(_))), "{line}");
     }
 
     #[test]

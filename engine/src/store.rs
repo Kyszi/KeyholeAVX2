@@ -312,21 +312,26 @@ impl Store {
     /// table`) in the 3-bit form.
     pub fn open(path: &Path, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
         let g = crate::sources::read_model(path)?; // a split's file that holds only the n-gram table may be missing, with --ple
-        let (layers, used, width) = (g.int(".block_count") as usize, g.int(".expert_used_count") as usize, g.int(".embedding_length") as usize);
+        // What the file holds of its experts is checked here, before any RAM is taken: a file that falls short is an error
+        // that names it and what it lacks.
+        let bad = |what: String| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}: it is not a complete Qwen4-35B-A3B or Qwen3.8-Flash-Next file", path.display()));
+        let int = |suffix: &str| g.ints.iter().find(|(key, _)| key.ends_with(suffix)).map(|(_, &n)| n as usize).ok_or_else(|| bad(format!("the model file has no {} setting", &suffix[1..])));
+        let (layers, used, width) = (int(".block_count")?, int(".expert_used_count")?, int(".embedding_length")?);
         // A qwen4exp file that holds its head (Qwen4-35B-A3B's, docs/qwen4-35b.md) counts its drafting block among
         // its blocks: not a layer of the model.
-        let layers = layers - g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let drafting = g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let layers = layers.checked_sub(drafting).filter(|&l| l > 0).ok_or_else(|| bad(format!("{layers} blocks, of which {drafting} drafting layers")))?;
         let tensor = |l: usize, part: &str, what: &str| {
             let name = format!("blk.{l}.ffn_{part}_exps.{what}");
-            g.tensors.get(&name).unwrap_or_else(|| panic!("the model file has no tensor {name}"))
+            g.tensors.get(&name).ok_or_else(|| bad(format!("the model file has no tensor {name}")))
         };
         // Layer 0's gate says what every expert matrix is; the others must agree. Of K-quants, each
         // layer's gate and up are of one packing and its down of its own.
-        let first = tensor(0, "gate", "weight");
+        let first = tensor(0, "gate", "weight")?;
         let kinds: Vec<[Kq; 3]> = match Kq::of(first.typ) {
             None => vec![],
             Some(_) => (0..layers).flat_map(|l| PARTS.map(|part| (l, part))).map(|(l, part)| {
-                let t = tensor(l, part, "weight");
+                let t = tensor(l, part, "weight")?;
                 Kq::of(t.typ).ok_or_else(|| other_experts(path, &format!("blk.{l}.ffn_{part}_exps.weight"), t.typ, "layer 0's gate is a K-quant or IQ4_XS, and the engine reads every expert matrix so"))
             }).collect::<io::Result<Vec<Kq>>>()?.chunks_exact(3).map(|k| [k[0], k[1], k[2]]).collect(),
         };
@@ -334,23 +339,32 @@ impl Store {
             true => Format::of(first.typ).ok_or_else(|| other_experts(path, "blk.0.ffn_gate_exps.weight", first.typ, "the engine computes experts in IQ4_NL, Q8_0, Q4_K, Q5_K, Q6_K and IQ4_XS"))?,
             false => Format::Iq4nl, // not used: `kinds` says what each matrix is
         };
-        assert!(small.is_none() || (format != Format::Q8 && kinds.is_empty()), "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants");
-        let (cols, ff, experts) = (first.dims[0] as usize, first.dims[1] as usize, first.dims[2] as usize);
+        if small.is_some() && (format == Format::Q8 || !kinds.is_empty()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants"));
+        }
+        let [cols, ff, experts] = first.dims[..] else { return Err(bad(format!("blk.0.ffn_gate_exps.weight is {:?}, where the experts' tensors are a width by a hidden size by the experts", first.dims))) };
+        let (cols, ff, experts) = (cols as usize, ff as usize, experts as usize);
         let block = if kinds.is_empty() { 32 } else { 256 };
-        assert!(cols == width && cols % block == 0 && ff % block == 0 && used <= experts, "the experts' gate is {:?}, the model {width} wide", first.dims);
-        assert!(kinds.iter().all(|k| k[0] == k[1]), "a layer's gate and up of two packings");
-        let offsets = PARTS.map(|part| {
-            let dims = if part == "down" { [ff, cols, experts] } else { [cols, ff, experts] };
-            let each = |l: usize| {
-                let t = tensor(l, part, "weight");
-                assert!((t.typ == first.typ || !kinds.is_empty()) && t.dims == dims.map(|d| d as u64) && t.file == first.file, "blk.{l}.ffn_{part}_exps.weight is not of the shape and file of layer 0's gate");
-                t.offset
-            };
-            (0..layers).map(each).collect::<Vec<_>>()
-        });
+        if !(cols == width && cols % block == 0 && ff % block == 0 && used <= experts) {
+            return Err(bad(format!("the experts' gate is {:?}, the model {width} wide, {used} experts a token", first.dims)));
+        }
+        if let Some(l) = kinds.iter().position(|k| k[0] != k[1]) {
+            return Err(bad(format!("layer {l}'s experts' gate is {} and its up {}, where the engine reads both in one packing", kinds[l][0].name(), kinds[l][1].name())));
+        }
+        let mut offsets = [vec![], vec![], vec![]];
+        for (p, part) in PARTS.iter().enumerate() {
+            let dims = if *part == "down" { [ff, cols, experts] } else { [cols, ff, experts] };
+            for l in 0..layers {
+                let t = tensor(l, part, "weight")?;
+                if !((t.typ == first.typ || !kinds.is_empty()) && t.dims == dims.map(|d| d as u64) && t.file == first.file) {
+                    return Err(bad(format!("blk.{l}.ffn_{part}_exps.weight is {} {:?} in {}, where layer 0's gate is {} {:?} in {}", gguf::type_name(t.typ), t.dims, t.file.display(), gguf::type_name(first.typ), first.dims, first.file.display())));
+                }
+                offsets[p].push(t.offset);
+            }
+        }
         let act = match g.strings.get("general.architecture").map(String::as_str) {
             Some("qwen4exp") => Act::Silu,
-            other => panic!("the engine does not know how the experts of architecture {other:?} combine gate and up"),
+            other => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {}", path.display(), crate::server::not_served(other)))),
         };
         // The table: u32 layers, then per layer and matrix (gate, up, down) the level of each of the 16 codes, f32.
         let levels: Vec<Levels> = match small {
@@ -359,7 +373,9 @@ impl Store {
                 let bytes = std::fs::read(table)?;
                 let floats = gguf::f32s(&bytes[4.min(bytes.len())..]);
                 let count = bytes.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
-                assert!(count == Some(layers) && floats.len() == layers * 3 * 16, "{} is not a table of levels for this model (python lab/qwen4_lossy.py table)", table.display());
+                if !(count == Some(layers) && floats.len() == layers * 3 * 16) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} is not a table of levels for this model (python lab/qwen4_lossy.py table)", table.display())));
+                }
                 floats.chunks_exact(16).map(Levels::new).collect()
             }
         };
@@ -416,8 +432,12 @@ impl Store {
             std::thread::sleep(std::time::Duration::from_millis(500));
             locked = lock(ram, size);
         }
+        // Less room only while it still holds two layers' experts, which a model's load needs (qwen4/open.rs, a batch's
+        // layer and the next one's read ahead): below that the load would be refused for room it had, unlocked. A store
+        // asked for little (some GB of Flash-Next's, as on a PC whose VRAM holds every expert) goes on unlocked instead.
         let mut bytes = ram_bytes;
-        while let (true, false, Some(less)) = (worth_asking, locked, smaller(ram_bytes, bytes)) {
+        let enough = |less: &usize| *less / slot_bytes >= 2 * experts;
+        while let (true, false, Some(less)) = (worth_asking, locked, smaller(ram_bytes, bytes).filter(enough)) {
             release(ram);
             bytes = less;
             (ram, slots, size) = room(bytes)?;

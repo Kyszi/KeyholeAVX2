@@ -3,7 +3,8 @@
 // (docs/other-tools.md says the same, with the reasons); where the network's other devices are let in, the same for a
 // program on one of them, with the key. The setting that lets them in (`lan`, app/settings.mjs) has its switch here as
 // well as on the Settings screen; the engine that runs takes it at once (app.mjs, `switchLan`), and one that cannot
-// takes it at its next start, which the card then offers.
+// takes it at its next start, which the card then offers. Under the switch, this PC's addresses they are let in on as
+// they change, and those left closed to them, a VPN's or a virtual machine's (app/engine/lan.mjs).
 // Another program's settings are written only for OpenCode, at the person's word, and taken out again by
 // Undo (app/opencode.mjs); everything else is pasted by the person.
 import { coloured } from "../ui/blocks.js";
@@ -81,16 +82,34 @@ function opencodeRow(served, again) {
 const fact = (name, value, copied = value) => el("div", { class: "fact" }, el("dt", {}, name),
     el("dd", { class: "connect-value" }, el("span", { class: copied ? "mono" : "" }, value), copied && copyButton({ label: `Copy ${name}`, text: () => copied })));
 
-/** The switch of the setting `lan`, a line of what it does, and where the engine that runs could not take it at once
- *  (the app's `stale`: settings changed since the start), that it is taken at the next start, with Restart now
- *  (`restart`). */
-function lanRow(app, runs, restart) {
-    const wanted = !!app.settings?.lan;
+// Why an address of this PC is left closed to other devices (app/engine/lan.mjs, `addresses`), for one and for several.
+const CLOSED = { virtual: ["a virtual machine's network", "virtual machines' networks"], vpn: ["a VPN's", "VPNs'"],
+    unset: ["no network's address", "no network's addresses"], public: ["a public address", "public addresses"] };
+
+/** "a", "a and b", "a, b and c". */
+const and = list => list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+
+/** Where the engine that runs lets other devices in (`lan`, the app's): this PC's addresses open to them, each with its
+ *  adapter's name, then those left closed, by why; and any the engine could not open, with its words. */
+function lanAddresses(lan) {
+    const open = lan.open ?? [], why = Object.keys(CLOSED).map(w => [w, (lan.closed ?? []).filter(a => a.why === w)]).filter(([, list]) => list.length);
+    return el("p", { class: "small muted connect-lan-at", "data-name": "connect-lan-at" },
+        open.length ? `Let in at ${and(open.map(a => `${a.address} (${a.name})`))}` : "No address of this PC is in a home or office network now: other devices are let in once one is",
+        why.length ? `; not at ${why.map(([w, list]) => `${and(list.map(a => a.address))} (${CLOSED[w][list.length > 1 ? 1 : 0]})`).join(", or ")}.` : ".",
+        (lan.refused ?? []).map(r => ` ${r.address} could not be opened: ${r.why}.`).join(""));
+}
+
+/** The switch of the setting `lan`, a line of what it does, the addresses other devices are let in at while the engine
+ *  that runs lets them in (`lan`), and where it could not take the setting at once (the app's `stale`: settings changed
+ *  since the start), that it is taken at the next start, with Restart now (`restart`). */
+function lanRow(app, lan, restart) {
+    const wanted = !!app.settings?.lan, runs = !!lan;
     return [
         el("div", { class: "connect-act connect-lan" },
             el("label", { class: "switch" }, el("input", { type: "checkbox", checked: wanted, "data-name": "connect-lan", "aria-describedby": "connect-lan-says",
                 onchange: e => set({ lan: e.target.checked }) }), el("span", {}, "Other devices on the network")),
             el("span", { class: "small muted", id: "connect-lan-says" }, "Programs on your network's other devices may use the model, with the key shown here.")),
+        runs && wanted && lanAddresses(lan),
         app.stale && wanted !== runs && el("p", { class: "notice calm", "data-name": "connect-lan-restart" },
             wanted ? "Other devices are let in from the engine's next start. " : "Other devices are shut out from the engine's next start. ",
             el("button", { type: "button", class: "link", "data-name": "connect-lan-restart-now", onclick: restart }, "Restart now")),
@@ -108,7 +127,7 @@ export function connectCard(status, again, app, restart) {
     const all = setups(served), tool = all.find(t => t.key === chosen) ?? all[0], out = Math.floor(served.ctx / 4);
     return el("details", { class: "card connect-card", "data-name": "connect", open, ontoggle: e => { open = e.target.open; } },
         el("summary", {}, el("h2", {}, "Use it from other programs"), el("span", { class: "card-note" }, "addresses and settings to copy")),
-        lanRow(app, !!lan, restart),
+        lanRow(app, lan, restart),
         lan && el("div", { class: "segments connect-tools", role: "group", "aria-label": "Where the program runs" },
             choice("here", "On this PC", !away, () => { there = false; }), choice("there", "On another device", away, () => { there = true; })),
         el("dl", { class: "facts" },

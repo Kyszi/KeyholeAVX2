@@ -1,0 +1,5 @@
+# An RTX 3090's load of UD-IQ4_XS at a context of 262,144 by an engine that did not count other programs' VRAM (a test of 2026-12-17): other programs held 2.25 GB, and the load filled the budget but for 0.3 GB. The engine's lines as the app reads them; the reply's text and the rest left out.
+  the VRAM experts' kernels with fewer threads a row, this card's shape (KEYHOLE_KQ_SHAPE=0: as built)
+  the drive: 17.45 GB read from the model's file of 20.52 GB in 2.60 s of reading: 6.71 GB/s
+loaded in 12.1 s: 10240 experts in VRAM, room for 2510 in RAM (locked)
+  VRAM: 23.72 GB used of a budget of 24.04 GB, keys and values for 262144 positions in 16 bits, batches of up to 1024

@@ -22,9 +22,10 @@ import path from "node:path";
 import { CTX as BENCH_CTX, bencher } from "./bench.mjs";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
-import { fit, fits, fitsAt } from "./fit.mjs";
+import { earlierFigures, fit, fits, fitsAt } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
-import { address } from "./engine/lan.mjs";
+import { advice } from "./engine/advice.mjs";
+import { address, addresses } from "./engine/lan.mjs";
 import { loadOf } from "./engine/load.mjs";
 import { FAMILIES, WORDS, plan, served } from "./engine/modes.mjs";
 import { take } from "./engine/rig.mjs";
@@ -33,7 +34,7 @@ import { downloads, httpGet, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
 import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
-import { ADVANCED, AUTO, CONTEXTS, ONLY, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
+import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
  *  (`sums`: whether every shard has one, so that it can be checked). */
@@ -158,6 +159,14 @@ async function vanished(pid) {
     }
 }
 
+/** A log on this PC: the file opened in the program the system has for it (`file`), or its folder in the system's file
+ *  manager with the file selected. The path is one argument, with no shell. */
+function showLog(target, file = true) {
+    const quiet = { detached: true, stdio: "ignore" };
+    if (!WINDOWS) return spawn("xdg-open", [file ? target : path.dirname(target)], quiet).on("error", () => {}).unref();
+    spawn("explorer.exe", [file ? `"${target}"` : `/select,"${target}"`], { ...quiet, windowsVerbatimArguments: true }).on("error", () => {}).unref();
+}
+
 /** A terminal of its own for Claude Code: cmd's `start /wait` opens a new console (or a tab of Windows Terminal, where
  *  that is the default) and waits for it, so this process ends when it is closed. cmd itself is not shown. */
 function terminalOf({ starter, script, effort, folder, env }) {
@@ -194,10 +203,14 @@ export function linuxTerminal({ starter, script, effort, folder, env }) {
  *  log's last error, `say`: a line of the host's log, `settings` when they have changed, `mcp`: the MCP servers as the
  *  page shows them, host/mcp-link.mjs); `dialog`: the folder and file dialog (`pick`, or the
  *  native window's, app/host/shell.mjs); `events`: Windows' event logs as resets.mjs reads them (the checks give their own);
- *  `updates`: the check for a newer release of Keyhole (host/updates.mjs), whose finding the page is told. */
-export function owner({ repo, bash, settings, log, hooks, opens, updates, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil }) {
+ *  `updates`: the check for a newer release of Keyhole (host/updates.mjs), whose finding the page is told; `crashed`: the
+ *  app's last run, where it ended without closing ({ since, log }: app/logs.mjs, `lastRun`), else null; `shows`: what opens
+ *  a log on this PC (`showLog`; the checks give their own); `nics`: this PC's network adapters, as os.networkInterfaces()
+ *  gives them, none where it fails (`switchLan`). */
+export function owner({ repo, bash, settings, log, hooks, opens, updates, crashed = null, shows = showLog, engine = [engineExe(repo)], get = httpGet, dialog = pick, events = wevtutil, nics = () => { try { return os.networkInterfaces(); } catch { return {}; } } }) {
     let phase = "idle"; // idle, waiting (for the rig), starting, loading, ready, stopping, ended
     let child = null, winpid = 0, holder = "", why = "", since = 0, ran = null, said = [], next = null, attempt = null;
+    let advised = null; // what to do after a start that ended or could not begin, by its words (engine/advice.mjs), or null
     const modes = WORDS; // the words a start takes, and what each is
     const contextsOf = Object.fromEntries(modes.map(m => [m.word, contexts(m.word)])); // and the contexts each takes
     // A file of one's own: its contexts by its family (a profile not yet checked as Qwen4-35B-A3B's), and the check that
@@ -237,18 +250,18 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
     watching.unref();
     // This PC's parts (pc.mjs), read once, for the panels.
     let pc = null;
-    const reading = parts().then(found => { pc = found; settleDefaults(); tell(); }, () => {}); // a start waits for it: its defaults are reckoned from it
-    /** This PC's own values, once: where the settings still say "auto" (a context of 0, no RAM set; a first run, or a
-     *  setting put back to its default), the values this PC gives the chosen file (fit.mjs) become the settings
-     *  themselves, so that every field shows a number and nothing changes behind them afterwards. */
-    function settleDefaults() {
-        const s = settings.get(), file = STARTS.find(x => x.word === s.mode)?.file;
-        if (!pc || !file) return;
-        const patch = {}, auto = fit(file, pc);
-        if (s.context === AUTO && auto.context) patch.context = auto.context;
-        const ram = fit(file, pc, patch.context ?? s.context).ram;
-        if (s.ramGb == null && ram != null && takes(ONLY.served, s.mode)) patch.ramGb = ram;
-        if (Object.keys(patch).length) try { settings.set(patch); } catch {}
+    const reading = parts(engine).then(found => { pc = found; forgetEarlierFigures(); tell(); }, () => {}); // a start waits for it: its defaults are reckoned from it
+    /** The context and the RAM stay "auto" (a context of 0, no RAM set) until the person sets them: each start reckons
+     *  them from its own file and this PC (fit.mjs), and the Start page shows that file's figures before it is started.
+     *  Earlier versions settled them at the first open from the settings' mode, Flash-Next's before any file was chosen,
+     *  and kept those for every file started after: where the settings still hold that pair, it is put back to auto, once
+     *  (the setting `fixed`). */
+    function forgetEarlierFigures() {
+        const s = settings.get();
+        if (!pc || s.fixed.includes("figures")) return;
+        const patch = earlierFigures(s, pc);
+        try { settings.set({ ...patch, fixed: [...s.fixed, "figures"] }); } catch { return; }
+        if (patch) hooks.say(`app: the context of ${s.context} and the ${s.ramGb} GB of RAM that an earlier version set from Flash-Next's file before any was chosen are auto again: each start reckons them from its own file`);
     }
     // For the panels, what the engine's process holds of RAM and VRAM (`usage`: Windows' own counts, its working set, its
     // dedicated VRAM and the card's in all) from its start, and the loads it puts on the GPU, the CPU and the drives
@@ -302,13 +315,16 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
     // each stands and whether it is switched on (host/mcp-link.mjs; no value of a variable or a header). `absent`: the
     // settings' folders and files that are not there now; `trouble`: what was wrong with the settings' file as it was
     // read, and where it is kept as it was (settings.mjs).
+    if (crashed) hooks.say(`app: the app's last run ended without closing${crashed.log ? `; its log is kept as ${path.relative(repo, crashed.log)}` : ""}`);
     const trouble = settings.trouble?.() ?? null;
     if (trouble) hooks.say(`app: the settings file could not be taken whole: ${trouble.why}; it is kept as ${path.basename(trouble.kept)}`);
-    const view = () => ({ phase, holder, why, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
+    const view = () => ({ phase, holder, why, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
         mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
-    let lan = null; // where the network's other devices reach the engine started last, and the key they need (engine/lan.mjs)
+    // Where the network's other devices reach the engine started last, the key they need, and this PC's addresses they
+    // are let in on and those left closed to them (engine/lan.mjs); `lanTold`, the addresses that engine was last given.
+    let lan = null, lanTold = "", lanBusy = Promise.resolve();
     let startedWith = null; // the settings the engine running now was started with, for what has changed since (`changedSince`)
     /** A start's variables and flags in one order, so that two of the same compare the same however they were made. */
     const same = given => JSON.stringify({ env: Object.fromEntries(Object.entries(given.env ?? {}).sort()), flags: given.flags ?? [] });
@@ -320,30 +336,50 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         return described().filter(d => d.restart && !key(d.key)).map(d => ({ key: d.key, label: d.label, unit: d.unit ?? "", kind: d.kind ?? "", from: startedWith[d.key] ?? null, to: now[d.key] ?? null }));
     };
     /** The network's other devices let in or shut out by the engine that runs, as the setting `lan` (and its key `lanKey`)
-     *  changes: its door takes them at once (engine/src/server/door.rs, POST /keyhole/lan), so the switch needs no start of
-     *  the engine, which would drop the context it holds. Where the engine cannot (not yet listening, or of a release
-     *  before this one), the setting waits for its next start, as `stale` and `changed` then say. */
-    async function switchLan() {
-        if (!child || !used) return;
-        const given = JSON.parse(used), now = settings.get(), key = now.lan && now.lanKey ? now.lanKey : "";
-        if ((given.env.KEYHOLE_LAN_KEY ?? "") === key) return;
-        const port = +(given.env.KEYHOLE_PORT ?? 8080);
-        const at = Object.values(os.networkInterfaces()).flat().filter(i => i?.family === "IPv4" && !i.internal).map(i => i.address);
-        try {
-            const r = await fetch(`http://127.0.0.1:${port}/keyhole/lan`, { method: "POST", headers: { "content-type": "application/json" },
-                body: JSON.stringify({ key, at }), signal: AbortSignal.timeout(5000) });
-            const answer = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(answer?.error?.message ?? `it answered ${r.status}`);
-            if (key) given.env.KEYHOLE_LAN_KEY = key; else delete given.env.KEYHOLE_LAN_KEY;
-            used = JSON.stringify(given);
-            if (startedWith) startedWith = { ...startedWith, lan: now.lan, lanKey: now.lanKey };
-            lan = key ? { url: `http://${await address()}:${port}`, key } : null;
-            hooks.say(`app: other devices on the network ${key ? `let in on ${answer.at?.length ?? 0} of this PC's addresses` : "shut out"}; the engine runs on`);
-        } catch (e) {
-            hooks.say(`app: the running engine did not ${key ? "let other devices in" : "shut other devices out"} (${e.message}): it takes the setting at its next start`);
-        }
-        tell();
+     *  changes, and while they are let in, on this PC's addresses as they change (`moved`, every 3 s: another network, a
+     *  new lease, a cable, a VPN; engine/lan.mjs says which are let in): its door takes both at once
+     *  (engine/src/server/door.rs, POST /keyhole/lan), so neither needs a start of the engine, which would drop the
+     *  context it holds. Where the engine cannot take the setting (not yet listening, or of a release before this one),
+     *  the setting waits for its next start, as `stale` and `changed` then say; new addresses are given at the next look.
+     *  One word to the engine at a time. */
+    function switchLan(moved = false) {
+        return (lanBusy = lanBusy.then(async () => {
+            if (!child || !used) return;
+            const given = JSON.parse(used), now = settings.get(), key = now.lan && now.lanKey ? now.lanKey : "", has = given.env.KEYHOLE_LAN_KEY ?? "";
+            const found = key ? addresses(nics()) : null, at = found?.open.map(a => a.address) ?? [];
+            if (moved ? !key || has !== key || JSON.stringify(at) === lanTold : has === key) return;
+            const port = +(given.env.KEYHOLE_PORT ?? 8080);
+            try {
+                const r = await fetch(`http://127.0.0.1:${port}/keyhole/lan`, { method: "POST", headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ key, at }), signal: AbortSignal.timeout(5000) });
+                const answer = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(answer?.error?.message ?? `it answered ${r.status}`);
+                if (key) given.env.KEYHOLE_LAN_KEY = key; else delete given.env.KEYHOLE_LAN_KEY;
+                used = JSON.stringify(given);
+                if (startedWith) startedWith = { ...startedWith, lan: now.lan, lanKey: now.lanKey };
+                lanTold = key ? JSON.stringify(at) : "";
+                lan = key ? await lanOf(port, key, found, answer.refused) : null;
+                hooks.say(`app: other devices on the network ${!key ? "shut out" : `let in on ${answer.at?.length ?? 0} of this PC's addresses${moved ? ", which changed" : ""}`}; the engine runs on`);
+            } catch (e) {
+                if (!moved) hooks.say(`app: the running engine did not ${key ? "let other devices in" : "shut other devices out"} (${e.message}): it takes the setting at its next start`);
+            }
+            tell();
+        }).catch(() => {}));
     }
+    setInterval(() => switchLan(true), 3000).unref();
+    /** `lan` for an engine at `port` that lets other devices in with `key` on the open addresses of `found` (lan.mjs,
+     *  `addresses`), where it did not refuse them (`refused`, its answer's "ADDRESS:PORT: why"). */
+    const lanOf = async (port, key, found, refused = []) => {
+        const no = (refused ?? []).map(r => ({ address: r.slice(0, r.indexOf(":")), why: r.slice(r.indexOf(": ") + 2) }));
+        const open = found.open.filter(a => !no.some(n => n.address === a.address));
+        return { url: `http://${await address({ open })}:${port}`, key, open, closed: found.closed, refused: no };
+    };
+    /** At a start that lets other devices in with `key`: `lan`, and the variable that gives the engine the addresses. */
+    const lanStart = async (port, key) => {
+        const found = addresses(nics()), at = found.open.map(a => a.address);
+        [lan, lanTold] = key ? [await lanOf(port, key, found), JSON.stringify(at)] : [null, ""];
+        return key ? { KEYHOLE_LAN_AT: at.join(",") } : {};
+    };
     let used = "", teardown = 0; // teardown: how long the last engine's process was still listed after its script had ended, in ms
     const tell = () => hooks.emit({ type: "app", app: view() });
     // The models' files: downloads (app/models/download.mjs) into the models' folder of the settings. A finished
@@ -380,14 +416,15 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
     const env = more => shellEnv(bash, more);
     // "Measure this PC" (bench.mjs): each run as a start of the file would be at the README's context, this PC's settings
     // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
-    // and flags of the settings go into its report.
-    const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line),
+    // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json).
+    const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
         running: () => !!child || starting() || phase === "stopping" || makes.busy(),
         vars: word => {
             const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
             delete given.env.KEYHOLE_LORA;
             const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
-            return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra };
+            return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra,
+                ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
         } });
     // What this PC has (app/checks.mjs): before the first start (no load kept yet), after a start that failed, and
     // when the person asks. One look at a time.
@@ -400,8 +437,11 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         if (checked?.busy) return;
         checked = { ...checked, busy: true };
         tell();
-        const given = launch(settings.get());
-        const lines = withDrive(await checks({ repo, bash, env: env(given.env), starts: startsNow(), port: +(given.env.KEYHOLE_PORT ?? 8080), ours: !!child, dialogs: dialog !== pick }).catch(e => [{ what: "The look", ok: false, says: e.message, todo: "" }]));
+        await Promise.race([reading, new Promise(resolve => setTimeout(resolve, 3000).unref())]); // this PC's parts, for the RAM's figure
+        const s = settings.get(), given = launch(s), file = STARTS.find(x => x.word === s.mode)?.file;
+        // What the next start of the settings' mode locks for experts: the setting, else this PC's own figure for its file.
+        const auto = file && fit(file, pc, s.context || fit(file, pc).context || 32768).ram, ram = s.ramGb != null ? { gb: s.ramGb, file: file?.id ?? s.mode, auto: false } : auto != null ? { gb: auto, file: file.id, auto: true } : null;
+        const lines = withDrive(await checks({ repo, bash, env: env(given.env), starts: startsNow(), port: +(given.env.KEYHOLE_PORT ?? 8080), ours: !!child, dialogs: dialog !== pick, engine, ram }).catch(e => [{ what: "The look", ok: false, says: e.message, todo: "" }]));
         checked = { lines, when: Date.now() };
         hooks.say(`app: looked at this PC: ${lines.filter(l => l.ok === true).length} fine, ${lines.filter(l => l.ok === false).length} not fine, ${lines.filter(l => l.ok !== true && l.ok !== false).length} for some uses`);
         tell();
@@ -491,7 +531,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         settings.set({ mode: choice.mode, effort: choice.effort, context: choice.context, folder: choice.folder, ...(choice.own && { ownId: choice.own.id }) });
         hooks.move(choice.folder);
         hooks.effort(choice.effort);
-        [phase, ran, why, holder, said, winpid, since, load, tail, size, usage] = ["starting", choice, "", "", [], 0, Date.now(), null, [], -1, null];
+        [phase, ran, why, holder, said, winpid, since, load, tail, size, usage, advised] = ["starting", choice, "", "", [], 0, Date.now(), null, [], -1, null, null];
         const gone = () => mine !== attempt || mine.abort.signal.aborted;
         tell(); // the page hears of the start before its answer comes back
         // This PC's defaults for the file (fit.mjs): the context where the choice is "auto", the RAM to lock where no setting
@@ -499,17 +539,17 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         // without them, 32,768 and the mode's own RAM.
         await Promise.race([reading, new Promise(resolve => setTimeout(resolve, 3000))]);
         if (gone()) return ended(mine);
+        // The context and the RAM where the settings say "auto": the chosen file's on this PC, reckoned at each start, and
+        // kept "auto" (so that a start of another file reckons its own).
         const auto = fit(STARTS.find(s => s.word === choice.mode)?.file, pc, choice.context === AUTO ? 0 : choice.context);
         ran = choice = { ...choice, context: choice.context === AUTO ? auto.context ?? 32768 : choice.context };
-        if (settings.get().context === AUTO) settings.set({ context: choice.context }); // a start's own context is the setting from now on
-        settleDefaults();
         const given = launch(settings.get(), choice.mode);
         used = JSON.stringify(given);
         startedWith = settings.get();
         const port = +(given.env.KEYHOLE_PORT ?? 8080), key = given.env.KEYHOLE_LAN_KEY;
         hooks.port(port);
-        lan = key ? { url: `http://${await address()}:${port}`, key } : null;
-        const vars = { ...given.env, KEYHOLE_CTX: String(choice.context), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) };
+        const lanAt = await lanStart(port, key);
+        const vars = { ...given.env, ...lanAt, KEYHOLE_CTX: String(choice.context), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) };
         hooks.say(`app: a start for a context of ${choice.context}`);
         tell();
         // A model of one's own is checked again first (its files may have changed since it was saved): a start that would
@@ -550,7 +590,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
             const after = pid ? await vanished(pid) : 0;
             teardown = after;
             if (asked) phase = "idle";
-            else [phase, why] = ["ended", words || `the engine ended with status ${code} before it said anything`];
+            else [phase, why, advised] = ["ended", words || `the engine ended with status ${code} before it said anything`, advice(words, adviceAt())];
             if (!asked) look(); // what this PC has, after an engine that ended by itself
             hooks.say(`app: the engine ended (status ${code}) ${((Date.now() - since) / 1000).toFixed(1)} s after its start${asked ? ", as asked" : ", by itself"}; its process was gone ${(after / 1000).toFixed(1)} s later`);
             settle(asked);
@@ -563,7 +603,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
     function failed(mine, words) {
         if (mine !== attempt) return;
         if (phase === "stopping") return ended(mine);
-        [phase, why, holder, said] = ["ended", words, "", [words]];
+        [phase, why, holder, said, advised] = ["ended", words, "", [words], advice(words, adviceAt())];
         look();
         hooks.say("app: a start could not begin");
         tell();
@@ -581,6 +621,8 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         if (asked && next) { const choice = next; next = null; begin(choice); }
     }
     const starting = () => ["starting", "waiting"].includes(phase);
+    /** What the advice after a start is reckoned from: the settings, this PC, the start's file and its load. */
+    const adviceAt = () => ({ settings: settings.get(), pc, file: STARTS.find(s => s.word === ran?.mode)?.file, load });
 
     // Stop: a start that waits for the rig stops waiting; an engine that runs is asked to stop, and ended 3 s later if it
     // is still there (app/engine/serve.mjs); the rig is freed once it is gone.
@@ -616,6 +658,19 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, engine
         },
         routes: {
             "POST /api/app/check": () => { look(); return {}; },
+            // The logs, opened on this PC: the engine's (results/cache/code.log), the last run's that did not close, or the
+            // folder of the logs with the engine's selected. Only these: no path comes from the page.
+            "POST /api/app/open-log": b => {
+                const which = String(b.which ?? "");
+                if (which === "last" && !crashed?.log) throw refuse(404, "the last run's log was not kept");
+                if (!["engine", "last", "logs"].includes(which)) throw refuse(400, "a log is the engine's, the last run's, or the logs' folder");
+                const target = which === "last" ? crashed.log : log;
+                if (!fs.existsSync(target)) throw refuse(404, `${path.relative(repo, target)} is not there`);
+                shows(target, which !== "logs");
+                return {};
+            },
+            // The notice of the last run that did not close, put away.
+            "POST /api/app/crash-seen": () => { crashed = null; tell(); return {}; },
             "POST /api/app/claude": () => { claudeCode(); return {}; },
             "POST /api/app/download": b => { modelsThere(); fetched.start(String(b.file ?? b.model ?? "")); return {}; },
             "POST /api/app/verify": b => { fetched.check(String(b.file ?? "")); return {}; },

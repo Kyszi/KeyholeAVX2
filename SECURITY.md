@@ -12,8 +12,11 @@ can do and how they ask.
 - **On the PC itself it has no authentication.** Any API key is accepted, and any program running on the same
   PC can send it requests. A request's body may be at most 512 MB (`engine/src/server/http.rs`, `MAX_BODY`).
 - **Other devices need a key**, and reach it only where you turned that on: the app's setting "Other
-  devices on the network", `keyhole-cli serve --lan`, or `KEYHOLE_LAN_KEY`. The engine then listens on
-  every address of the PC, and a request that does not come from the PC itself gets 401 unless it
+  devices on the network", `keyhole-cli serve --lan`, or `KEYHOLE_LAN_KEY`. The app's setting lets them
+  in on the addresses of a home or office network alone, as they change, not on a VPN's or a virtual
+  machine's (`app/engine/lan.mjs`; a connection to another address of the PC is closed unread,
+  `engine/src/server/door.rs`); `keyhole-cli serve --lan` and `KEYHOLE_LAN_KEY` alone let them in on every
+  address of the PC, unless `KEYHOLE_LAN_AT` names some. A request that does not come from the PC itself gets 401 unless it
   carries the key (`engine/src/server/http.rs`, `refused`); its body is read and dropped, not held. The
   app and `keyhole-cli` make the key from 24 random bytes and keep it in the app's settings file, in
   plain text; the engine takes none shorter than 16 characters, and its log never holds it. The

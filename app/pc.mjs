@@ -5,6 +5,7 @@
 // engine's own log says.
 import { spawn } from "node:child_process";
 import os from "node:os";
+import { engineExe } from "./common.mjs";
 import * as linux from "./pc-linux.mjs";
 
 const WINDOWS = process.platform === "win32";
@@ -23,10 +24,16 @@ function output(program, args) {
     });
 }
 
+/** The registry's memory of an adapter under this many bytes is an integrated GPU's part set aside by the BIOS, or no
+ *  card the engine was made for: the engine is asked then (`keyhole-engine gpu`). */
+const SMALL = 4 * 2 ** 30;
+
 /** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU with the most memory, the one the engine
- *  takes (its name, bytes and driver's version; null where the registry does not say; on Linux `integrated` where its
- *  memory is the PC's RAM). */
-export async function parts() {
+ *  takes (its name, bytes and driver's version; null where the registry does not say; `integrated` where its memory is
+ *  the PC's RAM, and then its bytes are the engine's budget of it, not the part the BIOS set aside). `program`: the
+ *  engine's command, [the exe] or a stand-in's [node, script], asked on Linux, and on Windows where the registry's
+ *  largest adapter has under 4 GB (an integrated GPU's). */
+export async function parts(program = [engineExe()]) {
     const cpus = os.cpus(), cpu = { name: (cpus[0]?.model ?? "").replace(/\s+/g, " ").trim(), threads: cpus.length };
     let gpu = null;
     if (WINDOWS) {
@@ -44,7 +51,13 @@ export async function parts() {
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
         const version = byKey(versions, /^\s+DriverVersion\s+REG_SZ\s+(.+?)\s*$/);
         gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
-    } else if (process.platform === "linux") gpu = await linux.gpu(); // as the engine says it, else the kernel's files (pc-linux.mjs)
+        // An integrated GPU's registry entry is the BIOS's part of the RAM (1 GB of the 50 a Radeon 890M may use in a PC of
+        // 96): the engine's own budget of its memory is what a start can use, and what the defaults are reckoned from.
+        if (!gpu || gpu.bytes < SMALL) {
+            const said = await linux.said(program);
+            if (said?.integrated === true && (said.budget || said.bytes) > 0) gpu = { name: gpu?.name || said.name, bytes: said.budget || said.bytes, driver: gpu?.driver ?? "", integrated: true };
+        }
+    } else if (process.platform === "linux") gpu = await linux.gpu(program); // as the engine says it, else the kernel's files (pc-linux.mjs)
     return { cpu, gpu, ram: os.totalmem() };
 }
 

@@ -59,28 +59,48 @@ fn profiling() -> u8 {
 /// the most drafts and the most a pass copies from the context (lookup.rs: by KEYHOLE_LOOKUP and
 /// whether --no-wait is given; none where the head makes none), for `open_with`, and the
 /// confidence, for `Qwen4::sure`.
-pub fn head_flags(args: &[String]) -> (Option<(std::path::PathBuf, usize, usize)>, f64) {
-    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].as_str());
-    let (draft, copied) = draft_counts(args);
-    (value("--head").map(|file| (Path::new(file).to_path_buf(), draft, copied)), value("--sure").map_or(BY_RULE, |p| p.parse().expect("--sure needs a number")))
+pub fn head_flags(args: &[String]) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
+    let head = value(args, "--head", "a value")?; // as mtp.rs `mode` says it
+    let sure = match value(args, "--sure", "a number")? {
+        None => BY_RULE,
+        Some(p) => p.parse().ok().filter(|p: &f64| !p.is_nan()).ok_or_else(|| wrong(format!("--sure is {p}: it takes a number")))?,
+    };
+    let (draft, copied) = draft_counts(args)?;
+    Ok((head.map(|file| (Path::new(file).to_path_buf(), draft, copied)), sure))
+}
+
+/// The text after flag `name`, if it is given; an error that says it needs `what` where nothing follows it.
+fn value<'a>(args: &'a [String], name: &str, what: &str) -> io::Result<Option<&'a str>> {
+    match args.iter().position(|a| a == name) {
+        None => Ok(None),
+        Some(i) => args.get(i + 1).filter(|v| !v.is_empty() && !v.starts_with("--")).map(|v| Some(v.as_str())).ok_or_else(|| wrong(format!("{name} needs {what} after it"))),
+    }
+}
+
+fn wrong(what: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, what)
 }
 
 /// The most drafts a pass makes (--draft, DRAFT) and the most it copies from the context (lookup.rs), with a head.
-pub(super) fn draft_counts(args: &[String]) -> (usize, usize) {
-    let draft = args.iter().position(|a| a == "--draft").map_or(DRAFT, |i| args[i + 1].parse().expect("--draft needs a number"));
+pub(super) fn draft_counts(args: &[String]) -> io::Result<(usize, usize)> {
+    let draft = match value(args, "--draft", "a number")? {
+        None => DRAFT,
+        Some(k) => k.parse().map_err(|_| wrong(format!("--draft is {k}: it takes a whole number of drafts, such as 8")))?,
+    };
     let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
-    (draft, copied)
+    Ok((draft, copied))
 }
 
 /// `head_flags`, with the head chosen by --mtp default|off|FILE or --no-mtp too (mtp.rs) for the model at `model`.
 /// Without those flags, `head_flags` as it is.
 pub fn head_choice(args: &[String], model: &Path) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
-    let (strict, sure) = head_flags(args);
-    match super::mtp::mode(args)? {
+    let mode = super::mtp::mode(args)?;
+    let (strict, sure) = head_flags(args)?;
+    match mode {
         None | Some(super::mtp::Mode::Strict(_)) => Ok((strict, sure)),
         Some(_) => {
             let g = crate::sources::read_model(model)?;
-            let (draft, copied) = draft_counts(args);
+            let (draft, copied) = draft_counts(args)?;
             Ok((super::mtp::choose(args, model, &g)?.map(|file| (file, draft, copied)), sure))
         }
     }

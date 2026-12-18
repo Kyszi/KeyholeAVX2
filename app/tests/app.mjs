@@ -15,7 +15,10 @@ import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { began, take } from "../engine/rig.mjs";
-import { fit, ramMost } from "../fit.mjs";
+import { earlierFigures, fit, ramMost } from "../fit.mjs";
+import { advice } from "../engine/advice.mjs";
+import { memlock } from "../checks.mjs";
+import { closed as runClosed, lastRun, tilde } from "../logs.mjs";
 import { FILES, STARTS } from "../models/catalog.mjs";
 import { start } from "../host/start.mjs";
 import { reader } from "../host/status.mjs";
@@ -23,7 +26,7 @@ import { lineOf, local, parse, resets } from "../resets.mjs";
 import { gitBash } from "../tools/run.mjs";
 import { WATCH } from "./fake.mjs";
 import { scratch } from "./scratch.mjs";
-import { address } from "../engine/lan.mjs";
+import { address, addresses } from "../engine/lan.mjs";
 import { launch, store } from "../settings.mjs";
 import { apply, call, empty, listen } from "../web/state.js";
 import { typeOf } from "../web/figures.js";
@@ -63,7 +66,22 @@ const report = ({ at, record = 1, code = 141, id = "ea4fca80-8d62-48d8-8c36-900a
     .replaceAll("ea4fca80-8d62-48d8-8c36-900a841caca9", id).replace("WATCHDOG-20261204-1903", `WATCHDOG-${dump}`).replace("_141_", `_${code}_`);
 const windowsLog = { System: "", Application: "" }, asked = [];
 const events = (name, query) => { asked.push([name, query]); return Promise.resolve(windowsLog[name] ?? ""); };
-const host = await start({ engine: `http://127.0.0.1:${free}`, ctx: 0, effort: "medium", log, bash: gitBash(), chats: path.join(home, "chats"), quiet: true, claudeConfig, app: { repo, bash: gitBash(), settings, opens, engine, events } });
+// This PC's network adapters as the app reads them (engine/lan.mjs), scratch ones that the check changes as a PC's change:
+// a home network's cable, Hyper-V's switch for WSL, and VirtualBox's host-only adapter, which no network gave an address.
+// The scripted engine notes each POST /keyhole/lan in the file FAKE_LAN names.
+const nic = (address, mac) => ({ address, netmask: "255.255.255.0", family: "IPv4", mac, internal: false, cidr: `${address}/24` });
+const LOOPBACK = { "Loopback Pseudo-Interface 1": [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", mac: "00:00:00:00:00:00", internal: true, cidr: "127.0.0.1/8" }] };
+const HOME = { ...LOOPBACK, Ethernet: [nic("192.168.1.23", "9c:6b:00:01:02:03")], "vEthernet (WSL (Hyper-V firewall))": [nic("172.24.32.1", "00:15:5d:01:02:03")], "Ethernet 4": [nic("169.254.209.10", "0a:00:27:00:00:04")] };
+let adapters = HOME;
+const lanFile = path.join(home, "lan.jsonl"), lanSaid = () => (fs.existsSync(lanFile) ? fs.readFileSync(lanFile, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : []);
+process.env.FAKE_LAN = lanFile;
+// The app's last run, as one that did not close leaves it (app/logs.mjs, `lastRun`): its log kept under results/cache/logs.
+// What the page has opened on this PC is noted here, in place of Explorer or the desktop's file manager.
+const crashLog = path.join(repo, "results", "cache", "logs", "app-2026-12-18-120000.log"), crashSince = Date.parse("2026-12-18T09:00:00Z"), shown = [];
+fs.mkdirSync(path.dirname(crashLog), { recursive: true });
+fs.writeFileSync(crashLog, "app: the host ends on a failure that nothing caught: Error: a check's\n");
+const host = await start({ engine: `http://127.0.0.1:${free}`, ctx: 0, effort: "medium", log, bash: gitBash(), chats: path.join(home, "chats"), quiet: true, claudeConfig,
+    app: { repo, bash: gitBash(), settings, opens, engine, events, nics: () => adapters, crashed: { since: crashSince, log: crashLog }, shows: (target, file) => shown.push([target, file]) } });
 const state = empty(), stop = new AbortController();
 listen(host.url, host.token, e => apply(state, e), stop.signal).catch(() => {});
 const post = (route, body) => call(host.url, host.token, route, body);
@@ -128,6 +146,8 @@ try {
     // The looks: the first of all says nothing and marks its time; the next finds what came since, from both logs, and
     // tells each reset once; a log that cannot be read says nothing.
     const marks = path.join(home, "marks", "resets.json"), seen = resets({ file: marks, read: events });
+    assert.deepStrictEqual([await seen.look(), fs.existsSync(path.dirname(marks))], [[], false]); // a folder that is not there is not made (a check's scratch folder removed at its end, under a look: app-page.mjs left one a run)
+    fs.mkdirSync(path.dirname(marks));
     assert.deepStrictEqual([await seen.look(), asked.length], [[], 0]);
     const marked = JSON.parse(fs.readFileSync(marks, "utf8")).at;
     windowsLog.Application = report({ at: Date.now() + 1000, id: "a-reset-now" });
@@ -139,13 +159,13 @@ try {
 
     // 1. Nothing runs before a start; the scripts' words are the modes; every call of the app's needs the token.
     await until(s => s.app?.modes, "the launch script's modes");
-    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-iq4xs", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen", "qwen-exact", "qwen-q8"]]);
+    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen", "qwen-exact", "qwen-q8"]]);
     // A start is a file and a mode, each pair a word: a kept word (the settings' mode) is the same file and mode. The UD
     // files run as the 4-bit-experts file does (results/quants.md); the files being checked have no start yet.
     assert.deepStrictEqual([wordOf({ file: "Qwen4-35B-A3B-UD-Q5_K_M", mode: "Exact" }), wordOf({ file: "Qwen4-35B-A3B-Q8_0", mode: "Never waiting" }), wordOf("qwen4-35b-q4"), STARTS.find(s => s.word === "qwen4-35b-q4").file.id,
         STARTS.some(s => s.file.checking), plan("qwen4-35b-q6kxl", {}, repo).args.slice(2, 6).join(" ")], ["qwen4-35b-q5km", "qwen4-35b", "qwen4-35b-q4", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", false, "--ctx 32768 --ram-gb 17"]);
     // The side bar's File of each start: the catalog's name of the file after its model's, unsloth's files included.
-    assert.deepStrictEqual(state.app.modes.map(m => typeOf(m)), ["Q8_0", "Q8_0", "UD-Q5_K_M", "UD-Q4_K_M", "Q8_0-experts-IQ4_NL", "UD-IQ4_XS", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
+    assert.deepStrictEqual(state.app.modes.map(m => typeOf(m)), ["UD-IQ4_XS", "Q8_0", "Q8_0", "UD-Q5_K_M", "UD-Q4_K_M", "Q8_0-experts-IQ4_NL", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
         "Q8_0", "Q8_0-experts-IQ4_NL", "IQ4_NL", "IQ4_NL", "Q8_0"]);
     const ud = plan({ file: "Qwen4-35B-A3B-UD-IQ4_XS", mode: "Exact" }, { KEYHOLE_CTX: "262144" }, repo);
     assert.deepStrictEqual([ud.args[0].replaceAll("\\", "/"), ud.args.slice(2).join(" "), ud.env.KEYHOLE_HALVES, ud.env.KEYHOLE_KV16, ud.env.KEYHOLE_WARM],
@@ -160,10 +180,46 @@ try {
     const pcOf = gib => ({ ram: 32e9, gpu: gib ? { bytes: gib * 2 ** 30 } : null }), auto = (id, gib) => fit(FILES.find(f => f.id === id), pcOf(gib)).context;
     assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 131072]);
     assert.deepStrictEqual([8, 16].map(gib => auto("Qwen4-35B-A3B-UD-Q5_K_M", gib)).concat(auto("Qwen3.8-Flash-Next-IQ4_NL", 16)), [49152, 131072, 131072]);
-    // An integrated GPU's memory is the PC's RAM: with every expert in it the least RAM is locked, not all that is free (a
-    // Radeon 890M in a PC of 96 GB, which the kernel gives 1 GB of VRAM); and what it takes is no longer there to lock.
-    const iq4 = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ4_XS"), own = (ram, bytes, integrated = true) => { const f = fit(iq4, { ram, gpu: { bytes, integrated } }); return [f.ram, f.context, f.fits]; };
-    assert.deepStrictEqual([own(99.9e9, 54e9), own(99.9e9, 2 ** 30, false), own(33e9, 11.5e9)], [[8, 131072, true], [19, 32768, true], [10, 98304, false]]);
+    // An integrated GPU's memory is the PC's RAM: with every expert in it only what the load needs beside them is locked
+    // (two layers' experts and 1 GB: 2 GB of UD-IQ4_XS, 3 of the 8-bit file; and at 524,288 the old positions' keys and
+    // values, 11), not all that is free or 8 GB (a Radeon 890M in a PC of 96 GB, whose budget the engine reads as 50 GB
+    // where the kernel gives 1 GB of VRAM); and what it takes is no longer there to lock.
+    const iq4 = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ4_XS"), own = (ram, bytes, integrated = true, file = iq4, ctx = 0) => { const f = fit(file, { ram, gpu: { bytes, integrated } }, ctx); return [f.ram, f.context, f.fits]; };
+    assert.deepStrictEqual([own(99.9e9, 54e9), own(99.9e9, 50.2e9, true, iq4, 524288), own(99.9e9, 54e9, true, FILES.find(f => f.id === "Qwen4-35B-A3B-Q8_0")), own(99.9e9, 2 ** 30, false), own(33e9, 11.5e9)],
+        [[2, 131072, true], [11, 131072, true], [3, 131072, true], [19, 32768, true], [10, 98304, false]]);
+    // The context and the RAM that an earlier version settled from Flash-Next's file at its first open, before any file
+    // was chosen, are put back to auto (once, at the next open: app.mjs); a pair that is not that one stays as it was set.
+    const flash = FILES.find(f => f.id === "Qwen3.8-Flash-Next-IQ4_NL"), pc16 = { ram: 32 * 2 ** 30, gpu: { bytes: 16 * 2 ** 30 } };
+    const settled = { context: fit(flash, pc16).context, ramGb: fit(flash, pc16, fit(flash, pc16).context).ram };
+    assert.deepStrictEqual([settled, earlierFigures(settled, pc16), earlierFigures({ ...settled, ramGb: 20 }, pc16), earlierFigures({ ...settled, context: 65536 }, pc16), earlierFigures({ context: 0, ramGb: null }, pc16), earlierFigures(settled, null)],
+        [{ context: 131072, ramGb: 21 }, { context: 0, ramGb: null }, null, null, null, null]);
+    // What to do after an engine that ended by itself, by its log's last words (engine/advice.mjs): out of VRAM, with the
+    // figure 1 GB under what the experts took (this load's count, else the records' on a 16 GB card scaled to this one,
+    // else the cap set); the GPU lost; a wrong file; and words of no known cause, which give none.
+    const oom = "wgpu error: Validation Error; In Device::create_buffer; Not enough memory left.", card16 = { ram: 32 * 2 ** 30, gpu: { bytes: 16 * 2 ** 30 } };
+    assert.deepStrictEqual([advice(oom, { pc: card16, file: iq4 }), advice(oom, { pc: card16, file: iq4, load: { vram: 5000 } }), advice(oom, { settings: { vramGb: 9 }, pc: card16, file: iq4 })].map(a => [a.cause, /to ([\d.]+) GB/.exec(a.says)?.[1]]),
+        [["vram", "9"], ["vram", "7.5"], ["vram", "8"]]);
+    assert.deepStrictEqual(["error: the GPU stopped answering (ERROR_DEVICE_LOST): its driver reset it", "reading an event: ERROR_DEVICE_LOST", "panicked at src\\qwen4\\open.rs:236:9: the warm-up trace is from another model",
+        "error: no Vulkan GPU was found", "index out of bounds: the len is 11 but the index is 11", ""].map(w => advice(w)?.cause ?? null), ["lost", "lost", "file", "vulkan", null, null]);
+    // The home folder in what the host logs is ~ (app/logs.mjs, `tilde`): its forms on Windows and Linux, another user's
+    // folder of a longer name left as it is.
+    assert.deepStrictEqual([tilde("at D:\\Home\\Ann\\Keyhole\\app\\x.mjs:3:4", "D:\\Home\\Ann"), tilde("file:///d:/home/ann/Keyhole", "D:\\Home\\Ann"), tilde("D:\\Home\\Anna\\x", "D:\\Home\\Ann"), tilde("/home/ann/x /home/anna", "/home/ann")],
+        ["at ~\\Keyhole\\app\\x.mjs:3:4", WINDOWS ? "file:///~/Keyhole" : "file:///d:/home/ann/Keyhole", "D:\\Home\\Anna\\x", "~/x /home/anna"]);
+    // A run's mark (app/logs.mjs, `lastRun`): none at the first start; one left by a run that did not close is said at the
+    // next with its kept log; a run that closed removes it.
+    const runMark = path.join(home, "marks", "app.running");
+    const firstRun = lastRun(runMark, null), secondRun = lastRun(runMark, crashLog);
+    runClosed(runMark);
+    assert.deepStrictEqual([firstRun, secondRun.log, typeof secondRun.since, lastRun(runMark, null)], [null, crashLog, "number", null]);
+    // Linux's RLIMIT_MEMLOCK as /proc/self/limits gives it (app/checks.mjs, `memlock`).
+    assert.deepStrictEqual([memlock("Max locked memory         8388608              8388608              bytes"), memlock("Max locked memory         unlimited            unlimited            bytes"), memlock("")], [8388608, Infinity, null]);
+    // The last run that did not close: the page is told when it began and where its log is kept, under Keyhole's folder;
+    // Open the log opens that file on this PC, and Dismiss puts the notice away. No other path is opened.
+    assert.deepStrictEqual(state.app.crashed, { since: crashSince, log: path.join("results", "cache", "logs", "app-2026-12-18-120000.log") });
+    assert.deepStrictEqual([await post("/api/app/open-log", { which: "last" }), (await post("/api/app/open-log", { which: crashLog })).status, shown], [{ status: 200 }, 400, [[crashLog, true]]]);
+    await post("/api/app/crash-seen");
+    await until(s => s.app.crashed === null, "the notice put away");
+    assert.strictEqual((await post("/api/app/open-log", { which: "last" })).status, 404);
     const at = new URL(host.url).port;
     const raw = (route, headers, body = "{}") => new Promise(resolve => { const req = http.request({ host: "127.0.0.1", port: at, method: "POST", path: route, headers: { host: `127.0.0.1:${at}`, "content-type": "application/json", ...headers } }, res => { res.resume(); res.on("end", () => resolve(res.statusCode)); }); req.end(body); });
     for (const route of ["/api/app/start", "/api/app/stop", "/api/app/restart", "/api/app/pick", "/api/app/folder", "/api/app/settings"]) {
@@ -175,8 +231,13 @@ try {
     // 2. A value is data. Each choice is checked by its rule and refused otherwise; nothing reaches a script, and no
     // command in a value runs (bash would run `a[$(...)]` in code.sh's arithmetic on the context, were it let through).
     const mark = path.join(home, "PWNED");
-    const before = fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8"); // this PC's context and RAM settled into it at the first run
-    assert.ok(JSON.parse(before).context > 0 && JSON.parse(before).ramGb >= 8, before);
+    // The first open settles nothing before a file is chosen: the context and the RAM stay "auto", for each start to
+    // reckon from its own file (app.mjs, `forgetEarlierFigures`); the default mode is UD-IQ4_XS's. Before, Flash-Next's
+    // figures were written here (a context of 131,072 and 21 GB of RAM on a PC of 32 GB with a 16 GB card) and kept for
+    // whatever file was started after.
+    await until(() => fs.existsSync(path.join(home, "settings", "settings.json")) && JSON.parse(fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8")).fixed?.length, "the first open's settings");
+    const before = fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8");
+    assert.deepStrictEqual(["mode", "context", "ramGb", "fixed"].map(key => JSON.parse(before)[key]), ["qwen4-35b-iq4xs", 0, null, ["figures"]], before);
     const bad = [{ mode: "qwen; touch " + mark }, { mode: "$(touch " + mark + ")" }, { mode: "qwen", context: "32768; touch " + mark }, { mode: "qwen", context: `a[$(touch ${mark})]` }, { mode: "qwen", context: 12345 }, { mode: "qwen", context: 262144 },
         { mode: "qwen4-35b-exact", context: 524288 }, { mode: "qwen4-35b", context: 524288 },
         { mode: "qwen", effort: "$(touch " + mark + ")" }, { mode: "qwen", folder: "relative/folder" }, { mode: "qwen", folder: path.join(home, "no such folder") }, { mode: "qwen", folder: work + "\n" }, { mode: "nothing" }];
@@ -262,12 +323,12 @@ try {
     fs.mkdirSync(box);
     fs.writeFileSync(boxed, JSON.stringify({ v: 2, folder: gone, lora: path.join(gone, "a.gguf"), effort: "high" }));
     assert.deepStrictEqual([store(boxed).get().folder, store(boxed).get().lora, store(boxed).absent().map(a => a.key), store(boxed).trouble()], [gone, path.join(gone, "a.gguf"), ["folder", "lora"], null]);
-    const good = { v: 2, mode: "qwen4-35b-iq4xs", effort: "high", port: 8099, lan: true, lanKey: "A".repeat(32) };
+    const good = { v: 2, mode: "qwen4-35b-q5km", effort: "high", port: 8099, lan: true, lanKey: "A".repeat(32) };
     for (const [what, text, aside, said, read] of [
-        ["cut short", JSON.stringify(good).slice(0, 40), "settings.json.bad", /^The settings file could not be taken whole: it was damaged, so Keyhole started with its default settings\. The file as it was is kept as .*settings\.json\.bad\.$/, ["qwen", 8080]],
-        ["zeros", "\0".repeat(200), "settings.json.bad-2", /it was damaged/, ["qwen", 8080]],
-        ["a later version's", JSON.stringify({ ...good, v: 3, newer: { x: 1 } }), "settings.json.v3", /it was written by a later version of Keyhole \(its form 3\), and only the settings this version knows were read\./, ["qwen4-35b-iq4xs", 8099]],
-        ["a port as text", JSON.stringify({ ...good, port: "8099" }), "settings.json.bad-3", /it held values this version of Keyhole does not take \(the engine's port\), which have their defaults now/, ["qwen4-35b-iq4xs", 8080]],
+        ["cut short", JSON.stringify(good).slice(0, 40), "settings.json.bad", /^The settings file could not be taken whole: it was damaged, so Keyhole started with its default settings\. The file as it was is kept as .*settings\.json\.bad\.$/, ["qwen4-35b-iq4xs", 8080]],
+        ["zeros", "\0".repeat(200), "settings.json.bad-2", /it was damaged/, ["qwen4-35b-iq4xs", 8080]],
+        ["a later version's", JSON.stringify({ ...good, v: 3, newer: { x: 1 } }), "settings.json.v3", /it was written by a later version of Keyhole \(its form 3\), and only the settings this version knows were read\./, ["qwen4-35b-q5km", 8099]],
+        ["a port as text", JSON.stringify({ ...good, port: "8099" }), "settings.json.bad-3", /it held values this version of Keyhole does not take \(the engine's port\), which have their defaults now/, ["qwen4-35b-q5km", 8080]],
     ]) {
         fs.writeFileSync(boxed, text);
         const s1 = store(boxed);
@@ -366,6 +427,9 @@ try {
     const resetLine = `app: Windows reset the GPU at ${local(resetAt)}: a GPU engine stopped answering (LiveKernelEvent 141)`;
     assert.deepStrictEqual([state.app.why, state.status.state, state.status.ready, fs.existsSync(lock), fs.readFileSync(log, "utf8").trim().split("\n").slice(-2), state.app.reset.list[0].at],
         ["Error: the device was lost", "The engine has stopped", false, false, ["error: the engine has ended", resetLine], resetAt]);
+    // What to do, by the log's words (engine/advice.mjs); and the engine's log, opened on this PC from the page.
+    assert.match(state.app.advice, /^The GPU's driver reset the GPU while the engine ran/);
+    assert.deepStrictEqual([await post("/api/app/open-log", { which: "engine" }), await post("/api/app/open-log", { which: "logs" }), shown.slice(-2)], [{ status: 200 }, { status: 200 }, [[log, true], [log, false]]]);
     const chatLog = path.join(home, "chats", state.chat.id + ".log");
     await until(() => fs.existsSync(chatLog) && fs.readFileSync(chatLog, "utf8").trim().split("\n").at(-1) === resetLine, "the line in the conversation's log");
     // A start that fails before the engine: a file made on this PC that is not here yet, with the way to make it.
@@ -440,16 +504,46 @@ try {
     assert.deepStrictEqual([...given(set), set.env.KEYHOLE_THINK, set.env.KEYHOLE_WRITTEN, set.env.KEYHOLE_SPARE_GB, set.env.KEYHOLE_LORA, set.args[0].startsWith(models)],
         [`--ctx 32768 --ram-gb 20 --vram-gb 9 --draft 4 --port ${free} --ctx 32768 --shed 8192 --shed-whole 3`, but("KEYHOLE_KVRAM"), "1536", "0", "2", fs.realpathSync.native(adapter), true]); // no head, no pictures, no never-waiting flag
     assert.strictEqual(state.app.stale, false);
-    // Other devices on the network: the engine has the key made with the setting, and the page where they reach it. A new
-    // key is the next start's; the engine that runs keeps the one it was started with.
+    // Other devices on the network: the engine has the key made with the setting, and the addresses they are let in on,
+    // the home network's alone (not WSL's or VirtualBox's); the page has where they reach it and why the others are closed.
     const key = state.app.settings.lanKey;
     assert.match(key, /^[A-Za-z0-9_-]{32}$/);
-    assert.deepStrictEqual([set.env.KEYHOLE_LAN_KEY, state.status.served.lan], [key, { url: `http://${await address()}:${free}`, key }]);
+    // Which addresses are a network of other devices' (engine/lan.mjs): a VPN's tunnel, OpenVPN's TAP adapter, VMware's,
+    // Docker's and VirtualBox's (whatever their names), Tailscale's shared range, an address no network gave and a public
+    // one are not; Wi-Fi and a cable in a private range are, on Linux too. The address shown is one of those, else the PC's name.
+    const sorted = addresses({ ...LOOPBACK, wg0: [nic("10.66.0.2", "00:00:00:00:00:00")], "Ethernet 3": [nic("10.8.0.6", "00:ff:6b:2c:11:22")], "Ethernet 6": [nic("192.168.56.1", "0a:00:27:00:00:06")],
+        "VMware Network Adapter VMnet8": [nic("192.168.200.1", "00:50:56:c0:00:08")], docker0: [nic("172.17.0.1", "02:42:ac:11:00:01")], wlp3s0: [nic("192.168.0.12", "a4:c3:f0:00:00:01"), { ...nic("fe80::1", "a4:c3:f0:00:00:01"), family: "IPv6" }],
+        "Ethernet 7": [nic("100.72.1.2", "9c:6b:00:00:00:07")], "Ethernet 8": [nic("169.254.1.2", "9c:6b:00:00:00:08")], "Ethernet 9": [nic("81.2.69.160", "9c:6b:00:00:00:09")], enp4s0: [nic("172.31.255.2", "9c:6b:00:00:00:0a")] });
+    assert.deepStrictEqual([sorted.open.map(a => a.name), sorted.closed.map(a => `${a.name}: ${a.why}`)], [["wlp3s0", "enp4s0"],
+        ["wg0: vpn", "Ethernet 3: vpn", "Ethernet 6: virtual", "VMware Network Adapter VMnet8: virtual", "docker0: virtual", "Ethernet 7: vpn", "Ethernet 8: unset", "Ethernet 9: public"]]);
+    assert.deepStrictEqual([await address(sorted), await address({ open: [] })], ["192.168.0.12", os.hostname()]);
+    const closedHome = [{ address: "172.24.32.1", name: "vEthernet (WSL (Hyper-V firewall))", why: "virtual" }, { address: "169.254.209.10", name: "Ethernet 4", why: "virtual" }];
+    assert.deepStrictEqual([set.env.KEYHOLE_LAN_KEY, set.env.KEYHOLE_LAN_AT, state.status.served.lan],
+        [key, "192.168.1.23", { url: `http://192.168.1.23:${free}`, key, open: [{ address: "192.168.1.23", name: "Ethernet" }], closed: closedHome, refused: [] }]);
+    // This PC's addresses change while the engine runs: another network (the Wi-Fi's in place of the cable's) and a VPN
+    // (Tailscale's tunnel). Within a few seconds the engine is given the new address alone, with no start and no word of
+    // one, and the page has it; with no network at all, none; then the cable's again. Before, the engine kept the
+    // addresses of its start, and other devices were shut out until the setting was turned off and on.
+    const ran = starts().length, earlier = lanSaid().length, since = () => lanSaid().slice(earlier);
+    adapters = { ...LOOPBACK, "Wi-Fi": [nic("10.0.0.7", "a4:c3:f0:01:02:03")], Tailscale: [nic("100.101.102.103", "00:00:00:00:00:00")], "vEthernet (WSL (Hyper-V firewall))": HOME["vEthernet (WSL (Hyper-V firewall))"] };
+    await until(s => s.status.served?.lan?.open?.[0]?.address === "10.0.0.7", "the Wi-Fi's address given to the engine that runs");
+    assert.deepStrictEqual([since(), state.status.served.lan.url, state.status.served.lan.closed.map(a => `${a.name}: ${a.why}`), state.app.stale, starts().length],
+        [[{ key: true, at: ["10.0.0.7"] }], `http://10.0.0.7:${free}`, ["Tailscale: vpn", "vEthernet (WSL (Hyper-V firewall)): virtual"], false, ran]);
+    adapters = LOOPBACK;
+    await until(s => s.status.served?.lan?.open?.length === 0, "no address of a network");
+    assert.deepStrictEqual(since().at(-1), { key: true, at: [] });
+    adapters = HOME;
+    await until(s => s.status.served?.lan?.open?.[0]?.address === "192.168.1.23", "the cable's address again");
+    assert.deepStrictEqual([since().length, since().at(-1), state.status.served.lan.closed, state.app.stale], [3, { key: true, at: ["192.168.1.23"] }, closedHome, false]);
+    await sleep(3500); // the next look finds nothing changed, and tells the engine nothing
+    assert.strictEqual(since().length, 3);
+    // A new key counts at once too: the engine that runs is given it with the addresses, and no start is asked for. (This
+    // check said before that the engine kept the key it was started with, and passed on a moment's state.)
     await post("/api/app/settings", { set: { lanKey: null } });
-    await until(s => s.app.stale === true && s.app.settings.lanKey !== key, "a new key");
-    assert.deepStrictEqual([/^[A-Za-z0-9_-]{32}$/.test(state.app.settings.lanKey), state.status.served.lan.key], [true, key]);
+    await until(s => s.app.settings.lanKey !== key && s.status.served?.lan?.key === s.app.settings.lanKey, "a new key given to the engine that runs");
+    assert.deepStrictEqual([/^[A-Za-z0-9_-]{32}$/.test(state.app.settings.lanKey), since().slice(3), state.app.stale], [true, [{ key: true, at: ["192.168.1.23"] }], false]);
     await post("/api/app/settings", { set: { lanKey: key } });
-    await until(s => s.app.stale === false, "the key it was started with");
+    await until(s => s.status.served?.lan?.key === key && s.app.stale === false, "the key it was started with");
     await post("/api/app/settings", { set: { ramGb: null, vision: null } }); // changed while it runs: said to take effect at the next start
     await until(s => s.app.stale === true, "the settings to be said changed since the start");
     await post("/api/app/restart", { mode: "qwen", folder: other });
@@ -489,6 +583,21 @@ try {
     const named = Object.fromEntries(state.app.checks.lines.map(l => [l.what, l]));
     assert.deepStrictEqual([named["Node.js"].ok, named["Git for Windows"].ok, named["The engine"].ok, named["The model files"].ok, named["The model files"].files, typeof named["RAM"].ok !== "undefined"], [true, true, true, false, true, true]);
     assert.match(named["The model files"].says, /^none to start in .+[\\/]models$/); // the scratch copy's folder, whose name has a space
+    // The GPU and the CPU as the engine finds them (`keyhole-engine gpu`); the RAM the next start locks, the setting's or
+    // this PC's own figure for its file, not a fixed 24 GB; on Windows, what other programs hold of the GPU by the engine's
+    // English counters (`keyhole-engine watch --users`), each by its process's name: here the check's own, 2 GB.
+    assert.deepStrictEqual([named["The GPU"].ok, named["The GPU"].says, named["The CPU"].ok, named["The CPU"].says],
+        [true, "AMD Radeon RX 7900 GRE; 16.9 GB of it for the engine, through Vulkan", true, "AVX-512: the experts in RAM are computed on its fastest path"]);
+    assert.match(named["RAM"].says, /^[\d.]+ GB free of [\d.]+; a start of Qwen\S+ locks \d+ GB for experts, (this PC's own figure for it|as set)$/);
+    if (WINDOWS) assert.deepStrictEqual([named["Other programs on the GPU"].ok, named["Other programs on the GPU"].says], ["optional", "node 1907 MB"]);
+    // No Vulkan GPU: said, with what to install; the CPU's path still said.
+    process.env.FAKE_GPU = JSON.stringify({ error: "no Vulkan loader was found", simd: "avx2" });
+    await post("/api/app/check");
+    await until(s => s.app.checks?.lines && !s.app.checks.busy && s.app.checks.lines.some(l => l.what === "The GPU" && l.ok === false), "the look without a GPU");
+    delete process.env.FAKE_GPU;
+    const noGpu = Object.fromEntries(state.app.checks.lines.map(l => [l.what, l]));
+    assert.deepStrictEqual([noGpu["The GPU"].says, /^Install or update the GPU's driver|^Install the GPU's Vulkan driver/.test(noGpu["The GPU"].todo), noGpu["The CPU"].says],
+        ["no Vulkan GPU found: no Vulkan loader was found", true, "AVX2, no AVX-512: the experts in RAM are computed on the AVX2 path"]);
     if (process.platform === "win32") assert.match(named["GPU timeouts"].says, /^(none logged by Windows|\d+ logged by Windows|Windows' log could not)/);
     assert.strictEqual(named["The model files"].todo, "Download one on the Models page, or choose there the folder your model files are in.");
     // The model's file: no load has said what the drive gave it yet (the scripted engine says it only with FAKE_DRIVE);

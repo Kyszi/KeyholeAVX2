@@ -75,19 +75,26 @@
 //!       with the app (cli/job.rs).
 //!
 //!   engine gpu
-//!       The GPU the engine runs on, as one JSON object: its name, its memory, what the driver grants of it now, and
-//!       whether it is an integrated one (cli/tools.rs; the app on Linux asks, app/pc-linux.mjs).
+//!       The GPU the engine runs on, as one JSON object: its name, its memory, what the driver grants of it now, whether
+//!       it is an integrated one, and the path the CPU's kernels take on this processor (simd: avx512, avx2 or scalar);
+//!       where no GPU can be had, {"error": ..., "simd": ...} and status 1 (cli/tools.rs; the app asks, app/pc-linux.mjs).
 //!
 //!   engine watch PID [EVERY_MS]
 //!       What process PID puts on this PC and holds of it, a line of JSON every EVERY_MS (500): the GPU's load by it, the
 //!       CPU's, the drives' reads, its working set, its VRAM and the card's, by Windows' own counters, until PID ends or
 //!       the standard input closes (cli/watch.rs; the app's panels, app/pc.mjs). Reads no model; Windows only.
 //!
-//!   engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
+//!   engine watch --users
+//!       Every process's dedicated VRAM, one JSON line, `{"users":[{"pid":1234,"bytes":5678},...]}`, by the same counters'
+//!       English names (the app's look at what else holds the GPU, app/checks.mjs). Windows only.
+//!
+//!   engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]
 //!       What a start of MODEL would find, from the files' headers alone (no GPU, nothing loaded): its architecture and
 //!       packings, its n-gram table (in the file, from --ple, or missing), the tensors the load would repack in Q8_0,
-//!       the drafting head the flags choose and whether it fits, the vision file. With --json, one JSON object, for
-//!       the app's "Use own model" (cli/inspect.rs). Ends with status 1 where the start would stop.
+//!       whether it holds every setting and tensor the load reads, its tokenizer and the chat format's special tokens,
+//!       the drafting head the flags choose and whether it fits, the vision file, the warm-up trace given with --warm
+//!       and the values of serve's flags given after MODEL. With --json, one JSON object, for the app's "Use own model"
+//!       (cli/inspect.rs). Ends with status 1 where the start would stop.
 //!
 //! Every command that reads a model takes --ple FILE: the model's n-gram (engram, PLE) table from a file of its own,
 //! for the fine-tunes whose files leave it out (sources.rs). run, chat and serve take --mtp default|off|FILE and
@@ -101,6 +108,7 @@
 //! further tokens.
 
 use cli::chat::chat;
+use cli::flags::{count, flag, word};
 use cli::inspect::inspect;
 use cli::checks::{check, kernel_checks, servecheck, tokcheck};
 use cli::job::job;
@@ -133,21 +141,21 @@ fn run() -> io::Result<()> {
     }
     let flag = |name: &str, default: f64| flag(&args, name, default);
     let count = |name: &str, default: usize, least: usize, most: usize| count(&args, name, default, least, most);
-    let word = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).unwrap_or_else(|| panic!("{name} needs a value")).clone());
+    let word = |name: &str, what: &str| word(&args, name, what);
     match args.first().map(String::as_str) {
         Some("tokens") if args.len() == 3 || args.len() == 4 => tokens(Path::new(&args[1]), &args[2], args.get(3).map(Path::new)),
         Some("tokcheck") if args.len() >= 3 => tokcheck(Path::new(&args[1]), &args[2..]),
-        Some("check") if args.len() >= 3 => check(Path::new(&args[1]), Path::new(&args[2]), word("--small-ram").as_deref().map(Path::new)),
+        Some("check") if args.len() >= 3 => check(Path::new(&args[1]), Path::new(&args[2]), word("--small-ram", "a file")?.map(Path::new)),
         Some("keep") if args.len() >= 3 => keep(
             Path::new(&args[1]),
             Path::new(&args[2]),
             count("--ram", 8642, 0, usize::MAX)?,
             count("--vram", 2560, 0, usize::MAX)?,
             count("--prompt", 1000, 0, usize::MAX)?,
-            match word("--rule").as_deref() {
+            match word("--rule", "lru or worth")? {
                 None | Some("lru") => false,
                 Some("worth") => true,
-                Some(other) => panic!("--rule is lru or worth, not {other}"),
+                Some(other) => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("--rule is {other}: it takes lru or worth"))),
             },
             args.iter().any(|a| a == "--back"),
         ),
@@ -173,10 +181,10 @@ fn run() -> io::Result<()> {
             flag("--vram-gb", f64::INFINITY)?,
             flag("--ram-gb", 20.0)?,
             count("--ctx", 4096, 1, u32::MAX as usize)?,
-            word("--reasoning").as_deref(),
+            word("--reasoning", "a word (none, low, medium, high or xhigh)")?,
             count("--tokens", 1000, 0, usize::MAX)?,
             args.iter().any(|a| a == "--show-reasoning"),
-            ["--temperature", "--top-p", "--top-k"].map(|f| word(f).map(|v| v.parse().unwrap_or_else(|_| panic!("{f} needs a number")))),
+            [flag("--temperature", f64::NAN)?, flag("--top-p", f64::NAN)?, flag("--top-k", f64::NAN)?].map(|v| (!v.is_nan()).then_some(v)),
             flag("--seed", 1.0)? as u64,
         ),
         _ => {
@@ -184,7 +192,7 @@ fn run() -> io::Result<()> {
             eprintln!("       engine check MODEL.gguf CHECK.bin [--small-ram LEVELS.bin]");
             eprintln!("       engine keep TRACE.bin WARM.bin [--ram N] [--vram N] [--prompt N] [--rule lru|worth] [--back]");
             eprintln!("       engine kernels MODEL.gguf");
-            eprintln!("       engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]");
+            eprintln!("       engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]");
             eprintln!("       engine vision ...   (qwen4_vision.rs)");
             eprintln!("       engine tokens MODEL.gguf TEXT|@FILE [OUT.bin]");
             eprintln!("       engine tokcheck MODEL.gguf FILE.bin...");
@@ -194,52 +202,11 @@ fn run() -> io::Result<()> {
             eprintln!("       engine make head-q4|experts-iq4nl|uncensored-iq4nl IN OUT [--threads N]   (or IN --against REF [--tensors FROM..TO]: make.rs)");
             eprintln!("       engine job keep NAME | engine job run NAME PROGRAM [ARGS...]   (the app's tools: cli/job.rs)");
             eprintln!("       engine watch PID [EVERY_MS]   (what PID puts on this PC, for the app's panels: cli/watch.rs)");
+            eprintln!("       engine watch --users   (every process's dedicated VRAM, one JSON line: cli/watch.rs)");
             eprintln!("       run, chat and serve also take --no-wait K [--wanted W]: never wait for the SSD; --still: experts stay where they start;");
             eprintln!("       --head HEAD.gguf [--draft K] [--sure P]: write with the head that drafts further tokens (qwen4.rs); --batch N: a prompt N tokens at a time");
             eprintln!("       --mtp default|off|FILE, --no-mtp: the head chosen, one that does not fit left out (qwen4/mtp.rs); --ple FILE: the n-gram table from its own file (sources.rs)");
             std::process::exit(2);
         }
-    }
-}
-
-/// A flag's number, or `default` where the flag is not given; a flag without a number after it is an error that names it.
-fn flag(args: &[String], name: &str, default: f64) -> io::Result<f64> {
-    match args.iter().position(|a| a == name) {
-        None => Ok(default),
-        Some(i) => args.get(i + 1).and_then(|v| v.parse::<f64>().ok()).filter(|v| !v.is_nan()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{name} needs a number after it"))),
-    }
-}
-
-/// A flag's count, or `default` where the flag is not given: a whole number from `least` to `most`, or an error that names
-/// the flag (`--port 70000`, `--ctx 0`).
-fn count(args: &[String], name: &str, default: usize, least: usize, most: usize) -> io::Result<usize> {
-    let n = flag(args, name, default as f64)?;
-    match n.fract() == 0.0 && n >= least as f64 && n <= most as f64 {
-        true => Ok(n as usize),
-        false => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{name} is {n}: it takes a whole number from {least} to {most}"))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_flag_out_of_its_range_or_without_its_number_is_named() {
-        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
-        assert_eq!(count(&args("serve m w --port 8081 --ctx 32768"), "--port", 8080, 1, 65535).unwrap(), 8081);
-        assert_eq!(count(&args("serve m w"), "--ctx", 4096, 1, 1 << 32).unwrap(), 4096);
-        for (line, name, said) in [
-            ("serve m w --port 70000", "--port", "--port is 70000: it takes a whole number from 1 to 65535"),
-            ("serve m w --ctx 0", "--ctx", "--ctx is 0: it takes a whole number from 1"),
-            ("serve m w --ctx 1.5", "--ctx", "--ctx is 1.5"),
-            ("serve m w --ctx", "--ctx", "--ctx needs a number after it"),
-            ("serve m w --ctx --port", "--ctx", "--ctx needs a number after it"),
-        ] {
-            let e = count(&args(line), name, 1, 1, 65535).unwrap_err().to_string();
-            assert!(e.starts_with(said), "{line}: {e}");
-        }
-        assert_eq!(flag(&args("chat m w --ram-gb 12.5"), "--ram-gb", 20.0).unwrap(), 12.5);
-        assert!(flag(&args("chat m w --ram-gb"), "--ram-gb", 20.0).is_err());
     }
 }

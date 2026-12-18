@@ -15,7 +15,6 @@
 // settings. The first look of all only sets that time. Nothing that cannot be read is said.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
 
 /** What a LiveKernelEvent's code says, for the codes of a GPU's reset. */
 const CODES = { 141: "a GPU engine stopped answering", 117: "the display driver stopped answering" };
@@ -83,8 +82,9 @@ export function resets({ file, read = wevtutil }) {
             const texts = await Promise.all(QUERIES.map(([log, query]) => Promise.resolve(read(log, query(new Date(since).toISOString()))).catch(() => "")));
             found = parse(texts.join("\n")).filter(r => r.at >= since - 120000 && !r.ids.some(id => told.includes(id))); // a dump's minute may begin before the look
         }
+        // Written only into its folder as it is: one removed meanwhile (a check's scratch folder at the check's end, while a
+        // look at the logs was still under way) is not made again. The settings' folder is there from a start on.
         try {
-            fs.mkdirSync(path.dirname(file), { recursive: true });
             fs.writeFileSync(file + ".part", JSON.stringify({ at: now, ids: [...told, ...found.flatMap(r => r.ids)].slice(-256) }));
             fs.renameSync(file + ".part", file);
         } catch {}
