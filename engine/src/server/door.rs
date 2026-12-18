@@ -15,9 +15,11 @@
 //!                    turning the setting on or off needs no start of the engine, which would drop the context it holds.
 //!
 //! It also refuses what needs no model to refuse: a web page's request, another device's without the key (`http::refused`),
-//! one cut off or too large, an address there is not.
+//! one cut off or too large, an address there is not; and, with 503, a body the server has no room for while it holds
+//! those of the requests before it, or that comes beside as many others as it reads at once (`http::HELD_MOST`,
+//! `http::READ_AT_ONCE`).
 
-use super::http::{self, error, gone, read_request, reply};
+use super::http::{self, error, gone, read_request, reply, Bodies, Hold};
 use crate::json::{object, Json};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -40,13 +42,15 @@ pub(super) struct Asked {
     pub(super) to: To,
     pub(super) body: Vec<u8>,
     pub(super) taken: Instant, // when its connection was taken
+    _held: Hold,               // its body's bytes among those the server holds, until it is dropped
 }
 
-/// What the door says of the model without asking it.
+/// What the door says of the model without asking it, and the request bodies it holds.
 #[derive(Default)]
 struct Served {
     models: OnceLock<String>, // the answer to GET /v1/models, there once the model is loaded
     busy: AtomicBool,         // a request is with the model
+    bodies: Arc<Bodies>,      // those being read, those in the model's line and the one with the model
 }
 
 /// The network's other devices: the key their programs must send ("": none is let in), the door's port, whether its own
@@ -170,7 +174,7 @@ fn switch_lan(s: &TcpStream, body: &[u8], line: &Sender<Asked>, served: &Arc<Ser
 fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Served>, lan: &Arc<Lan>) {
     http::taken(&s);
     let key = lan.key.read().unwrap().clone();
-    let (method, path, body) = match read_request(&s, http::WAITS, &key) {
+    let (method, path, body, held) = match read_request(&s, http::WAITS, &key, &served.bodies) {
         Ok(request) => request,
         Err((status, message)) => {
             let kind = match status {
@@ -181,6 +185,10 @@ fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Serve
                 403 => {
                     eprintln!("a request refused: it came from a web page, or under a name that is not this PC's");
                     "permission_error"
+                }
+                413 | 503 => {
+                    eprintln!("a request refused: {message}"); // sizes and counts alone
+                    if status == 413 { "invalid_request_error" } else { "overloaded_error" }
                 }
                 _ => "invalid_request_error",
             };
@@ -214,5 +222,5 @@ fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Serve
             return;
         }
     };
-    let _ = line.send(Asked { s, to, body, taken });
+    let _ = line.send(Asked { s, to, body, taken, _held: held });
 }

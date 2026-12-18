@@ -49,7 +49,7 @@ pub fn report(model: &Path, args: &[String]) -> Json {
     let bytes: usize = g.tensors.values().map(|t| t.bytes()).sum();
     parts.push(("gb", Json::Number(format!("{:.2}", bytes as f64 / 1e9))));
     if arch != "qwen4exp" {
-        errors.push(format!("its architecture is {arch:?}: the engine runs qwen4exp (Qwen4-35B-A3B and Qwen3.8-Flash-Next, and fine-tunes of them)"));
+        errors.push(keyhole_engine::server::not_served(g.strings.get("general.architecture").map(String::as_str)));
         return finish(parts, errors, warnings);
     }
     // Its shape, and the model of the catalog it is (a fine-tune's file is of its base model's shape): what the app
@@ -143,8 +143,15 @@ fn finish(mut parts: Vec<(&str, Json)>, errors: Vec<String>, warnings: Vec<Strin
 fn plainly(r: &Json) -> String {
     let mut out = String::new();
     let field = |k: &str| r.get(k).map(Json::text).unwrap_or_default();
-    out += &format!("{}: {} ({}, {} GB)\n", field("name"), if r.get("ok") == Some(&Json::Bool(true)) { "the engine runs it" } else { "the engine would stop" }, field("architecture"), field("gb"));
-    out += &format!("  packings: {}\n", field("types"));
+    // A file whose header could not be read has no architecture, size or packings to say: its errors say why.
+    let about = match (r.get("architecture"), r.get("gb")) {
+        (Some(arch), Some(gb)) => format!(" ({}, {} GB)", arch.text(), gb.text()),
+        _ => String::new(),
+    };
+    out += &format!("{}: {}{about}\n", field("name"), if r.get("ok") == Some(&Json::Bool(true)) { "the engine runs it" } else { "the engine would stop" });
+    if r.get("types").is_some() {
+        out += &format!("  packings: {}\n", field("types"));
+    }
     if let Some(p) = r.get("ple") {
         out += &format!("  n-gram table: {}{}\n", p.get("status").map(Json::text).unwrap_or_default(), p.get("file").map_or(String::new(), |f| format!(", {} ({})", f.text(), p.get("type").map(Json::text).unwrap_or_default())));
     }
@@ -166,5 +173,8 @@ mod tests {
         let r = super::report(std::path::Path::new("no-such-model.gguf"), &[]);
         assert_eq!(r.get("ok"), Some(&keyhole_engine::json::Json::Bool(false)));
         assert!(r.get("errors").unwrap().to_string().contains("no-such-model.gguf"), "{r}");
+        // Its lines for a terminal say no architecture or size it does not have: they said "(,  GB)".
+        let lines = super::plainly(&r);
+        assert!(lines.starts_with("no-such-model: the engine would stop\n  error: ") && !lines.contains("GB") && !lines.contains("packings"), "{lines}");
     }
 }

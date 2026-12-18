@@ -22,11 +22,19 @@ const FEW_KEYS: usize = 16;
 
 impl Json {
     pub fn parse(text: &str) -> Result<Json, String> {
-        let mut p = Parser { s: text.as_bytes(), at: 0, depth: 0 };
-        let v = p.value()?;
+        Json::parse_within(text, usize::MAX).map_err(|e| e.expect("no bound on the values"))
+    }
+
+    /// `parse`, for text that may hold `most` values at most (each string, number, list, object, true, false and null
+    /// counts one, and a key does not): a text with more is refused at the first value past the bound, before the
+    /// parser holds the rest, with Err(None). A value takes some 50 bytes once parsed, beside a string's text, so a
+    /// list of zeros takes 25 times its text: the server bounds what a request's body may hold (server/request.rs).
+    pub fn parse_within(text: &str, most: usize) -> Result<Json, Option<String>> {
+        let mut p = Parser { s: text.as_bytes(), at: 0, depth: 0, values: most, over: false };
+        let v = p.value().map_err(|e| (!p.over).then_some(e))?;
         p.space();
         if p.at < p.s.len() {
-            return Err(p.error("text after the value"));
+            return Err(Some(p.error("text after the value")));
         }
         Ok(v)
     }
@@ -198,6 +206,8 @@ struct Parser<'a> {
     s: &'a [u8],
     at: usize,
     depth: usize,
+    values: usize, // how many more values the text may hold (`Json::parse_within`)
+    over: bool,    // it held more
 }
 
 impl Parser<'_> {
@@ -220,6 +230,11 @@ impl Parser<'_> {
 
     fn value(&mut self) -> Result<Json, String> {
         self.space();
+        if self.values == 0 {
+            self.over = true;
+            return Err(self.error("more values than the text may hold"));
+        }
+        self.values -= 1;
         let Some(&c) = self.s.get(self.at) else { return Err(self.error("the text ends where a value should be")) };
         match c {
             b'{' | b'[' => {
@@ -452,6 +467,22 @@ mod tests {
         let long = format!("\"{}\"", "QUJD+/9z".repeat(1000));
         assert_eq!(Json::parse(&long).unwrap().str().map(str::len), Some(8000));
         assert!(Json::parse(&format!("\"{}\u{1}\"", "a".repeat(20))).is_err());
+    }
+
+    /// A text with more values than its bound is refused at the first value past it, as such (Err(None)), and a text
+    /// with as many is read; a key is no value, and any other error is said as before, at the bound too.
+    #[test]
+    fn a_text_of_more_values_than_its_bound_is_refused_as_such() {
+        let zeros = |n: usize| format!("[{}]", vec!["0"; n].join(","));
+        assert_eq!(Json::parse_within(&zeros(9), 10).map(|v| v.to_string()), Ok(zeros(9))); // the list and nine zeros
+        assert_eq!(Json::parse_within(&zeros(10), 10), Err(None));
+        assert_eq!(Json::parse_within(r#"{"a": 1, "b": [true, null]}"#, 5).map(|v| v.to_string()), Ok(r#"{"a":1,"b":[true,null]}"#.into()));
+        assert_eq!(Json::parse_within(r#"{"a": 1, "b": [true, null]}"#, 4), Err(None));
+        assert!(matches!(Json::parse_within("[0,0,0", 4), Err(Some(e)) if e.contains("expected ',' or ']'")));
+        assert!(matches!(Json::parse_within("[0,0,0] x", 4), Err(Some(e)) if e.contains("text after the value")));
+        let t = std::time::Instant::now();
+        assert_eq!(Json::parse_within(&zeros(4 << 20), 1 << 20), Err(None));
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     }
 
     fn round(text: &str) -> String {

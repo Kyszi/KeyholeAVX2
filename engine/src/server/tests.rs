@@ -173,12 +173,12 @@ fn a_web_pages_body_is_not_held() {
     use std::io::Write;
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 400000000\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS, ""), Err((403, _))));
+    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err((403, _))));
     client.join().unwrap();
     // The same request from a program is read as before, and its body cut off is a 400.
     let head = "POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 400\r\n\r\n0123456789";
     let (s, client) = connection(move |mut c| c.write_all(head.as_bytes()).unwrap());
-    assert!(matches!(read_request(&s, WAITS, ""), Err((400, _))));
+    assert!(matches!(read_request(&s, WAITS, "", &Default::default()), Err((400, _))));
     client.join().unwrap();
 }
 
@@ -274,7 +274,7 @@ fn a_request_that_comes_slowly_is_refused_in_time() {
             }
         });
         let t = Instant::now();
-        let read = read_request(&s, [short, short], "");
+        let read = read_request(&s, [short, short], "", &Default::default());
         assert!(matches!(read, Err((400, _))) && t.elapsed() < 4 * short, "{fast:?}: {read:?} in {:?}", t.elapsed());
         drop(s);
         client.join().unwrap();
@@ -296,4 +296,147 @@ fn a_client_that_does_not_read_ends_the_reply() {
     assert!((0..100_000).try_for_each(|_| event(&s, &piece)).is_err() && t.elapsed() < Duration::from_secs(20));
     stop.send(()).unwrap();
     client.join().unwrap();
+}
+
+/// A body grows as it comes, never ahead of it: a client that announces 400 MB and sends 1 MiB has the server hold
+/// 2 MiB, where room for the whole announced body was made before a byte of it had come. A whole body is read as it was
+/// sent, in at most twice its bytes.
+#[test]
+fn a_body_grows_as_it_comes() {
+    use super::http::grow;
+    use std::io::Read;
+    let (mut came, mut body) = (std::io::repeat(b'x').take(1 << 20), vec![]);
+    let e = grow(&mut came, 400_000_000, &mut body).unwrap_err();
+    assert!(e.to_string().contains("cut off after 1048576 of its 400000000 bytes"), "{e}");
+    assert!(body.len() == 1 << 20 && body.capacity() <= 2 << 20, "{} bytes in room for {}", body.len(), body.capacity());
+    for n in [0, 1, 1 << 20, (1 << 20) + 1, 5_000_000] {
+        let sent: Vec<u8> = (0..n + 7).map(|i| (i * 31 % 251) as u8).collect();
+        let mut body = b"head".to_vec();
+        grow(&mut &sent[..], n, &mut body).unwrap();
+        assert!(body[4..] == sent[..n] && body.capacity() <= 2 * body.len() + (1 << 20), "{n}: room for {}", body.capacity());
+    }
+}
+
+/// The server holds `HELD_MOST` bytes of bodies at once, and reads `READ_AT_ONCE` bodies at once: a request past either
+/// is refused with 503 once its body has come, and is answered again once the others are done with. Before, every body
+/// was held whatever the others held: six connections that announced 500 MB each and sent 1 MB took 2.9 GB of the
+/// engine's RAM.
+#[test]
+fn the_server_holds_bodies_within_bounds() {
+    use super::http::{read_request, Bodies, HELD_MOST, READ_AT_ONCE};
+    use std::io::Write;
+    use std::sync::{mpsc::channel, Arc};
+    use std::time::Duration;
+    let bodies = Arc::new(Bodies::default());
+    let waits = [Duration::from_secs(10), Duration::from_secs(10)];
+    // A connection that announces `n` bytes and sends `sent` of them, then waits for a word before it closes; the
+    // server's read of it, on a thread of its own: the status or the body.
+    let open = |n: usize, sent: usize| {
+        let (close, wait) = channel::<()>();
+        let head = format!("POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {n}\r\n\r\n{}", "x".repeat(sent));
+        let (s, client) = connection(move |mut c| {
+            c.write_all(head.as_bytes()).unwrap();
+            _ = wait.recv();
+        });
+        let bodies = bodies.clone();
+        let read = std::thread::spawn(move || read_request(&s, waits, "", &bodies).map(|(_, _, body, hold)| (body, hold)));
+        (close, client, read)
+    };
+    let until = |want: (usize, usize)| {
+        let t = std::time::Instant::now();
+        while bodies.now() != want && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(bodies.now(), want);
+    };
+    // Two bodies as large as the server takes, each 1 KiB of it come: all the room there is. A third is refused.
+    let large: Vec<_> = (0..2).map(|_| open(HELD_MOST / 2, 1024)).collect();
+    until((HELD_MOST, 2));
+    let (close, client, read) = open(10, 10);
+    let refused = read.join().unwrap().map(|(body, _)| body);
+    assert!(matches!(&refused, Err((503, m)) if m.contains("no room")), "{refused:?}");
+    (close.send(()).unwrap(), client.join().unwrap());
+    // Once they are gone, a request is read whole, and holds its bytes until it is dropped.
+    for (close, client, read) in large {
+        close.send(()).unwrap();
+        assert!(matches!(read.join().unwrap(), Err((400, _))));
+        client.join().unwrap();
+    }
+    until((0, 0));
+    let (close, client, read) = open(10, 10);
+    let (body, hold) = read.join().unwrap().unwrap();
+    assert_eq!((body.as_slice(), bodies.now()), (&b"xxxxxxxxxx"[..], (10, 0)));
+    (drop(hold), close.send(()).unwrap(), client.join().unwrap());
+    until((0, 0));
+    // As many bodies as are read at once, that come slowly: the next is refused, and they keep their places.
+    let slow: Vec<_> = (0..READ_AT_ONCE).map(|_| open(10, 1)).collect();
+    until((10 * READ_AT_ONCE, READ_AT_ONCE));
+    let (close, client, read) = open(10, 10);
+    let refused = read.join().unwrap().map(|(body, _)| body);
+    assert!(matches!(&refused, Err((503, m)) if m.contains("at once")), "{refused:?}");
+    (close.send(()).unwrap(), client.join().unwrap());
+    for (close, client, read) in slow {
+        close.send(()).unwrap();
+        assert!(matches!(read.join().unwrap(), Err((400, _))));
+        client.join().unwrap();
+    }
+    until((0, 0));
+}
+
+/// A reply the engine fails in the middle of ends in its API's words: a stream with an error event and its end (each
+/// chunk whole, then the chunk of 0), a reply that does not stream with a 500. Before, a stream stopped where it was, and
+/// a request that did not stream had no answer at all.
+#[test]
+fn a_reply_that_fails_ends_in_its_apis_words() {
+    use super::{failure, Api};
+    use std::io::Read;
+    // A chunked body's chunks, and whether it ended with the chunk of 0.
+    fn chunks(mut t: &str) -> (Vec<String>, bool) {
+        let mut out = vec![];
+        while let Some((size, rest)) = t.split_once("\r\n") {
+            let n = usize::from_str_radix(size, 16).expect("a chunk's size");
+            if n == 0 {
+                return (out, rest == "\r\n");
+            }
+            assert_eq!(&rest[n..n + 2], "\r\n");
+            out.push(rest[..n].to_string());
+            t = &rest[n + 2..];
+        }
+        (out, false)
+    }
+    let said = |api: Api, stream: bool| {
+        let (send, got) = std::sync::mpsc::channel();
+        let (s, client) = connection(move |mut c| {
+            let mut all = String::new();
+            c.read_to_string(&mut all).unwrap();
+            send.send(all).unwrap();
+        });
+        failure(&s, api, stream, "the drive could not be read").unwrap();
+        drop(s);
+        client.join().unwrap();
+        got.recv().unwrap()
+    };
+    let (events, ended) = chunks(&said(Api::Chat, true));
+    assert!(ended, "{events:?}");
+    assert_eq!(events, [r#"data: {"error":{"message":"the drive could not be read","type":"server_error","param":null,"code":null}}"#.to_string() + "\n\n", "data: [DONE]\n\n".into()]);
+    let (events, ended) = chunks(&said(Api::Messages, true));
+    assert!(ended, "{events:?}");
+    assert_eq!(events, ["event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"the drive could not be read\"}}\n\n"]);
+    let whole = said(Api::Chat, false);
+    assert!(whole.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && whole.ends_with(r#"{"error":{"message":"the drive could not be read","type":"server_error","param":null,"code":null}}"#), "{whole}");
+    let whole = said(Api::Messages, false);
+    assert!(whole.starts_with("HTTP/1.1 500 Internal Server Error\r\n") && whole.ends_with(r#"{"type":"error","error":{"type":"api_error","message":"the drive could not be read"}}"#), "{whole}");
+}
+
+/// A call's id holds a number drawn at the engine's start: the ids of the first request's calls are not those of the
+/// first request after another start. They began again at `toolu_1_0` with every start before, and a conversation that
+/// went on after one held two calls of one id.
+#[test]
+fn call_ids_differ_from_one_start_to_the_next() {
+    use super::{call_id, drawn, Api};
+    assert_eq!(call_id(Api::Chat, 0xc0ffee, 3, 1), "call_00c0ffee_3_1");
+    assert_eq!(call_id(Api::Messages, 0xc0ffee, 3, 1), "toolu_00c0ffee_3_1");
+    let starts: Vec<u32> = (0..64).map(|_| drawn()).collect();
+    let ids: std::collections::BTreeSet<String> = starts.iter().map(|&start| call_id(Api::Messages, start, 1, 0)).collect();
+    assert_eq!(ids.len(), 64, "{starts:x?}");
 }

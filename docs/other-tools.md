@@ -28,6 +28,21 @@ works: a `ping` event in Anthropic's API, and since 0.1.19 a comment in OpenAI's
 skip), so that a proxy or a forwarder in between does not end a connection that says nothing. A request that does not
 stream hears nothing until its reply is whole: such a forwarder needs a timeout as long as the longest reply.
 
+What else a program may meet:
+
+- **503**, `overloaded_error`: the engine holds the bodies of other requests (1 GiB in all, by what their heads announce)
+  or reads eight at once. Send the request again once those are answered; clients retry a 503 by themselves.
+- **An error in the middle of a reply** (the drive, the GPU) ends a stream with an error event and its end: `data:
+  {"error": ...}` and `data: [DONE]` in OpenAI's API, `event: error` in Anthropic's. A reply that does not stream gets a
+  500. The next request is read whole.
+- **A call's id** holds a number drawn at the engine's start (`call_3f9a1c2b_1_0`, `toolu_3f9a1c2b_1_0`), so ids do not
+  repeat across starts. The engine pairs results with calls by their order, not by id.
+- **A call whose arguments are not a JSON object** (one the reply's limit cut, sent back as it came, or `""`) is taken
+  as a call with no parameters, as the models' templates take `""`.
+- **400 before the prompt is read** for a body of more JSON values than eight for each of the context's tokens, and
+  for a conversation of more text than a prompt of the context could hold ("prompt is too long: its text of N bytes
+  ..."): the context's tokens times 128 bytes, the longest of the vocabulary's tokens.
+
 ## From another device on the network
 
 Since 0.1.19 the programs of your network's other devices can use the model too. It is off unless you turn it on, and

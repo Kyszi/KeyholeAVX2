@@ -32,6 +32,11 @@ impl Fitted {
 /// The model's tensors of `layers` layers, each in a packing the load computes where it is, by repacking in Q8_0 those
 /// that are not (module documentation). Returns what it repacked; nothing for the files the engine was made for.
 pub fn fit(g: &mut Gguf, layers: usize) -> io::Result<Fitted> {
+    // A drafting head's own file (`mtp-*.gguf`) holds the head's block, the embedding and the output, and none of the
+    // model's layers. Given as the model, it was refused for a tensor of its own: "output.weight is Q4_0 [2048, 248320]".
+    if !g.tensors.keys().any(|k| k.starts_with("blk.0.")) && g.tensors.keys().any(|k| k.ends_with(".nextn.eh_proj.weight")) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the file is a drafting head, with none of the model's layers: give it after --head, and the model's own file as the model"));
+    }
     let mut fitted = Fitted::default();
     let layers = layers.min(g.tensors.len()); // a header may state any count of blocks: no more layers than it has tensors
     let typ = |g: &Gguf, name: &str| g.tensors.get(name).map(|t| t.typ);
@@ -181,5 +186,16 @@ mod tests {
         // A packing with no reading in Q8_0 (IQ4_NL where Q8_0 alone is computed) is refused, naming the tensor.
         let mut bad = header(3, &[("blk.0.attn_q.weight", gguf::IQ4_NL)]);
         assert!(fit(&mut bad, 3).err().unwrap().to_string().contains("blk.0.attn_q.weight is IQ4_NL"));
+    }
+
+    #[test]
+    fn a_drafting_head_given_as_the_model_is_said_to_be_one() {
+        // As mtp-Qwen4-35B-A3B-Q4_0.gguf holds it: the embedding, the output in Q4_0, and the head's block (40) alone.
+        let mut head = header(0, &[]);
+        for (name, typ) in [("token_embd.weight", gguf::Q4_0), ("output.weight", gguf::Q4_0), ("blk.40.nextn.eh_proj.weight", gguf::Q4_0), ("blk.40.attn_q.weight", gguf::Q4_0)] {
+            head.tensors.insert(name.into(), Tensor { dims: vec![256, 4], typ, offset: 0, file: PathBuf::new() });
+        }
+        let said = fit(&mut head, 40).err().unwrap().to_string();
+        assert!(said.contains("a drafting head") && said.contains("--head"), "{said}");
     }
 }

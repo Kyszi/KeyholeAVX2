@@ -24,7 +24,7 @@ pub fn serve(model: &Path, warm: &Path, port: u16, vram_gb: f64, ram_gb: f64, ct
     let door = Door::open(listener, key)?;
     let g = keyhole_engine::sources::read_model(model)?;
     keyhole_engine::sources::require_table(&g, model)?; // before the port's wait for a load that would stop
-    let format = server::Format::of(&g).map_err(io::Error::other)?; // before the model loads too
+    let format = server::Format::of(&g).map_err(|e| io::Error::other(format!("{}: {e}", model.display())))?; // before the model loads too
     let m = open_qwen(model, warm, vram_gb, ram_gb, ctx)?;
     let args: Vec<String> = std::env::args().collect();
     // --name NAME: the model's id in /v1/models and in every answer; else its file's name, a split's numbers left out.

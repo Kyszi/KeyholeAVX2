@@ -60,6 +60,10 @@ pub fn effort_in(template: Template, word: Option<&str>) -> Result<Option<&'stat
     }
 }
 
+/// How a render refused for text past the tokenizer's bound begins (`Prompt::done`): in the words of Anthropic's API for
+/// a prompt longer than the context, on which Claude Code shortens a conversation.
+pub const TOO_LONG: &str = "prompt is too long: its text of ";
+
 /// What the server writes to close a reply's thinking at its cap, as the template closes reasoning: a newline (left out
 /// when the reasoning ends in one), `</think>`, and the blank line after it.
 pub const CLOSE: &str = "\n</think>\n\n";
@@ -75,32 +79,65 @@ pub(super) fn trim(s: &str) -> &str {
 /// template's own special tokens are tokens (`template`); the conversation's text is all text (`text`), so a message
 /// that spells `<|im_end|>` is those characters. llama.cpp parses special tokens across the whole rendered prompt,
 /// the messages' text too: the two differ for such a message.
+///
+/// A render tokenizes no more text than the tokenizer's bound (`Tokenizer::bound`: what a prompt of the server's context
+/// could hold): past it, no more text is kept or tokenized, and the render is refused (`done`).
 struct Prompt<'a> {
     tok: &'a Tokenizer,
     ids: Vec<u32>,
     text: String,
+    said: usize, // the bytes of text this render was given
 }
 
-impl Prompt<'_> {
+impl<'a> Prompt<'a> {
+    fn new(tok: &'a Tokenizer) -> Prompt<'a> {
+        Prompt { tok, ids: vec![], text: String::new(), said: 0 }
+    }
+
+    /// Whether the text so far is within the tokenizer's bound.
+    fn within(&self) -> bool {
+        self.said <= self.tok.most_text().0
+    }
+
+    /// Text to tokenize at the next flush, within the bound.
+    fn add(&mut self, s: &str) {
+        self.said = self.said.saturating_add(s.len());
+        if self.within() {
+            self.text += s;
+        }
+    }
+
     fn flush(&mut self) {
-        self.ids.extend(self.tok.encode_text_kept(&self.text));
+        if self.within() {
+            self.ids.extend(self.tok.encode_text_kept(&self.text));
+        }
         self.text.clear();
+    }
+
+    /// The prompt's tokens, or the refusal of a conversation of more text than the bound.
+    fn done(mut self) -> Result<Vec<u32>, String> {
+        self.flush();
+        let (most, longest) = self.tok.most_text();
+        match self.within() {
+            true => Ok(self.ids),
+            false => Err(format!("{TOO_LONG}{} bytes is more than a context of {} tokens holds, at {longest} bytes a token at most", self.said, most / longest.max(1))),
+        }
     }
 
     /// What the template writes: the special tokens in it (`<|im_end|>`, `<tool_call>` ...) are the tokens.
     fn template(&mut self, mut s: &str) {
         while let Some((at, len, id)) = s.char_indices().find_map(|(i, _)| self.tok.special_at(&s[i..]).map(|(len, id)| (i, len, id))) {
-            self.text += &s[..at];
+            self.add(&s[..at]);
             self.flush();
             self.ids.push(id);
             s = &s[at + len..];
         }
-        self.text += s;
+        self.add(s);
     }
 
     /// What the conversation says: all of it is text.
     fn text(&mut self, s: &str) {
-        self.text += s;
+        self.add(s);
     }
 
     /// What a user's message or a tool's result says, trimmed as the template trims it, with each of its
@@ -139,6 +176,21 @@ impl Prompt<'_> {
     }
 }
 
+/// The parameters a call's arguments render as: the members of a JSON object. Arguments that are not one render as a
+/// call with no parameters. Both templates render so arguments of "" (Flash-Next's `tool_call.arguments != ''`,
+/// Qwen4-35B-A3B's none or a string that trims to nothing), and both raise an error for any other arguments that are no
+/// object. The server renders those as no parameters too, and refuses nothing: such arguments come from a call the
+/// reply's limit cut (the server's own `finish_reason` "length"), or from a client that keeps a call's arguments as the
+/// string it was sent, and the server renders the model's own tokens for that turn only while it still holds them. After
+/// an engine's start, or once another conversation has taken the context, every later request of that conversation was
+/// refused, since a client sends it whole each time.
+fn parameters(arguments: &str) -> Vec<(String, Json)> {
+    match Json::parse(arguments) {
+        Ok(Json::Object(members)) => members,
+        _ => vec![],
+    }
+}
+
 /// A tool as the template declares it (`tool | tojson`): in the shape llama.cpp gives the template, whatever
 /// the API's (a missing description is empty, missing parameters are {}).
 fn declare(t: &Tool) -> String {
@@ -156,7 +208,7 @@ pub fn render(tok: &Tokenizer, template: Template, messages: &[Message], tools: 
     if template == Template::Qwen4 {
         return render_qwen4(tok, messages, tools, effort, own);
     }
-    let mut p = Prompt { tok, ids: vec![], text: String::new() };
+    let mut p = Prompt::new(tok);
     let instructions = match (template, effort) {
         (Template::FlashNext, Some("xhigh")) => XHIGH,
         (Template::FlashNext, Some("low")) => LOW,
@@ -224,11 +276,7 @@ pub fn render(tok: &Tokenizer, template: Template, messages: &[Message], tools: 
                     p.template(if k > 0 { "\n<tool_call>\n<function=" } else if trim(content).is_empty() { "<tool_call>\n<function=" } else { "\n\n<tool_call>\n<function=" });
                     p.text(&call.name);
                     p.template(">\n");
-                    let arguments = match Json::parse(&call.arguments) {
-                        Ok(Json::Object(members)) => members,
-                        _ => return Err(format!("the arguments of a call to {} are not a JSON object: {}", call.name, call.arguments)),
-                    };
-                    for (key, value) in &arguments {
+                    for (key, value) in &parameters(&call.arguments) {
                         p.template("<parameter=");
                         p.text(key);
                         p.template(">\n");
@@ -257,8 +305,7 @@ pub fn render(tok: &Tokenizer, template: Template, messages: &[Message], tools: 
         }
     }
     p.template(if effort.is_some() { "<|im_start|>assistant\n<think>\n" } else { "<|im_start|>assistant\n<think>\n\n</think>\n\n" });
-    p.flush();
-    Ok(p.ids)
+    p.done()
 }
 
 /// Qwen4-35B-A3B's template's words for its tools, before their declarations and after them.
@@ -270,7 +317,7 @@ const QWEN4_FORMAT: &str = "</tools>\n\nIf you choose to call a function, use ex
 /// results is rendered in the order it was sent, where the template sorts a run whose results each name a call of
 /// the assistant's turn before by the order of those calls; and a picture is written as `said` writes one.
 fn render_qwen4(tok: &Tokenizer, messages: &[Message], tools: &[Tool], effort: Option<&str>, own: &mut dyn FnMut(&[u32], &Message) -> Option<Vec<u32>>) -> Result<Vec<u32>, String> {
-    let mut p = Prompt { tok, ids: vec![], text: String::new() };
+    let mut p = Prompt::new(tok);
     p.template("<|im_start|>system\nReasoning effort is set to ");
     p.template(effort.unwrap_or("off"));
     p.template(".");
@@ -306,11 +353,7 @@ fn render_qwen4(tok: &Tokenizer, messages: &[Message], tools: &[Tool], effort: O
                     p.template("<tool_call>\n<function=");
                     p.text(&call.name);
                     p.template(">\n");
-                    let arguments = match Json::parse(&call.arguments) {
-                        Ok(Json::Object(members)) => members,
-                        _ => return Err(format!("the arguments of a call to {} are not a JSON object: {}", call.name, call.arguments)),
-                    };
-                    for (key, value) in &arguments {
+                    for (key, value) in &parameters(&call.arguments) {
                         p.template("<parameter=");
                         p.text(key);
                         p.template(">\n");
@@ -332,6 +375,5 @@ fn render_qwen4(tok: &Tokenizer, messages: &[Message], tools: &[Tool], effort: O
         }
     }
     p.template(if effort.is_some() { "<|im_start|>assistant\n<think>" } else { "<|im_start|>assistant\n<think></think>" });
-    p.flush();
-    Ok(p.ids)
+    p.done()
 }

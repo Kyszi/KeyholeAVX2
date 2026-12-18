@@ -3,7 +3,7 @@
 
 use super::conversation::{Call, Message, Role, Tool};
 use super::format::Format;
-use super::pictures::{look, too_many, Eyes, GRID};
+use super::pictures::{look, too_many, Eyes, Unlooked, GRID};
 use super::shed::{after, rendered, shorten, Edge, Made, Rendered, Shed};
 use crate::gguf::{self, Gguf};
 use crate::json::Json;
@@ -150,7 +150,10 @@ pub fn prompt(tok: &Tokenizer, format: Format, body: &Json, own: Own, short: usi
 /// of pictures llama.cpp's server renders with the model's vision part (lab/qwenfixture.py `pictures`).
 pub fn prompt_seen(tok: &Tokenizer, format: Format, body: &Json, cap: usize) -> Result<Vec<u32>, String> {
     let (mut body, eyes) = (body.clone(), Eyes::new(PathBuf::new(), cap));
-    look(Some(&eyes), &mut body).map_err(too_many)?;
+    look(Some(&eyes), &mut body, &|| false).map_err(|e| match e {
+        Unlooked::Many(count) => too_many(count),
+        Unlooked::Gone => unreachable!("no client to go away"),
+    })?;
     prompt(tok, format, &body, &mut |_, _| None, 0).map(|(tokens, _, _)| tokens)
 }
 
@@ -190,10 +193,69 @@ pub fn sampling(g: &Gguf) -> (f64, f64, Option<usize>) {
     (g.floats.get("general.sampling.temp").copied().unwrap_or(1.0), g.floats.get("general.sampling.top_p").copied().unwrap_or(1.0), g.ints.get("general.sampling.top_k").map(|&k| k as usize))
 }
 
-/// A request's body as JSON, or what to refuse it with.
-pub(super) fn parse(body: &[u8]) -> Result<Json, String> {
-    let text = std::str::from_utf8(body).map_err(|_| "the body is not UTF-8".to_string())?;
-    Json::parse(text).map_err(|e| format!("the body is not JSON: {e}"))
+/// The JSON values a request's body may hold for each token of a context (`most_values`). A value of a conversation
+/// is a token of its prompt or more (a word of text, a number, a key of a tool's schema), but for the few that no
+/// template writes: a block's type, a call's id, `cache_control`, two or three a message. Eight for each token leaves
+/// that room several times over, and a history that `serve --shed` makes shorter than it was sent.
+const VALUES_PER_TOKEN: usize = 8;
+
+/// The most JSON values a request's body may hold where the context holds `ctx` tokens (`VALUES_PER_TOKEN`), and
+/// never fewer than for a context of 131,072 tokens. A value takes some 50 bytes of RAM once parsed, beside the text of
+/// a string: a body of 32 MB that held a list of 16 million zeros took 0.8 GB, and one of 512 MB would have taken
+/// 13 GB on the model's thread, where an allocation that fails ends the engine. At a context of 262,144 tokens the
+/// bound is 2,097,152 values, some 100 MB.
+pub(super) fn most_values(ctx: usize) -> usize {
+    VALUES_PER_TOKEN.saturating_mul(ctx.max(1 << 17))
+}
+
+/// Why a request was refused, for the server's log: a kind and its counts, and nothing else, so that no text of a
+/// request reaches the log (a refusal's message may quote a call's arguments, a role or a tool's name; it goes to the
+/// client alone).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Refused {
+    Body { bytes: usize },
+    Values { bytes: usize, most: usize },
+    Conversation { messages: usize },
+    Text { ctx: usize },
+    Context { prompt: usize, asked: Option<usize>, ctx: usize },
+    Pictures { pictures: usize },
+}
+
+impl Refused {
+    /// The log's words for it.
+    pub(super) fn line(&self) -> String {
+        match *self {
+            Refused::Body { bytes } => format!("its body of {bytes} bytes is not a request"),
+            Refused::Values { bytes, most } => format!("its body of {bytes} bytes holds more than {most} JSON values"),
+            Refused::Conversation { messages } => format!("its conversation of {messages} messages is not one the server renders"),
+            Refused::Text { ctx } => format!("its text is more than a context of {ctx} tokens holds, and was not tokenized"),
+            Refused::Context { prompt, asked: None, ctx } => format!("its prompt of {prompt} tokens does not fit a context of {ctx}"),
+            Refused::Context { prompt, asked: Some(asked), ctx } => format!("its prompt of {prompt} tokens and the {asked} it asks for do not fit a context of {ctx}"),
+            Refused::Pictures { pictures } => format!("its {pictures} pictures could not be seen"),
+        }
+    }
+}
+
+/// The kind of the refusal of a request of `messages` whose prompt could not be rendered, for a context of `ctx` tokens:
+/// text past what that context holds (`qwen::TOO_LONG`), or a conversation the server does not render.
+pub(super) fn unrendered(message: &str, messages: usize, ctx: usize) -> Refused {
+    match message.starts_with(qwen::TOO_LONG) {
+        true => Refused::Text { ctx },
+        false => Refused::Conversation { messages },
+    }
+}
+
+/// A request's body as JSON, for a context of `ctx` tokens; or the refusal's kind and its message. A body that holds
+/// more values than such a context's conversation could (`most_values`) is refused as the parser reaches the first
+/// value past the bound, before it holds the rest.
+pub(super) fn parse(body: &[u8], ctx: usize) -> Result<Json, (Refused, String)> {
+    let bytes = body.len();
+    let text = std::str::from_utf8(body).map_err(|_| (Refused::Body { bytes }, "the body is not UTF-8".to_string()))?;
+    let most = most_values(ctx);
+    Json::parse_within(text, most).map_err(|e| match e {
+        Some(e) => (Refused::Body { bytes }, format!("the body is not JSON: {e}")),
+        None => (Refused::Values { bytes, most }, format!("the body holds more than {most} JSON values (strings, numbers, lists and objects), more than a conversation for a context of {ctx} tokens holds")),
+    })
 }
 
 /// The request in `body`, its prompt rendered by `prompt` (the API's) with the model's turns `own` gives

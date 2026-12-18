@@ -120,6 +120,15 @@ of this page.
 - **Programs only, no web pages.** A request with an `Origin` header gets 403, and the server sends no CORS headers,
   so a client that runs inside a browser cannot use it (`results/client.md`, "A web page cannot reach the server"). It
   was not tested with a real browser.
+- **What a request may make the server hold is bounded** (`engine/src/server/http.rs`, `HELD_MOST` and
+  `READ_AT_ONCE`; `server/request.rs`, `most_values`; `tokenizer.rs`, `bound`). A body is 512 MB at most; the bodies held
+  at once (being read, waiting in the line, with the model) 1 GiB by what their heads announce, and eight are read at
+  once: a request past either gets 503 and may be sent again. A body may hold eight JSON values for each of the
+  context's tokens, and never fewer than 1,048,576; a conversation may hold as much text as a prompt of the context
+  could (its tokens times 128 bytes); more is refused with 400 before it is held whole or tokenized. The bounds were
+  chosen to leave room for any conversation that fits the context several times over, and for a history that `--shed`
+  makes shorter; no real client's requests were measured against them ([results/client.md](../results/client.md),
+  "Requests the server should not hold whole").
 - **At most 256 pictures in a request** where the server sees pictures (`--vision`): each new one is decoded and held
   at the size the encoder takes until the prompt's pictures are encoded, so a request with more is refused with a
   message that says so (`engine/src/server/pictures.rs`, `MOST_PICTURES`). A context of 262,144 tokens holds 255

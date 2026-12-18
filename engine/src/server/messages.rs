@@ -51,11 +51,10 @@
 use convert::{content, prompt, Blocks};
 use super::generate::Reply;
 use super::http::{reply, PING};
-use super::pictures::{look, too_many};
 use super::repeats::own;
-use super::request::{parse, Own};
+use super::request::{unrendered, Own, Refused};
 use super::shed::rendered;
-use super::Server;
+use super::{call_id, Api, Server};
 use crate::json::{object, Json};
 use std::io::{self, Write};
 use std::net::TcpStream;
@@ -71,13 +70,9 @@ fn refusal(message: &str) -> String {
 }
 
 /// One event of a stream, as one chunk of a chunked body; an event's name is its data's type.
-fn send(mut s: &TcpStream, data: &Json) -> io::Result<()> {
+pub(super) fn send(mut s: &TcpStream, data: &Json) -> io::Result<()> {
     let e = format!("event: {}\ndata: {data}\n\n", data.get("type").and_then(Json::str).unwrap_or(""));
     s.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
-}
-
-fn call_id(served: usize, k: usize) -> String {
-    format!("toolu_{served}_{k}")
 }
 
 /// Whether a prompt of `prompt` tokens and the `limit` tokens asked for at most (`max_tokens`) fit a
@@ -95,30 +90,6 @@ fn fits(prompt: usize, limit: usize, ctx: usize) -> Result<(), String> {
     }
 }
 
-/// Why a request was refused, for the server's log: a kind and its counts, and nothing else, so that no text of a
-/// request reaches the log (a refusal's message may quote a call's arguments, a role or a tool's name; it goes to the
-/// client alone).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Refused {
-    Body { bytes: usize },
-    Conversation { messages: usize },
-    Context { prompt: usize, asked: Option<usize>, ctx: usize },
-    Pictures { pictures: usize },
-}
-
-impl Refused {
-    /// The log's words for it.
-    fn line(&self) -> String {
-        match *self {
-            Refused::Body { bytes } => format!("its body of {bytes} bytes is not a request"),
-            Refused::Conversation { messages } => format!("its conversation of {messages} messages is not one the server renders"),
-            Refused::Context { prompt, asked: None, ctx } => format!("its prompt of {prompt} tokens does not fit a context of {ctx}"),
-            Refused::Context { prompt, asked: Some(asked), ctx } => format!("its prompt of {prompt} tokens and the {asked} it asks for do not fit a context of {ctx}"),
-            Refused::Pictures { pictures } => format!("its {pictures} pictures could not be seen"),
-        }
-    }
-}
-
 impl Server {
     pub(super) fn messages(&mut self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
         let ctx = self.m.ctx;
@@ -128,15 +99,11 @@ impl Server {
             eprintln!("a request refused: {}", kind.line());
             reply(s, 400, &refusal(message))
         };
-        let bytes = body.len();
         let t0 = std::time::Instant::now(); // with KEYHOLE_TIMES, what the request costs before its read
-        let mut body = match parse(body) {
-            Ok(body) => body,
-            Err(message) => return refuse(Refused::Body { bytes }, &message),
-        };
-        let looks = match look(self.eyes.as_ref(), &mut body) {
-            Ok(looks) => looks,
-            Err(pictures) => return refuse(Refused::Pictures { pictures }, &too_many(pictures)),
+        let (body, looks) = match self.looked(s, body) {
+            Ok(looked) => looked,
+            Err(Some((kind, message))) => return refuse(kind, &message),
+            Err(None) => return Ok(()), // the client has gone
         };
         let messages = match body.get("messages") {
             Some(Json::Array(list)) => list.len(),
@@ -150,10 +117,10 @@ impl Server {
                 Ok(()) => r,
                 Err(message) => return refuse(Refused::Context { prompt: r.prompt.len(), asked: (r.limit != usize::MAX).then_some(r.limit), ctx }, &message),
             },
-            Err(message) => return refuse(Refused::Conversation { messages }, &message),
+            Err(message) => return refuse(unrendered(&message, messages, ctx), &message),
         };
         self.served += 1;
-        let (id, served, stream, size, made) = (format!("msg_{}", self.served), self.served, r.stream, r.prompt.len(), r.made);
+        let (id, served, start, stream, size, made) = (format!("msg_{}", self.served), self.served, self.start, r.stream, r.prompt.len(), r.made);
         if std::env::var_os("KEYHOLE_TIMES").is_some() {
             let (parsed, read) = (t1.duration_since(t0).as_secs_f64(), t1.elapsed().as_secs_f64());
             let t2 = std::time::Instant::now();
@@ -192,16 +159,20 @@ impl Server {
         }
         self.moments.started = Some(Instant::now());
         let (mut blocks, mut sent) = (Blocks::default(), Instant::now()); // when an event last went out
-        let Reply { answer, finish, kept, written } = self.generate(s, r, &id, &mut |piece, calls| {
+        let replied = self.generate(s, r, &id, &mut |piece, calls| {
             let events = match piece {
                 _ if !stream => return true,
-                Some(piece) => blocks.push(piece, &call_id(served, calls.saturating_sub(1))),
+                Some(piece) => blocks.push(piece, &call_id(Api::Messages, start, served, calls.saturating_sub(1))),
                 None if sent.elapsed() >= PING => vec![object([("type", "ping".into())])],
                 None => return true,
             };
             sent = Instant::now();
             events.iter().all(|e| send(s, e).is_ok())
-        })?;
+        });
+        let Reply { answer, finish, kept, written } = match replied {
+            Ok(reply) => reply,
+            Err(e) => return self.failed(s, &id, Api::Messages, stream, e),
+        };
         if finish == "gone" {
             return Ok(());
         }
@@ -229,7 +200,7 @@ impl Server {
             ("type", "message".into()),
             ("role", "assistant".into()),
             ("model", model),
-            ("content", content(&answer, served)),
+            ("content", content(&answer, start, served)),
             ("stop_reason", stop.into()),
             ("stop_sequence", Json::Null),
             ("usage", usage(kept, output)),
@@ -242,14 +213,29 @@ impl Server {
     /// nothing: the server remembers a shed when it serves the request, and a client may count, send
     /// something else, and count again.
     pub(super) fn count_tokens(&self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
+        let (b, _) = match self.looked(s, body) {
+            Ok(looked) => looked,
+            Err(Some((kind, message))) => {
+                eprintln!("a count refused: {}", kind.line());
+                return reply(s, 400, &refusal(&message));
+            }
+            Err(None) => return Ok(()), // the client has gone
+        };
+        let messages = match b.get("messages") {
+            Some(Json::Array(list)) => list.len(),
+            _ => 0,
+        };
         let turns: Own = &mut |before, m| own(&self.turns, &self.held, before, m);
-        match self.looked(body).and_then(|(b, _)| rendered(self.shed, self.edge, &mut |short| prompt(&self.tok, self.format, &b, &mut *turns, short))) {
+        match rendered(self.shed, self.edge, &mut |short| prompt(&self.tok, self.format, &b, &mut *turns, short)) {
             Ok(((p, ..), _, made)) => {
                 let mut count = vec![("input_tokens".to_string(), Json::from(p.len()))];
                 count.extend(made.map(|made| ("keyhole_shed".to_string(), made.json())));
                 reply(s, 200, &Json::Object(count).to_string())
             }
-            Err(message) => reply(s, 400, &refusal(&message)),
+            Err(message) => {
+                eprintln!("a count refused: {}", unrendered(&message, messages, self.m.ctx).line());
+                reply(s, 400, &refusal(&message))
+            }
         }
     }
 }

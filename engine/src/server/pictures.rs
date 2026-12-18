@@ -1,12 +1,14 @@
 //! Pictures in a request: looked at, sized, and seen with the model's vision part (`serve --vision`; the
 //! documentation of `server.rs`).
 
-use super::request::parse;
+use super::http::gone;
+use super::request::{parse, Refused};
 use super::Server;
 use crate::json::Json;
 use crate::qwen4::Picture;
 use crate::qwen4_vision::{self as vision, Vision};
 use std::io;
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
@@ -60,6 +62,13 @@ pub(super) const MOST_PICTURES: usize = 256;
 /// The refusal of a request with `count` pictures, more than `MOST_PICTURES`.
 pub(super) fn too_many(count: usize) -> String {
     format!("a request may hold at most {MOST_PICTURES} pictures, and this one holds {count}")
+}
+
+/// Why `look` did not look at every picture of a request.
+#[derive(Debug, PartialEq)]
+pub(super) enum Unlooked {
+    Many(usize), // more pictures than `MOST_PICTURES`, counted before any was decoded
+    Gone,        // the client went away while they were decoded
 }
 
 /// The bytes of base64 text (RFC 4648, either alphabet), its padding and line breaks left out; None if
@@ -180,7 +189,14 @@ fn pictures_in(content: &mut Json, each: &mut dyn FnMut(&mut Json)) {
 /// cap) gets the grid [0, 0] and is a line of text, as every picture is without `eyes`: a request is not
 /// refused for what a tool returned. A request with more than `MOST_PICTURES` pictures for `eyes` is: the
 /// count, before any picture is decoded.
-pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json) -> Result<Vec<Look>, usize> {
+///
+/// A picture is decoded once a request, by the hash of its bytes: its other copies in the request (a client that
+/// sends one screenshot several times, or a conversation that holds it twice) take the first's grid and carry no
+/// pixels, and `Server::see` encodes it once. Each copy was decoded, resized and encoded before. One that could not be
+/// read is tried once too. Before each decode `gone` is asked whether the client has gone; if it has, no other picture
+/// is decoded (`Unlooked::Gone`): a new picture of 100 megapixels took 0.21 s to decode with Windows' decoder, and its
+/// resize is reckoned at 0.3 s more, so 256 of them would hold the model's thread for about two minutes.
+pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json, gone: &dyn Fn() -> bool) -> Result<Vec<Look>, Unlooked> {
     let mut looks = vec![];
     let Some(Json::Array(messages)) = member(body, "messages") else { return Ok(looks) };
     let sees = |m: &Json| eyes.filter(|_| matches!(m.get("role").and_then(Json::str), Some("user" | "tool")));
@@ -191,30 +207,41 @@ pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json) -> Result<Vec<Look>, us
         }
     }
     if count > MOST_PICTURES {
-        return Err(count);
+        return Err(Unlooked::Many(count));
     }
+    // The pictures this request decoded, by hash: each one's grid, or None where it could not be read.
+    let (mut decoded, mut left): (Vec<(u64, Option<[usize; 2]>)>, bool) = (vec![], false);
     for m in messages {
         let sees = sees(&*m);
         let Some(content) = member(m, "content") else { continue };
         pictures_in(content, &mut |part| {
             let read = sees.and_then(|eyes| {
                 let text = picture_text(part)?;
-                // A picture the server holds rows of, by its text where it has decoded that text before (`TEXTS`).
-                if let Some((hash, p)) = known(text).and_then(|hash| eyes.seen.iter().find(|(h, _)| *h == hash)) {
-                    return Some(Look { hash: *hash, grid: [p.nx, p.ny], pixels: None });
+                // Its grid, where the server holds its rows or this request decoded it already; Some(None) if it could not be read.
+                let had = |hash: u64| match eyes.seen.iter().find(|(h, _)| *h == hash) {
+                    Some((_, p)) => Some(Some([p.nx, p.ny])),
+                    None => decoded.iter().find(|(h, _)| *h == hash).map(|&(_, grid)| grid),
+                };
+                // By its text where the server has decoded that text before (`TEXTS`).
+                if let Some((hash, grid)) = known(text).and_then(|hash| Some((hash, had(hash)?))) {
+                    return Some(Look { hash, grid: grid?, pixels: None });
                 }
                 let bytes = base64(text)?;
                 let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)); // FNV-1a
                 remember(text, hash);
-                if let Some((_, p)) = eyes.seen.iter().find(|(h, _)| *h == hash) {
-                    return Some(Look { hash, grid: [p.nx, p.ny], pixels: None });
+                if let Some(grid) = had(hash) {
+                    return Some(Look { hash, grid: grid?, pixels: None });
                 }
-                let (w, h, rgb) = vision::decode(&bytes).ok()?;
-                let (w2, h2) = vision::target_size(w, h, vision::MIN_TOKENS, eyes.cap);
-                if w2 / 32 * (h2 / 32) > eyes.cap {
+                left = left || gone();
+                if left {
                     return None;
                 }
-                let rgb = if (w2, h2) == (w, h) { rgb } else { vision::resize(&rgb, w, h, w2, h2) };
+                let sized = vision::decode(&bytes).ok().and_then(|(w, h, rgb)| {
+                    let (w2, h2) = vision::target_size(w, h, vision::MIN_TOKENS, eyes.cap);
+                    (w2 / 32 * (h2 / 32) <= eyes.cap).then(|| (w2, h2, if (w2, h2) == (w, h) { rgb } else { vision::resize(&rgb, w, h, w2, h2) }))
+                });
+                decoded.push((hash, sized.as_ref().map(|&(w2, h2, _)| [w2 / 32, h2 / 32])));
+                let (w2, h2, rgb) = sized?;
                 Some(Look { hash, grid: [w2 / 32, h2 / 32], pixels: Some((w2, h2, rgb)) })
             });
             let Json::Object(members) = part else { return };
@@ -225,6 +252,9 @@ pub(super) fn look(eyes: Option<&Eyes>, body: &mut Json) -> Result<Vec<Look>, us
             }
             looks.extend(read);
         });
+    }
+    if left {
+        return Err(Unlooked::Gone);
     }
     Ok(looks)
 }
@@ -277,10 +307,13 @@ impl Server {
         let at = places(prompt, m.image_token, &looks)?;
         let (gpu, t0, new) = (m.gpu(), Instant::now(), looks.iter().filter(|l| l.pixels.is_some()).count());
         let (mut read_s, mut peak, before) = (None, None, gpu.vram());
-        let mut pictures = vec![];
+        let mut pictures: Vec<Picture> = vec![];
         for (l, &at) in looks.iter().zip(&at) {
-            let rows = match (&l.pixels, eyes.seen.iter().find(|(h, _)| *h == l.hash)) {
-                (None, Some((_, p))) => p.rows.clone(),
+            // Rows the server holds, or those of a copy before this one in the request (`look`: the first carries the pixels).
+            let held = eyes.seen.iter().find(|(h, _)| *h == l.hash).map(|(_, p)| p.rows.clone());
+            let held = held.or_else(|| looks.iter().zip(&pictures).find(|(k, _)| k.hash == l.hash).map(|(_, p)| p.rows.clone()));
+            let rows = match (&l.pixels, held) {
+                (None, Some(rows)) => rows,
                 (Some((w, h, rgb)), _) => {
                     if eyes.vision.is_none() {
                         let vision = Vision::open(&eyes.file, gpu, eyes.cap).map_err(|e| format!("the vision part could not be read: {e}"));
@@ -316,11 +349,18 @@ impl Server {
         Ok((pictures, marks))
     }
 
-    /// A request's body, its pictures looked at (`look`).
-    pub(super) fn looked(&self, body: &[u8]) -> Result<(Json, Vec<Look>), String> {
-        let mut body = parse(body)?;
-        let looks = look(self.eyes.as_ref(), &mut body).map_err(too_many)?;
-        Ok((body, looks))
+    /// A request's body, its pictures looked at (`look`); or why not: the refusal's kind for the log and its message for
+    /// the client, or None where the client went away while its pictures were decoded (the log says so).
+    pub(super) fn looked(&self, s: &TcpStream, body: &[u8]) -> Result<(Json, Vec<Look>), Option<(Refused, String)>> {
+        let mut body = parse(body, self.m.ctx).map_err(Some)?;
+        match look(self.eyes.as_ref(), &mut body, &|| gone(s)) {
+            Ok(looks) => Ok((body, looks)),
+            Err(Unlooked::Many(pictures)) => Err(Some((Refused::Pictures { pictures }, too_many(pictures)))),
+            Err(Unlooked::Gone) => {
+                eprintln!("a request dropped: its client went away while its pictures were decoded");
+                Err(None)
+            }
+        }
     }
 }
 
@@ -328,7 +368,7 @@ impl Server {
 /// ms, the best of three: the body parsed, its pictures looked at by their bytes (each decoded from base64 and
 /// hashed, as before `TEXTS`), and looked at by their texts (`TEXTS`). The same looks both ways.
 pub fn picture_costs(body: &[u8]) -> [f64; 3] {
-    let json = parse(body).expect("the body");
+    let json = parse(body, usize::MAX).expect("the body");
     // Each of three runs on a copy of the body made before its clock starts; the least.
     let best = |f: &mut dyn FnMut(Json)| (0..3).map(|_| {
         let copy = json.clone();
@@ -336,16 +376,16 @@ pub fn picture_costs(body: &[u8]) -> [f64; 3] {
         f(copy);
         1e3 * t.elapsed().as_secs_f64()
     }).fold(f64::INFINITY, f64::min);
-    let parsed = best(&mut |_| drop(std::hint::black_box(parse(body).expect("the body"))));
+    let parsed = best(&mut |_| drop(std::hint::black_box(parse(body, usize::MAX).expect("the body"))));
     let mut eyes = Eyes::new(PathBuf::new(), PICTURE_TOKENS);
-    let first = look(Some(&eyes), &mut json.clone()).expect("pictures the server takes");
+    let first = look(Some(&eyes), &mut json.clone(), &|| false).expect("pictures the server takes");
     eyes.seen = first.iter().map(|l| (l.hash, Picture { at: 0, nx: l.grid[0], ny: l.grid[1], rows: Default::default() })).collect();
     let bytes = best(&mut |mut copy| {
         TEXTS.lock().expect("the texts").clear();
-        _ = std::hint::black_box(look(Some(&eyes), &mut copy));
+        _ = std::hint::black_box(look(Some(&eyes), &mut copy, &|| false));
     });
-    let texts = best(&mut |mut copy| drop(std::hint::black_box(look(Some(&eyes), &mut copy))));
-    let again: Vec<u64> = look(Some(&eyes), &mut json.clone()).expect("pictures the server takes").iter().map(|l| l.hash).collect();
+    let texts = best(&mut |mut copy| drop(std::hint::black_box(look(Some(&eyes), &mut copy, &|| false))));
+    let again: Vec<u64> = look(Some(&eyes), &mut json.clone(), &|| false).expect("pictures the server takes").iter().map(|l| l.hash).collect();
     assert_eq!(again, first.iter().map(|l| l.hash).collect::<Vec<u64>>(), "the same pictures by their texts");
     [parsed, bytes, texts]
 }
@@ -383,12 +423,13 @@ mod tests {
             let (w2, h2) = vision::target_size(w, h, vision::MIN_TOKENS, 64);
             assert_eq!((w2, h2), sized);
             let encoders = if (w2, h2) == (w, h) { rgb.clone() } else { vision::resize(&rgb, w, h, w2, h2) };
-            let looks = look(Some(&eyes), &mut request("user", &base64_of(&file), 2)).unwrap();
+            let looks = look(Some(&eyes), &mut request("user", &base64_of(&file), 2), &|| false).unwrap();
             assert_eq!(looks.len(), 2);
             for l in &looks {
                 assert_eq!(l.grid, [w2 / 32, h2 / 32]);
-                assert!(l.pixels == Some((w2, h2, encoders.clone())), "{w} x {h}: the pixels the encoder took before");
             }
+            assert!(looks[0].pixels == Some((w2, h2, encoders.clone())), "{w} x {h}: the pixels the encoder took before");
+            assert!(looks[1].pixels.is_none(), "{w} x {h}: the second copy is not decoded again");
         }
     }
 
@@ -398,9 +439,9 @@ mod tests {
     fn a_requests_pictures_have_a_cap() {
         const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let eyes = Eyes::new(PathBuf::new(), 1024);
-        let count = |eyes: Option<&Eyes>, role: &str, n: usize| look(eyes, &mut request(role, DOT, n)).map(|l| l.len());
+        let count = |eyes: Option<&Eyes>, role: &str, n: usize| look(eyes, &mut request(role, DOT, n), &|| false).map(|l| l.len());
         assert_eq!(count(Some(&eyes), "user", MOST_PICTURES), Ok(MOST_PICTURES));
-        assert_eq!(count(Some(&eyes), "user", MOST_PICTURES + 1), Err(MOST_PICTURES + 1));
+        assert_eq!(count(Some(&eyes), "user", MOST_PICTURES + 1), Err(Unlooked::Many(MOST_PICTURES + 1)));
         assert_eq!(count(None, "user", MOST_PICTURES + 1), Ok(0));
         assert_eq!(count(Some(&eyes), "assistant", MOST_PICTURES + 1), Ok(0));
         assert_eq!(too_many(300), "a request may hold at most 256 pictures, and this one holds 300");

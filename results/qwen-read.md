@@ -3441,17 +3441,18 @@ What an exact way past them would take, estimated and not built:
 The engine takes NVIDIA's units without being asked (`mma::WIDE_BY_DEFAULT`), wherever the load's own check gives every
 output the CPU's bits; `KEYHOLE_MMA=0` keeps them off, and Flash-Next's words keep them off as on AMD's cards. As the
 laptop's numbers give:
-- **The shapes**: a run's products in workgroups of 64 rows by 64 positions with tiles of 2 × 2 (`mma::WIDE_SHAPE`), the
-  experts by expert in 128 by 32 with 2 × 2 (`mma::WIDE_MANY`): the shape search's choices, of those within 3% of the
-  fastest the one with the most workgroups.
+- **The shapes**: a run's products in workgroups of 64 rows by 64 positions with tiles of 2 × 1 (`mma::WIDE_SHAPE`), the
+  experts by expert in 128 by 32 with 2 × 2 (`mma::WIDE_MANY`). The laptop's search chose tiles of 2 × 2, with which the runs
+  here were made; an RTX 3090's chose 2 × 1, which takes 0.4 to 1.7% longer on the laptop where 2 × 2 takes 20 to 23% longer
+  on the 3090 ([rtx3090.md](rtx3090.md), "The shapes, on two cards"). Both chose 128 × 32 with 2 × 2 for the experts.
 - **From how many positions**: a run's products from 512 on (`KEYHOLE_MMA_FROM`), where the units took 19.2 us a position
   for the read's kernels' 22.9 (at 150, 32.6 for 24.4); the experts by expert from 1,024 on (`mma::WIDE_MANY_FROM`,
   `KEYHOLE_MMA_MANY_FROM`), 1.36 us a pair for 1.55 there, 1.93 for 1.71 at 512.
 - **UD-IQ4_XS's experts by expert** on the units too (`mma::WIDE_OVER_ROWS`; on AMD's units they keep their row kernel):
   1.12 us a pair in the long read for the row kernel's 1.51, and 1.18 for 1.45 in pieces of 2,048 alone.
 
-The laptop's reads of 549.53 and 550.67, and of 576.34 to 580.62 tok/s, ran with these. The words of AMD's kernels, and
-what AMD's units take, are as before.
+The laptop's reads of 549.53 and 550.67, and of 576.34 to 580.62 tok/s, ran with these, but with tiles of 2 × 2. The words of
+AMD's kernels, and what AMD's units take, are as before.
 
 ### On this card, against a read's kernels
 
@@ -3493,9 +3494,9 @@ each pair of runs and the same first 24 between the two.
 
 ### Not done, not checked
 
-- One NVIDIA card has run the units: an RTX 3070 Laptop GPU, driver 616.92. Another card's or driver's units are taken
-  only where the load's check gives every output the CPU's bits; their speed there is not measured, and the shapes are
-  the laptop's (of those within 3% of its fastest, the one with the most workgroups, for cards of more SMs).
+- Two NVIDIA cards have run the units: an RTX 3070 Laptop GPU (driver 616.92) and an RTX 3090 (driver 621.01,
+  [rtx3090.md](rtx3090.md), "The matrix units on the RTX 3090"). Another card's or driver's units are taken only where the
+  load's check gives every output the CPU's bits; their speed there is not measured, and the shapes are the two cards'.
 - On the laptop the 46-token gates print other hashes than this PC's, with the units and without them (NVIDIA's other
   kernels round otherwise from the first layer on); the picks and the KL are the reference's. The hashes of record are
   this PC's.

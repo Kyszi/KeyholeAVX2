@@ -1,10 +1,9 @@
 //! A request of the Messages API as the conversation the server renders, and a reply as the API's blocks.
 
-use super::call_id;
 use crate::json::{object, Json};
 use crate::qwen;
 use crate::server::conversation::{Call, Event, Message, Role, Tool};
-use crate::server::{format::Format, generate::Answer, request::{self, Own}, shed::{after, shorten, Rendered}};
+use crate::server::{call_id, format::Format, generate::Answer, request::{self, Own}, shed::{after, shorten, Rendered}, Api};
 use crate::tokenizer::Tokenizer;
 
 /// The signature of every thinking block written. The API's is a check on the reasoning; nothing here
@@ -186,8 +185,9 @@ impl Blocks {
     }
 }
 
-/// A reply's blocks, whole: its reasoning, its text, its calls (`served` numbers the request, for the calls' ids).
-pub(super) fn content(answer: &Answer, served: usize) -> Json {
+/// A reply's blocks, whole: its reasoning, its text, its calls (`start` and `served`, the number drawn at the engine's
+/// start and the request's, for the calls' ids: `call_id`).
+pub(super) fn content(answer: &Answer, start: u32, served: usize) -> Json {
     let mut blocks = vec![];
     if !answer.reasoning.is_empty() {
         blocks.push(object([("type", "thinking".into()), ("thinking", answer.reasoning.as_str().into()), ("signature", SIGNATURE.into())]));
@@ -198,7 +198,7 @@ pub(super) fn content(answer: &Answer, served: usize) -> Json {
     for (k, c) in answer.calls.iter().enumerate() {
         // Arguments that are not JSON go out as the model wrote them, as a string, for the client to refuse.
         let input = Json::parse(&c.arguments).unwrap_or_else(|_| c.arguments.as_str().into());
-        blocks.push(object([("type", "tool_use".into()), ("id", call_id(served, k).into()), ("name", c.name.as_str().into()), ("input", input)]));
+        blocks.push(object([("type", "tool_use".into()), ("id", call_id(Api::Messages, start, served, k).into()), ("name", c.name.as_str().into()), ("input", input)]));
     }
     Json::Array(blocks)
 }

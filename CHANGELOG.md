@@ -72,14 +72,40 @@
   has their bits: int8 by int8 products of 16 × 16 × 32 in subgroups of 32, which every NVIDIA driver lists
   (`engine/src/mma.rs`, `mma::Units`). They are taken at the load only once one product of every kind has given every
   output the CPU's bits (`engine/src/mma/check.rs`, 17 ms on an RTX 3070 Laptop GPU); on any other bits they stay off and
-  the load says why. On that laptop a text of 8,192 tokens read at 549.53 and 550.67 tok/s with them for 391.90 without,
-  every read the same numbers where the same experts are in VRAM. A run's products take them from 512 positions on, the
+  the load says why. On that laptop a text of 8,192 tokens read at 549.53 and 550.67 tok/s with them for 391.90 without, and on
+  an RTX 3090 at 1,302.31 and 1,314.45 for 687.60, every read the same numbers where the same experts are in VRAM, and the two
+  cards' bits the same as each other's. A run's products take them from 512 positions on, the
   experts by expert (UD-IQ4_XS's too) in pieces from 1,024 on (`KEYHOLE_MMA_MANY_FROM`); `KEYHOLE_MMA=0` keeps them off,
   `KEYHOLE_MMA_SHAPE` and `KEYHOLE_MMA_MANY` give their workgroups' shapes. The first load after the update compiles their
   kernels once, some 12 s more on the laptop. AMD's kernels are the same to the word, and every gate prints its hash.
   `kbench mma exact` holds every kind of the units' kernel against the CPU's arithmetic bit for bit; `kbench mma read`,
   `shapes` and `parts` time them against a read's kernels and by their parts ([results/qwen-read.md](results/qwen-read.md),
   "A long piece's products on NVIDIA's matrix units").
+- **A call whose arguments are not a JSON object is rendered, not refused.** A call the reply's limit cut, sent back as it
+  was written, or arguments a client keeps as `""`, render as a call with no parameters, as both models' templates
+  render `""`. After an engine's start, or once another conversation had taken the context, such a call had every later
+  request of its conversation refused with 400 (`engine/src/qwen/template.rs`; [results/client.md](results/client.md),
+  "Requests the server should not hold whole").
+- **What a request makes the engine hold is bounded.** A body grows as it comes, where room for all a head announced was
+  made at once: six connections that announced 500 MB each and sent 1 MB took 2,867 MB of RAM, and take 4 MB. The
+  bodies held at once (being read, waiting, with the model) may come to 1 GiB, and eight are read at once; a request
+  past either gets 503 and may be sent again. A body of more JSON values than eight for each of the context's tokens is
+  refused as the parser reaches the bound (16 million zeros in an ignored member took 944 MB), and a conversation of
+  more text than a prompt of the context could hold is refused before it is tokenized, in the words on which Claude
+  Code shortens a conversation. Tokenizing holds no piece of a text as a string of its own: a count of 10 MB of digits
+  takes 200 MB where it took 810 (`engine/src/server/http.rs`, `json.rs`, `tokenizer.rs`).
+- **An error of the engine in the middle of a reply ends it in the API's words**: a stream with an error event and its end
+  (`data: {"error": ...}` and `data: [DONE]` in OpenAI's API, `event: error` in Anthropic's), a reply that does not
+  stream with a 500, and the context is read whole at the next request. Before, a stream stopped in the middle and a
+  request that did not stream got no answer.
+- **Calls' ids differ from one start of the engine to the next** (`call_3f9a1c2b_1_0`, `toolu_3f9a1c2b_1_0`): they
+  began again at `toolu_1_0`, and a conversation that went on after a start held two calls of one id.
+- **A picture sent several times in one request is decoded and encoded once**: four copies of a picture of 1,600 x 1,200
+  took 3.25 s where they took 4.65. A picture with a side of 0, which the decoder off Windows could give, is one that
+  could not be read, where it made the engine ask for 2^64 bytes.
+- **The log has a line for every refused request of chat completions and of counts** (kinds and counts, no text), and
+  plainer words for a vision file or a drafting head given as the model; `engine inspect` on a file it cannot read no
+  longer heads its lines with "(,  GB)".
 
 ## 0.1.19 (2026-12-18)
 

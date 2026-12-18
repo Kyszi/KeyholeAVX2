@@ -1098,10 +1098,11 @@ pub const WIDE: Units = Units { wave: 32, held: 8, inner: 32, at_once: true, sig
 pub const WIDE_ON_AMD: Units = Units { at_once: true, signed: true, ..AMD };
 
 /// The shapes `WIDE` units take unless KEYHOLE_MMA_SHAPE and KEYHOLE_MMA_MANY give others: a run's products and the experts
-/// by expert. An RTX 3070 Laptop GPU's search (`kbench mma shapes` on UD-IQ4_XS's products): 64 x 64 with tiles of 2 x 2
-/// within 3% of the fastest, of the most workgroups where it has the fewest, so that a card of more SMs is kept as busy;
-/// 128 x 32 with tiles of 2 x 2 the fastest for the experts (results/qwen-read.md, "The RTX 3070 Laptop GPU's second run").
-pub const WIDE_SHAPE: Shape = Shape { rt: 64, pt: 64, tr: 2, tp: 2 };
+/// by expert. By the shape searches (`kbench mma shapes` on UD-IQ4_XS's products) of two cards: 64 x 64 with tiles of 2 x 1,
+/// an RTX 3090's choice, where tiles of 2 x 2 took 20 to 23% longer from 512 positions on; on an RTX 3070 Laptop GPU, whose
+/// choice was 2 x 2, it takes 0.4 to 1.7% longer. 128 x 32 with tiles of 2 x 2 for the experts, both cards' choice
+/// (results/rtx3090.md, "The matrix units on the RTX 3090").
+pub const WIDE_SHAPE: Shape = Shape { rt: 64, pt: 64, tr: 2, tp: 1 };
 pub const WIDE_MANY: Shape = Shape { rt: 128, pt: 32, tr: 2, tp: 2 };
 
 /// Whether `WIDE` units take a long piece's experts by expert also where the experts' row kernel reads

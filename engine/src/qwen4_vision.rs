@@ -639,7 +639,7 @@ fn decoded_format(bytes: &[u8]) -> bool {
 /// and colour conversion, not WIC's), so the same photo may come out a few values apart from Windows', and the
 /// model's words about it may differ there. TIFF, which WIC reads, is refused here: the crate is built without it.
 #[cfg(not(windows))]
-pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+fn decoded(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     use image::ImageDecoder;
     if !decoded_format(bytes) {
         return Err("the picture is not a PNG, JPEG, GIF, WebP, BMP or TIFF file".into());
@@ -662,7 +662,7 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
 /// A picture file (PNG, JPEG, GIF, WebP, BMP, TIFF: `decoded_format`) as 8-bit RGB: (width, height,
 /// [y][x][3]), by Windows' decoder (WIC). A fourth channel is dropped, not blended, as llama.cpp's loader does.
 #[cfg(windows)]
-pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+fn decoded(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     use windows::Win32::Graphics::Imaging::*;
     use windows::Win32::System::Com::*;
     fn wic(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -694,12 +694,27 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     }
 }
 
+/// A picture file as 8-bit RGB: (width, height, [y][x][3]), by Windows' decoder there and the `image` crate elsewhere
+/// (`decoded`). A picture with a side of 0 has no pixels to see, and is refused here: the size rule (`target_size`)
+/// takes a side of at least 1, and the request then holds the picture as one that could not be read. Windows' decoder
+/// refuses such a file itself, but the `image` crate takes a GIF's size from its screen, which may be 0 by 5 around a
+/// frame of 1 by 1.
+pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let (w, h, rgb) = decoded(bytes)?;
+    if w == 0 || h == 0 {
+        return Err(format!("the picture is {w} x {h}: it has no pixels"));
+    }
+    Ok((w, h, rgb))
+}
+
 /// The size a w x h picture is resized to (docs/qwen4-vision.md section 2; llama.cpp's
 /// calc_size_preserved_ratio, in f32 as there): each side to the nearest multiple of 32, half
 /// to even; beyond `max` tokens of 32 x 32 both scaled down by one factor and rounded down;
-/// below `min`, up and rounded up.
+/// below `min`, up and rounded up. A side of 0 is taken as 1 (`decode` refuses such a picture): the rule's factor
+/// would be infinite, and a side of 0 by 5 came out as 0 by 2^64 - 32 in a build without overflow checks.
 pub fn target_size(w: usize, h: usize, min: usize, max: usize) -> (usize, usize) {
     const F: usize = 32;
+    let (w, h) = (w.max(1), h.max(1));
     let near = |v: usize| ((v as f32 / F as f32).round_ties_even() as usize * F).max(F);
     let (w2, h2) = (near(w), near(h));
     if w2 * h2 > max * F * F {
@@ -1270,6 +1285,22 @@ pub(crate) mod tests {
         assert_eq!(target_size(4032, 3024, 8, 4096), (2336, 1760)); // past the cap: scaled down, rounded down
         assert_eq!(target_size(4032, 3024, 64, 16384), (4032, 3008));
         assert_eq!(target_size(40, 40, 8, 4096), (96, 96)); // below 8 tokens: scaled up, rounded up
+    }
+
+    /// A picture with a side of 0: the size rule takes a side of at least 1, and `decode` refuses such a picture. A side
+    /// of 0 by 5 was sized 0 by 2^64 - 32, and the resize then asked for that much memory on the model's thread. A GIF
+    /// whose screen is 0 by 5 around a frame of 1 by 1 is read at the frame's size by Windows' decoder and at the
+    /// screen's by the `image` crate: either way no picture of a side of 0 comes out.
+    #[test]
+    fn a_side_of_0_is_no_picture() {
+        for (w, h) in [(0, 5), (5, 0), (0, 0), (0, 1920)] {
+            let (w2, h2) = target_size(w, h, MIN_TOKENS, 1024);
+            assert!((32..=32 * 1024).contains(&w2) && (32..=32 * 1024).contains(&h2) && w2 % 32 == 0 && h2 % 32 == 0, "{w} x {h}: {w2} x {h2}");
+        }
+        assert_eq!(target_size(1, 5, MIN_TOKENS, 1024), target_size(0, 5, MIN_TOKENS, 1024));
+        let gif = b"GIF89a\0\0\x05\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        let read = decode(gif).map(|(w, h, rgb)| (w, h, rgb.len()));
+        assert!(read.as_ref().map_or(true, |&(w, h, n)| w > 0 && h > 0 && n == w * h * 3), "{read:?}");
     }
 
     #[test]
