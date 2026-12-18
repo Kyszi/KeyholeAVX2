@@ -348,7 +348,7 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_REJECT` | `1`: where a reply's text is drawn, the head's drafts drawn and kept by rejection sampling (`0`: its most likely, kept where the draw takes it) | the exact Qwen4-35B-A3B words with the head | off |
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
 | `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
-| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units | every Flash-Next word | on |
+| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: UD-IQ4_XS's experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,

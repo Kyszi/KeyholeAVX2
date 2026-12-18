@@ -625,12 +625,12 @@ impl Qwen4 {
         // A short piece's gate, up and activation by expert where the experts are IQ4_NL or Q8_0 (batch.rs `by_expert`).
         let in_by_expert = make(by_expert, (k::experts_in_by_expert(q8_experts), expert_constants()));
         // With the card's matrix units, a long piece's experts by expert on them too (crate::mma), each
-        // on the bindings of the layer's kernel it stands in for; but not UD-IQ4_XS's, whose row kernel
-        // (kquant_rows) reads as fast, nor experts wider than Qwen4-35B-A3B's 512: Flash-Next's, 640
-        // wide, took 1.50 and 1.91 us a pair on the units for the batch kernel's 1.12 and 1.15 in
-        // pieces of 2,048, and 3.13 for 1.54 in pieces of 677 (not understood).
+        // on the bindings of the layer's kernel it stands in for; but on AMD's units not UD-IQ4_XS's, whose
+        // row kernel (kquant_rows) reads as fast there (`mma::over_rows`), nor experts wider than
+        // Qwen4-35B-A3B's 512: Flash-Next's, 640 wide, took 1.50 and 1.91 us a pair on the units for the
+        // batch kernel's 1.12 and 1.15 in pieces of 2,048, and 3.13 for 1.54 in pieces of 677 (not understood).
         let row_kernel = kq_experts.is_some() && super::quants::by_rows(&store);
-        let many_units: Option<Vec<[usize; 3]>> = (matrix_units && crate::mma::experts() && !row_kernel && ff <= 512).then(|| {
+        let many_units: Option<Vec<[usize; 3]>> = (matrix_units && crate::mma::experts() && (!row_kernel || crate::mma::over_rows()) && ff <= 512).then(|| {
             let mut made: Vec<(String, usize)> = vec![];
             let mut unit = |source: String| match made.iter().find(|m| m.0 == source) {
                 Some(m) => m.1,
@@ -720,8 +720,9 @@ impl Qwen4 {
         // place of shapes they are faster than there (quants.rs `KExperts::built`), each on the bindings of the one it stands in for.
         let long = match (many_units, &kq_experts, crate::kquant_reads::asked().and_then(|a| a.built)) {
             (Some(parts), _, _) => {
-                let (rt, pt) = (crate::mma::MANY.rt as usize, crate::mma::MANY.pt as usize);
-                Some(batch::LongParts { from: crate::mma::from(), parts, column: pt, tiles: [[ff.div_ceil(rt) as u32, 1], [d.div_ceil(rt) as u32, 1]] })
+                let many = crate::mma::way().many;
+                let (rt, pt) = (many.rt as usize, many.pt as usize);
+                Some(batch::LongParts { from: crate::mma::many_from(), parts, column: pt, tiles: [[ff.div_ceil(rt) as u32, 1], [d.div_ceil(rt) as u32, 1]] })
             }
             (None, Some(kx), Some(from)) if !kx.built.is_empty() => {
                 let mut made: Vec<(usize, usize)> = vec![]; // a kernel, and the one as built in its place
@@ -810,7 +811,7 @@ impl Qwen4 {
                 let (six, eight) = if p.rows < 100_000 { ((p.pair, 2), (p.quad, 4)) } else { ((p.short, k::TB), (p.short, k::TB)) };
                 // Runs of mma::from() positions or more on the matrix units, where the product has a kernel there.
                 let long = match p.mma {
-                    Some(m) => vec![(crate::mma::from() - 1, p.batch, p.tiles, p.wide), (usize::MAX, m, p.rows.div_ceil(crate::mma::SHAPE.rt as usize), crate::mma::SHAPE.pt as usize)],
+                    Some(m) => vec![(crate::mma::from() - 1, p.batch, p.tiles, p.wide), (usize::MAX, m, p.rows.div_ceil(crate::mma::way().dense.rt as usize), crate::mma::way().dense.pt as usize)],
                     None => vec![(usize::MAX, p.batch, p.tiles, p.wide)],
                 };
                 [(2, p.pair, p.lines, 2), (4, p.quad, p.lines, 4), (6, six.0, p.lines, six.1), (SHORT, eight.0, p.lines, eight.1)].into_iter().chain(long).enumerate().map(|(i, (most, kernel, lines, t))| {

@@ -52,6 +52,18 @@
 - **`kbench` on Linux.** The five benchmarks that find a card's fastest kernel shapes, `kbench card`, `mma wide`,
   `kqwide`, `reads` and `writes`, build and run on Linux as on Windows; the others stay Windows' only. Built for Linux,
   not yet run there on a GPU.
+- **A long prompt's products on NVIDIA's matrix units, by default**, with the arithmetic of AMD's, so that every output
+  has their bits: int8 by int8 products of 16 × 16 × 32 in subgroups of 32, which every NVIDIA driver lists
+  (`engine/src/mma.rs`, `mma::Units`). They are taken at the load only once one product of every kind has given every
+  output the CPU's bits (`engine/src/mma/check.rs`, 17 ms on an RTX 3070 Laptop GPU); on any other bits they stay off and
+  the load says why. On that laptop a text of 8,192 tokens read at 549.53 and 550.67 tok/s with them for 391.90 without,
+  every read the same numbers where the same experts are in VRAM. A run's products take them from 512 positions on, the
+  experts by expert (UD-IQ4_XS's too) in pieces from 1,024 on (`KEYHOLE_MMA_MANY_FROM`); `KEYHOLE_MMA=0` keeps them off,
+  `KEYHOLE_MMA_SHAPE` and `KEYHOLE_MMA_MANY` give their workgroups' shapes. The first load after the update compiles their
+  kernels once, some 12 s more on the laptop. AMD's kernels are the same to the word, and every gate prints its hash.
+  `kbench mma exact` holds every kind of the units' kernel against the CPU's arithmetic bit for bit; `kbench mma read`,
+  `shapes` and `parts` time them against a read's kernels and by their parts ([results/qwen-read.md](results/qwen-read.md),
+  "A long piece's products on NVIDIA's matrix units").
 
 ## 0.1.19 (2026-12-18)
 

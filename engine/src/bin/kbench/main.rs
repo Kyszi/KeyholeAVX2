@@ -71,6 +71,11 @@
 //!   kbench indexerlong [COUNT] [ROUNDS] a long run's scores and choice deep in a context: IDX_SCORES against IDX_SCORES_LONG, their words and time (idx.rs)
 //!   kbench bar [MOVES] [ROUNDS]         a pass's moves packed into RAM for the copy engine, or into VRAM through the BAR (bar.rs)
 //!   kbench outputs [ROWS] [q4]          the output matrix (or in Q4_0, the head's) for runs of 1 to 8 positions, by each short run's kernel (fuse.rs)
+//!   kbench mma probe | wide | rate | q8 | kq | short | isa   the card's matrix units (mma.rs)
+//!   kbench mma exact [COUNT]            every kind of the units' kernel against the CPU's arithmetic, bit for bit (units.rs, mma/check.rs)
+//!   kbench mma read MODEL [ROUNDS]      the model's long products on the units against the kernels a read takes now (units.rs)
+//!   kbench mma shapes MODEL [ROUNDS]    the units' kernels of those products in every shape, and the fastest (units.rs)
+//!   kbench mma parts MODEL [ROUNDS]     where the units' time goes in those products: limbs made ahead, parts cut out (units.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs)
 //!   kbench stats                        what the driver counts of the K-quants' and Q8_0's kernels as it compiled them (isa.rs)
 //!
@@ -202,6 +207,8 @@ mod ramgpu;
 mod reads;
 #[cfg(windows)]
 mod request;
+#[cfg(windows)]
+mod units;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rewrites;
@@ -302,6 +309,10 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "q8") => mma::q8(num(2, 1024), num(3, 5), args.get(4).is_some_and(|a| a == "all")),
         Some("mma") if args.get(1).is_some_and(|a| a == "kq") => mma::kq(&args[2], num(3, 1024), num(4, 5), args.get(5).is_some_and(|a| a == "all")),
         Some("mma") if args.get(1).is_some_and(|a| a == "short") => mma::short(num(2, 12352), num(3, 2048), num(4, 9)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "exact") => units::exact(num(2, 150)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "read") => units::read(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "shapes") => units::shapes(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "parts") => units::parts(std::path::Path::new(&args[2]), num(3, 5)),
         Some("isa") => isa::isa(&args[1..]),
         Some("stats") => isa::stats(),
         Some("isascan") => isa::scan(std::path::Path::new(&args[1])),

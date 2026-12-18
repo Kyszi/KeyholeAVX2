@@ -376,6 +376,9 @@ impl Gpu {
         // The matrix units (crate::mma) need kernels written as SPIR-V by the engine itself, which
         // wgpu takes only with SPIRV_SHADER_PASSTHROUGH; KEYHOLE_MMA=0 asks for nothing of them.
         let passthrough = mma::wanted() && adapter.features().contains(wgpu::Features::SPIRV_SHADER_PASSTHROUGH);
+        if !passthrough {
+            mma::refuse(if mma::wanted() { "wgpu takes no kernel as SPIR-V on this device" } else { "KEYHOLE_MMA=0" });
+        }
         // Subgroup operations for the kernels that pass values among a subgroup's threads
         // (kquant_wide.rs, step_shapes.rs). With the feature on, wgpu leaves every kernel's subgroup size
         // to the driver, which may then choose another than it does without: so they are on where it has
@@ -435,6 +438,8 @@ impl Gpu {
                 let mut on = vk::PhysicalDeviceCoherentMemoryFeaturesAMD::default().device_coherent_memory(true);
                 let mut matrices = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
                 let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true).shader_int8(true);
+                // The units' kernels of NVIDIA's arrangement in Vulkan's memory model, where KEYHOLE_MMA_MODEL=vulkan asks for it (mma::vulkan_model).
+                let mut model = vk::PhysicalDeviceVulkanMemoryModelFeatures::default().vulkan_memory_model(true);
                 let (mut ranked, mut pageable) = (vk::PhysicalDeviceMemoryPriorityFeaturesEXT::default().memory_priority(true), vk::PhysicalDevicePageableDeviceLocalMemoryFeaturesEXT::default().pageable_device_local_memory(true));
                 let mut info = vk::DeviceCreateInfo::default().queue_create_infos(&families).enabled_extension_names(&names);
                 if uncached {
@@ -442,6 +447,9 @@ impl Gpu {
                 }
                 if mma {
                     info = info.push_next(&mut matrices).push_next(&mut halves);
+                    if mma::vulkan_model() {
+                        info = info.push_next(&mut model);
+                    }
                 }
                 if first {
                     info = info.push_next(&mut ranked).push_next(&mut pageable);
@@ -512,12 +520,18 @@ impl Gpu {
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
-        // The matrix units' kernels are written for this card's subgroups (crate::mma::WAVE threads,
-        // each holding HELD components of a 16 x 16 matrix) and write NaN on others: where the
-        // probe finds other subgroups (another vendor's GPU or driver), the engine keeps its own.
+        // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
+        // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
+        // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine
+        // keeps its own. Where it finds them, the units and their shapes are this process's (mma::way).
+        let offered = gpu.mma;
         if gpu.mma && !mma::as_written(&gpu) {
-            eprintln!("the matrix units' subgroups are not those their kernels are written for: they stay off");
+            eprintln!("the matrix units stay off: {}", mma::refused().unwrap_or_default());
             gpu.mma = false;
+        }
+        // Where KEYHOLE_MMA asked for the units by name and the device did not offer them, the load says why.
+        if !offered && mma::asked() {
+            eprintln!("the matrix units are not taken: {}", mma::refused().unwrap_or_else(|| "the device was opened without them".into()));
         }
         gpu.unrolled = match std::env::var("KEYHOLE_UNROLL").ok().as_deref() {
             Some("0") => false,

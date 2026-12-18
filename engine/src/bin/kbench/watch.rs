@@ -13,7 +13,9 @@ fn parts(instance: &str) -> Option<(i64, &str)> {
 
 pub fn watch(every: u64, seconds: f64) {
     let paths = ["\\GPU Adapter Memory(*)\\Dedicated Usage", "\\GPU Process Memory(*)\\Local Usage", "\\GPU Process Memory(*)\\Non Local Usage", "\\GPU Engine(*)\\Utilization Percentage", "\\Process(*)\\ID Process"];
-    let query = pdh::Query::new(&paths).expect("Windows' counters of the GPU");
+    // Each counter where this PC has it (`Query::each`, as the engine's watch takes them): a laptop's Windows had not every
+    // one, and a query that wanted them all ended this bench before its first line.
+    let query = pdh::Query::each(&paths).expect("Windows' performance counters could not be opened");
     println!("time, the card GB, the engine's in VRAM GB, its in RAM GB, the others' in VRAM GB, theirs in RAM GB, the engine's % of compute, of 3D, of copies, the others' % of compute, of 3D, of copies, of the rest");
     let (begun, mut next) = (Instant::now(), Instant::now());
     while begun.elapsed().as_secs_f64() < seconds {

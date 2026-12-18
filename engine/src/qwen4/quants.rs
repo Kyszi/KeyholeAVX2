@@ -120,11 +120,11 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
         let (_, y, z) = kk::product_groups(rows, 1, r, t);
         (most, make(name, (placed(source), constants.clone())), [t as u32, y, z])
     });
-    use crate::mma::{Codes, SHAPE};
-    let codes = Codes::of(kind);
+    let codes = crate::mma::Codes::of(kind);
     let mma = units.then(|| {
-        let tiles = rows.div_ceil(SHAPE.rt as usize);
-        (make(name, (crate::mma::marker(codes, rows, cols, row, at), vec![])), [SHAPE.pt, 256, tiles.div_ceil(256) as u32])
+        let shape = crate::mma::way().dense;
+        let tiles = rows.div_ceil(shape.rt as usize);
+        (make(name, (crate::mma::marker(codes, rows, cols, row, at), vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
     });
     KProduct { step, grid, runs, mma }
 }

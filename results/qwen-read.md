@@ -119,6 +119,7 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-13 | [UD-Q5_K_M's long read: the scratch from RAM and the balance](#ud-q5_k_ms-long-read-the-scratch-from-ram-and-the-balance-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,124.1 tok/s for 1,068.3, UD-Q4_K_M 1,329.7 for 1,268.8; UD-IQ4_XS as before | holds: the default |
 | 2026-12-13 | [A long piece's moves packed on the copy engine's thread](#a-long-pieces-moves-packed-on-the-copy-engines-thread-2026-12-13) | a session-shaped 50,000 tokens: UD-Q5_K_M 1,154.48 and 1,162.71 tok/s for 1,101.10 and 1,108.48, UD-Q4_K_M 1,303.15 for 1,238.12, UD-IQ4_XS 1,344.39 and 1,346.54 for 1,285.52 and 1,297.73 | holds: the default |
 | 2026-12-14 | [A session's reads after its replies](#a-sessions-reads-after-its-replies-2026-12-14) | after a reply, with the replies written: the cycle's 24 reads 22.28 s for 24.32 on UD-Q5_K_M (reads of 330 and 700 tokens 21 and 19% shorter, a whole pair as before), 20.75 for 22.11 on UD-IQ4_XS; a fresh 50,000 tokens 1,269 tok/s for 1,173; in real sessions, the reads of the session before 6.4% shorter at its speeds by size on UD-IQ4_XS, 7.8% on UD-Q5_K_M | holds: the defaults |
+| 2026-12-18 | [A long piece's products on NVIDIA's matrix units](#a-long-pieces-products-on-nvidias-matrix-units-the-same-arithmetic-in-products-of-16-x-16-x-32-2026-12-18) | the kernels for int8 products of 16 x 16 x 32, every output the CPU's on this card in NVIDIA's arrangement and on an RTX 3070 Laptop GPU; AMD's kernels word for word as before | on by default on NVIDIA's cards where the load's own check passes: the laptop's read of 8,192 tokens 40% faster |
 
 ## In short
 
@@ -3187,3 +3188,324 @@ in its file's job, this build's, read at 762.27 tok/s, where the six runs after 
 - Reads under 256 tokens (a quarter of a session's reading) are as before: 2.3 to 4.7 ms a token where a long read
   takes 0.9, their CPU reading each expert's 2.3 MB for one or two positions.
 - What was tried here and did not gain is in [docs/negative-results.md](../docs/negative-results.md), "Prompts".
+
+## A long piece's products on NVIDIA's matrix units: the same arithmetic in products of 16 x 16 x 32 (2026-12-18)
+
+The matrix units' kernels of 2026-12-09 were written for AMD's units: int8 products of 16 × 16 × 16, in subgroups of 64
+threads each holding 4 of a 16 × 16 matrix of 32-bit numbers. NVIDIA's cards list int8 products of 16 × 16 × 32 and 16 ×
+8 × 32 alone (an RTX 3090's list: `results/cache/rtx3090/first-test/05-units.txt`), in subgroups of 32 holding 8, so the
+engine left their units off. `kbench mma wide` had measured 305.5 T int8 multiply-adds a second on an RTX 3090 and 153.6 T
+on an RTX 3070 Laptop GPU ([rtx3090.md](rtx3090.md)) with a kernel that kept one component of each product: the driver
+computes only the half of a product that component is in, and with every component kept the laptop's units measure 76.1 T
+(below), what 40 SMs of 1,024 int8 multiply-adds a clock give at 1.9 GHz; NVIDIA gives the 3090 284 int8 TOPS, 142 T
+multiply-adds a second. This PC's RX 7900 GRE measures 47.5 T, near the 46 T of AMD's 91.96 TOPS at 2,245 MHz. Over a
+block's four limb products the laptop's units compute 19 T of a product's multiply-adds, twice its 9.0 T of f32 fused
+multiply-adds (`kbench card`). This section writes the same kernels for NVIDIA's units, with the same arithmetic, so that
+each output has the bits AMD's units give; checks them on this PC in NVIDIA's arrangement and on an RTX 3070 Laptop GPU;
+and takes them by default on NVIDIA's cards where the load's own check of them passes.
+
+**In short:**
+- **The kernels** (`engine/src/mma.rs`, `mma::Units`): a block of 32 weights is one product of 16 × 16 × 32 a limb where
+  AMD's units take two of 16 × 16 × 16, the same int32 sums. They multiply int8 by int8 alone, which every list of NVIDIA's
+  has (an RTX 3070 Laptop GPU's driver lists no int8 by uint8): the low limbs are taken less 128, and each row's sum of
+  the block's integers Σq puts back what that takes, (2^8 128 + 128) Σq and 128 Σq, so the int32 sums are AMD's. Q6_K's scales are of 16 weights: each half of a block is a
+  product of its own, over the half's 16 weights and 16 zeros (its rows of weights in workgroup memory 64 bytes apart,
+  the zeros written once), which gives each half's sum as AMD's two steps of 16 give it. A component's row and column
+  come from a matrix of 16 r + c loaded into the accumulators' type, as on AMD, so no layout of NVIDIA's is assumed; a
+  thread holds 8 components, a workgroup has a subgroup for each place of tiles (128 to 512 threads), and each tile's
+  sums go into its outputs as soon as they are made, an output's operations and their order unchanged. `mma::as_written`
+  finds the units by a probe of their own (an int8 product of 16 × 16 × 32, the components a thread holds) and keeps
+  them off where a driver refuses it.
+- **The units' own check at the load**: where a device's units are not AMD's, one product of every kind (each packing, a
+  run's positions and the experts by expert, in the shapes taken) is held against the CPU's arithmetic at every output
+  before the units are taken; on any other bits they stay off and the load says why (`mma::check`). 13 ms on this card
+  with NVIDIA's arrangement and 17 ms on an RTX 3070 Laptop GPU once its kernels are in the driver's cache (2.6 to 3.7 s
+  on the laptop the first time).
+- **AMD's kernels did not move**: the words of 4,205 kernels of every kind, packing, shape and size AMD's units take, and
+  of the engine's markers, hash as the code before wrote them (the test `mma::tests::amd_words_as_before`), and the six
+  files' 46-token gates print their hashes.
+- **The same bits as the CPU's**: `kbench mma exact` holds every output of every kind of the units' kernel against the
+  arithmetic done on the CPU (`engine/src/mma/check.rs`): on this card 192 of 192 kernels, AMD's and NVIDIA's
+  arrangement of them (`mma::WIDE_ON_AMD`: two products of 16 × 16 × 16 for each of 16 × 16 × 32), every output the CPU's
+  to the bit, in GLSL's memory model and in Vulkan's; on the RTX 3070 Laptop GPU 102 of 102. NVIDIA's arrangement in the
+  engine gives the 46-token gates' hashes of AMD's.
+- **On an RTX 3070 Laptop GPU** (below): a text of 8,192 tokens read at 549.53 and 550.67 tok/s with the units, for 391.90
+  without them; 4,096 tokens read four times with the units, every layer's hashes the same where VRAM's experts are
+  pinned. The reads without the units lost time to slow layers, all four of them; none of the eight with the units did.
+- **NVIDIA's defaults** (`mma::WIDE_BY_DEFAULT`): the units taken wherever the load's check passes (`KEYHOLE_MMA=0`:
+  never), a run's products from 512 positions on in workgroups of 64 rows by 64 positions, and the experts by expert,
+  UD-IQ4_XS's too, in pieces from 1,024 on in 128 by 32; Flash-Next's words keep them off, as on AMD's cards.
+- **Switches**: `KEYHOLE_MMA_SHAPE` and `KEYHOLE_MMA_MANY` (rows and positions a workgroup, tiles a subgroup along each:
+  `128,64,2,2`) for the dense products and the experts by expert, on any card; `KEYHOLE_MMA=all` puts UD-IQ4_XS's experts
+  by expert on the units too (NVIDIA's units do so unless `KEYHOLE_MMA=dense`, `mma::WIDE_OVER_ROWS`);
+  `KEYHOLE_MMA_MODEL=vulkan` writes NVIDIA's kernels in Vulkan's memory model; `KEYHOLE_MMA_UNITS=wide` takes NVIDIA's
+  arrangement on AMD's units, to check it; `KEYHOLE_MMA_MANY_FROM=N` puts the experts by expert on the units in pieces of N
+  positions or more (1,024 on NVIDIA's units, `KEYHOLE_MMA_FROM`'s 512 on AMD's).
+
+### The words of AMD's kernels
+
+`cargo test --release --offline --manifest-path engine/Cargo.toml --lib mma::tests`: the test hashes the words of the probe,
+`limbs` (12), `rate` (4), `rate_int8` (3), `q8` (81) and of `product` for every packing, a run's positions (two ways of
+placing the outputs) and the experts by expert (two places in the expert), with and without the limbs made ahead, in nine
+shapes and nine sizes (3,888), and of 216 markers the engine's load makes (`from_marker`): 4,205 kernels in 30 groups,
+each group's hash that of the code at 9720e35e. So the engine runs the same kernels on this card, and no AMD speed run was
+needed. `cargo test`: every line 0 failed, the library's 271 passed and 1 ignored with the two new tests. The gates as of record (`verify ... --vram-gb 9
+--still`): UD-IQ4_XS `ccedd55e2892fec9`, UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_XL
+`381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL `0327825f23a1ce3d`, all 1,840 picks each.
+
+### Every kind against the CPU
+
+`kbench mma exact` makes random weights of each packing with sane scales, packed as the engine packs them, and inputs
+spread as a layer's (a scale of 2^-6 to 2^6 a position, one number in 64 thirty times larger, one block in 16 all zero);
+then for each packing a run of 150 positions over 1,040 rows of 2,048 (the last tiles of rows and of positions cut), in five
+shapes and into a wider row, the limbs made ahead where the shape allows it, and three experts of 37, 70 and 5 pairs by
+expert over 512 rows of 2,048 and 2,048 rows of 512 in three shapes; every output against the CPU's. On the RX 7900 GRE
+(two runs, `KEYHOLE_MMA_MODEL` unset and `vulkan`): `192 of 192 kernels gave every output the CPU's`, AMD's arrangement
+and NVIDIA's on AMD's units, with workgroups of 128, 256 and 512 threads. The CPU's arithmetic is that of the section of
+2026-12-09: so a card whose units agree with it agrees with this one.
+
+The 46-token gates with every product on the units (`KEYHOLE_MMA_FROM=9`, `--batch 46 --long 1`, `--vram-gb 9 --still`),
+AMD's arrangement against NVIDIA's on AMD's units (`KEYHOLE_MMA_UNITS=wide`, also with `KEYHOLE_MMA_SHAPE=128,64,2,2
+KEYHOLE_MMA_MANY=64,32,2,2` and with `KEYHOLE_MMA_MODEL=vulkan`): UD-IQ4_XS `4bfc8bdcc1a1ae7e` (of record; its experts by
+expert on the row kernel), with them on the units too (`KEYHOLE_MMA=all`) `86977eee325d3eba` in each arrangement and
+shape; UD-Q4_K_M `70767f1bb25a9f1b` and UD-Q5_K_M `354251452ab99502` (of record) in both; all 1,840 picks and the KL of
+record each time.
+
+### The units' own check at the load
+
+`mma::as_written` (in `Gpu::new`) takes units other than AMD's only once `mma::check::run` has passed: twelve products, each
+packing a run's positions in the dense shape and the experts by expert (two experts, a column and part of one, and five
+pairs) in the experts' shape, over two tiles of rows of 256 inputs the last cut short, random weights with sane scales and
+one f16 scale below its normal range, inputs spread as a layer's; every output against the CPU's, the kernels compiled
+several at a time and run in one submission. On the RX 7900 GRE with NVIDIA's arrangement (`KEYHOLE_MMA_UNITS=wide`, `kbench
+mma probe`): `12 kinds of product, every output the CPU's`, 13, 13 and 14 ms in three runs, 131 ms with shapes whose kernels
+the driver had not compiled before, the same in Vulkan's memory model; on AMD's own arrangement (`KEYHOLE_MMA_CHECK=1`) 142
+ms the first time. With one input changed after the CPU's product was made (`KEYHOLE_MMA_CHECK=corrupt`): `Q8, a run's
+positions, in 64,64,2,2 gave 80 of 5520 outputs other than the CPU's ...: they stay off`, and `kbench mma probe` says the
+units are not enabled. AMD's units are not checked unless asked (their kernels' words are as before and checked here).
+The f16 scale below its normal range passes on this card: its units take such a scale as the CPU does.
+
+### What an RTX 3070 Laptop GPU's driver lists, and int8 by int8 alone
+
+The test's first run on an RTX 3070 Laptop GPU (driver 616.92, 2026-12-18) stopped at its probe: that driver lists int8
+products of 16 × 16 × 32 and 16 × 8 × 32 only as int8 by int8 into int32 and uint8 by uint8 into uint32, where an RTX
+3090's lists int8 by uint8 too (`results/cache/rtx3090/first-test/05-units.txt`), and the kernels then multiplied each
+low limb, a byte of 0 to 255, as uint8. So the units were not offered, and the probe said only that they were not
+enabled. Now NVIDIA's arrangement takes every limb as a signed byte, l0, l1 and l2 less 128 (their top bit turned), and
+each row adds back per block what that takes from its two int32 sums: 2^8 s1 + s0 lacks (2^8 128 + 128) Σq = 32,896 Σq and
+2^8 s3 + s2 lacks 128 Σq, Σq the row's integers' sum over the block (each half's, for Q6_K), made while its weights are
+staged (a subgroup's threads of the row's words summed in a cluster). The sums are AMD's to the bit before they are
+made f32. One arrangement serves every NVIDIA list. When the units are not taken the probe and the load say why (`mma::refused`).
+
+On the RX 7900 GRE with NVIDIA's arrangement forced (`mma::WIDE_ON_AMD`, AMD's units offer int8 by int8 too): `kbench mma
+exact` 192 of 192 kernels every output the CPU's (AMD's own arrangement and this one), in GLSL's and Vulkan's memory model;
+with `KEYHOLE_MMA_UNITS=wide` the engine's 46-token gates with every product on the units print AMD's hashes (UD-IQ4_XS
+`86977eee325d3eba` with its experts on the units, UD-Q4_K_M `70767f1bb25a9f1b`, UD-Q5_K_M `354251452ab99502` in Vulkan's
+model), and the test's own gates (`34286109e22fc77f`, `9f24dfccda66138d`, `fb625e3b9c85290b`) with every line of their
+traces. AMD's own kernels' words are as before.
+
+The same run measured the units' int8 rate (`kbench mma wide`, the clock at 1,890 MHz): 151.1 T multiply-adds a second
+with chains of a B each and 153.4 T with chains alike, both a component of each kept. So the chains were not computed as
+one, and both are still twice the 77 T that 40 SMs of 1,024 int8 multiply-adds a clock give at 1,890 MHz. A thread kept one
+component of each chain's 16 × 16 sum, and a driver that computes such a product as two of 16 × 8 may leave out the half
+nobody reads; `kbench mma wide` now also measures chains of a B each with every component kept, and A and B loaded anew each
+round from places that vary with it (`mma::rate_int8_whole`), all four side by side. On the RX 7900 GRE: 47.8, 48.4, 48.7
+and 45.8 T. Which of NVIDIA's holds is the test's to show. Its memory's watch (`kbench watch`) had stopped at its start on
+that PC, a counter of Windows' missing there; it now reads the counters the PC has, as the engine's watch does.
+
+### The RTX 3070 Laptop GPU's second run: exact, and a long read 40% faster
+
+The test's second run on the RTX 3070 Laptop GPU (2026-12-18, `results/cache/rtx3070-laptop/int8-2`, every step ended):
+
+- **The units taken and exact.** The probe found subgroups of 32 holding 8 components (thread t's first (16 r + c):
+  0, 1, 8, 9, 128, 129, 136, 137), the load's own check passed its 12 kinds and refused the units with one input changed,
+  and `kbench mma exact` gave 102 of 102 kernels every output the CPU's.
+- **The rate.** `kbench mma wide`: 153.5 T with eight chains alike and 152.4 T with a B each, a component of each kept;
+  76.1 T with a B each and every component kept, and 76.1 T with A and B loaded anew each round. So with one component
+  kept the driver computes half of each product, and the units' rate is 76 T, what 40 SMs of 1,024 int8 multiply-adds a
+  clock give at 1.9 GHz.
+- **The 46-token gates** (`--vram-gb 3 --ram-gb 6 --still --batch 46 --long 1`): all 1,840 picks the reference's and a KL of
+  -1.0e-9 in all three, h′ within 1.4e-6, 1.8e-6 and 1.9e-6 of the lab's 32-bit reference (this PC: 2.5e-6, 2.1e-6, 2.2e-6).
+  The hashes are not this PC's (without the units `0837812795a3ad78` for `34286109e22fc77f`): the traces part from the first
+  layer on, the experts in the same places, in every run, the units' or not. So NVIDIA's other kernels already round
+  otherwise (an `exp` or a root is the driver's own); the units' kernels gave the CPU's bits in every kind (`exact`).
+- **A text of 8,192 tokens read at once** (the app's settings, the card's own read shapes, A B B A): 391.90 tok/s without
+  the units, 549.53 and 550.67 with them, 171.05 without them again. A layer up to its picks on the GPU's clock 61.4, 42.2,
+  42.3 and 87.4 ms; the experts by expert 1.51, 1.12, 1.12 and 6.68 us a pair. The last run lost seconds in bursts: some
+  layers took 0.26 to 1.22 s where they take 0.05 (up to their picks) and 0.25 to 0.50 s where they take 0.015 (the experts),
+  the card 100% busy at 1,650 to 1,860 MHz meanwhile, as the RTX 3090 did (results/rtx3090.md, "Not explained"). The first
+  run without the units had a shorter burst (layers at 0.24 to 0.27 s, its last at 0.86); the runs with them had none. The
+  card held 7.00 to 7.02 GB through the runs without the units and 6.72 to 6.79 with them (Windows' counters; its budget
+  7.60). Not settled; the card near full, Windows moving some of its memory to RAM, would fit.
+- **The products alone** (`kbench mma read`, the units in 64 × 64, 2 × 2 and 128 × 32, 2 × 2), us a position of a layer's
+  fixed products by piece of 150, 512, 1,024 and 2,048: the read's kernels 24.4, 22.9, 22.5 and 22.3, the units 32.6, 19.2,
+  17.1 and 17.0; the experts by expert, us a pair: 2.61, 1.71, 1.55 and 1.45 against 6.50, 1.93, 1.36 and 1.18. So the
+  units' products run at 2.3 to 3.5 T of their multiply-adds, where the units' 76 T give 19 over a block's four limb
+  products (below, "Where the units' time goes on NVIDIA's card"): below 512 positions they lose, and the experts by expert
+  gain only from 1,024 on (`mma::many_from`: 1,024 on `WIDE` units, `from` on AMD's).
+- **The load's check** took 2.6 to 3.7 s where its kernels were new to the driver for that program (the first probe, the
+  Vulkan model's, new shapes in kbench, the engine's first load with them), and 15 to 18 ms on every load after: the driver
+  keeps them. The engine's first load with new shapes took 24.4 s for 12.5 without the units, its own units' kernels made
+  then as well.
+
+### Every read the same numbers, where the same experts are in VRAM
+
+With the units, the two reads of the 8,192 tokens wrote the same first 24 of their 32 tokens, where the two without them
+wrote the same 32. Their loads held 1,515 and 1,516 experts in VRAM, the two without the units 1,517 and 1,517: an expert
+the CPU computes in one run and the GPU in another changes the last bits (`qwen4.rs`, "an expert the CPU computes in one run
+and the GPU in another shows in the last bits"; the gates pin VRAM's experts for this). A load whose experts are not pinned
+by `--vram-gb` holds what its VRAM has room for, which varies by an expert or two. On this card with NVIDIA's arrangement
+forced (`KEYHOLE_MMA_UNITS=wide`, the 8,192 tokens, 8 written, `KEYHOLE_TRACE` for every layer's hashes): not pinned, three
+loads held 6,459, 6,496 and 6,499 experts, and their traces part at layer 5, in the CPU's sum and the experts' places first;
+pinned (`--vram-gb 9`), three loads with the units, every line of their 490 the same, as two without them, with the experts
+moving (`--vram-gb 9`) and kept still (`--still`) alike. So the reads with the units are deterministic where the same experts
+are in VRAM; the laptop's two counted one apart. A short check (`internal/int8-check`) reads 4,096 tokens on such a card four
+times with the units and twice without, VRAM pinned, and twice with the units not pinned, every layer's hashes compared,
+then times the units' products with parts cut out (`kbench mma parts`). Rehearsed here forced: the four the same in every
+line of 245, the two without the same, the two not pinned (6,495 and 6,494 experts) parting at layer 15 in the experts'
+places first.
+
+On the RTX 3070 Laptop GPU (2026-12-18, `results/cache/rtx3070-laptop/int8-check-1`; 4,096 tokens read at once and 4
+written, `KEYHOLE_TRACE` for every layer's hashes, `--vram-gb 2.4` to pin VRAM's experts): with the units and VRAM's 1,408
+experts pinned, four reads every line of their 245 the same, the read's logits hashing to `2d21a46ab7f5d091`, at 579.67,
+576.34, 580.62 and 577.72 tok/s; without the units, pinned, two the same (`e88470614f0b27bb`), at 195.73 and 262.88 tok/s;
+with the units, not pinned, two loads of 1,975 experts each, the same (`ee248a380592fdcc`), at 548.32 and 546.78 tok/s.
+The load's check took 17 ms (the CPU's products 7, the kernels made 5, run and read 6). So on NVIDIA's card too the reads
+with the units are deterministic where the same experts are in VRAM.
+
+The two reads without the units were slow again. On the GPU's clock a layer up to its picks took 165.6 and 105.1 ms (the
+read's averages) and the VRAM experts by expert 4.52 and 3.55 us a pair, where with the units, pinned, the layer took 42.1
+to 42.5 and the experts 1.08 to 1.09, and where the second run's first read without the units took 61.4 and 1.51. The card was busy
+throughout (100%), at a higher clock than with the units (1,785 and 1,695 MHz at the median, for 1,590 to 1,665; its
+memory at 6,001 MHz for 5,501; 96 and 93 W for 84 to 88), and held 6.99 GB for 6.71 to 6.79 with the units (Windows'
+counters of the whole card; the engine's budget 7.60). All four reads without the units on this laptop lost time so, the
+first only in one burst; none of the eight with them did. Not explained.
+
+### Where the units' time goes on NVIDIA's card
+
+`kbench mma parts MODEL 4` times the units' products of UD-IQ4_XS's tensors (random inputs) as the engine takes them, and
+with a part of the kernel left out (`mma::cut`; the outputs are then wrong): the limbs made ahead by a kernel of their own
+(`mma::limbs`); the epilogue cut, each output's int32 sums added as integers without their conversions, scales and f32
+sums; the limbs cut, no input read and no limbs made; and both. On the RTX 3070 Laptop GPU (2026-12-18,
+`results/cache/rtx3070-laptop/int8-check-1/10-parts.txt`, 64 × 64 with tiles of 2 × 2, the core at 1,545 MHz at the
+median), us a position of a layer's fixed products by piece:
+
+| | 150 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|
+| as the engine takes them | 32.524 | 18.915 | 16.457 | 16.425 |
+| the limbs made ahead | 34.973 | 21.224 | 19.217 | 19.973 |
+| the epilogue cut | 30.275 | 16.475 | 14.681 | 14.218 |
+| the limbs cut | 19.658 | 11.421 | 10.156 | 9.906 |
+| both cut | 14.957 | 8.000 | 7.008 | 6.586 |
+
+At 2,048 positions the limbs take 40% of the time (6.519 of 16.425 us), the epilogue 13% (2.207), the two 60% (9.839):
+with one cut, part of the other is hidden. Q5_K's 12,288 × 2,048, 43% of the products' multiply-adds, took 19.978 ms at
+2,048 positions, 2.58 T of its multiply-adds where the units give 19: 13.136 ms without the limbs, 18.184 without the
+epilogue, 8.531 without both (6.04 T). Its 2.06 × 10^11 int8 multiply-adds take the units 2.71 ms at 76.1 T: a seventh of
+its time as taken, a third with both parts cut. The rest is the weights' staging into workgroup memory (each tile of 64
+rows decoded again for each tile of 64 positions), the matrices' loads from there and the barriers between. An estimate
+made before these timings put the epilogue first (NVIDIA's programming guide gives compute capability 8.6 16 conversions
+of int32 to f32 a clock an SM, an eighth of its 128 f32 operations); it is the smaller part.
+
+On this PC's RX 7900 GRE, in one sitting (`kbench mma read MODEL 3`, the same with `KEYHOLE_MMA_UNITS=wide`, then
+`KEYHOLE_MMA_UNITS=wide kbench mma parts MODEL 4`), NVIDIA's arrangement took the fixed products at 8.066 us a position at
+2,048 positions where AMD's own took 6.765 (8.498 and 7.049 at 1,024; the read's kernels 7.651 to 7.858); by parts at
+2,048, 8.158 as taken, 6.979 without the limbs (14% less), 6.753 without the epilogue (17%), 5.616 without both (31%), and
+9.138 with the limbs made ahead. There the limbs are the smaller part. The inputs that every tile of rows reads again,
+16.8 MB at 2,048 positions, fit in that card's 64 MB Infinity Cache and not in the laptop's 4 MB L2, which would fit the
+laptop's limbs costing some three times the share; not checked further.
+
+What an exact way past them would take, estimated and not built:
+- **The epilogue's** operations and their order are fixed by the bits: two int32 sums an output a block (four for Q6_K's
+  two halves), each converted, combined and added in AMD's order. The 2^23 trick converts only values below 2^23, and the
+  sums reach 2^27: by halves it takes more operations than the one conversion. Its 13% (27% for the Q6_K product) is the
+  most there is to take, and no exact way to take it is known here.
+- **The limbs** are made again by each of a product's tiles of rows: 192 times for Q5_K's 12,288 rows, which read 3.2 GB of
+  inputs at 2,048 positions where the weights are 17 MB. Made once ahead they lose (19.973 us for 16.425): the limbs are
+  four bytes a number, as many as the input, and every tile still copies them into workgroup memory. A workgroup that kept
+  one tile of positions' limbs in workgroup memory and walked a band of tiles of rows, eight say, would make them once for
+  the band, each output's operations and their order unchanged. Were the limbs' 40% cut to an eighth, the fixed products
+  would take some 10.7 us a position at 2,048 for 16.4.
+- **A shape for each product.** The shape search (`kbench mma shapes`, the second run's `07-shapes.txt`) found the largest
+  products faster in workgroups of 128 rows (Q5_K's at 2,048 positions 15.930 ms in 128 × 64 with tiles of 4 × 2 for 19.899
+  in 64 × 64; the Q8_0 products of 2,048 and 4,096 columns 8.056 and 4.240 ms in 128 × 128 for 10.782 and 5.602) and
+  Q6_K's and the 260-row products slower there, so one shape for all is 64 × 64. Each product in its fastest shape, as the
+  read's kernels have theirs (`KEYHOLE_READ_SHAPES`), would take some 19% off the fixed products at 2,048 positions and 16%
+  at 1,024 (weighed by each product's time), the same bits in every shape (`kbench mma exact`).
+- With the fixed products some 80% of a layer up to its picks (33.6 of 42.3 ms at 2,048), the shapes alone would take the
+  layer to some 36 ms, and the read of 4,096 tokens at most some 8% faster: the two pieces' layers up to their picks are
+  half of a pair's 173.8 ms on the GPU's clock, 28.4 ms of which pass between its experts by expert and the next layer.
+
+### NVIDIA's defaults
+
+The engine takes NVIDIA's units without being asked (`mma::WIDE_BY_DEFAULT`), wherever the load's own check gives every
+output the CPU's bits; `KEYHOLE_MMA=0` keeps them off, and Flash-Next's words keep them off as on AMD's cards. As the
+laptop's numbers give:
+- **The shapes**: a run's products in workgroups of 64 rows by 64 positions with tiles of 2 × 2 (`mma::WIDE_SHAPE`), the
+  experts by expert in 128 by 32 with 2 × 2 (`mma::WIDE_MANY`): the shape search's choices, of those within 3% of the
+  fastest the one with the most workgroups.
+- **From how many positions**: a run's products from 512 on (`KEYHOLE_MMA_FROM`), where the units took 19.2 us a position
+  for the read's kernels' 22.9 (at 150, 32.6 for 24.4); the experts by expert from 1,024 on (`mma::WIDE_MANY_FROM`,
+  `KEYHOLE_MMA_MANY_FROM`), 1.36 us a pair for 1.55 there, 1.93 for 1.71 at 512.
+- **UD-IQ4_XS's experts by expert** on the units too (`mma::WIDE_OVER_ROWS`; on AMD's units they keep their row kernel):
+  1.12 us a pair in the long read for the row kernel's 1.51, and 1.18 for 1.45 in pieces of 2,048 alone.
+
+The laptop's reads of 549.53 and 550.67, and of 576.34 to 580.62 tok/s, ran with these. The words of AMD's kernels, and
+what AMD's units take, are as before.
+
+### On this card, against a read's kernels
+
+`kbench mma read MODEL 3` and `kbench mma shapes MODEL 3` time the model's own long products (UD-IQ4_XS's tensors, the
+inputs random) in pieces of 150, 512, 1,024 and 2,048 positions: the kernels a read takes without the units, in this card's
+shapes, against the units' in this process's; the units' outputs held against the CPU's at six positions of every
+product (every one the CPU's). On the RX 7900 GRE, us a position and layer of the fixed products and us a pair of the experts
+by expert (gate, up and down):
+
+| | 150 | 512 | 1,024 | 2,048 |
+|---|---|---|---|---|
+| fixed products, the read's kernels | 8.761 | 7.665 | 7.636 | 7.735 |
+| fixed products, the units (64 × 64, 2 × 2) | 15.139 | 8.217 | 7.035 | 6.777 |
+| experts by expert, the read's kernels (gate 8x4x4, down 8x4x8) | 1.136 | 0.610 | 0.554 | 0.542 |
+| experts by expert, the units (128 × 32, 2 × 2) | 5.171 | 1.590 | 0.957 | 0.612 |
+
+So on AMD's units a run's products gain from 1,024 positions and UD-IQ4_XS's experts by expert not at all, as the engine
+takes them. The units' columns of 32 pairs are mostly empty in short pieces (a piece of 150 gives an expert some 5 pairs).
+The shape search found 64 × 64 with tiles of 2 × 4 a little faster than the engine's 2 × 2 (6.769 and 6.416 us at 1,024 and
+2,048 for 6.868 and 6.648, one run): not taken, AMD's words stay. Of the shapes within 3% of the fastest, the search takes
+the one with the most workgroups where it has the fewest (a product's at 1,024 positions; for the experts by expert, by
+their rows and columns a tile), so that a card of more SMs than the one measured is kept as busy: the shapes a laptop of 40
+SMs finds are to serve NVIDIA's cards of 82 too.
+
+### The test on an NVIDIA card
+
+`internal/int8-pack` (a folder and a zip; about 15 minutes) runs on an RTX 3070 Laptop GPU: the probe (in GLSL's memory
+model and in Vulkan's, taking the first that runs), with the load's check; the units' int8 rate with chains of a B each
+(`mma::rate_int8_apart`, 47.5 T here as with the chains alike); the check refusing the units with one input changed;
+`kbench mma exact`, `kbench mma read` with the card's own read shapes,
+`kbench mma shapes` and the read again in the fastest, the 46-token gate of UD-IQ4_XS without the units, with the dense
+products on them and with every product (`--vram-gb 3 --ram-gb 6 --still --batch 46 --long 1`, beside this PC's hashes
+and traces of the same: `34286109e22fc77f`, `9f24dfccda66138d`, `fb625e3b9c85290b`), and a long text of 8,192 tokens read
+at once without the units and with them in turn (A B B A), with `KEYHOLE_TIMES` for the GPU's own time. Rehearsed on the RX
+7900 GRE with its own build, in two rig jobs: every step ran, the check refused the units with one input changed, the three
+hashes and every line of the traces as above, and the long read at 1,466.82 and 1,462.98 tok/s without the units, 1,533.71
+and 1,531.88 with them (a layer up to its picks 20.6 and 20.8 ms, 18.6 and 18.7), the 32 tokens written after it the same in
+each pair of runs and the same first 24 between the two.
+
+### Not done, not checked
+
+- One NVIDIA card has run the units: an RTX 3070 Laptop GPU, driver 616.92. Another card's or driver's units are taken
+  only where the load's check gives every output the CPU's bits; their speed there is not measured, and the shapes are
+  the laptop's (of those within 3% of its fastest, the one with the most workgroups, for cards of more SMs).
+- On the laptop the 46-token gates print other hashes than this PC's, with the units and without them (NVIDIA's other
+  kernels round otherwise from the first layer on); the picks and the KL are the reference's. The hashes of record are
+  this PC's.
+- The slow layers of the reads without the units (above) are not explained. The reads with the units never showed them,
+  which does not show that they cannot.
+- The first load after an update compiles the units' kernels and their check's: 24.4 s for 12.5 on the laptop, once; the
+  driver keeps them after.
+- NVIDIA's arrangement on AMD's units is slower than AMD's own (with UD-IQ4_XS's experts by expert on the units too, the
+  test's long read at 1,361.47 and 1,355.40 tok/s for 1,460.75 and 1,461.84 without the units, a layer up to its picks
+  21.5 ms for 20.7): AMD's units never take it.
+- A shape for each product, and the limbs made once for a band of tiles of rows, are estimates (above), not built.
+- Flash-Next's products on NVIDIA's units are not measured; its words keep `KEYHOLE_MMA=0` as on AMD's cards.
+- Steps, short runs and pieces of fewer than 512 positions keep their kernels on both kinds of units.

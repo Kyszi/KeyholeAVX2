@@ -224,7 +224,10 @@ until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) a
 which take a thread a row: `engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`) run on the card's matrix units, in
 kernels the engine writes as SPIR-V since wgpu's shader language has no cooperative matrices (`engine/src/mma.rs`;
 `KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`): a position's blocks are summed exactly in int32, then in one fixed order in f32,
-so its bits do not depend on the piece it is in. Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
+so its bits do not depend on the piece it is in, nor on the units: NVIDIA's, whose int8 products are of 16 x 16 x 32,
+have kernels of the same arithmetic, taken once the load's own check has found one product of every kind the CPU's to the
+bit (`engine/src/mma/check.rs`), and with them UD-IQ4_XS's experts by expert, in pieces of 1,024 positions or more
+(`KEYHOLE_MMA_MANY_FROM`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
 chunks of 32 positions (`qwen4_kernels/delta_chunk.rs`; `KEYHOLE_DELTA_CHUNK=0`, `KEYHOLE_DELTA_CHUNK_FROM`): one kernel
 computes for every value head and chunk at once the part of a chunk that does not depend on the state before it, a
 second walks the chunks in order with a block of 16 of a head's 128 columns of the state a workgroup, and a third takes
@@ -423,7 +426,7 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/kquant_wide.rs` | K-quant kernels that read each input once for several rows and positions: the experts' with `KEYHOLE_KQ_SHAPE`, a written token's products with `KEYHOLE_STEP_SHAPES` |
 | `engine/src/step_shapes.rs`, `qwen4_kernels/shaped.rs` | the kernels of a step and a short run in shapes of their own, the same bits, by card: AMD's take the set `kbench writes` found on an RX 7900 GRE (`KEYHOLE_STEP_SHAPES=0`: as built; any other value: that set) |
 | `engine/src/calls.rs` | kernels recorded past wgpu, whose checks of an indirect dispatch cost a chain's draft steps a kernel and two barriers each |
-| `engine/src/mma.rs` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it |
+| `engine/src/mma.rs` and `mma/` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it, for AMD's units (int8 products of 16 x 16 x 16) and NVIDIA's (16 x 16 x 32), with the same arithmetic; `mma/check.rs`: the units' own check at the load, one product of every kind against the CPU's arithmetic, without which units other than AMD's stay off; `mma/tests.rs`: AMD's kernels word for word |
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
 | `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes KEYHOLE_READ_SHAPES names; off unless it is set (`kbench reads MODEL` finds a card's) |
 | `engine/src/kquant_wide.rs` | the K-quants' VRAM experts with each input read once for several rows, in shapes; which shape a card takes for a packing (`shape`; `KEYHOLE_KQ_SHAPE`, `kbench kqwide MODEL`) |

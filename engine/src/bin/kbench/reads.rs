@@ -193,17 +193,17 @@ fn show(all: &[Candidate], got: &[Outcome], said: &[String], macs: [f64; 3]) {
 const HEAD: &str = "    ms, and T multiply-adds a second      150            512           1,024     registers";
 
 /// A fixed product of the file's layers: a tensor of the largest share of its kind, and what the kind is of a position.
-struct Fixed {
-    kind: Option<Kq>, // None: Q8_0
-    rows: usize,
-    cols: usize,
-    tensor: String,
+pub(crate) struct Fixed {
+    pub(crate) kind: Option<Kq>, // None: Q8_0
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
+    pub(crate) tensor: String,
     /// Multiply-adds a position of every tensor of its packing and length of row, all layers.
-    share: f64,
+    pub(crate) share: f64,
 }
 
 /// The layers' matrices in K-quants, IQ4_XS and Q8_0, by packing and length of row.
-fn fixed(model: &Model) -> Vec<Fixed> {
+pub(crate) fn fixed(model: &Model) -> Vec<Fixed> {
     let layers = model.groups.iter().map(|g| g.1.len()).sum::<usize>();
     let mut each: Vec<(Fixed, f64)> = vec![]; // with the multiply-adds of the tensors of its size
     for l in 0..layers {
