@@ -1,12 +1,15 @@
 // "Use it from other programs", on the Engine screen while an engine runs: the addresses it answers on, its model's id
 // and context, and for a few coding tools what to set, ready to copy (docs/other-tools.md says the same, with the
 // reasons); where the start lets the network's other devices in, the same for a program on one of them, with the key.
+// The setting that lets them in (`lan`, app/settings.mjs) has its switch here as well as on the Settings screen; it is
+// taken at the engine's next start, which the card then offers.
 // Another program's settings are written only for OpenCode, at the person's word, and taken out again by
 // Undo (app/opencode.mjs); everything else is pasted by the person.
 import { coloured } from "../ui/blocks.js";
 import { copyButton } from "../ui/copy.js";
 import { el, number } from "../ui/dom.js";
 import { post } from "../ui/page.js";
+import { set } from "./setting-row.js";
 
 let open = false, chosen = "vscode", there = false; // kept across the screen's drawings; `there`: for a program on another device
 let oc = null, asking = ""; // OpenCode's settings as the host last told them, for the start they were asked for; a call under way
@@ -77,16 +80,34 @@ function opencodeRow(served, again) {
 const fact = (name, value, copied = value) => el("div", { class: "fact" }, el("dt", {}, name),
     el("dd", { class: "connect-value" }, el("span", { class: copied ? "mono" : "" }, value), copied && copyButton({ label: `Copy ${name}`, text: () => copied })));
 
+/** The switch of the setting `lan`, a line of what it does, and where the setting is not what the engine runs with
+ *  (the app's `stale`: settings changed since the start), that it is taken at the next start, with the restart the
+ *  Engine screen offers for any such change (`restart`). */
+function lanRow(app, runs, restart) {
+    const wanted = !!app.settings?.lan;
+    return [
+        el("div", { class: "connect-act connect-lan" },
+            el("label", { class: "switch" }, el("input", { type: "checkbox", checked: wanted, "data-name": "connect-lan", "aria-describedby": "connect-lan-says",
+                onchange: e => set({ lan: e.target.checked }) }), el("span", {}, "Other devices on the network")),
+            el("span", { class: "small muted", id: "connect-lan-says" }, "Programs on your network's other devices may use the model, with the key shown here.")),
+        app.stale && wanted !== runs && el("p", { class: "notice calm", "data-name": "connect-lan-restart" },
+            wanted ? "Other devices are let in from the engine's next start. " : "Other devices are shut out from the engine's next start. ",
+            el("button", { type: "button", class: "link", onclick: restart }, "Restart with it")),
+    ];
+}
+
 /** The card, folded until opened, for the engine that runs, as the `status` tells it (url, id, ctx; `lan`, the address and
  *  the key for the network's other devices, where the start let them in), or nothing before it answers; `again` draws the
- *  screen again (a tool chosen). */
-export function connectCard(status, again) {
+ *  screen again (a tool chosen); `app`, the app's state (its settings, `stale`); `restart`, the Start page again over the
+ *  running engine, with Restart with these. */
+export function connectCard(status, again, app, restart) {
     if (!status?.url || !status.ctx) return null;
     const { lan, ...here } = status, away = there && !!lan, served = away ? { ...here, ...lan } : here;
     const choice = (name, words, pressed, choose) => el("button", { type: "button", "data-name": "connect-" + name, "aria-pressed": String(pressed), onclick: () => { choose(); again(); } }, words);
     const all = setups(served), tool = all.find(t => t.key === chosen) ?? all[0], out = Math.floor(served.ctx / 4);
     return el("details", { class: "card connect-card", "data-name": "connect", open, ontoggle: e => { open = e.target.open; } },
         el("summary", {}, el("h2", {}, "Use it from other programs"), el("span", { class: "card-note" }, "addresses and settings to copy")),
+        lanRow(app, !!lan, restart),
         lan && el("div", { class: "segments connect-tools", role: "group", "aria-label": "Where the program runs" },
             choice("here", "On this PC", !away, () => { there = false; }), choice("there", "On another device", away, () => { there = true; })),
         el("dl", { class: "facts" },
@@ -105,6 +126,5 @@ export function connectCard(status, again) {
         el("p", { class: "small muted" }, "The engine holds one conversation: it keeps the last request's context and reads only what is new. A program's side "
             + "requests (titles, summaries, helpers of its own) or two programs at once make it read a conversation again, except where the other "
             + "one is parked in RAM, which the exact modes do (KEYHOLE_PARK). Only OpenCode's button changes another program's settings; "
-            + "docs/other-tools.md in Keyhole's folder says more."
-            + (lan ? "" : " Programs on your network's other devices are not answered, unless \"Other devices on the network\" is on in the settings.")));
+            + "docs/other-tools.md in Keyhole's folder says more."));
 }

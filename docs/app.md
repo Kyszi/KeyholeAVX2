@@ -174,7 +174,9 @@ from other programs**, folded: the addresses other programs reach the engine on 
 model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
 ([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
 the file as it was kept beside it, and **Undo** takes it out (`app/opencode.mjs`; no other program's settings are
-written); and the log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
+written); its switch **Other devices on the network**, the same setting as on the Settings screen: a change says it is
+taken at the engine's next start, with **Restart with it**, and an engine started with it on adds **On another device**,
+the address and key for the network's other devices; and the log's last lines, folded. Where settings changed since the start, a line says so with **Restart with them**.
 The screens and the side bar are not drawn again while you scroll them, hold the mouse down in them or have text
 selected there; what is newest is drawn once you let go (`app/web/ui/hold.js`).
 
@@ -278,7 +280,7 @@ default and the range that `app/settings.mjs` checks:
 | Missing experts waited for (never waiting) | 1 | 0 to 10 | `--wait-heaviest` |
 | Least weight waited for (never waiting) | 0 | 0 to 1, steps of 0.01 | `--wait-share` |
 | The engine's port | 8080 | 1024 to 65535 | where the engine answers, on 127.0.0.1 (`KEYHOLE_PORT`) |
-| Other devices on the network | off | on or off | whether the programs of the network's other devices may use the model too, with a key the Engine screen shows (`KEYHOLE_LAN_KEY`; [other-tools.md](other-tools.md), "From another device on the network") |
+| Other devices on the network | off | on or off | whether the programs of the network's other devices may use the model too, with a key the Engine screen shows; its switch is also on the Engine screen, under **Use it from other programs** (`KEYHOLE_LAN_KEY`; [other-tools.md](other-tools.md), "From another device on the network") |
 | Model files | `models` beside the scripts | a folder | the folder that holds the model folders (`KEYHOLE_MODELS`) |
 | LoRA adapter (Flash-Next), and one for Qwen4-35B-A3B | none | a GGUF file | merged into the weights at the load (`KEYHOLE_LORA`); each model has its own |
 | Further switches | none | `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING`, `KEYHOLE_SSD_LOG` | variables of the engine's process with no control of their own ([setup.md](setup.md)) |
@@ -789,7 +791,7 @@ node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start'
 node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, Engine (and its settings for other programs, the switch for other devices and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends

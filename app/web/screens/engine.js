@@ -334,7 +334,7 @@ export function drawEngine(root) {
             (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
             parts.length > 0 && card("This PC", null, partsList(parts))),
         ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
-        ready && connectCard(s.served, again),
+        ready && connectCard(s.served, again, app, () => { choosing = true; again(); }),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
             el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),

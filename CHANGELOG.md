@@ -4,6 +4,11 @@
 
 ### The app (`app/`)
 
+- **Other devices on the network, switched on where their address is.** The Engine screen's card **Use it from other
+  programs** has the setting's switch, with a line of what it does; after a change it says the setting is taken at the
+  engine's next start and offers **Restart with it**, and an engine started with it on shows the address and the key
+  there as before. The switch stays on the Settings screen too; before, the card only said to turn it on there
+  ([docs/other-tools.md](docs/other-tools.md), "From another device on the network").
 - **The live figures twice a second.** The side panel's and the Engine screen's graphs of the GPU's, the CPU's and the
   drives' loads, the engine's VRAM and RAM, and the speed of the reply being written now change every 0.5 s, Task
   Manager's fastest pace, where the graphs took a second and the memory 5 s; a graph still shows the last minute. The

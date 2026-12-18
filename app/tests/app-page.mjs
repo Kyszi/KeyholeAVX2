@@ -213,7 +213,6 @@ try {
     await pick("mode", "qwen");
     await pick("context", 32768);
     await page.run(`${field("effort-low")}.click()`);
-    assert.strictEqual(await asHost("/api/app/settings", { set: { lan: true } }), 200); // the network's other devices let in (the card's two places, below)
     process.env.FAKE_DRIVE = "3.08"; // the load says the drive gave it 3.08 GB/s: the side's line of this PC and the look's line then say so
     await page.run(`${field("start")}.click()`);
     await page.until(`document.querySelector(".shelf.filling") && /^Loading the model: \\d+ s; about 25 s/.test(document.querySelector(".screen-head .lede")?.textContent ?? "")`, "the shelf to fill"); // no load kept yet: the records' time
@@ -293,6 +292,32 @@ try {
     assert.strictEqual(fs.existsSync(settings), false);
     if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = xdg;
+    // The network's other devices, let in from the card: its switch is the setting `lan`, off at this start, so the card
+    // offers no other device; turned on, the setting is kept and the card says it is taken at the next start, with the
+    // restart the Engine screen offers; once restarted, the switch is on and the card has its two places.
+    const LAN = `document.querySelector('[data-name="connect-lan"]')`, RESTART = `document.querySelector('[data-name="connect-lan-restart"]')`;
+    assert.deepStrictEqual(await page.run(`[${LAN}.checked, !!document.querySelector('[data-name="connect-there"]'), !!${RESTART}, document.querySelector("#connect-lan-says").textContent]`),
+        [false, false, false, "Programs on your network's other devices may use the model, with the key shown here."]);
+    await page.run(`document.querySelector('[data-name="connect"]').scrollIntoView()`);
+    await shot("6c-engine-connect-off-dark");
+    await look("light");
+    await shot("6c-engine-connect-off-light");
+    await look("dark");
+    await page.run(`${LAN}.click()`);
+    await page.until(`!!${RESTART}`, "the card's word of the restart");
+    assert.deepStrictEqual([JSON.parse(fs.readFileSync(box.settings, "utf8")).lan, await page.run(`[${LAN}.checked, ${RESTART}.textContent, [...document.querySelectorAll(".notice.calm")].some(n => n.textContent.startsWith("Settings changed since this engine started"))]`)],
+        [true, [true, "Other devices are let in from the engine's next start. Restart with it", true]]);
+    assert.deepStrictEqual(await page.run(contrast([".connect-lan .switch span", ".connect-lan .small", ".connect-card .notice"])), []);
+    await page.run(`document.querySelector('[data-name="connect"]').scrollIntoView()`);
+    await shot("6d-engine-connect-restart-dark");
+    await page.run(clickText("[data-name=connect-lan-restart] button", "Restart with it"));
+    await page.until(`${field("start")}?.textContent === "Restart with these"`, "the restart's choices");
+    await page.run(`${field("start")}.click()`);
+    await page.until(`document.querySelector(".top-state .state").textContent === "Loading the model"`, "the restart");
+    await page.until(`document.querySelector(".top-state .state").textContent === "Ready"`, "the engine again");
+    if (await page.run(`document.querySelector(".screen").hidden`)) await page.run(clickText(".place", "Engine"));
+    await page.until(`!!document.querySelector('[data-name="connect-there"]')`, "the card for the network's other devices");
+    assert.deepStrictEqual(await page.run(`[${CONNECT}.open, ${LAN}.checked, !!${RESTART}]`), [true, true, false]);
     // The same for a program on another device: this PC's address in the network, and the key in every program's settings;
     // then this PC's again.
     await page.run(`document.querySelector('[data-name="connect-there"]').click()`);
@@ -306,7 +331,10 @@ try {
     }
     assert.deepStrictEqual(await page.run(contrast([".connect-card .segments button", ".connect-card .small", ".connect-card .fact dd"])), []);
     await page.run(`document.querySelector('[data-name="connect"]').scrollIntoView()`);
-    await shot("6c-engine-other-device-dark");
+    await shot("6e-engine-other-device-dark");
+    await look("light");
+    await shot("6f-engine-other-device-light");
+    await look("dark");
     await page.run(`document.querySelector('[data-name="connect-here"]').click()`);
     await page.until(`document.querySelector('[data-name="connect-here"]').getAttribute("aria-pressed") === "true"`, "the card for this PC again");
     assert.deepStrictEqual((await told())[1], dds);

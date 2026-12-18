@@ -198,7 +198,7 @@ export const ADVANCED = {
     port: { group: "Files and port", label: "The engine's port", min: 1024, max: 65535, default: 8080, plain: true, restart: true, check: whole(1024, 65535, "the port"),
         says: "Where the engine answers, on 127.0.0.1. Another program on the port stops a start." },
     lan: { group: "Files and port", label: "Other devices on the network", kind: "bool", default: false, restart: true, check: yes("other devices on the network"),
-        says: "Programs on your network's other devices may use the model too, with a key: the Engine screen shows this PC's address there, the key and each program's settings, under \"Use it from other programs\" (KEYHOLE_LAN_KEY). Windows may ask once whether keyhole-engine may be reached: allow it on private networks. Nothing is encrypted on the way, so use it in a network you trust. Off: this PC's programs only." },
+        says: "Programs on your network's other devices may use the model too, with a key: the Engine screen shows this PC's address there, the key and each program's settings, under \"Use it from other programs\", which has this switch too (KEYHOLE_LAN_KEY). Windows may ask once whether keyhole-engine may be reached: allow it on private networks. Nothing is encrypted on the way, so use it in a network you trust. Off: this PC's programs only." },
     models: { group: "Files and port", label: "Model files", kind: "folder", by: "models beside the scripts", restart: true, check: v => (v === "" ? v : folder(v)),
         says: "The folder that holds the model folders (Qwen3.8-Flash-Next-GGUF and the others)." },
     lora: { group: "Files and port", label: "LoRA adapter", kind: "file", by: "none", only: ONLY.flash, restart: true, check: v => (v === "" ? v : file(v)),

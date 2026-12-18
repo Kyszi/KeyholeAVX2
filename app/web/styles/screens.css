@@ -207,6 +207,7 @@
 .connect-where { margin: 6px 0 8px; color: var(--second); }
 .connect-act { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 8px; }
 .connect-act > span { min-width: 0; overflow-wrap: anywhere; }
+.connect-lan { margin: 10px 0 8px; }
 .connect-card .notice { margin: 0 0 8px; }
 .connect-card figure.code { margin: 0 0 8px; }
 .connect-card figure.code pre { max-height: 240px; overflow-y: auto; }
