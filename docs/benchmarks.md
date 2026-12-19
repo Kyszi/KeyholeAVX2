@@ -98,6 +98,7 @@ engine: [limits.md](limits.md).
 | The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.19, UD-IQ4_XS | 274.42 | 4.22 | 926.7 | 973.54 | 6,471 | above |
 | RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.19, UD-IQ4_XS | **328.3** | 4.21 | **1,166.6** | **1,201.1** | 5,432 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7825975093) |
 | Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600 (32 GB of it set aside for the GPU), Linux | 0.1.18, UD-IQ4_XS | **46.8** | 4.21 | **187.1** | **110.7** | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7823217281) |
+| RX 9070 XT 16 GB (Mesa 26.3.2), Ryzen 9 5900X, 31 GB of DDR4, Linux | 0.1.20, UD-IQ4_XS | **274.1** | 4.22 | **899.1** | **1,162.5** | 6,652 | [issue #24](https://github.com/iTroy0/Keyhole/issues/24) |
 
 The same release and nearly the same tokens a pass (4.21 for 4.22), so the RX 9070 XT's passes took about 17% less time; it
 read the code prompt 26% faster and the pieces of 300 23% faster, with 1,039 fewer experts in VRAM. With 0.1.16 (driver
@@ -112,6 +113,12 @@ The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in th
 rating to the RX 7900 GRE's 576. So its passes take 5.8 times as long (on 0.1.18, without 0.1.19's kernel shapes for AMD's cards). Before 32 GB were set aside for it in the BIOS and the
 processor's cores were set to Linux's `performance` governor, the same PC wrote 34.2 tokens a second and read 174.4 and 101.6
 ([issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7818575888)).
+
+On Linux, an RX 9070 XT beside a Ryzen 9 5900X (Zen 3, DDR4-3200, PCIe 3.0) wrote as fast as the reference PC (274.1 tokens
+a second for 274.42), read the code prompt 3% slower and the pieces of 300 19% faster, with 181 more experts in VRAM. On
+that PC two exact switches wrote 3.1% more together, `KEYHOLE_POOL_PIN=1` and `KEYHOLE_MADE_RUNS=8` (271.8 for 263.6 on
+0.1.19's engine), and a drafting head of the release before 2026-12-07 cost a fifth of the writing (2.62 tokens a pass
+for 4.21; [issue #24](https://github.com/iTroy0/Keyhole/issues/24)).
 
 ## Qwen3.8-Flash-Next
 

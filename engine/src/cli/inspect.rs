@@ -124,6 +124,9 @@ pub fn report(model: &Path, args: &[String]) -> Json {
                 (Some(mtp::Mode::Default | mtp::Mode::Custom(_)), None) => warnings.push("no drafting head fits this model: it writes without one".into()),
                 _ => {}
             }
+            if let (true, Some((p, _))) = (r.earlier, &r.file) {
+                warnings.push(mtp::earlier_note(p));
+            }
             let own = r.file.as_ref().is_some_and(|(p, _)| p == model);
             object([("mode", r.mode.as_ref().map_or("none", |m| m.word()).into()), ("file", chosen), ("type", typ), ("own_layer", Json::Bool(own)), ("refused", Json::Array(refused))])
         }

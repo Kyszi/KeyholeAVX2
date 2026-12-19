@@ -28,6 +28,23 @@
   also says which of the extras it uses are here already
   ([docs/other-tools.md](docs/other-tools.md#the-progress-of-a-pull-as-json-lines)).
 
+### The engine (`engine/`)
+
+- **Fewer GPU resets on Linux when the card fills during a pass.** amdgpu could evict one of the engine's buffers while
+  its GPU work waited for the CPU, and reset the GPU after 10 s (`ring gfx_0.0.0 timeout`); the engine then spun on a
+  core. On Linux the VRAM budget now counts the memory amdgpu moved out of VRAM for other programs (a load right after
+  another program had read a budget of 17.10 GB on a 16 GB card, and wrote 73 to 85 tokens a second for 210), checking
+  runs of up to 8 positions have their commands made ahead (3 elsewhere), and 0.4 GB is kept beside the spare for the
+  engine's own growth (`KEYHOLE_GROWTH_GB`; 1.5% of the writing beside a light desktop). An event the GPU has not set
+  for 30 s now ends the engine with one line (`KEYHOLE_GPU_WAIT_S`, 0: forever), on every system. On an RX 9070 XT
+  under a test that took 3 GB beside the engine, 1 run in 12 reset where 4 in 10 had; the gates give the same bits
+  ([results/linux-gpu-reset.md](results/linux-gpu-reset.md), [docs/setup.md](docs/setup.md)). Contributed by Sharkjpg
+  (pull request #23).
+- **An earlier release of Qwen4-35B-A3B's drafting head is said at the load.** A head file with the size of unsloth's
+  release of 2026-12-07, or of its 4-bit copy, and other bytes is the release before, which drafted 2.62 tokens a pass
+  for 4.21 on the code reply on an RX 9070 XT (issue #24): `run`, `serve`, `chat` and `engine inspect` now say so, as
+  the app's Models screen did. The check reads the first 64 KiB of each tensor, 0.16 s for both heads here.
+
 ## 0.1.20 (2026-12-19)
 
 For Windows and Linux.

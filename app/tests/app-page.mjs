@@ -47,6 +47,12 @@ const LISTED = `[...document.querySelectorAll("[data-name=file] optgroup")].map(
 const MODES = `[...document.querySelectorAll("[data-name=mode] .mode-option")].map(o => [o.querySelector("b").textContent, o.classList.contains("chosen"), o.querySelector(".mode-says").textContent.length > 20])`;
 const field = name => `document.querySelector('[data-name=${name}]')`;
 const clickText = (selector, words) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.startsWith(${JSON.stringify(words)})).click()`;
+/** "look again" under the Start page's or the Models screen's summary of this PC, once a look under way (the link says
+ *  "looking…" until it ends: a change of the models' folder or a click before starts one) has ended. */
+const lookAgain = async () => {
+    await page.until(`[...document.querySelectorAll(".pc-sum .link")].some(b => b.textContent.startsWith("look again"))`, "the link to look again");
+    await page.run(clickText(".pc-sum .link", "look again"));
+};
 
 process.chdir(box.work);
 // The SHA-256 the host keeps of files whose release it must know (app/models/download.mjs, beside the settings), seeded
@@ -122,6 +128,7 @@ try {
     await page.run(`${field("go-models")}.click()`);
     await page.until(`document.querySelector(".place[aria-current=page]")?.textContent === "Models" && document.querySelector(".screen h1")?.textContent === "Models"`, "the Models screen from the Start page");
     await page.run(clickText(".place", "Engine"));
+    await page.until(`document.querySelector(".place[aria-current=page]")?.textContent === "Engine" && !!document.querySelector(".pc-sum .link")`, "the Start page again");
 
     // The model files put in place (sparse files of their real sizes: no disk is taken) and their folder named in the
     // settings: a second look finds nothing that is not fine, and the summary is one line. The Start page then lists the
@@ -132,7 +139,7 @@ try {
     const models = path.join(box.home, "models"), ud = path.join(models, "Qwen4-35B-A3B-UD-GGUF");
     sparse(models, MODEL_FILES);
     assert.strictEqual(await asHost("/api/app/settings", { set: { models } }), 200);
-    await page.run(clickText(".pc-sum .link", "look again"));
+    await lookAgain();
     await page.until(`((t) => /^This PC: \\d+ of \\d+ fine(; not fine: [^·]*)? · look again$/.test(t) && !/the model('s file| files)/.test(t))(document.querySelector(".pc-sum")?.textContent ?? "")`, "a look with every file there");
     await page.until(`${field("file")} && ${field("start")}`, "the files on this PC");
     // The default mode is UD-IQ4_XS's (app/settings.mjs), its one mode said with no choice to make; the context "auto",
@@ -447,7 +454,7 @@ try {
     sparse(swift, { "Swift-Qwen4-35B-A3B-IQ4_XS-00001-of-00002.gguf": 20516282336 });
     fs.linkSync(path.join(ud, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"), path.join(swift, "Swift-Qwen4-35B-A3B-IQ4_XS-00002-of-00002.gguf"));
     await page.run(clickText(".place", "Models"));
-    await page.run(clickText(".pc-sum .link", "look again"));
+    await lookAgain();
     // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
     const looked = `[...document.querySelectorAll(".pc-sum .link")].some(b => b.textContent.startsWith("look again"))`;
     await page.until(`document.querySelectorAll(".model h2").length === 4 && ${SWIFT}?.classList.contains("here") && ${looked}`, "the models' screen");
@@ -478,7 +485,7 @@ try {
     // A download that came in part (a part of its first shard here): how much came, Resume and Cancel; Cancel deletes it.
     const part = path.join(ud, "Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf.part");
     sparse(ud, { [path.basename(part)]: 5e9 });
-    await page.run(clickText(".pc-sum .link", "look again"));
+    await lookAgain();
     const Q5 = `document.querySelector("[data-file='Qwen4-35B-A3B-UD-Q5_K_M']")`;
     await page.until(`${Q5}.querySelector(".file-state")?.textContent.startsWith("paused at")`, "the part of a download");
     assert.deepStrictEqual(await page.run(`[${Q5}.querySelector(".file-state .muted").textContent, [...${Q5}.querySelectorAll(".file-state .btn")].map(b => b.textContent), ${Q5}.querySelector(".check-sign").className]`),
@@ -497,7 +504,7 @@ try {
     await shot("7c-models-shared-dark");
     // Swift's file gone again: UD-IQ4_XS keeps its second part, and no longer says it shares it.
     fs.rmSync(swift, { recursive: true });
-    await page.run(clickText(".pc-sum .link", "look again"));
+    await lookAgain();
     await page.until(`!${SWIFT}.classList.contains("here") && !document.querySelector(".file-shared") && ${looked}`, "Swift's file gone");
     assert.ok(fs.existsSync(path.join(ud, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf")));
     await page.run(clickText(".place", "Engine"));
@@ -694,7 +701,7 @@ try {
     sparse(models, { "Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q8_0.gguf": 2006805984, "Qwen4-35B-A3B-GGUF/mmproj-F16.gguf": 899283200 });
     fs.utimesSync(headFile, HEAD_TIME, HEAD_TIME);
     await page.until(`[...document.querySelectorAll(".pc-sum .link")].some(b => b.textContent.startsWith("look again"))`, "the look before done");
-    await page.run(clickText(".pc-sum .link", "look again"));
+    await lookAgain();
     await page.until(`document.querySelector("[data-name=update-extra]")`, "the newer head offered");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".start-lacks").textContent, ${field("start")}.getBoundingClientRect().bottom <= innerHeight]`),
         ["A newer drafting head is out (unsloth's, of 7 December): replies come 7 to 14% faster. Update it, 2.0 GB", true]);
