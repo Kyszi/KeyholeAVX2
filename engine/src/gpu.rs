@@ -126,12 +126,17 @@ pub struct Gpu {
     first: bool, // VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1, `take`)
 }
 
-/// What every program together holds of a card's VRAM now, as Windows counts it.
+/// What every program together holds of a card's VRAM now, as Windows counts it; on Linux, what amdgpu says the card
+/// holds and what it moved out of VRAM for every program that wants it back (`bytes`).
 struct Held {
     #[cfg(windows)]
     counter: std::sync::Mutex<crate::pdh::Query>,
     #[cfg(windows)]
     card: String, // how the card's counters begin: its LUID, as Windows writes it there
+    #[cfg(target_os = "linux")]
+    pci: String, // the card's PCI address as sysfs and amdgpu's fdinfo write it, "0000:28:00.0"
+    #[cfg(target_os = "linux")]
+    evicted: Arc<std::sync::atomic::AtomicU64>, // other programs' VRAM amdgpu moved out, as `linux_evicted` last counted it
 }
 
 impl Held {
@@ -146,7 +151,33 @@ impl Held {
         let held = Held { counter: counter.into(), card: format!("luid_0x{:08x}_0x{:08x}", half(4), half(0)) };
         held.bytes().is_some().then_some(held)
     }
-    #[cfg(not(windows))]
+    /// On Linux, of an amdgpu card that sysfs counts (`mem_info_vram_used`); None on another driver.
+    #[cfg(target_os = "linux")]
+    fn new(instance: &ash::Instance, physical: vk::PhysicalDevice) -> Option<Held> {
+        let offered = unsafe { instance.enumerate_device_extension_properties(physical) }.ok()?;
+        if !offered.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::ext::pci_bus_info::NAME)) {
+            return None;
+        }
+        let mut bus = vk::PhysicalDevicePCIBusInfoPropertiesEXT::default();
+        let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut bus);
+        unsafe { instance.get_physical_device_properties2(physical, &mut props) };
+        let pci = format!("{:04x}:{:02x}:{:02x}.{:x}", bus.pci_domain, bus.pci_bus, bus.pci_device, bus.pci_function);
+        // Counted here, before the engine has any work on the GPU, and then once a second on a thread of its own: reading
+        // a program's fdinfo takes that program's VM lock in amdgpu, which the engine's own threads must never wait for
+        // while a submission of theirs waits for an event they set (`bytes`).
+        let evicted = Arc::new(std::sync::atomic::AtomicU64::new(linux_evicted(&pci)));
+        let held = Held { pci: pci.clone(), evicted: evicted.clone() };
+        held.bytes()?;
+        std::thread::Builder::new()
+            .name("vram held".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                evicted.store(linux_evicted(&pci), std::sync::atomic::Ordering::Relaxed);
+            })
+            .ok()?;
+        Some(held)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn new(_: &ash::Instance, _: vk::PhysicalDevice) -> Option<Held> {
         None
     }
@@ -157,10 +188,64 @@ impl Held {
         let of: Vec<i64> = counter.collect().then(|| counter.read(0)).unwrap_or_default().into_iter().filter(|(name, _)| name.to_ascii_lowercase().starts_with(&self.card)).map(|(_, bytes)| bytes).collect();
         (!of.is_empty()).then(|| of.iter().sum::<i64>().max(0) as u64)
     }
-    #[cfg(not(windows))]
+    /// What the card holds now (sysfs' `mem_info_vram_used`: every program's VRAM and the kernel's own) and what amdgpu
+    /// moved out of VRAM of the memory programs asked to have there (fdinfo's `amd-evicted-vram`, every client of this
+    /// card whose fdinfo this user may read, each client once). The second part is why: right after another program
+    /// filled the card, the desktop's programs hold part of their memory in RAM, the driver's budget counts it as free,
+    /// and a load that takes it is overcommitted the moment they draw again. amdgpu then evicts the engine's buffers
+    /// while a submission of the engine waits for an event the CPU sets (`wait_for_cpu`); the eviction holds the
+    /// engine's VM lock until that submission ends, the engine's next submission waits for the lock before it sets the
+    /// event, and the GPU is reset after 10 s ("ring gfx_0.0.0 timeout"; results/linux-gpu-reset.md).
+    #[cfg(target_os = "linux")]
+    fn bytes(&self) -> Option<u64> {
+        let used: u64 = std::fs::read_to_string(format!("/sys/bus/pci/devices/{}/mem_info_vram_used", self.pci)).ok()?.trim().parse().ok()?;
+        Some(used + self.evicted.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn bytes(&self) -> Option<u64> {
         None
     }
+}
+
+/// The sum of `amd-evicted-vram` of every other program's DRM client of the card at `pci` (fdinfo of /dev/dri files),
+/// each client (`drm-client-id`) once, in bytes. Processes this user may not read, and this one, are left out.
+#[cfg(target_os = "linux")]
+fn linux_evicted(pci: &str) -> u64 {
+    let mut seen = std::collections::HashSet::new();
+    let mut sum = 0u64;
+    let own = std::process::id().to_string();
+    let Ok(procs) = std::fs::read_dir("/proc") else { return 0 };
+    for proc in procs.flatten() {
+        let name = proc.file_name();
+        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) || name.to_string_lossy() == own {
+            continue;
+        }
+        let Ok(fds) = std::fs::read_dir(proc.path().join("fd")) else { continue };
+        for fd in fds.flatten() {
+            let Ok(target) = std::fs::read_link(fd.path()) else { continue };
+            if !target.starts_with("/dev/dri/") {
+                continue;
+            }
+            let Ok(info) = std::fs::read_to_string(proc.path().join("fdinfo").join(fd.file_name())) else { continue };
+            let field = |key: &str| info.lines().find_map(|l| l.strip_prefix(key)).map(str::trim);
+            if field("drm-pdev:") != Some(pci) {
+                continue;
+            }
+            let (Some(client), Some(evicted)) = (field("drm-client-id:"), field("amd-evicted-vram:")) else { continue };
+            if !seen.insert(client.to_string()) {
+                continue;
+            }
+            let mut parts = evicted.split_whitespace();
+            let n: u64 = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            sum += n * match parts.next() {
+                Some("MiB") => 1 << 20,
+                Some("GiB") => 1 << 30,
+                Some("KiB") => 1 << 10,
+                _ => 1,
+            };
+        }
+    }
+    sum
 }
 
 /// What Windows keeps of a card's VRAM for itself, in bytes: programs together never held more than the heap less this
@@ -553,7 +638,8 @@ impl Gpu {
         let held = match std::env::var("KEYHOLE_VRAM_HELD").ok().as_deref() {
             Some("0") => false,
             Some("1") => true,
-            _ => vendor == 0x10DE,
+            // Linux: on every card amdgpu's sysfs counts (`Held::new`), for the reason `Held::bytes` gives.
+            _ => vendor == 0x10DE || cfg!(target_os = "linux"),
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
@@ -761,10 +847,14 @@ impl Gpu {
     /// most what this process holds and what is free by Windows' own count (`Held`; KEYHOLE_VRAM_HELD=0: the driver's
     /// alone, =1: so on every card). On an RTX 3090 beside 2.1 GB of other programs' the budget read 24.70 GB, then
     /// 24.05: a load that filled it but for 0.6 GB asked the card for 1.1 GB more than it can hold, Windows moved as much
-    /// into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with room left.
+    /// into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with room left. On Linux the
+    /// budget is likewise at most what this process holds and what is free once every program has its VRAM back
+    /// (`Held::bytes`), on every card amdgpu's sysfs counts.
     pub fn vram(&self) -> Option<(u64, u64)> {
         let (budget, used) = self.vram_by_driver()?;
-        let free = self.held.as_ref().and_then(Held::bytes).map(|held| self.vram_size().saturating_sub(WINDOWS_KEEPS + held));
+        // Windows keeps part of the card for itself outside every count; on Linux sysfs' count has the kernel's own.
+        let keeps = if cfg!(windows) { WINDOWS_KEEPS } else { 0 };
+        let free = self.held.as_ref().and_then(Held::bytes).map(|held| self.vram_size().saturating_sub(keeps + held));
         Some((free.map_or(budget, |free| budget.min(used + free)), used))
     }
 
