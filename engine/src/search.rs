@@ -1,12 +1,17 @@
 //! The search for a card's fastest kernel shapes: which shape of each of a model's kernels to propose for this card,
 //! against the shapes a load takes without one (the card family's set, or the kernels as built). It searches the
-//! kernels of three switches, each in its own module:
+//! kernels of five switches, each in its own module:
 //!
 //! - `writes`: a written pass's kernels for runs of 1 to 8 positions and a draft step's (KEYHOLE_STEP_SHAPES,
 //!   step_shapes.rs);
 //! - `reads`: a read's fixed products and its experts by expert, for pieces of a prompt (KEYHOLE_READ_SHAPES,
-//!   kquant_reads.rs);
-//! - `wide`: the VRAM experts' gate and up, and down (the experts' list of shapes, kquant_wide.rs).
+//!   kquant_reads.rs), but not the experts by expert where kquant_many's kernels take them;
+//! - `wide`: the VRAM experts' gate and up, and down (the experts' list of shapes, kquant_wide.rs);
+//! - `placed`: a long piece's fixed products on AMD's matrix units (KEYHOLE_MMA_PLACED, mma/placed.rs);
+//! - `many`: the experts by expert in kquant_many's kernels (KEYHOLE_KQ_MANY, kquant_many.rs).
+//!
+//! The last two have short lists, every shape of which stage 1 races on any card (`placed::SHAPES`, `many::SHAPES`):
+//! no stage 2.
 //!
 //! How it decides, for each part apart (`search`):
 //!
@@ -27,7 +32,9 @@
 //! losses on two others, so a set is kept only by a verdict in a session.
 
 pub mod bench;
+pub mod many;
 pub mod model;
+pub mod placed;
 pub mod reads;
 pub mod wide;
 pub mod writes;
@@ -37,15 +44,19 @@ use crate::kquants::Kq;
 use std::path::Path;
 use std::time::Instant;
 
-/// A set of shapes as the three switches write them. `step`: KEYHOLE_STEP_SHAPES' list. `read`: KEYHOLE_READ_SHAPES'
+/// A set of shapes as the switches write them. `step`: KEYHOLE_STEP_SHAPES' list. `read`: KEYHOLE_READ_SHAPES'
 /// list. `kq`: the VRAM experts' shapes as a list: `in=SHAPE` (gate and up of every packing), `in:KIND=SHAPE` (of one
 /// packing), `out=SHAPE` and `out:KIND=SHAPE` (down), `fewer` (kquant_kernels' kernels with fewer threads a row), and
 /// `in:KIND=built`, `out:KIND=built` for the kernel as built; KIND is kquant_reads::name_of's, SHAPE kquant_wide::Wide's.
+/// `placed`: the placed kernels' shapes by kind of product (mma::placed::Asked; empty: the rule's). `many`: the experts
+/// by expert's (kquant_many::Asked; empty: the kernels before them).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Texts {
     pub step: String,
     pub read: String,
     pub kq: String,
+    pub placed: String,
+    pub many: String,
 }
 
 /// A known card family's set.
@@ -80,6 +91,8 @@ pub enum Part {
     Step,
     Read,
     Kq,
+    Placed,
+    Many,
 }
 
 /// A shape proposed for one kernel, in place of its default. A list that puts the proposals before the defaults' own
@@ -339,10 +352,11 @@ pub fn kq_shape(set: &str, part: &str, kind: &str) -> String {
 }
 
 /// The sets a card of `vendor` takes without a tune, for a model whose layers' experts are in `kinds` ([layer]: gate,
-/// up, down): step_shapes', kquant_reads' and kquant_wide::shape's, as their lists.
+/// up, down): step_shapes', kquant_reads', kquant_wide::shape's and kquant_many's, as their lists (the placed kernels'
+/// rule names none).
 pub fn vendor_texts(vendor: u32, kinds: &[[Kq; 3]]) -> Texts {
     let kq = crate::kquant_wide::of_card(vendor);
-    Texts { step: crate::step_shapes::of_vendor(vendor).to_string(), read: crate::kquant_reads::of_vendor(vendor, kinds).unwrap_or_default(), kq: kq.to_string() }
+    Texts { step: crate::step_shapes::of_vendor(vendor).to_string(), read: crate::kquant_reads::of_vendor(vendor, kinds).unwrap_or_default(), kq: kq.to_string(), placed: String::new(), many: crate::kquant_many::of_card(vendor, kinds).to_string() }
 }
 
 /// The packings of the experts of every layer of the model at `path` (gate, up, down), as `vendor_texts` takes them.
@@ -359,48 +373,54 @@ pub fn search(gpu: &Gpu, asked: &Asked, progress: &mut dyn FnMut(usize, usize)) 
     CUT.store(false, std::sync::atomic::Ordering::Relaxed);
     let mut model = model::Model::open(asked.model)?;
     let head = asked.head.map(|p| crate::gguf::read(p).map_err(|e| format!("{}: {e}", p.display()))).transpose()?;
+    // The products a load gives the card's matrix units, for the placed kernels' shapes.
+    let runs = crate::qwen4::shape::runs(asked.model).map_err(|e| format!("{}: {e}", asked.model.display()))?;
     let mut found = Found::default();
     let mut lines: Vec<String> = vec![format!("{}: the kernels' shapes searched against the defaults; {}", gpu.name, model.summary())];
-    let parts = [Part::Step, Part::Read, Part::Kq];
-    let mut count = Count { done: 0, total: writes::units(&model, head.as_ref()).len() + reads::units(&model).len() + wide::units(&model).len(), progress, began };
+    let parts = [Part::Step, Part::Read, Part::Kq, Part::Placed, Part::Many];
+    // Where kquant_many's kernels take the experts by expert, the read's shapes of them do not run: not raced.
+    let many_units = many::units(&asked.defaults.many);
+    let reads_only: Option<Vec<(String, usize)>> = (!many_units.is_empty()).then(|| reads::units(&model).into_iter().filter(|u| u.0 != "gate" && u.0 != "down").collect());
+    let reads_units = reads_only.clone().unwrap_or_else(|| reads::units(&model)).len();
+    let mut count = Count { done: 0, total: writes::units(&model, head.as_ref()).len() + reads_units + wide::units(&model).len() + placed::units(&runs).len() + many_units.len(), progress, began };
     // Stage 1 of every kernel: the profile.
     let mut first: Vec<Searched> = vec![];
     for part in parts {
-        lines.push(format!("{part:?}: stage 1, the defaults and the known families' shapes"));
-        first.push(run(gpu, part, &mut model, head.as_ref(), asked, None, false, &mut lines, &mut count));
+        lines.push(format!("{part:?}: stage 1, the defaults and the known families' shapes{}", if matches!(part, Part::Placed | Part::Many) { ", and every shape of its list" } else { "" }));
+        let only = if part == Part::Read { reads_only.clone() } else { None };
+        first.push(run(gpu, part, &mut model, head.as_ref(), &runs, asked, only, false, &mut lines, &mut count));
     }
     let totals: Vec<f64> = first.iter().map(|s| s.units.iter().map(|u| u.share()).sum()).collect();
-    // A kernel with one shape for every length is searched at every length, where it is at any.
+    // A kernel with one shape for every length is searched at every length, where it is at any. The placed kernels' and
+    // the experts by expert's lists were raced whole: no stage 2 of theirs.
+    let staged = |part: Part| !matches!(part, Part::Placed | Part::Many);
     let chosen: Vec<Vec<(String, usize)>> = first.iter().zip(parts).map(|(s, part)| if part == Part::Step { writes::every_length(profiled(&s.units)) } else { profiled(&s.units) }).collect();
-    for (part, (s, c)) in parts.iter().zip(first.iter().zip(&chosen)) {
+    for (part, (s, c)) in parts.iter().zip(first.iter().zip(&chosen)).filter(|(part, _)| staged(**part)) {
         let named = c.iter().map(|(k, l)| if *l == 0 { k.clone() } else { format!("{k}@{l}") }).collect::<Vec<_>>().join(" ");
         lines.push(format!("{part:?}: {} of {} kernels make {:.0}% of the time at the defaults: {named}", c.len(), s.units.len(), 100.0 * SHARE));
     }
-    let finals: Vec<Searched> = match asked.neighbours {
-        false => first,
-        true => {
-            count.total = count.done + chosen.iter().map(|c| c.len()).sum::<usize>();
-            let mut second = vec![];
-            for (part, c) in parts.into_iter().zip(&chosen) {
-                lines.push(format!("{part:?}: stage 2, the wider lists of shapes"));
-                second.push(run(gpu, part, &mut model, head.as_ref(), asked, Some(c.clone()), true, &mut lines, &mut count));
-            }
-            for s in first {
-                found.kernels += s.kernels;
-                found.not_bits.extend(s.not_bits);
-            }
-            second
+    let mut finals: Vec<Searched> = first;
+    if asked.neighbours {
+        count.total = count.done + chosen.iter().zip(parts).filter(|(_, part)| staged(*part)).map(|(c, _)| c.len()).sum::<usize>();
+        for (i, (part, c)) in parts.into_iter().zip(&chosen).enumerate().filter(|(_, (part, _))| staged(*part)) {
+            lines.push(format!("{part:?}: stage 2, the wider lists of shapes"));
+            let second = run(gpu, part, &mut model, head.as_ref(), &runs, asked, Some(c.clone()), true, &mut lines, &mut count);
+            let s = std::mem::replace(&mut finals[i], second);
+            found.kernels += s.kernels;
+            found.not_bits.extend(s.not_bits);
         }
-    };
+    }
     for (i, (part, s)) in parts.into_iter().zip(finals).enumerate() {
         lines.extend(s.notes);
         found.kernels += s.kernels;
         found.not_bits.extend(s.not_bits);
-        let only = Some(chosen[i].as_slice());
+        let only = staged(part).then_some(chosen[i].as_slice());
         let mut proposals = match part {
             Part::Step => writes::settle(&s.units, only).0,
             Part::Read => reads::settle(&s.units, only),
             Part::Kq => wide::settle(&s.units, only),
+            Part::Placed => placed::settle(&s.units, None),
+            Part::Many => many::settle(&s.units, None),
         };
         // Shares of the part's time at the defaults of every kernel, from stage 1.
         proposals.iter_mut().for_each(|p| p.share = if totals[i] > 0.0 { p.default_us / totals[i] } else { 0.0 });
@@ -427,13 +447,16 @@ struct Count<'c> {
     began: Instant,
 }
 
-/// One part's search, of the kernels of `only` (None: all of them), with stage 2's lists where `wide`.
+/// One part's search, of the kernels of `only` (None: all of them), with stage 2's lists where `wide`; `runs` the products
+/// a load gives the card's matrix units (the placed kernels').
 #[allow(clippy::too_many_arguments)]
-fn run(gpu: &Gpu, part: Part, model: &mut model::Model, head: Option<&crate::gguf::Gguf>, asked: &Asked, only: Option<Vec<(String, usize)>>, wide: bool, lines: &mut Vec<String>, count: &mut Count) -> Searched {
+fn run(gpu: &Gpu, part: Part, model: &mut model::Model, head: Option<&crate::gguf::Gguf>, runs: &[crate::qwen4::shape::Run], asked: &Asked, only: Option<Vec<(String, usize)>>, wide: bool, lines: &mut Vec<String>, count: &mut Count) -> Searched {
     let of = |t: &Texts| match part {
         Part::Step => t.step.clone(),
         Part::Read => t.read.clone(),
         Part::Kq => t.kq.clone(),
+        Part::Placed => t.placed.clone(),
+        Part::Many => t.many.clone(),
     };
     let (defaults, known) = (of(&asked.defaults), asked.known.iter().map(|k| of(&k.texts)).collect::<Vec<_>>());
     // Past half of the search's time, a round each timing; past all of it, no more kernels raced.
@@ -451,6 +474,8 @@ fn run(gpu: &Gpu, part: Part, model: &mut model::Model, head: Option<&crate::ggu
         Part::Step => writes::search(gpu, model, head, plan),
         Part::Read => reads::search(gpu, model, plan),
         Part::Kq => wide::search(gpu, model, plan),
+        Part::Placed => placed::search(gpu, runs, plan),
+        Part::Many => many::search(gpu, model, plan),
     }
 }
 

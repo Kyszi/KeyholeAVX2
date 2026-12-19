@@ -172,6 +172,87 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     Ok(Shape { d, layers, experts, used })
 }
 
+/// A product of a run's positions that a load gives the card's matrix units (open.rs, `q8_product` and `kproduct` with
+/// the units): its codes, rows and row length in weights, and how many times a position takes it (a layer's once a
+/// layer that has it; the output mixer's and the n-gram layer's once).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Run {
+    pub codes: crate::mma::Codes,
+    pub rows: usize,
+    pub cols: usize,
+    pub times: usize,
+}
+
+/// The products of a run's positions a load of the model at `path` makes kernels of on the card's matrix units, as open.rs
+/// makes them from its header (the packings `fit` gives, fit.rs): every layer's mixers' down and up products and shared
+/// expert's two, each attention layer's q, k and v in one and its output, each linear attention layer's attn_qkv_gate
+/// (with ssm_beta_alpha in one where it is Q8_0) and ssm_out, the output mixer's two and the n-gram layer's ple_key and
+/// ple_value, those in Q8_0 or a K-quant (IQ4_NL's and BF16's take no such kernel); the output matrix, which a read
+/// computes for its last position alone, left out. The tune's search times the placed kernels' shapes on them
+/// (search/placed.rs). A product of the load's that is not here keeps its rule's shape; one here that the load does not
+/// make only costs the search its time.
+pub fn runs(path: &Path) -> io::Result<Vec<Run>> {
+    let mut g = crate::sources::read_model(path)?;
+    let int = |g: &Gguf, name: &str| g.ints.get(&format!("qwen4exp.{name}")).map_or(0, |&n| n as usize);
+    let layers = int(&g, "block_count").saturating_sub(int(&g, "nextn_predict_layers"));
+    super::fit::fit(&mut g, layers)?;
+    let int = |name: &str| int(&g, name);
+    let dims = |name: &str| g.tensors.get(name).map(|t| t.dims.clone()).unwrap_or_default();
+    let (d, ff) = (dims("token_embd.weight").first().copied().unwrap_or(0) as usize, dims("blk.0.ffn_gate_exps.weight").get(1).copied().unwrap_or(0) as usize);
+    let (heads, kv, dim) = (int("attention.head_count"), int("attention.head_count_kv"), int("attention.key_length"));
+    let (keys, values, dk) = (int("ssm.group_count"), int("ssm.time_step_rank"), int("ssm.state_size"));
+    let (streams, low) = (int("hyper_connection.count"), int("hyper_connection.low_rank"));
+    let (dd, inject) = (streams * d, streams);
+    let qkvz = (2 * keys + 2 * values) * dk;
+    let typ = |name: &str| g.tensors.get(name).map(|t| t.typ);
+    let kind = |name: &str| typ(name).and_then(Kq::of);
+    let mut all: Vec<Run> = vec![];
+    let mut add = |codes: crate::mma::Codes, rows: usize, cols: usize, times: usize| match all.iter_mut().find(|r| (r.codes, r.rows, r.cols) == (codes, rows, cols)) {
+        Some(r) => r.times += times,
+        None => all.push(Run { codes, rows, cols, times }),
+    };
+    use crate::mma::Codes::{self, Q8};
+    // Where the load takes a product's packing from the file's (`by_type`): Q8_0's alone have the units' kernel.
+    let q8 = |name: &str, rows: usize, cols: usize, times: usize, add: &mut dyn FnMut(Codes, usize, usize, usize)| {
+        if typ(name) == Some(gguf::Q8_0) {
+            add(Q8, rows, cols, times);
+        }
+    };
+    add(Q8, low + inject, dd, layers);
+    match kind("blk.0.hc_attn_up.weight") {
+        Some(k) => add(Codes::of(k), dd, low, layers),
+        None => add(Q8, dd, low, layers),
+    }
+    q8("blk.0.hc_ffn_down_inject.weight", low + inject, dd, layers, &mut add);
+    match kind("blk.0.hc_ffn_up.weight") {
+        Some(k) => add(Codes::of(k), dd, low, layers),
+        None => q8("blk.0.hc_ffn_up.weight", dd, low, layers, &mut add),
+    }
+    q8("output_hc_up.weight", dd, low, 1, &mut add);
+    q8("output_hc_down.weight", low, dd, 1, &mut add);
+    for l in 0..layers {
+        match g.tensors.contains_key(&format!("blk.{l}.attn_q.weight")) {
+            true => {
+                add(Q8, 2 * heads * dim + 2 * kv * dim, d, 1);
+                add(Q8, d, heads * dim, 1);
+            }
+            false => {
+                match kind(&format!("blk.{l}.attn_qkv_gate.weight")) {
+                    Some(k) => add(Codes::of(k), qkvz, d, 1),
+                    None => add(Q8, qkvz + 2 * values, d, 1),
+                }
+                add(Q8, d, values * dk, 1);
+            }
+        }
+    }
+    add(Q8, 2 * ff, d, layers);
+    add(Q8, d, ff, layers);
+    if let Some(l) = (0..layers).find(|l| g.tensors.contains_key(&format!("blk.{l}.ple_key.weight"))) {
+        q8(&format!("blk.{l}.ple_key.weight"), dd + d, d, 1, &mut add);
+    }
+    Ok(all)
+}
+
 impl Shape {
     /// The model's shape as far as its header says it, without the checks of `check`: what a start checks a warm-up trace
     /// against before the load; None where the header does not say (the load then refuses the file).

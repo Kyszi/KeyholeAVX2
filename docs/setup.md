@@ -411,8 +411,14 @@ Which shape of a kernel is fastest differs by card and driver; every shape gives
 this card's tune of the model, if the tune file has one for its driver; else the built-in set of the card's family by
 its PCI device number (the RX 7900 GRE's, 0x744C, which the RX 7900 XT, XTX and the laptops' 7900M share; the RTX 3090's,
 0x2204: both as the PCI ID list `pci.ids` names them); else the
-set of its maker (AMD's, NVIDIA's); else the kernels as built. `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES` and
-`KEYHOLE_KQ_SHAPE`, where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the file out.
+set of its maker (AMD's, NVIDIA's); else the kernels as built. A set has five parts: a written token's kernels, a
+read's, the VRAM experts', the shapes of AMD's placed kernels for a long piece's fixed products (by packing, row length
+and class of rows: `q5k@2048:tall=128x32x2x2`; without an entry, the shapes measured on an RX 7900 GRE) and those of a
+piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8,down=16x1x512/w8`, taken where AMD's cards have
+gate and up in IQ4_XS). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
+engine's own kernels; `rt,pt,tr,tp`: one shape for every product) and `KEYHOLE_KQ_MANY` (`0`: the kernels before them;
+`GATE,DOWN`, or one shape for both), where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the
+file out.
 
 ```
 keyhole-engine tune MODEL.gguf --head HEAD.gguf [--ctx N] [--ram-gb G] [--json]   # search, then a verdict in a session: about a minute here
@@ -442,7 +448,13 @@ and every layer's numbers must be the same under both. Where nothing is kept and
 then read by all three, judged again after each round, until both parts are decided, for at most four times its rounds
 or three minutes of session; a part kept after the first judgment must clear 2% by one and a half times its noise.
 Where a part is still undecided at the end, nothing is written: `could not tell: writing X% ± Y%, reading ...: the
-interval spans 2%; nothing changed. Other programs at work make it wider: close them and tune again`. Where the GPU's
+interval spans 2%; nothing changed. Other programs at work make it wider: close them and tune again`. The placed
+kernels run only in pieces of 512 positions or more, longer than the session's: where the proposals name their shapes,
+the session also reads its two prompts again in pieces of 677 positions, every piece by all three, a third part ("long
+pieces") with rounds of its own, and those shapes are kept where the long pieces gained clearly and no part clearly
+lost (some 20 s more of session on this PC). The search proposes none that save less than 2.7% of the placed kernels'
+time (too little for 2% of a long piece), and no shape of the experts by expert slower than the default by more than 1%
+in pieces of 1,024 positions, whatever it gains in shorter ones. Where the GPU's
 clock gave too few timings, nothing is written either. On this PC a run took about a minute and found the defaults
 best ([results/tune.md](../results/tune.md)). It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
 (unsloth's); the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.

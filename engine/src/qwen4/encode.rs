@@ -52,6 +52,56 @@ pub(super) fn dispatch(pass: &mut wgpu::ComputePass, pipes: &[ComputePipeline], 
     }
 }
 
+/// What runs a layer's jobs where they may be timed kernel by kernel (`kvram::rest`): a compute pass (`dispatch`), or
+/// with KEYHOLE_TIMES=3 a pass for each kernel with the GPU's clock after it (`Timed`).
+pub(super) trait Runs {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize);
+}
+
+impl Runs for wgpu::ComputePass<'_> {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
+        dispatch(self, pipes, jobs, count);
+    }
+}
+
+/// Jobs run each in a compute pass of its own, the GPU's clock written after each into the next place of `pool`, and
+/// the kernel it ran and its layer noted in `names` (batch.rs `Kinds`, KEYHOLE_TIMES=3), as long as the pool has places.
+/// A pass's end and a stamp cost the GPU a little each: what this measures is each part's share, not their sum.
+pub(super) struct Timed<'a> {
+    pub(super) gpu: &'a Gpu,
+    pub(super) enc: &'a mut wgpu::CommandEncoder,
+    pub(super) pool: vk::QueryPool,
+    pub(super) names: &'a mut Vec<(usize, usize)>,
+    pub(super) places: usize,
+    pub(super) layer: usize,
+}
+
+impl Timed<'_> {
+    /// A stamp that times no kernel: a layer's start (`usize::MAX` in `names`).
+    pub(super) fn mark(&mut self) {
+        if self.names.len() < self.places {
+            self.gpu.stamp(self.enc, self.pool, self.names.len() as u32, None);
+            self.names.push((usize::MAX, self.layer));
+        }
+    }
+}
+
+impl Runs for Timed<'_> {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
+        for j in jobs {
+            let (kernel, _, [x, y, z]) = chosen(j, count);
+            if x == 0 || y == 0 || z == 0 {
+                continue;
+            }
+            dispatch(&mut self.enc.begin_compute_pass(&Default::default()), pipes, std::slice::from_ref(j), count);
+            if self.names.len() < self.places {
+                self.gpu.stamp(self.enc, self.pool, self.names.len() as u32, None);
+                self.names.push((kernel, self.layer));
+            }
+        }
+    }
+}
+
 /// A run's commands made ahead (`Qwen4::ahead`): what for, its layers as far as they are made
 /// (`done` of them), and once all are, the last layer's join and the output in a command buffer
 /// of their own (`tail`, unless KEYHOLE_TAIL=0). Submitted after the layers', the tail lets a

@@ -50,6 +50,100 @@ pub fn conv() -> String {
     [POS, RING, CONV].concat()
 }
 
+/// CONV for a long run, a thread a channel and position, where CONV's thread walks every position of its channel: 128
+/// workgroups at Qwen4-35B-A3B's 8,192 channels, each waiting on its loads one position after another (0.68 ms a layer of
+/// a piece of 2,048 positions). Each u is CONV's, by the same text: P_{t-3}, P_{t-2} and P_{t-1} are the projection's or,
+/// before the run, the state's three, as CONV's walk has them there. The state is only read; CONV_RING writes the copies
+/// CONV leaves, after it. Dispatch (CHANNELS / 64, count / 4 rounded up).
+const CONV_LONG: &str = r#"
+override CHANNELS: u32;
+override ROW: u32;    // floats of a position's projection
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> p: array<f32>;             // [position][ROW]
+@group(0) @binding(2) var<storage, read> weight: array<f32>;        // [channel][4]
+@group(0) @binding(3) var<storage, read> state: array<f32>;         // [copy][3][CHANNELS]: P_{p-3}, P_{p-2}, P_{p-1}
+@group(0) @binding(4) var<storage, read_write> u: array<f32>;       // [position][CHANNELS]
+
+// P_{t - back} of channel c (back 1 to 3): the run's projection, or before the run the state's copy from `old` on.
+fn before(old: u32, t: u32, back: u32, c: u32) -> f32 {
+    if (t >= back) {
+        return p[(t - back) * ROW + c];
+    }
+    return state[old + (3u + t - back) * CHANNELS];
+}
+
+@compute @workgroup_size(64, 4)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = id.x;
+    let t = id.y;
+    if (c >= CHANNELS || t >= pp.count) {
+        return;
+    }
+    let old = ring_from(0u) * 3u * CHANNELS + c;
+    // `now` first: asked for after the three before it, the driver of 2026-12-17 (32.0.32031.5009) gave the positions
+    // that read the state a `now` of 0 (`kbench rewrites conv`, KBENCH_CONV_FORM).
+    let now = p[t * ROW + c];
+    let s0 = before(old, t, 3u, c);
+    let s1 = before(old, t, 2u, c);
+    let s2 = before(old, t, 1u, c);
+    let v = weight[4u * c] * s0 + weight[4u * c + 1u] * s1 + weight[4u * c + 2u] * s2 + weight[4u * c + 3u] * now;
+    u[t * CHANNELS + c] = v / (1.0 + exp(-v));
+}
+"#;
+
+pub fn conv_long() -> String {
+    [POS, RING, CONV_LONG].concat()
+}
+
+/// The state CONV leaves, after CONV_LONG: for each position from which it moves on in the RING, the copy of
+/// (P_{t-2}, P_{t-1}, P_t) that CONV writes there, P before the run being the state's. One thread per channel reads what
+/// it needs of the state before it writes any. Dispatch (CHANNELS / 64, 1).
+const CONV_RING: &str = r#"
+override CHANNELS: u32;
+override ROW: u32;    // floats of a position's projection
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> p: array<f32>;             // [position][ROW]
+@group(0) @binding(2) var<storage, read_write> state: array<f32>;   // [copy][3][CHANNELS]: P_{p-3}, P_{p-2}, P_{p-1}
+
+// P_x of the thread's channel (x from -3 on): the run's projection, or before the run the state's copy from `old` on.
+fn at(old: u32, x: i32, c: u32) -> f32 {
+    if (x >= 0) {
+        return p[u32(x) * ROW + c];
+    }
+    return state[old + u32(3 + x) * CHANNELS];
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let c = id.x;
+    if (c >= CHANNELS) {
+        return;
+    }
+    let old = ring_from(0u) * 3u * CHANNELS + c;
+    let first = max(ring_first(), 1u) - 1u; // the first position whose state CONV writes
+    // P_{first-3}, P_{first-2}, P_{first-1}, read before any copy is written; each position then moves them on as CONV does.
+    var s0 = at(old, i32(first) - 3, c);
+    var s1 = at(old, i32(first) - 2, c);
+    var s2 = at(old, i32(first) - 1, c);
+    for (var t = first; t < pp.count; t++) {
+        let now = p[t * ROW + c];
+        s0 = s1;
+        s1 = s2;
+        s2 = now;
+        let left = ring_to(t) * 3u * CHANNELS + c;
+        state[left] = s0;
+        state[left + CHANNELS] = s1;
+        state[left + 2u * CHANNELS] = s2;
+    }
+}
+"#;
+
+pub fn conv_ring() -> String {
+    [POS, RING, CONV_RING].concat()
+}
+
 /// The gated delta rule of one value head j per workgroup (section 6), and the gated norm of
 /// its output, for each position of the run in order: q̂ and k̂ of key head j mod KEYS;
 /// β_j = σ(b_j); g_j = A_j softplus(a_j + dt_j); S_j ← exp(g_j) S_j; δ = β_j (v_j − S_jᵀ k̂);

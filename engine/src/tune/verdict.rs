@@ -16,6 +16,11 @@
 //! MOST_ROUNDS times its rounds, or MOST_SECONDS; a keep after the first judgment takes Z_LATER for Z, so that judging
 //! again keeps no more gains that are not there than one judgment did. The bits (`bits`): the session's tokens, and every
 //! layer's numbers in a trace (KEYHOLE_TRACE's), the same under both sets.
+//!
+//! Long pieces, a third part: a piece takes the card's matrix units from 512 positions on (crate::mma::from), and the
+//! session's pieces are shorter, so where the candidate names shapes of the placed kernels (mma/placed.rs), which run
+//! only there, the session has long rounds too (`Session::long`): its texts read again in pieces of LONG, every piece by
+//! every arm, no reply. They are judged apart (`judge` of `Measured::long`), and go on a round at a time as the others do.
 
 use crate::qwen4::Qwen4;
 use std::collections::BTreeMap;
@@ -48,6 +53,15 @@ pub const MOST_ROUNDS: usize = 4;
 /// The session's time past which it takes no new round.
 pub const MOST_SECONDS: f64 = 180.0;
 
+/// A long round's pieces (`Session::long`): the session's texts in pieces of this many positions (1,354 = 2 x 677, 1,200
+/// = 677 + 523), every one long enough that the card's matrix units take its fixed products (crate::mma::from, 512) and
+/// as short as a load's pieces are at most by default (1,024).
+pub const LONG: usize = 677;
+
+/// A session's long rounds where the candidate names shapes of the placed kernels: three, twelve pieces read by every arm
+/// in four cycles of three, the fewest rounds of two texts that give FEWEST runs.
+pub const LONG_ROUNDS: usize = 3;
+
 /// A part is judged on this many runs at least (pieces read by every arm, or passes of the candidate): with fewer, the
 /// GPU's clock gave no usable timings.
 pub const FEWEST: usize = 9;
@@ -69,11 +83,12 @@ pub struct Timed {
     pub piece: Option<usize>,
 }
 
-/// What the session measured.
+/// What the session measured: its passes, its pieces read by every arm, and its long rounds' pieces (`Session::long`).
 #[derive(Debug, Default)]
 pub struct Measured {
     pub passes: Vec<Timed>,
     pub pieces: Vec<Timed>,
+    pub long: Vec<Timed>,
     pub written: usize,
     pub read: usize,
     pub seconds: f64,
@@ -81,19 +96,26 @@ pub struct Measured {
 
 /// A fixed session: texts each read from position 0 in pieces, then a reply of `reply` tokens written with the most
 /// likely token; `rounds` times over, round r's pieces all of `pieces[r]`'s length (the last of a text what is left).
+/// And `long` long rounds: the texts read again in pieces of LONG, every piece by every arm, no reply.
 pub struct Session {
     pub texts: Vec<Vec<u32>>,
     pub pieces: Vec<usize>,
     pub reply: usize,
     pub rounds: usize,
+    pub long: usize,
 }
 
 impl Session {
     /// Tokens in all of the session's rounds, read (every EVERY-th piece by the three arms, `run`) and written, for the
-    /// progress; a round more adds `round_tokens`'.
+    /// progress; a round more adds `round_tokens`', a long round more `long_tokens`'.
     pub fn tokens(&self) -> usize {
         let mut piece = 0;
-        (0..self.rounds).map(|round| self.round_tokens(round, &mut piece, EVERY)).sum()
+        (0..self.rounds).map(|round| self.round_tokens(round, &mut piece, EVERY)).sum::<usize>() + self.long * self.long_tokens()
+    }
+
+    /// Tokens read in a long round: every text by the three arms.
+    fn long_tokens(&self) -> usize {
+        ARMS.len() * self.texts.iter().map(Vec::len).sum::<usize>()
     }
 
     /// Tokens read and written in round `round` where every `every`-th piece is read by the three arms, the pieces
@@ -112,9 +134,22 @@ impl Session {
 
     /// The lengths of a text's pieces in round `round`.
     fn cut(&self, round: usize, len: usize) -> Vec<usize> {
-        let size = self.pieces[round % self.pieces.len()].max(1);
-        (0..len.div_ceil(size)).map(|k| size.min(len - k * size)).collect()
+        cut(self.pieces[round % self.pieces.len()], len)
     }
+}
+
+/// A text of `len` positions in pieces of `size`, the last what is left.
+fn cut(size: usize, len: usize) -> Vec<usize> {
+    let size = size.max(1);
+    (0..len.div_ceil(size)).map(|k| size.min(len - k * size)).collect()
+}
+
+/// A round of a session (`rounds`): of its pieces, round `round` of `Session::pieces` with every `every`-th piece by every
+/// arm; or a long round (`Session::long`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Round {
+    Pieces { round: usize, every: usize },
+    Long(usize),
 }
 
 /// The arm of the `k`-th run of its kind: in threes, the first of each three turning (0 1 2, 1 2 0, 2 0 1, ...), so that
@@ -124,11 +159,13 @@ fn arm(k: usize) -> usize {
 }
 
 /// Where a session's reading stands between its rounds: the pieces read so far, of every text and round; the pieces read
-/// by every arm so far (which arm reads one first turns with them); the drafts made so far, by how many a pass made
-/// (`Qwen4::drafted`'s rows, summed); and the progress.
+/// by every arm so far (which arm reads one first turns with them); the same of its long rounds; the drafts made so far,
+/// by how many a pass made (`Qwen4::drafted`'s rows, summed); and the progress.
 struct Reading {
     piece: usize,
     trip: usize,
+    long_piece: usize,
+    long_trip: usize,
     drafts_before: Vec<usize>,
     done: usize,
     total: usize,
@@ -190,6 +227,34 @@ impl Reading {
         }
         Ok(())
     }
+
+    /// A long round of `s` on `m` (`Session::long`): each text from position 0 in pieces of LONG, every piece by every arm
+    /// from the same position (the first arm turning from one piece to the next), its runs into `out.long`.
+    fn long_round(&mut self, m: &mut Qwen4, s: &Session, out: &mut Measured, progress: &mut dyn FnMut(usize, usize)) -> io::Result<()> {
+        let work = |m: &Qwen4| m.gpu_work().ok_or_else(|| io::Error::other("the verdict needs KEYHOLE_TIMES, for the GPU's clock"));
+        for text in &s.texts {
+            m.reset();
+            let mut at = 0;
+            for n in cut(LONG, text.len()) {
+                for j in 0..ARMS.len() {
+                    let a = (self.long_trip + j) % ARMS.len();
+                    if j > 0 && m.rewind(at) != at {
+                        return Err(io::Error::other(format!("the context could not go back to position {at}, where a long piece of the verdict starts")));
+                    }
+                    m.use_shapes(ARMS[a]);
+                    m.afresh();
+                    let before = work(m)?[1];
+                    m.batch(&text[at..at + n], false)?;
+                    out.long.push(Timed { arm: a, seconds: jittered(work(m)?[1] - before), positions: n, piece: Some(self.long_piece) });
+                    (out.read, self.done) = (out.read + n, self.done + n);
+                    progress(self.done.min(self.total), self.total);
+                }
+                self.long_trip += 1;
+                (at, self.long_piece) = (at + n, self.long_piece + 1);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A run's time as the verdict takes it: as the GPU's clock gave it; in a build with the feature `tune-test`
@@ -215,17 +280,26 @@ fn jittered(seconds: f64) -> f64 {
 }
 
 /// Runs `s` on `m`, which holds two sets of shapes, as `rounds` has it: `progress(tokens done, of)` after each run, the
-/// total grown by each round more; `going_on(writes, reads, rounds added)` where the session goes on. The runs, the last
-/// judgment (writes, reads) and the rounds added. KEYHOLE_TIMES must be set, for the GPU's clock.
-pub fn run(m: &mut Qwen4, s: &Session, progress: &mut dyn FnMut(usize, usize), going_on: &mut dyn FnMut(&Judged, &Judged, usize)) -> io::Result<(Measured, [Judged; 2], usize)> {
+/// total grown by each round more; `going_on(judged, rounds added)` where the session goes on. The runs, the last judgment
+/// (writes, reads, long pieces: of no runs where the session has no long rounds) and the rounds added (of pieces, long).
+/// KEYHOLE_TIMES must be set, for the GPU's clock.
+pub fn run(m: &mut Qwen4, s: &Session, progress: &mut dyn FnMut(usize, usize), going_on: &mut dyn FnMut(&[Judged; 3], [usize; 2])) -> io::Result<(Measured, [Judged; 3], [usize; 2])> {
     assert!(m.shape_sets() == 2, "a verdict needs a load of two sets of shapes");
     let t0 = std::time::Instant::now();
-    let mut reading = Reading { piece: 0, trip: 0, drafts_before: m.drafted.iter().map(|row| row.iter().sum()).collect(), done: 0, total: s.tokens() };
-    let ran = rounds(s.rounds, &|| t0.elapsed().as_secs_f64(), &mut |round, every, out| {
-        if round >= s.rounds {
-            reading.total += s.round_tokens(round, &mut reading.piece.clone(), every);
+    let mut reading = Reading { piece: 0, trip: 0, long_piece: 0, long_trip: 0, drafts_before: m.drafted.iter().map(|row| row.iter().sum()).collect(), done: 0, total: s.tokens() };
+    let ran = rounds([s.rounds, s.long], &|| t0.elapsed().as_secs_f64(), &mut |r, out| match r {
+        Round::Pieces { round, every } => {
+            if round >= s.rounds {
+                reading.total += s.round_tokens(round, &mut reading.piece.clone(), every);
+            }
+            reading.round(m, s, round, every, out, progress)
         }
-        reading.round(m, s, round, every, out, progress)
+        Round::Long(round) => {
+            if round >= s.long {
+                reading.total += s.long_tokens();
+            }
+            reading.long_round(m, s, out, progress)
+        }
     }, going_on);
     m.use_shapes(0);
     let (mut out, judged, added) = ran?;
@@ -233,26 +307,43 @@ pub fn run(m: &mut Qwen4, s: &Session, progress: &mut dyn FnMut(usize, usize), g
     Ok((out, judged, added))
 }
 
-/// A session's rounds, `round(r, every, out)` running round r with every `every`-th piece by every arm, its runs into
-/// `out`: the first `base` with every EVERY-th; then, judged after them and after each round more, while a part is
-/// undecided (`Judged::decided`), one round more with every piece, until both are decided, or MOST_ROUNDS times `base`
-/// rounds have run, or `elapsed()` has reached MOST_SECONDS. A part without its runs (no clock) ends it as it is.
-/// `going_on(writes, reads, rounds added)` before each round more. The runs, the last judgment and the rounds added.
-pub fn rounds(base: usize, elapsed: &dyn Fn() -> f64, round: &mut dyn FnMut(usize, usize, &mut Measured) -> io::Result<()>, going_on: &mut dyn FnMut(&Judged, &Judged, usize)) -> io::Result<(Measured, [Judged; 2], usize)> {
+/// A session's rounds, `round(r, out)` running round r, its runs into `out`: the first `base[0]` rounds of pieces with every
+/// EVERY-th piece by every arm, and `base[1]` long rounds, in turn; then, judged after them and after each round more,
+/// while writing or reading is undecided (`Judged::decided`) one round of pieces more with every piece, and while the long
+/// pieces are, one long round more, until each part is decided, or its rounds have run MOST_ROUNDS times their base, or
+/// `elapsed()` has reached MOST_SECONDS. A part without its runs (no clock) ends it as it is; the long pieces are a part
+/// only where `base[1]` is not 0. `going_on(judged, rounds added)` before each round more. The runs, the last judgment
+/// (writes, reads, long pieces) and the rounds added (of pieces, long).
+pub fn rounds(base: [usize; 2], elapsed: &dyn Fn() -> f64, round: &mut dyn FnMut(Round, &mut Measured) -> io::Result<()>, going_on: &mut dyn FnMut(&[Judged; 3], [usize; 2])) -> io::Result<(Measured, [Judged; 3], [usize; 2])> {
     let mut out = Measured::default();
-    for r in 0..base {
-        round(r, EVERY, &mut out)?;
+    for r in 0..base[0].max(base[1]) {
+        if r < base[0] {
+            round(Round::Pieces { round: r, every: EVERY }, &mut out)?;
+        }
+        if r < base[1] {
+            round(Round::Long(r), &mut out)?;
+        }
     }
-    let mut added = 0;
+    let (long, mut added) = (base[1] > 0, [0, 0]);
     loop {
-        let judged = [judge(&out.passes), judge(&out.pieces)];
-        let over = judged.iter().any(|j| !j.told()) || judged.iter().all(|j| j.decided(added)) || base + added >= MOST_ROUNDS * base || elapsed() >= MOST_SECONDS;
-        if over {
+        let judged = [judge(&out.passes), judge(&out.pieces), judge(&out.long)];
+        let lacking = !judged[0].told() || !judged[1].told() || (long && !judged[2].told());
+        let more = [
+            !(judged[0].decided(added[0]) && judged[1].decided(added[0])) && base[0] + added[0] < MOST_ROUNDS * base[0],
+            long && !judged[2].decided(added[1]) && base[1] + added[1] < MOST_ROUNDS * base[1],
+        ];
+        if lacking || more == [false, false] || elapsed() >= MOST_SECONDS {
             return Ok((out, judged, added));
         }
-        going_on(&judged[0], &judged[1], added);
-        round(base + added, 1, &mut out)?;
-        added += 1;
+        going_on(&judged, added);
+        if more[0] {
+            round(Round::Pieces { round: base[0] + added[0], every: 1 }, &mut out)?;
+            added[0] += 1;
+        }
+        if more[1] {
+            round(Round::Long(base[1] + added[1]), &mut out)?;
+            added[1] += 1;
+        }
     }
 }
 
@@ -493,11 +584,15 @@ mod tests {
         assert_eq!((arm(0), arm(1), arm(2), arm(3), arm(4), arm(5), arm(6)), (0, 1, 2, 1, 2, 0, 2));
         assert_eq!(numbers("B 5 3 x 00aa picks 0b sums 0c slot 0d ram 0e moves (1, 2)"), "B 5 3 x 00aa picks 0b sums 0c");
         assert_eq!(numbers("S 5 3 x 01 sum 02 cpu 4 read 2 picks 3:0.5"), "S 5 3 x 01 sum 02 cpu 4 picks 3:0.5");
-        let s = Session { texts: vec![vec![0; 700]], pieces: vec![300, 64], reply: 30, rounds: 2 };
+        let s = Session { texts: vec![vec![0; 700]], pieces: vec![300, 64], reply: 30, rounds: 2, long: 0 };
         assert_eq!((s.cut(0, 700), s.cut(1, 200), s.cut(2, 300)), (vec![300, 300, 100], vec![64, 64, 64, 8], vec![300]));
         // Round 0: pieces of 300, 300 and 100, the first by the three arms; round 1: ten of 64 and one of 60, of which the
         // pieces 3, 6, 9 and 12 (by the count of all) by the three arms; a reply of 30 after each.
         assert_eq!(s.tokens(), (3 * 300 + 300 + 100 + 30) + (4 * 3 * 64 + 6 * 64 + 60 + 30));
+        // A long round reads the text again, every piece by the three arms; the session's texts in pieces the matrix units
+        // take, of 512 positions or more.
+        assert_eq!(Session { long: 2, ..s }.tokens(), (3 * 300 + 300 + 100 + 30) + (4 * 3 * 64 + 6 * 64 + 60 + 30) + 2 * 3 * 700);
+        assert_eq!((cut(LONG, 1354), cut(LONG, 1200)), (vec![677, 677], vec![677, 523]));
     }
 
     /// xorshift64*, and the normal draws of Box and Muller.
@@ -552,14 +647,30 @@ mod tests {
     struct MadeUp {
         d: Draws,
         noise: f64,
-        faster: [f64; 2],
+        faster: [f64; 3],
         piece: usize,
         trip: usize,
+        long: usize,
     }
 
     impl MadeUp {
-        fn new(seed: u64, noise: f64, faster: [f64; 2]) -> MadeUp {
-            MadeUp { d: Draws(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1), noise, faster, piece: 0, trip: 0 }
+        fn new(seed: u64, noise: f64, faster: [f64; 3]) -> MadeUp {
+            MadeUp { d: Draws(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1), noise, faster, piece: 0, trip: 0, long: 0 }
+        }
+
+        /// A long round: the two texts in pieces of LONG, each by every arm, the candidate faster by `faster[2]`.
+        fn long(&mut self, out: &mut Measured) {
+            for len in [1354usize, 1200] {
+                let mut at = 0;
+                for n in cut(LONG, len) {
+                    for j in 0..3 {
+                        let arm = (self.long + j) % 3;
+                        let seconds = self.time(arm, 2, (0.1 + 0.0001 * at as f64) * n as f64 / 677.0);
+                        out.long.push(Timed { arm, seconds, positions: n, piece: Some(self.long) });
+                    }
+                    (self.long, at) = (self.long + 1, at + n);
+                }
+            }
         }
 
         fn time(&mut self, arm: usize, part: usize, base: f64) -> f64 {
@@ -591,15 +702,45 @@ mod tests {
         }
     }
 
-    /// A made-up verdict as `rounds` runs one: its last judgment (writing, reading) and the rounds it added.
-    fn verdict(seed: u64, noise: f64, faster: [f64; 2]) -> ([Judged; 2], usize) {
+    /// A made-up verdict as `rounds` runs one, with `long` long rounds: its last judgment (writing, reading, long pieces)
+    /// and the rounds it added (of pieces, long).
+    fn verdict_of(seed: u64, noise: f64, faster: [f64; 3], long: usize) -> ([Judged; 3], [usize; 2]) {
         let mut made = MadeUp::new(seed, noise, faster);
-        let (_, judged, added) = rounds(3, &|| 0.0, &mut |round, every, out| {
-            made.round(round, every, out);
+        let (_, judged, added) = rounds([3, long], &|| 0.0, &mut |r, out| {
+            match r {
+                Round::Pieces { round, every } => made.round(round, every, out),
+                Round::Long(_) => made.long(out),
+            }
             Ok(())
-        }, &mut |_, _, _| {})
+        }, &mut |_, _| {})
         .unwrap();
         (judged, added)
+    }
+
+    /// A made-up verdict without long rounds: its last judgment (writing, reading) and the rounds it added.
+    fn verdict(seed: u64, noise: f64, faster: [f64; 2]) -> ([Judged; 2], usize) {
+        let ([w, r, _], [added, _]) = verdict_of(seed, noise, [faster[0], faster[1], 0.0], 0);
+        ([w, r], added)
+    }
+
+    /// Long rounds judge the long pieces apart, on made-up sessions, 400 each: a candidate 4% faster on long pieces alone,
+    /// on a PC whose runs are 1% apart, is kept there and settled as no gain in writing and reading; one no faster is
+    /// settled there in most; a session without long rounds judges no long pieces.
+    #[test]
+    fn long_rounds_judge_the_long_pieces_apart() {
+        let (mut kept, mut settled, mut added) = (0, 0, 0);
+        for seed in 0..400 {
+            let ([w, r, l], more) = verdict_of(seed, 0.01, [0.0, 0.0, 0.04], LONG_ROUNDS);
+            assert!(w.settled() && r.settled() && !l.lost() && l.runs >= FEWEST, "seed {seed}: {w:?} {r:?} {l:?}");
+            kept += l.kept(more[1]) as usize;
+            let ([_, _, l], more) = verdict_of(seed, 0.01, [0.0; 3], LONG_ROUNDS);
+            assert!(!l.kept(more[1]), "seed {seed}: {l:?}");
+            (settled, added) = (settled + l.settled() as usize, added + more[1]);
+        }
+        eprintln!("long pieces 4% faster, runs 1% apart: kept in {kept} of 400; no faster: settled in {settled} of 400, the long rounds gone on {:.2} on average", added as f64 / 400.0);
+        assert!(kept >= 380 && settled >= 380);
+        let ([_, _, l], more) = verdict_of(1, 0.01, [0.0; 3], 0);
+        assert!(l.runs == 0 && more[1] == 0);
     }
 
     /// The verdict goes on where it cannot tell, on made-up sessions, 400 each: a candidate no faster on a PC whose runs
@@ -644,7 +785,7 @@ mod tests {
         for seed in 0..20_000 {
             let ([w, r], more) = verdict(seed, 0.05, [0.0; 2]);
             again += (w.kept(more) || r.kept(more)) as usize;
-            let mut made = MadeUp::new(seed, 0.05, [0.0; 2]);
+            let mut made = MadeUp::new(seed, 0.05, [0.0; 3]);
             let mut out = Measured::default();
             (0..3).for_each(|round| made.round(round, EVERY, &mut out));
             once += (judge(&out.passes).kept(0) || judge(&out.pieces).kept(0)) as usize;

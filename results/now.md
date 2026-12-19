@@ -35,6 +35,15 @@ experts VRAM holds moves a product's last bits, and every load of 2026-12-18 hel
 2026-12-16 (a VRAM budget of 15.69 GB for 15.37). The other files' replies are 0.1.15's text, UD-IQ4_XS's in one of its
 two runs.
 
+- **In 0.1.21** (2026-12-19): a prompt's read up to 21% faster on this card, with the same bits: the matrix units' products
+  in kernels placed for their threads, UD-IQ4_XS's experts by expert in a kernel of their own, a leaner long read. Against
+  the engine before them, back to back on one day (other programs held some of the card, so 5,552 to 5,563 experts in
+  VRAM for the table's 5,817): 100,000 tokens at 131,072 at 1,857 tok/s for 1,532 to 1,548, 50,000 session-shaped
+  tokens at the app's 262,144 at 1,842 for 1,543, a tool's result in pieces of 150 and 300 at 920 and 1,028 for 877 and
+  984, UD-Q5_K_M's long read at 1,447 for 1,343; writing as before (273.07 for 273.15)
+  ([qwen-read.md](qwen-read.md#the-four-sections-of-2026-12-19-together)). Tune for this card searches these kernels'
+  shapes too ([tune.md](tune.md)).
+
 - **In 0.1.19** (2026-12-18): the VRAM experts' products, a written token's reads and a prompt's reads in kernels of
   shapes chosen for the card's maker. Against 0.1.15's engine in the same rig jobs, the code reply 9.3% faster on
   UD-IQ4_XS and 3.4% on UD-Q5_K_M (two runs each; one text in all four on UD-Q5_K_M, and on UD-IQ4_XS one of 0.1.19's

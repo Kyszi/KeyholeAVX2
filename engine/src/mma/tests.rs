@@ -64,7 +64,9 @@ fn groups() -> Vec<(String, u64)> {
             markers.push(marker_many(codes, 262144, rows as usize, cols as usize, 9));
         }
     }
-    group("markers".into(), markers.iter().map(|m| from_marker(m).expect("a marker").0).collect());
+    // AMD's units in the engine's own shapes, whatever this process's device took (`way`).
+    let amd = Way { units: AMD, dense: SHAPE, many: MANY, placed: false };
+    group("markers".into(), markers.iter().map(|m| from_marker_on(m, amd).expect("a marker").0).collect());
     out
 }
 
@@ -138,4 +140,67 @@ fn wide_kernels_are_written() {
     let probe = probe_on(WIDE);
     assert_eq!(probe.windows(4).position(|v| v[0] == (6 << 16 | op::EXECUTION_MODE) && v[2] == 17).map(|i| probe[i + 3]), Some(WIDE.wave));
     assert!(kernels >= 200, "{kernels} kernels");
+}
+
+/// AMD's placed kernels (`placed`) are written for every product of Qwen4-35B-A3B's files, every packing, in the shape the
+/// engine takes for it and in kbench's others, a run's outputs in their own row and placed in a wider one: each a module of
+/// SPIR-V with a subgroup of 64 threads for each place of tiles, and the shape the engine's grid takes for its markers is
+/// the kernel's (`run_shape`).
+#[test]
+fn placed_kernels_are_written() {
+    let mut kernels = 0;
+    for codes in CODES {
+        for &(rows, cols) in &SIZES {
+            let blocks = cols / 32;
+            let own = placed::shape_for(codes, rows, blocks);
+            assert!(placed::fits(own, blocks, codes, false).is_ok(), "{codes:?} {rows} x {cols}: {own}");
+            for sh in [own, placed::SHAPE, placed::WIDE_ROWS, placed::FEW_ROWS] {
+                if placed::fits(sh, blocks, codes, false).is_err() {
+                    continue;
+                }
+                for (row, at) in [(rows, 0), (2 * rows + 64, rows)] {
+                    let w = placed::product(rows, blocks, sh, codes, row, at, false);
+                    assert_eq!(w[0], 0x0723_0203, "a SPIR-V module");
+                    let size = w.windows(4).position(|v| v[0] == (6 << 16 | op::EXECUTION_MODE) && v[2] == 17).map(|i| w[i + 3]).expect("a LocalSize");
+                    assert_eq!(size, sh.threads(AMD), "{codes:?} {rows} x {cols} {sh}");
+                    kernels += 1;
+                }
+            }
+            let placed_way = Way { units: AMD, dense: SHAPE, many: MANY, placed: true };
+            let (words, _) = from_marker_on(&marker(codes, rows as usize, cols as usize, rows as usize, 0), placed_way).expect("a marker");
+            assert_eq!(words, placed::product(rows, blocks, own, codes, rows, 0, false), "the marker's kernel is the placed kernel in its own shape");
+            // A marker that names a tune's shape after its own words: the kernel in that shape.
+            if placed::fits(placed::SHAPE, blocks, codes, false).is_ok() {
+                let named = format!("{} {}", marker(codes, rows as usize, cols as usize, rows as usize, 0), placed::SHAPE);
+                assert_eq!(from_marker_on(&named, placed_way).expect("a marker").0, placed::product(rows, blocks, placed::SHAPE, codes, rows, 0, false));
+            }
+        }
+    }
+    assert!(kernels >= 100, "{kernels} kernels");
+}
+
+/// A tune's list of the placed kernels' shapes reads as it is written; it names a shape for a class of products, which
+/// `shape_in` takes where KEYHOLE_MMA_PLACED names none; with none named, every product takes the rule's shape, which is
+/// the one the engine took before a tune could name another (`rule`, 2026-12-19's `shape_for`).
+#[test]
+fn a_tune_names_the_placed_kernels_shapes_by_class() {
+    let asked: placed::Asked = "q8@8192:few=64x32x2x2,q5k@2048:tall=64x64x2x2".parse().expect("a list");
+    assert_eq!(asked.to_string(), "q8@8192:few=64x32x2x2,q5k@2048:tall=64x64x2x2");
+    assert_eq!(asked.to_string().parse::<placed::Asked>().expect("again"), asked);
+    assert_eq!((asked.of(Codes::Q8, 260, 8192), asked.of(Codes::Q8, 512, 8192), asked.of(Codes::Q5k, 12288, 2048), asked.of(Codes::Q5k, 12288, 4096)), (Some(placed::SHAPE), None, Some(Shape { rt: 64, pt: 64, tr: 2, tp: 2 }), None));
+    for bad in ["q8@8192:few=64x30x2x2", "q8@8192=64x32x2x2", "q9@8192:few=64x32x2x2", "q8@8192:wide=64x32x2x2", "q8@8192:few=64x32x2x2,q8@8192:few=64x16x2x1"] {
+        assert!(bad.parse::<placed::Asked>().is_err(), "{bad}");
+    }
+    let over: placed::Asked = "q8@8192:few=64x16x2x1,q6k@2048:mid=128x32x2x2".parse().expect("a list");
+    assert_eq!(asked.merged(&over).to_string(), "q5k@2048:tall=64x64x2x2,q8@8192:few=64x16x2x1,q6k@2048:mid=128x32x2x2");
+    if std::env::var_os("KEYHOLE_MMA_PLACED").is_none() {
+        for codes in CODES {
+            for rows in [64, 260, 511, 512, 2048, 4095, 4096, 12288] {
+                let was = if matches!(codes, Codes::Q4k | Codes::Q5k) && rows >= 4096 { placed::WIDE_ROWS } else if rows < 512 { placed::FEW_ROWS } else { placed::SHAPE };
+                assert_eq!(placed::rule(codes, rows), was, "{codes:?} {rows}");
+                assert_eq!(placed::shape_in(&placed::Asked::default(), codes, rows, 64), placed::shape_for(codes, rows, 64));
+            }
+        }
+        assert_eq!(placed::shape_in(&asked, Codes::Q8, 260, 256), placed::SHAPE);
+    }
 }

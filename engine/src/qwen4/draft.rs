@@ -1688,9 +1688,27 @@ impl Qwen4 {
         let (count, row) = (tokens.len(), (16 * self.d) as u64);
         assert!(count <= self.rows_room() && pos + count <= self.ctx && (!whole || count == 1), "{count} tokens at position {pos} do not fit the head's run");
         let rows: Vec<f32> = {
-            let len = self.d / 32 * if head.q8 { 34 } else { 18 };
+            let (d, len) = (self.d, self.d / 32 * if head.q8 { 34 } else { 18 });
             let decode = if head.q8 { cpu::q8_row } else { cpu::q4_row };
-            tokens.iter().flat_map(|&t| decode(&head.table[t as usize * len..][..len])).collect()
+            match tokens.len() >= 256 {
+                // A prompt's piece's rows over the pool's threads, each row as alone, in its place: a piece of 2,048 took
+                // the main thread some milliseconds before its head's run.
+                true => {
+                    let mut rows: Vec<f32> = Vec::with_capacity(count * d);
+                    let (table, to, per) = (&head.table, rows.as_mut_ptr() as usize, count.div_ceil(16));
+                    cpu::run(16, &|task: usize| {
+                        for (i, &t) in tokens.iter().enumerate().skip(task * per).take(per) {
+                            let row = decode(&table[t as usize * len..][..len]);
+                            // Safety: row i is this task's alone, and `rows` holds `count` rows of d.
+                            unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), (to as *mut f32).add(i * d), d) };
+                        }
+                    });
+                    // Safety: every row was written above.
+                    unsafe { rows.set_len(count * d) };
+                    rows
+                }
+                false => tokens.iter().flat_map(|&t| decode(&head.table[t as usize * len..][..len])).collect(),
+            }
         };
         let queue = &self.gpu.queue;
         if count > 0 {

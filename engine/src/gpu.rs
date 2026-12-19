@@ -1492,6 +1492,15 @@ impl Gpu {
         });
     }
 
+    /// At this point of `encoder`, what the copies before it wrote into host buffers (`host_raw`) is seen by the CPU once
+    /// the submission is done, as wgpu's own staging buffers are.
+    pub fn copies_seen(&self, encoder: &mut wgpu::CommandEncoder) {
+        let barrier = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ);
+        self.record(encoder, |raw, commands| unsafe {
+            raw.cmd_pipeline_barrier(commands, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[barrier], &[], &[]);
+        });
+    }
+
     /// At this point of `encoder` the GPU writes `value` into the first word of `buffer` (a host
     /// buffer, `host_raw`) once all before it is done, and the CPU then sees it there: a count that
     /// tells a thread how far the queue has come, which needs no reset, where an event would need

@@ -6,8 +6,9 @@
 //!
 //! A load with two sets leaves out what holds kernels of its own beyond the jobs: a chain's draft steps recorded ahead
 //! and the guessed first draft step (KEYHOLE_GUESS=0), a pair's second piece (KEYHOLE_PAIRS) and the old keys in RAM
-//! (KEYHOLE_KVRAM); and the second set must have the first's experts by expert (`gate`, `down` and `built` of the read
-//! shapes), which pieces of fewer than LONG positions do not take.
+//! (KEYHOLE_KVRAM). A piece's experts by expert in kquant_many's shapes (crate::kquant_many) are held for each set
+//! (batch.rs `Grouped::alt`); the second set must have the first's of the read shapes (`gate`, `down` and `built`), and
+//! where a long piece's experts take kernels of their own (the read shapes' `built`, or the matrix units'), all of them.
 
 use super::*;
 
@@ -48,6 +49,7 @@ impl Qwen4 {
         for l in &mut self.layer {
             l.hand.iter_mut().for_each(Job::swap);
         }
+        self.grouped.swap();
         if let Some(head) = &mut self.head {
             head.jobs.iter_mut().flatten().for_each(Job::swap);
         }
@@ -78,13 +80,16 @@ impl Qwen4 {
     /// of 4 positions (a step's at a short run's lengths) and a written pass (a step's, and the head's draft steps),
     /// nothing moving, and then the context forgotten and the counts as the load left them. The piece is long enough that
     /// every read shape of the set serves it, past its `/from`, also where it goes as its two halves (pairs.rs `halves`):
-    /// 16 positions at least, twice the largest `/from` and 2 more, as the batch's buffers and the context hold. What does
+    /// 16 positions at least, twice the largest `/from` and 2 more, and where the set names the placed kernels' shapes
+    /// as long as the matrix units take (512), as the batch's buffers and the context hold. What does
     /// not fit the context is left out. A crash of the tune's kernels ends a run of each kind, before the marker goes.
     /// Says what ran, and whether it was all of it (a load whose batch or context is smaller runs less).
     pub fn first_run(&mut self) -> io::Result<(String, bool)> {
         let from = self.shapes().read.as_ref().map_or(0, |r| r.most_from());
         let (pass, short) = (self.short + 1, 4.min(self.short)); // a pass's checking run with its drafts; a short run
-        let whole = (2 * (from + 1)).max(16);
+        // A set that names the placed kernels' shapes: a piece the matrix units take (crate::mma::from).
+        let units = if !self.shapes().placed.is_empty() && crate::mma::way().placed { crate::mma::from() } else { 0 };
+        let whole = (2 * (from + 1)).max(16).max(units);
         let piece = whole.min(self.most()).min(self.ctx.saturating_sub(short + pass));
         let (still, trace) = (std::mem::replace(&mut self.still, true), self.trace.take());
         let (stats, turn, drafted, chained) = (self.stats.clone(), self.turn, self.drafted, self.chained);

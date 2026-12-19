@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.21 (2026-12-19)
 
 ### The app (`app/`)
 
 - **A new look.** The app's colours follow the banner: a teal-black ground, rules of one grey and orange for what acts
-  (in the light look a darker orange on a warm white, for its contrast). The mark is the banner's: a memory tile with
-  two corners clipped and the keyhole cut out of it, at the head of the left bar, on an empty conversation, and as the
-  window's and the page's icon. The places, **Chat**, **Engine**,
+  (in the light look a darker orange on a warm white, for its contrast). The mark is a memory tile with two corners
+  clipped and a keyhole cut out of it in straight edges (a chamfered head over a flared slot, which stays sharp at 16
+  pixels), at the head of the left bar, on an empty conversation, and as the window's and the page's icon. The places, **Chat**, **Engine**,
   **Models** and **Settings**, are tabs in the top bar, each with its sign (the signs alone in a narrow window), and the
   left bar opens with Keyhole's mark, name and version, then **New chat** in the accent. Every text keeps a contrast of
   5:1 or more on the dark grounds; the 118 pictures of `node app/tests/preview.mjs` report no contrast under 4.5.
@@ -35,10 +35,11 @@
   the flag the lines on standard error stay as they were, those into a pipe every 2 s instead of every 10, and a pull
   also says which of the extras it uses are here already
   ([docs/other-tools.md](docs/other-tools.md#the-progress-of-a-pull-as-json-lines)).
-- **Tune for this card, in the app.** Where a tune can matter, the Start page says so in one line under the file
-  chosen: this card has no tuned kernel shapes for it (**Tune for this card**, a few minutes), or its tune is
-  unverified since the driver changed (**Re-check**, under a minute); a card with a built-in set, or one tuned or checked,
-  is told nothing, and nothing pops up. Settings has **Tune this card** for every card: the state in one line (built-in,
+- **Tune for this card, in the app.** The Start page has one small line under the file chosen, for every card a tune
+  covers: **Tune for this card**, which opens Settings at the card **This card** with its **Tune** button ready, and the
+  card's state for the file (tuned on a date; checked, the defaults best; built-in shapes for its family; not tuned yet;
+  unverified since the driver changed, the last two marked); a card of a family whose shapes are built in may tune too,
+  and nothing pops up. Settings has **Tune this card** for every card: the state in one line (built-in,
   tuned on a date with its gains, checked, unverified, not tuned), **Tune**, **Re-check** and **Forget**. The state is
   the engine's: the running engine's `tune`, else `engine inspect` of each of Qwen4-35B-A3B's files here. A tune runs as
   Measure this PC does: the engine stopped first and started again after, the rig held, one line of progress with
@@ -61,6 +62,18 @@
 
 ### The engine (`engine/`)
 
+- **A prompt read up to 21% faster on AMD's cards, with the same bits.** A long piece's fixed products on the matrix units
+  in kernels placed for their threads (`engine/src/mma/placed.rs`, each product in its own shape; `KEYHOLE_MMA_PLACED=0`:
+  the kernels before); UD-IQ4_XS's experts by expert a thread a row, a row's sums in eight parts, every pair's input read
+  once a subgroup (`engine/src/kquant_many.rs`, AMD's cards; `KEYHOLE_KQ_MANY=0`: the kernels before), and the balance of
+  a long piece's RAM experts priced for it; each piece's CPU sums written straight into VRAM, its next layer's guesses
+  left out where RAM holds every expert they would ask for, the drafting head's n-gram rows decoded over the pool; the
+  linear attention's convolution of a long piece a thread a channel and position; the delta rule's walk and prep without
+  the register and workgroup-memory cliffs that held a quarter of their workgroups back. On the RX 7900 GRE against the
+  engine before them, back to back: 100,000 tokens at a context of 131,072 at 1,857 tok/s for 1,532 to 1,548 (+20 to
+  +21%), 50,000 session-shaped tokens at the app's 262,144 +19.4%, the 1,354-token code prompt +11.8%, a tool's result
+  in pieces of 150 and 300 +4.9 and +4.5%, UD-Q5_K_M's long read +7.7%; writing as before; every gate's hash as before
+  ([results/qwen-read.md](results/qwen-read.md#the-four-sections-of-2026-12-19-together)).
 - **`engine inspect --json` says the tune file's entry** (`tune_entry`: the entry of this card and model that the load's
   rule finds, its date, driver, verdict and shapes as the file holds them) and whether a tune covers the file at all
   (`tune_covers`), beside the state it said (`tune`): the app's account of a tune comes from them.
@@ -89,6 +102,17 @@
   stop file) reaches the process that runs and changes nothing, and the tune's processes end with it. Stood in for on
   this PC as a card of no known family, and as one whose defaults are the kernels as built (where the tune kept 37
   shapes: writing +6.9%, reading +9.6%), and run on UD-Q4_K_M's several packings. The gates print what they printed.
+- **Tune for this card covers the placed kernels and the experts by expert.** The shapes of AMD's placed kernels for a
+  long piece's fixed products, and those of kquant_many's experts by expert, are two more parts of a card's set: the
+  RX 7900 GRE's family and AMD's set hold the shapes chosen on that card, so a load without a tune takes what it took
+  (the gates print what they printed; a read of 100,000 tokens 1,867 tok/s for main's 1,870, the mean of two orders),
+  and `tune` searches them on any AMD card, by kind of product for the placed kernels. `KEYHOLE_MMA_PLACED` and
+  `KEYHOLE_KQ_MANY` give their parts where set. The placed kernels run only in pieces of 512 positions or more, so where
+  their shapes are proposed the verdict's session also reads its prompts in pieces of 677, judged apart as long pieces
+  (`long` and `long_extensions` in the `verdict` line); the experts by expert are judged with reading. On the RX 7900
+  GRE a tune took 56 s and found the defaults best (writing -0.0%, reading +0.6%, the noise 0.3% and 0.4%): no placed
+  shape beat this card's, and kquant_many's `/alt8` for gate and up was proposed and not kept
+  ([results/tune.md](results/tune.md), [docs/setup.md](docs/setup.md#tune-for-this-card)).
 - **Fewer GPU resets on Linux when the card fills during a pass.** amdgpu could evict one of the engine's buffers while
   its GPU work waited for the CPU, and reset the GPU after 10 s (`ring gfx_0.0.0 timeout`); the engine then spun on a
   core. On Linux the VRAM budget now counts the memory amdgpu moved out of VRAM for other programs (a load right after

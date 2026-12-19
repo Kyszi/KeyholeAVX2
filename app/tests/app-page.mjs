@@ -270,16 +270,19 @@ try {
     await page.run(`${BENCH}.querySelector("summary").click()`);
 
     // Tune for this card (screens/tune.js), the card a scripted one of no known family, never tuned (fake.mjs, `tuneFile`):
-    // the Start page's line under the IQ4_XS file, a tune from it with its progress and its verdict, Share; then the
-    // Settings screen's row: the state from the tune file's entry, Forget asked on the line, a refusal on the battery.
+    // the Start page's line under the IQ4_XS file, which leads to the Settings screen's card, a tune from there with its
+    // progress and its verdict, Share; the line then says tuned; the row: the state from the tune file's entry, Forget
+    // asked on the line, a refusal on the battery.
     const tuneFile = path.join(box.home, "tune.json"), TUNE_LINE = `document.querySelector("[data-name=tune-line]")?.textContent ?? ""`;
     fs.writeFileSync(tuneFile, JSON.stringify({ untuned: "none", driver: "D2" }));
     Object.assign(process.env, { FAKE_TUNE: tuneFile, FAKE_TUNE_MS: "2500", KEYHOLE_TEST_BATTERY: "0" });
     await pick("file", "Qwen4-35B-A3B-UD-IQ4_XS");
     await lookAgain();
-    await page.until(`${TUNE_LINE} === "This card has no tuned kernel shapes yet. Tune for this card (a few minutes) may make it faster."`, "the Start page's tune line");
+    await page.until(`${TUNE_LINE} === "Tune for this card \u00b7 not tuned yet: a few minutes may make it faster."`, "the Start page's tune line");
     await shot("2d-tune-offer");
-    await page.run(`document.querySelector("[data-name=tune-line] [data-name=tune-go]").click()`);
+    await page.run(`document.querySelector("[data-name=tune-line] [data-name=tune-card]").click()`);
+    await page.until(`document.activeElement?.closest(".kind-tune") && document.activeElement.dataset.name === "tune-go"`, "the Settings screen's card, its Tune focused");
+    await page.run(`document.querySelector(".kind-tune [data-name=tune-go]").click()`);
     const TUNE_SAYS = `document.querySelector("[data-name=tune-progress]")?.textContent ?? ""`;
     await page.until(`/^Searching: kernel \\d+ of 106Stop$/.test(${TUNE_SAYS})`, "the search's progress");
     await page.until(`/^Deciding: token [\\d,]+ of 14,070Stop$/.test(${TUNE_SAYS})`, "the verdict's progress");
@@ -290,10 +293,11 @@ try {
         ["Tuned. Kept: writing +3.1% (noise 0.3%), reading +0.6% (noise 0.4%) of the GPU's time saved.", "tune.md", true]); // the engine's sentence, as it gave it
     await shot("2d-tune-verdict");
     await page.run(`document.querySelector("[data-name=tune-done]").click()`);
-    await page.until(`!document.querySelector("[data-name=tune-line]")`, "the line gone: this card is tuned");
+    const TUNE_STATE = `document.querySelector("[data-name=tune-state]").textContent`, today = `new Date(new Date().toISOString().slice(0, 10) + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" })`;
+    await page.run(clickText(".place", "Engine"));
+    await page.until(`${TUNE_LINE} === "Tune for this card \u00b7 tuned on " + ${today} + "."`, "the line: this card is tuned");
     await page.run(`${field("all-settings")}.click()`);
     await page.until(`document.querySelector("[data-name=tune-state]")`, "the Settings screen's tune row");
-    const TUNE_STATE = `document.querySelector("[data-name=tune-state]").textContent`, today = `new Date(new Date().toISOString().slice(0, 10) + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" })`;
     assert.deepStrictEqual(await page.run(`[${TUNE_STATE}, "Tuned on " + ${today} + ", driver D2: writing +3.1%, reading +0.6% of the GPU's time.", ...["tune-go", "tune-recheck", "tune-forget"].map(n => document.querySelector(".kind-tune [data-name=" + n + "]").disabled)]`).then(([a, b, ...rest]) => [a === b, ...rest]),
         [true, false, false, false]);
     await shot("8-settings-tune");

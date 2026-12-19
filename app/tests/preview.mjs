@@ -257,7 +257,7 @@ try {
     await go("Engine");
     await page.until(`document.querySelector(".screen:not([hidden]) [data-name=file]")`, "the Start page");
     await page.run(`(() => { const n = document.querySelector("[data-name=file]"); n.value = "Qwen4-35B-A3B-UD-IQ4_XS"; n.dispatchEvent(new Event("change")); })()`);
-    await page.until(`document.querySelector("[data-name=tune-line] [data-name=tune-go]")`, "the Start page's tune line");
+    await page.until(`document.querySelector("[data-name=tune-line] [data-name=tune-card]")`, "the Start page's tune line");
     await every("engine-start-tune");
     await go("Settings");
     await page.until(`document.querySelector("[data-name=tune-state]")`, "the Settings screen's tune row");

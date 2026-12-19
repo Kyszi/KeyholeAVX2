@@ -34,6 +34,7 @@ pub mod gpu;
 pub mod json;
 pub mod kernels;
 pub mod kquant_kernels;
+pub mod kquant_many;
 pub mod kquant_reads;
 pub mod kquant_rows;
 pub mod kquant_wide;

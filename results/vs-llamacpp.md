@@ -61,8 +61,9 @@ The Keyhole 0.1.15 section has no 1,354-token prompt read of these files, so the
 UD-Q4_K_XL, UD-Q5_K_M and UD-Q6_K_XL were not run this time; UD-IQ4_XS's took 508 s, and its placement was the prompt's
 best at 1,354 tokens, not swept at 100,000. The README's table divides Keyhole 0.1.19's numbers of 2026-12-18 ("Keyhole
 0.1.19", below) by these, which ran on the AMD driver before the one 0.1.19's runs had: 274.42 / 54.98 = 5.0x, 260.51 /
-43.94 = 5.9x, 225.73 / 36.76 = 6.1x and 195.54 / 34.34 = 5.7x written, 1,545.37 / 196.76 = 7.9x on the long read, and
-2.2x to 5.9x on the pieces.
+43.94 = 5.9x, 225.73 / 36.76 = 6.1x and 195.54 / 34.34 = 5.7x written, and 2.2x to 5.9x on the pieces; its long read is
+0.1.21's of 2026-12-19, 1,857.82 tok/s ([qwen-read.md](qwen-read.md#the-four-sections-of-2026-12-19-together)): 1,857.82 /
+196.76 = 9.4x (0.1.19's 1,545.37 gave 7.9x).
 
 ### Every placement
 

@@ -14,7 +14,9 @@
 //! while A's runs in between: x (the four streams), h′, the router's outputs, w′ of the MoE's
 //! write-back, the picks and their table (`routed`); and B's `Pos`. Every other row (the
 //! mixers', the experts' sums, the CPU's sum, the scratch) is used between a run's picks and its
-//! next layer only, and B's runs and A's never overlap there in the GPU's one queue. B's x and
+//! next layer only, and B's runs and A's never overlap there in the GPU's one queue; but where the
+//! CPU writes its sums into VRAM itself (batch.rs `piece_bar`), outside the queue's order, B has a
+//! CPU sum of its own (`Pair::cpu_in`), its last layer's copied into A's once the pair is done. B's x and
 //! h′, 50 KB of the 53.5 a position, wait in rows that no run uses meanwhile: up to the n-gram
 //! layer (the second) in the attention's rows, qkv and q, which no layer before the first
 //! attention layer (the fourth) uses; after it in the n-gram layer's rows, its outputs and c_s,
@@ -64,6 +66,9 @@ pub(super) struct Pair {
     pub(super) rounds: usize,
     /// As `Grouped::short_in`, on its own h′.
     pub(super) short_in: Vec<BindGroup>,
+    /// Its CPU sum of its own where A's is in VRAM the CPU writes (`Qwen4::cpu_bar`), mapped: its CPU part writes its sums
+    /// there (batch.rs `piece_bar`), and its first layer's embedding goes there.
+    pub(super) cpu_in: Option<(Buffer, *mut u8)>,
 }
 
 /// Whether a prompt's pieces go in pairs: yes unless KEYHOLE_PAIRS is 0 (the default since a 12,500-token
@@ -165,8 +170,8 @@ impl Qwen4 {
             self.rows_ahead(following); // the rows were taken before the first layer
         }
         let begun = t0.elapsed().as_secs_f64();
-        self.layer_up(&first, 0);
-        self.layer_up(&second, 0);
+        self.layer_up(&mut first, 0);
+        self.layer_up(&mut second, 0);
         let mut logits = vec![];
         for l in 0..layers {
             // Each piece's RAM's room once its next layer is submitted (`layer_settle`), the
@@ -187,7 +192,7 @@ impl Qwen4 {
             }
             if l + 1 < layers {
                 self.rows_at(&mut [&mut first, &mut second], l + 1, following)?;
-                self.layer_up(&first, l + 1);
+                self.layer_up(&mut first, l + 1);
             } else {
                 // A is done: its outputs and the head's run on its rows, before B's last
                 // experts write over the rows the two share (the experts' sums, the CPU's).
@@ -211,7 +216,7 @@ impl Qwen4 {
                 self.layer_settle(&mut second, settling.take().expect("B's layer"))?;
             }
             if l + 1 < layers {
-                self.layer_up(&second, l + 1);
+                self.layer_up(&mut second, l + 1);
             }
             if let Some(settling) = settling {
                 self.layer_settle(&mut second, settling)?;

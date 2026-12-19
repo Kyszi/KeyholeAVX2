@@ -18,7 +18,7 @@
 //!   kbench context | ramp               why a product was slower in a step than alone (what ran before it)
 //!   kbench engine POS [COUNT] [RUNS] [CPU_US]  the step as qwen4.rs submits it, its hand-off included,
 //!                                       the CPU's part of a layer taking CPU_US: KEYHOLE_TIMES's parts
-//!   kbench rewrites [routed|attention|products|picks|select|experts|mixer|delta|writes|nl|group|class]   each rewrite's bits against the kernel it replaced
+//!   kbench rewrites [routed|attention|products|picks|select|experts|mixer|delta|conv|writes|nl|group|class]   each rewrite's bits against the kernel it replaced
 //!   kbench ram | kernel | pool          the CPU's side: this PC's RAM, the experts' kernel, a call's cost (cpu.rs)
 //!   kbench drift [SECONDS] [GB] [WINDOW] [GAP] [THREADS]   the RAM's rate and an expert's time, again and again over a sitting (cpu.rs)
 //!   kbench experts | cached MODEL       the engine's own experts' call on the model's experts, from RAM and from the cache (cpu.rs)
@@ -78,6 +78,10 @@
 //!   kbench mma read MODEL [ROUNDS]      the model's long products on the units against the kernels a read takes now (units.rs)
 //!   kbench mma shapes MODEL [ROUNDS]    the units' kernels of those products in every shape, and the fastest (units.rs)
 //!   kbench mma parts MODEL [ROUNDS]     where the units' time goes in those products: limbs made ahead, parts cut out (units.rs)
+//!   kbench xpeak | xtile                the card's pace of fused multiply-adds in the experts' form (xmany.rs)
+//!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
+//!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
+//!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs)
 //!   kbench stats                        what the driver counts of the K-quants' and Q8_0's kernels as it compiled them (isa.rs)
 //!
@@ -159,6 +163,10 @@ use keyhole_engine::gpu::bytes;
 use keyhole_engine::gpu::Gpu;
 
 #[cfg(windows)]
+mod attn;
+#[cfg(windows)]
+mod walk;
+#[cfg(windows)]
 mod bar;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -221,6 +229,8 @@ mod search;
 mod step;
 #[cfg(windows)]
 mod warm;
+#[cfg(windows)]
+mod xmany;
 #[cfg(windows)]
 mod watch;
 #[cfg(any(windows, target_os = "linux"))]
@@ -310,6 +320,7 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "wide") => mma::wide(),
         Some("mma") if args.get(1).is_some_and(|a| a == "wide-alone") => mma::wide_alone(),
         Some("mma") if args.get(1).is_some_and(|a| a == "rate") => mma::rate(num(2, 2000), num(3, 8)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "mix") => mma::mix(num(2, 3)),
         Some("mma") if args.get(1).is_some_and(|a| a == "isa") => mma::isa(args.get(2).map(|s| s.as_str()), args.get(3).map(|s| s.as_str()), args.get(4).map(|s| s.as_str())),
         Some("mma") if args.get(1).is_some_and(|a| a == "q8") => mma::q8(num(2, 1024), num(3, 5), args.get(4).is_some_and(|a| a == "all")),
         Some("mma") if args.get(1).is_some_and(|a| a == "kq") => mma::kq(&args[2], num(3, 1024), num(4, 5), args.get(5).is_some_and(|a| a == "all")),
@@ -318,6 +329,12 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "read") => units::read(std::path::Path::new(&args[2]), num(3, 5)),
         Some("mma") if args.get(1).is_some_and(|a| a == "shapes") => units::shapes(std::path::Path::new(&args[2]), num(3, 5)),
         Some("mma") if args.get(1).is_some_and(|a| a == "parts") => units::parts(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("xpeak") => xmany::peak(),
+        Some("xtile") => xmany::tile(),
+        Some("xmany") => xmany::many(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("mma") if args.get(1).is_some_and(|a| a == "placed") => units::placed(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("walk") => walk::walk(num(1, 2048), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("attn") => attn::attn(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("isa") => isa::isa(&args[1..]),
         Some("stats") => isa::stats(),
         Some("isascan") => isa::scan(std::path::Path::new(&args[1])),

@@ -1,6 +1,7 @@
-// "Tune for this card" on the page (app/tune.mjs): the Start page's one line, where a tune can matter for the file chosen
-// (this card has no tuned kernel shapes for it, or its tune is unverified since the driver changed), and the Settings
-// screen's row "Tune this card", for every card: the state in one line, and Tune, Re-check and Forget. A run under way
+// "Tune for this card" on the page (app/tune.mjs): the Start page's one line for the file chosen, a link to the Settings
+// screen's row beside the card's state (tuned, checked, built-in shapes, not tuned, unverified), for every card a tune
+// covers, the families whose shapes are built in too; and the Settings screen's row "Tune this card", for every card:
+// the state in one line, and Tune, Re-check and Forget. A run under way
 // shows one line of its progress and Stop, in the place it was started from and in the other; a finished one its verdict
 // in a sentence and Share on GitHub (GitHub's form for a new issue, filled in, for the person to read and send).
 //
@@ -9,7 +10,7 @@
 // is known, nothing is said.
 import { copyButton } from "../ui/copy.js";
 import { el } from "../ui/dom.js";
-import { page, post } from "../ui/page.js";
+import { page, post, redraw } from "../ui/page.js";
 
 let asked = null, said = null, put = ""; // a question on the line ({ word, what }), a refusal or Forget's sentence ({ file, text, bad }), the verdict put away
 const running = app => ["waiting", "starting", "loading", "ready"].includes(app.phase);
@@ -37,7 +38,7 @@ export function stateWords(t) {
     if (!t) return "";
     if (!t.covers) return "A tune is of Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS (unsloth's): this file takes the engine's own shapes.";
     const e = t.entry, v = e?.verdict;
-    if (t.state === "built-in") return "Built-in shapes for this card's family.";
+    if (t.state === "built-in") return "Built-in shapes for this card's family: a tune may still find faster ones for this card.";
     if (t.state === "tuned") return e ? `Tuned on ${day(e.date)}, driver ${e.driver}: writing ${pct(v.writes)}, reading ${pct(v.reads)} of the GPU's time.` : "Tuned: this card's own shapes run.";
     if (t.state === "checked") return e ? `Checked on ${day(e.date)}: the defaults are best here.` : "Checked: the defaults are best here.";
     if (t.state === "unverified") {
@@ -122,19 +123,41 @@ function question(app, word, again) {
         el("button", { type: "button", class: "btn small", "data-name": "tune-anyway", onclick: () => begin(app, word, asked.what === "recheck", again, true) }, "Stop it and go on"), " ", no);
 }
 
-/** The Start page's line for the file of `word`: only where a tune can matter (no tuned shapes for it on this card, or
- *  its tune unverified), or a run of it is under way or just ended. Null otherwise, and where nothing is known. */
+/** The Start page's line, short, by the card's state for the file. */
+function lineWords(t) {
+    if (t.state === "tuned") return t.entry ? `tuned on ${day(t.entry.date)}` : "tuned";
+    if (t.state === "checked") return "checked: the defaults are best here";
+    if (t.state === "built-in") return "built-in shapes for this card's family";
+    if (t.state === "unverified") return driverChange(t.note) ? "unverified since the driver changed: the defaults run" : "unverified: the defaults run";
+    return "not tuned yet: a few minutes may make it faster"; // none, or forgotten
+}
+
+/** The Settings screen at its card "This card": shown in the middle, its Tune button focused, the card marked a moment. */
+function toCard() {
+    redraw.go("settings");
+    const card = document.querySelector('.screen [aria-label="This card"]');
+    if (!card) return;
+    card.scrollIntoView({ block: "center" });
+    card.querySelector("[data-name=tune-go]:not(:disabled)")?.focus({ preventScroll: true });
+    card.classList.remove("called");
+    void card.offsetWidth; // the mark begins again where it was already shown
+    card.classList.add("called");
+}
+
+/** The Start page's line for the file of `word`: "Tune for this card", which leads to the Settings screen's card, and the
+ *  card's state for the file, for every card a tune covers (a family whose shapes are built in may still tune); where a
+ *  tune can matter (not tuned, unverified) the line is marked so. A run under way, a question or a refusal shows in its
+ *  place. Null where nothing is known, or the file is one a tune does not cover. */
 export function tuneLine(app, word, again) {
     const t = tuneOf(app, word), file = fileOf(app, word);
     if (!file) return null;
     const run = runOf(app, file, again), ask = question(app, word, again), told = said?.file === file.id ? el("p", { class: `tune-said small${said.bad ? " bad" : ""}` }, said.text) : null;
     if (run || ask || told) return el("div", { class: "tune-line", "data-name": "tune-line" }, run, ask, told);
-    if (!t?.covers || !["none", "unverified"].includes(t.state) || app.tune?.job && ["waiting", "running"].includes(app.tune.job.state)) return null;
-    const recheck = t.state === "unverified" && !!t.entry;
-    const go = el("button", { type: "button", class: "link", "data-name": recheck ? "tune-recheck" : "tune-go", onclick: () => begin(app, word, recheck, again) }, recheck ? "Re-check" : "Tune for this card");
-    return el("p", { class: "tune-line start-lacks muted small", "data-name": "tune-line" },
-        recheck ? [driverChange(t.note) ? "The driver changed since this card was tuned: the defaults run. " : "This card's tune is unverified: the defaults run. ", go, " (under a minute)."]
-            : ["This card has no tuned kernel shapes yet. ", go, " (a few minutes) may make it faster."]);
+    if (!t?.covers || app.tune?.job && ["waiting", "running"].includes(app.tune.job.state)) return null;
+    const lacks = !["tuned", "checked", "built-in"].includes(t.state);
+    return el("p", { class: `tune-line${lacks ? " start-lacks" : ""} muted small`, "data-name": "tune-line", "data-state": t.state },
+        el("button", { type: "button", class: "link", "data-name": "tune-card", title: "This card's own kernel shapes for the file, on the Settings screen", onclick: toCard }, "Tune for this card"),
+        ` \u00b7 ${lineWords(t)}.`);
 }
 
 /** The Settings screen's row, "Tune this card", for the file of `word`: the state in one line, Tune, Re-check and Forget,

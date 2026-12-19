@@ -1,3 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Keyhole">
-  <path fill="#ff7846" fill-rule="evenodd" d="M0 24L24 0H100V76L76 100H0ZM43 55A16 16 0 1 1 57 55L65 87H35Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Keyhole">
+  <path fill="#ff7846" fill-rule="evenodd" d="M0 120L120 0H512V392L392 512H0ZM216 112H296L344 160V240L296 288L316 416H196L216 288L168 240V160Z"/>
 </svg>

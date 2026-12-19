@@ -446,26 +446,26 @@ impl KvRam {
 /// position must be known as its commands are made, so runs made ahead and half-runs are never
 /// longer than a part (`Qwen4::ahead_for`, `step_inner`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut wgpu::ComputePass, pipes: &[ComputePipeline], l: usize, (who, pos): (usize, usize), rest: &[Job], count: usize) {
+pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut impl super::encode::Runs, pipes: &[ComputePipeline], l: usize, (who, pos): (usize, usize), rest: &[Job], count: usize) {
     let Some((kv, at)) = kv.and_then(|kv| kv.of[l].map(|at| (kv, at))) else {
-        return dispatch(pass, pipes, rest, count);
+        return pass.run(pipes, rest, count);
     };
     let (cache, after) = (at.attend + at.today, at.attend + at.today + at.cache);
     if !kv.past {
-        dispatch(pass, pipes, &rest[..cache], count);
-        return dispatch(pass, pipes, &rest[after..], count);
+        pass.run(pipes, &rest[..cache], count);
+        return pass.run(pipes, &rest[after..], count);
     }
-    dispatch(pass, pipes, &rest[..at.prep], count);
-    dispatch(pass, pipes, &rest[at.prep + 1..at.attend], count);
+    pass.run(pipes, &rest[..at.prep], count);
+    pass.run(pipes, &rest[at.prep + 1..at.attend], count);
     if count <= kv.part {
-        dispatch(pass, pipes, &rest[cache..after], count);
+        pass.run(pipes, &rest[cache..after], count);
     } else {
         kv.write_parts(gpu, who, pos, count);
         for (i, first) in (0..count).step_by(kv.part).enumerate() {
-            dispatch(pass, pipes, &kv.parts[who][at.a][i], kv.part.min(count - first));
+            pass.run(pipes, &kv.parts[who][at.a][i], kv.part.min(count - first));
         }
     }
-    dispatch(pass, pipes, &rest[after..], count);
+    pass.run(pipes, &rest[after..], count);
 }
 
 impl Qwen4 {

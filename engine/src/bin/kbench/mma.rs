@@ -413,6 +413,40 @@ pub fn rate(rounds: usize, chains: usize) {
     }
 }
 
+/// kbench mma mix [ROUNDS]: whether the vector unit's other instructions add to the matrix units' time on this card
+/// (`mma::rate_mix`): 8 chains of int8 products of 16 x 16 x 16 a subgroup, 100 rounds, in 2,048 workgroups of 256
+/// threads, with 0 to 8 other instructions of each kind a product: in every subgroup in turn, split between the
+/// workgroups (even ones the products, odd ones the rest), and the rest alone. Clocks a product on a SIMD at 2,245 MHz.
+pub fn mix(rounds: usize) {
+    use crate::kq::{alternation, pass};
+    let gpu = Gpu::new().expect("a GPU");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device");
+    let stamps = gpu.stamps(2);
+    let out = gpu.storage(2048 * 256 * 4);
+    let (r, chains) = (100u32, 8u32);
+    let mut configs = vec![(0u32, 0u32, 0u32)];
+    let extras: Vec<u32> = std::env::var("KBENCH_MIX").ok().map_or(vec![1, 2, 4, 8], |v| v.split(',').map(|n| n.parse().expect("numbers by commas")).collect());
+    let kinds_asked: Vec<u32> = std::env::var("KBENCH_MIX_KINDS").ok().map_or(vec![0, 1, 2, 3], |v| v.split(',').map(|n| n.parse().expect("numbers by commas")).collect());
+    for &kind in &kinds_asked {
+        for &extra in &extras {
+            for mode in 0..3u32 {
+                configs.push((kind, extra, mode));
+            }
+        }
+    }
+    let kernels: Vec<wgpu::ComputePipeline> = configs.iter().map(|&(k, e, m)| gpu.spirv_kernel(&mma::rate_mix(r, chains, e, k, m), &[false])).collect();
+    let binds: Vec<wgpu::BindGroup> = kernels.iter().map(|kn| gpu.bind(kn, &[&out])).collect();
+    let t = alternation(&gpu, stamps, rounds, kernels.len(), |enc, i| pass(enc, &[(&kernels[i], &binds[i], (2048, 1, 1))]), |enc, i| pass(enc, &[(&kernels[i], &binds[i], (2048, 1, 1))]));
+    let products = 2048.0 * 4.0 * r as f64 * chains as f64;
+    let kinds = ["fma f32", "shift-add u32", "cvt i32 to f32", "mul f32", "shl, shr, xor u32 (3)", "add u32"];
+    let modes = ["both in each subgroup", "split by workgroup", "the rest alone"];
+    for (c, &(kind, extra, mode)) in configs.iter().enumerate() {
+        let clocks = t[c].0 * 2.245e9 * 160.0 / products;
+        let what = if extra == 0 { "the products alone".to_string() } else { format!("{} a product of {}, {}", extra, kinds[kind as usize], modes[mode as usize]) };
+        println!("{what:<60} {:>8.3} ms {:>7.1} clocks a product slot a SIMD", t[c].0 * 1e3, clocks);
+    }
+}
+
 /// kbench mma isa [SHAPE] [WAY] [CODES]: the machine code of the long piece's product on the matrix
 /// units (12,352 rows of 2,048) as the driver compiles it, through VK_AMD_shader_info on a device of
 /// its own with the cooperative matrices enabled: the disassembly on stdout, its registers on stderr.
@@ -434,8 +468,12 @@ pub fn isa(shape: Option<&str>, way: Option<&str>, codes: Option<&str>) {
         _ => mma::Codes::Q8,
     };
     let mins = matches!(codes, mma::Codes::Q4k | mma::Codes::Q5k);
+    // KBENCH_ROWS: the product's rows for the placed kernels (12,352 unless given).
+    let rows: u32 = std::env::var("KBENCH_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(12352);
     let words = match way {
         Some("limbs") => mma::limbs(64, mins),
+        Some("placed") => mma::placed::product(rows, 64, sh, codes, rows, 0, true),
+        Some("placed1") => mma::placed::product(rows, 64, sh, codes, rows, 0, false),
         _ => mma::product(12352, 64, sh, codes, mma::Rows::Run { row: 12352, at: 0 }, way == Some("made")),
     };
     let limbs = way == Some("limbs");

@@ -114,12 +114,13 @@ const named = `(() => { window.__scrub(); return (document.body.innerText + " " 
 const host = await start({ engine: `http://127.0.0.1:${box.port}`, ctx: 0, effort: "medium", log: box.log, bash: gitBash(), chats: path.join(box.home, "chats"), quiet: true, window: true,
     claudeConfig: path.join(box.home, "claude.json"), app: { repo: box.repo, bash: gitBash(), settings, engine: box.engine } });
 const page = await open(host.url + "/", box.home, { width: 1240, height: 860, motion: "reduce" });
-await page.send("Emulation.setDeviceMetricsOverride", { width: 1240, height: 860, deviceScaleFactor: 2, mobile: false });
 const shot = async name => {
     await page.run(SCRUB);
     await new Promise(resolve => setTimeout(resolve, 300));
     if (await page.run(named)) throw new Error(`the user's name is in the page before ${name}`);
-    const data = (await page.send("Page.captureScreenshot", { format: "png" })).data;
+    // At twice the pixels by the capture's own scale: a screen of twice the pixels put on by the browser's emulation drew
+    // the preview's sandboxed page (a frame of another process) at half its frame's size.
+    const data = (await page.send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1240, height: 860, scale: 2 } })).data;
     if (await page.run(named)) throw new Error(`the user's name came into the page during ${name}`);
     fs.writeFileSync(path.join(out, name), Buffer.from(data, "base64"));
     console.log(path.join(out, name));

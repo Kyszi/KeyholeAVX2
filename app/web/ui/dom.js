@@ -45,7 +45,7 @@ export function drawing(box, size, shapes, cls = "") {
     return svg;
 }
 /** The mark: a memory tile with two corners clipped, the keyhole cut out of it. */
-export const mark = size => drawing(100, size, [["path", { class: "plate", d: "M0 24L24 0H100V76L76 100H0ZM43 55A16 16 0 1 1 57 55L65 87H35Z", "fill-rule": "evenodd" }]], "mark");
+export const mark = size => drawing(512, size, [["path", { class: "plate", d: "M0 120L120 0H512V392L392 512H0ZM216 112H296L344 160V240L296 288L316 416H196L216 288L168 240V160Z", "fill-rule": "evenodd" }]], "mark");
 
 // The signs on the controls, drawn on a box of 24 with strokes.
 export const SIGNS = {

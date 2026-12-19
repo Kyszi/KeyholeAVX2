@@ -163,6 +163,7 @@ pub mod op {
     pub const ACCESS_CHAIN: u32 = 65;
     pub const DECORATE: u32 = 71;
     pub const MEMBER_DECORATE: u32 = 72;
+    pub const VECTOR_SHUFFLE: u32 = 79;
     pub const COMPOSITE_CONSTRUCT: u32 = 80;
     pub const COMPOSITE_EXTRACT: u32 = 81;
     pub const CONVERT_F_TO_S: u32 = 110;
@@ -193,6 +194,7 @@ pub mod op {
     pub const SHIFT_RIGHT_ARITHMETIC: u32 = 195;
     pub const SHIFT_LEFT_LOGICAL: u32 = 196;
     pub const BITWISE_OR: u32 = 197;
+    pub const BITWISE_XOR: u32 = 198;
     pub const BITWISE_AND: u32 = 199;
     pub const BIT_FIELD_S_EXTRACT: u32 = 202;
     pub const BIT_FIELD_U_EXTRACT: u32 = 203;
@@ -212,6 +214,9 @@ pub mod op {
     pub const GROUP_NON_UNIFORM_I_ADD: u32 = 349;
     pub const S_GREATER_THAN_EQUAL: u32 = 175;
     pub const LOGICAL_OR: u32 = 166;
+    pub const LOGICAL_NOT: u32 = 168;
+    pub const CONSTANT_TRUE: u32 = 41;
+    pub const CONSTANT_FALSE: u32 = 42;
 
     // GLSL.std.450's instructions.
     pub const GLSL_FMA: u32 = 50;
@@ -243,6 +248,7 @@ pub mod op {
     pub const BINDING: u32 = 33;
     pub const DESCRIPTOR_SET: u32 = 34;
     pub const OFFSET: u32 = 35;
+    pub const NUM_WORKGROUPS: u32 = 24;
     pub const WORKGROUP_ID: u32 = 26;
     pub const LOCAL_INVOCATION_INDEX: u32 = 29;
     pub const SUBGROUP_SIZE: u32 = 36;
@@ -1044,7 +1050,19 @@ pub fn as_written(gpu: &crate::gpu::Gpu) -> bool {
     // KEYHOLE_MMA_UNITS=wide on AMD's units: WIDE's arrangement of the same arithmetic (`WIDE_ON_AMD`), to check it here;
     // every output has the bits AMD's arrangement gives (kbench mma exact).
     let wide = units == AMD && std::env::var_os("KEYHOLE_MMA_UNITS").is_some_and(|v| v == "wide");
-    let way = choose(if wide { WIDE_ON_AMD } else { units });
+    let mut way = choose(if wide { WIDE_ON_AMD } else { units });
+    // AMD's placed kernels for a run's products where the probe found each thread's components where they are written for
+    // (thread t of 64 holds (4 j + t / 16, t % 16), out[768 + 4 t + j] = 16 r + c), unless KEYHOLE_MMA_PLACED=0 or
+    // KEYHOLE_MMA_SHAPE names a shape for the engine's own kernels.
+    if way.units == AMD && placed::wanted() {
+        let places = (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
+        if places {
+            way.placed = true;
+            eprintln!("the matrix units: a run's products in the kernels placed for AMD's threads (KEYHOLE_MMA_PLACED=0: the engine's own)");
+        } else {
+            eprintln!("the matrix units' threads hold other components than AMD's placed kernels are written for: the engine's own kernels take a run's products");
+        }
+    }
     // Units other than AMD's are taken only once one product of every kind has given every output the CPU's bits
     // (`check::run`). KEYHOLE_MMA_CHECK=0: no check; 1: the check on AMD's units too; corrupt: with one input changed,
     // so that it refuses.
@@ -1129,6 +1147,9 @@ pub struct Way {
     pub dense: Shape,
     /// A long piece's experts by expert (`Rows::Expert`).
     pub many: Shape,
+    /// Whether a run's products take the kernels written for the places of the components AMD's threads hold
+    /// (`placed`), each product in its own shape (`placed::shape_for`), where `dense` names none.
+    pub placed: bool,
 }
 
 static WAY: OnceLock<Way> = OnceLock::new();
@@ -1136,7 +1157,7 @@ static WAY: OnceLock<Way> = OnceLock::new();
 /// This process's `Way`: that of the device's units once `as_written` found them; AMD's units in the
 /// engine's SHAPE and MANY where it did not (or before).
 pub fn way() -> Way {
-    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY })
+    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY, placed: false })
 }
 
 /// The `Way` of units `units`: their shapes (subgroups of 64 threads AMD's, of 32 `WIDE`'s), or KEYHOLE_MMA_SHAPE's
@@ -1154,7 +1175,7 @@ pub fn choose(units: Units) -> Way {
         }
         Err(_) => default,
     };
-    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many) }
+    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many), placed: false }
 }
 
 /// Whether a long piece's experts by expert take the units also where the experts' row kernel would read them
@@ -1206,6 +1227,10 @@ pub const WIDE_MANY_FROM: usize = 1024;
 /// scales and f32 sums. The limbs: no input read, no limbs made.
 pub const CUT_EPILOGUE: u8 = 1;
 pub const CUT_LIMBS: u8 = 2;
+/// The block loop's barriers (timing only, AMD's arrangement): the workgroup's subgroups then race.
+pub const CUT_SYNC: u8 = 4;
+/// The weights' loads and their staging (timing only, `placed`'s kernels).
+pub const CUT_WEIGHTS: u8 = 8;
 static CUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// The parts of `WIDE`'s arrangement the kernels written from now on leave out (`CUT_EPILOGUE`, `CUT_LIMBS`); 0: none.
@@ -1231,7 +1256,11 @@ pub fn marker_many(codes: Codes, at: usize, rows: usize, cols: usize, like: usiz
 /// The SPIR-V words of a `marker`'s or `marker_many`'s kernel, and the kernel whose bindings it
 /// takes if it names one; None for any other source. For this process's units, in their shapes (`way`).
 pub fn from_marker(source: &str) -> Option<(Vec<u32>, Option<usize>)> {
-    let way = way();
+    from_marker_on(source, way())
+}
+
+/// `from_marker` for the units and shapes of `way`.
+pub fn from_marker_on(source: &str, way: Way) -> Option<(Vec<u32>, Option<usize>)> {
     if let Some(rest) = source.strip_prefix("mma many ") {
         let v: Vec<&str> = rest.split(' ').collect();
         let codes = codes_named(v[0])?;
@@ -1243,7 +1272,37 @@ pub fn from_marker(source: &str) -> Option<(Vec<u32>, Option<usize>)> {
     let v: Vec<&str> = source.strip_prefix("mma run ")?.split(' ').collect();
     let codes = codes_named(v[0])?;
     let n = |i: usize| v.get(i).and_then(|t| t.parse::<u32>().ok());
-    Some((product_on(way.units, n(1)?, n(2)?, way.dense, codes, Rows::Run { row: n(3)?, at: n(4)? }, false), None))
+    let (rows, blocks, row, at) = (n(1)?, n(2)?, n(3)?, n(4)?);
+    if way.placed {
+        // A shape after the marker's own words: a tune's for the product (`run_in`).
+        let sh = match v.get(5) {
+            Some(shape) => shape.parse::<Shape>().ok()?,
+            None => placed::shape_for(codes, rows, blocks),
+        };
+        return Some((placed::product(rows, blocks, sh, codes, row, at, false), None));
+    }
+    Some((product_on(way.units, rows, blocks, way.dense, codes, Rows::Run { row, at }, false), None))
+}
+
+/// The shape of the kernel a `marker` of a run's product over `rows` rows of `cols` in `codes` gives (`from_marker`): the
+/// rows and positions of its workgroups, which the engine's grid for it takes (`Shape::grid`).
+pub fn run_shape(codes: Codes, rows: usize, cols: usize) -> Shape {
+    let way = way();
+    if way.placed { placed::shape_for(codes, rows as u32, (cols / 32) as u32) } else { way.dense }
+}
+
+/// A run's product's marker (`marker`) and the shape of its kernel (`run_shape`) as a load with the placed kernels' shapes
+/// `asked` takes them (crate::tune::Set::placed): where AMD's placed kernels take a run's products and `asked` gives this
+/// one another shape than `placed::shape_for` (`placed::shape_in`), the marker names it after its own words.
+pub fn run_in(asked: &placed::Asked, codes: Codes, rows: usize, cols: usize, row: usize, at: usize) -> (String, Shape) {
+    let (marker, rule) = (marker(codes, rows, cols, row, at), run_shape(codes, rows, cols));
+    if !way().placed {
+        return (marker, rule);
+    }
+    match placed::shape_in(asked, codes, rows as u32, (cols / 32) as u32) {
+        sh if sh == rule => (marker, rule),
+        sh => (format!("{marker} {sh}"), sh),
+    }
 }
 
 /// The shape the engine takes for a run's products.
@@ -1626,7 +1685,7 @@ pub fn product_on(units: Units, rows: u32, blocks: u32, sh: Shape, codes: Codes,
     // integers, Σq, puts back what the offset takes from the int32 sums (`wide_products`), so they are AMD's.
     let signed = units.signed;
     assert!(!signed || wide, "signed limbs in WIDE's arrangement alone");
-    let cut = if wide { CUT.load(std::sync::atomic::Ordering::Relaxed) } else { 0 }; // timing only (`cut`)
+    let cut = CUT.load(std::sync::atomic::Ordering::Relaxed); // timing only (`cut`)
     let per = threads / sh.pt; // threads a position takes while its limbs are made
     let vals = 32 / per; // numbers of the block each of them takes
     let bw = match codes {
@@ -2496,7 +2555,9 @@ pub fn product_on(units: Units, rows: u32, blocks: u32, sh: Shape, codes: Codes,
                 }
                 lst_c
             };
-            s.barrier();
+            if cut & CUT_SYNC == 0 {
+                s.barrier();
+            }
             // The next block's words, asked for now and used after these products.
             let nb = s.iadd(b, c1);
             let nb = s.umin(nb, last_block);
@@ -2636,6 +2697,19 @@ pub fn product_on(units: Units, rows: u32, blocks: u32, sh: Shape, codes: Codes,
                     let slot = t * sh.tp as usize + q;
                     for c in 0..units.held as usize {
                         let mut after = s.load(f, tot[slot][c]);
+                        if cut & CUT_EPILOGUE != 0 {
+                            // Timing only: the int32 sums added as integers into the output's bits.
+                            let mut bits = s.bitcast(i, after);
+                            for sums in pairs[slot].iter() {
+                                for &m in sums {
+                                    let v = s.op(op::COMPOSITE_EXTRACT, i, &[m, c as u32]);
+                                    bits = s.op(op::I_ADD, i, &[bits, v]);
+                                }
+                            }
+                            let after = s.bitcast(f, bits);
+                            s.store(tot[slot][c], after);
+                            continue;
+                        }
                         for (set, sums) in pairs[slot].iter().enumerate() {
                             let low = s.op(op::COMPOSITE_EXTRACT, i, &[sums[0], c as u32]);
                             let high = s.op(op::COMPOSITE_EXTRACT, i, &[sums[1], c as u32]);
@@ -2651,7 +2725,9 @@ pub fn product_on(units: Units, rows: u32, blocks: u32, sh: Shape, codes: Codes,
                 }
             }
             }
-            s.barrier();
+            if cut & CUT_SYNC == 0 {
+                s.barrier();
+            }
         });
         // The outputs, each where it falls inside the rows and the run (or the column's pairs).
         let rows_c = s.cu(rows);
@@ -2939,6 +3015,120 @@ pub fn rate(rounds: u32, chains: u32, half: bool) -> Vec<u32> {
     s.finish()
 }
 
+/// kbench's measure of whether the vector unit's other work adds to the matrix units' time (`kbench mma mix`): `rate`'s int8
+/// products, `chains` of them a round, with `extra` other instructions of kind `kind` for each product (0: an f32 fused
+/// multiply-add, 1: a shift and add of u32, 2: a conversion of an int32 to f32, 3: an f32 multiply), each on a variable of
+/// its own that no product reads. `mode` 0: every subgroup runs both, in turn; 1: the workgroups of even number run the
+/// products alone and the odd ones the other instructions alone, so that a SIMD holds subgroups of both kinds; 2: the
+/// other instructions alone, in every workgroup.
+pub fn rate_mix(rounds: u32, chains: u32, extra: u32, kind: u32, mode: u32) -> Vec<u32> {
+    let mut s = Spv::new([THREADS, 1, 1], &[op::FLOAT16, op::INT8, op::COOPERATIVE_MATRIX], &["SPV_KHR_cooperative_matrix"]);
+    let (u, i, f, i8t) = (s.u32t(), s.i32t(), s.f32t(), s.i8t());
+    let u3 = s.ty(op::TYPE_VECTOR, &[u, 3]);
+    let out = s.storage(0, u, 4);
+    let tid = s.builtin(u, op::LOCAL_INVOCATION_INDEX);
+    let group = s.builtin(u3, op::WORKGROUP_ID);
+    let table = s.shared(i8t, 512);
+    let (ma, mb, mc) = (s.mat(i8t, op::USE_A), s.mat(i8t, op::USE_B), s.mat(i, op::USE_ACC));
+    let zero = s.ci(0);
+    let zc = s.fill(mc, zero);
+    let accs: Vec<u32> = (0..chains).map(|_| s.local(mc)).collect();
+    let vty = if matches!(kind, 1 | 4 | 5) { u } else { f };
+    let vals: Vec<u32> = (0..chains * extra).map(|_| s.local(vty)).collect();
+    let (c0, c1, c16, c256) = (s.cu(0), s.cu(1), s.cu(16), s.cu(256));
+    let v = s.konst(op::CONSTANT, i8t, &[1]);
+    let p = s.at(op::WORKGROUP, i8t, table, tid);
+    s.store(p, v);
+    let t2 = s.iadd(tid, c256);
+    let p = s.at(op::WORKGROUP, i8t, table, t2);
+    s.store(p, v);
+    s.barrier();
+    let pa = s.at(op::WORKGROUP, i8t, table, c0);
+    let a = s.mload(ma, pa, op::ROW_MAJOR, c16);
+    let pb = s.at(op::WORKGROUP, i8t, table, c256);
+    let b = s.mload(mb, pb, op::COLUMN_MAJOR, c16);
+    for &c in &accs {
+        s.store(c, zc);
+    }
+    for (k, &v) in vals.iter().enumerate() {
+        let start = s.iadd(tid, c1);
+        let ck = s.cu(k as u32 * 977);
+        let start = s.iadd(start, ck);
+        let start = if matches!(kind, 1 | 4 | 5) { start } else { s.op(op::CONVERT_U_TO_F, f, &[start]) };
+        s.store(v, start);
+    }
+    let gx = s.op(op::COMPOSITE_EXTRACT, u, &[group, 0]);
+    let odd = s.op(op::BITWISE_AND, u, &[gx, c1]);
+    let odd = s.ieq(odd, c1);
+    let boolean = s.boolean();
+    let yes = s.konst(op::CONSTANT_TRUE, boolean, &[]);
+    let no = s.konst(op::CONSTANT_FALSE, boolean, &[]);
+    let (products, others) = match mode {
+        1 => {
+            let even = s.op(op::LOGICAL_NOT, boolean, &[odd]);
+            (even, odd)
+        }
+        2 => (no, yes),
+        _ => (yes, yes),
+    };
+    let (k_mul, k_add, k_sh) = (s.cf(1.0001), s.cf(0.5), s.cu(1));
+    let n = s.cu(rounds);
+    s.range(c0, n, c1, |s, _| {
+        for (ci, &c) in accs.iter().enumerate() {
+            s.when(products, |s| {
+                let before = s.load(mc, c);
+                let after = s.mma(mc, a, b, before, op::ALL_SIGNED);
+                s.store(c, after);
+            });
+            s.when(others, |s| {
+                for k in 0..extra as usize {
+                    let var = vals[ci * extra as usize + k];
+                    let x = s.load(vty, var);
+                    let y = match kind {
+                        0 => s.fma(x, k_mul, k_add),
+                        1 => {
+                            let sh = s.op(op::SHIFT_LEFT_LOGICAL, u, &[x, k_sh]);
+                            s.iadd(sh, tid)
+                        }
+                        2 => {
+                            let xi = s.bitcast(i, x);
+                            s.op(op::CONVERT_S_TO_F, f, &[xi])
+                        }
+                        4 => {
+                            // A shift alone: x rotated by one, as two shifts and an or would be; here x << 1 | x >> 31.
+                            let a = s.op(op::SHIFT_LEFT_LOGICAL, u, &[x, k_sh]);
+                            let c31 = s.cu(31);
+                            let b = s.op(op::SHIFT_RIGHT_LOGICAL, u, &[x, c31]);
+                            s.op(op::BITWISE_XOR, u, &[a, b])
+                        }
+                        5 => {
+                            // An add alone.
+                            s.iadd(x, tid)
+                        }
+                        _ => s.fmul(x, k_mul),
+                    };
+                    s.store(var, y);
+                }
+            });
+        }
+    });
+    let mut total = c0;
+    for &c in &accs {
+        let m = s.load(mc, c);
+        let e = s.op(op::COMPOSITE_EXTRACT, i, &[m, 0]);
+        let e = s.bitcast(u, e);
+        total = s.iadd(total, e);
+    }
+    for &v in &vals {
+        let x = s.load(vty, v);
+        let x = s.bitcast(u, x);
+        total = s.iadd(total, x);
+    }
+    let po = s.at(op::STORAGE_BUFFER, u, out, tid);
+    s.store(po, total);
+    s.finish()
+}
+
 /// `rate_int8` with chains no compiler can take for one another: chain k multiplies A by a B of its own, every component
 /// k + 1, from a region of workgroup memory of its own, so its every word is `rounds` x `inner` x (k + 1) and a thread's
 /// sum over the chains `rounds` x `inner` x `chains` (`chains` + 1) / 2. In `rate_int8` every chain is the same product
@@ -3140,6 +3330,7 @@ pub fn rate_int8(rounds: u32, chains: u32, inner: u32) -> Vec<u32> {
 }
 
 pub mod check;
+pub mod placed;
 
 #[cfg(test)]
 mod tests;

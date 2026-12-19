@@ -568,6 +568,17 @@ fn delta_chunk_from() -> Option<usize> {
         on.then(|| std::env::var("KEYHOLE_DELTA_CHUNK_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(SHORT + 1))
     })
 }
+/// From how many positions on a run convolves its linear attention's projection a thread a channel and position
+/// (qwen4_kernels/delta.rs `conv_long`), or None for never: 512, a prompt's long pieces; shorter runs keep `conv`, whose
+/// thread walks a channel's positions. Both give every word the same. KEYHOLE_CONV_LONG=0: never; KEYHOLE_CONV_FROM=N:
+/// from N positions (at least 2), to check the words on a short prompt.
+fn conv_long_from() -> Option<usize> {
+    static FROM: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| {
+        let on = std::env::var_os("KEYHOLE_CONV_LONG").is_none_or(|v| v != "0");
+        on.then(|| std::env::var("KEYHOLE_CONV_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(2))
+    })
+}
 /// From this many positions on, a batch's piece computes its experts on the GPU by expert, the
 /// most picked of RAM's through a scratch (`long_experts`), unless --long says otherwise: such
 /// a piece no longer gives a step's bits. And how many positions must have picked an expert of
@@ -811,8 +822,8 @@ struct Product {
     tiles: usize, // the batch's workgroups for all the rows
     wide: usize,  // the positions a workgroup of the batch's takes
     /// A long piece's kernel on the card's matrix units (crate::mma), for runs of mma::from()
-    /// positions or more: Q8_0 products, where the device has the units.
-    mma: Option<usize>,
+    /// positions or more: Q8_0 products, where the device has the units; and the shape of its workgroups.
+    mma: Option<(usize, crate::mma::Shape)>,
     /// Its kernels for runs of up to 1, 2, 4, 6 and SHORT positions in the shapes chosen for the card, each with the
     /// positions a workgroup takes and the grid of its rows (step_shapes.rs); None: as built. Of the kernels as built
     /// one that no run takes is not made, and its place holds NONE.
@@ -898,7 +909,11 @@ fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f6
         let batch = make("Q8_0 products", (reads::product_q8(cols, shape), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
         p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
     }
-    Product { mma: units.then(|| make("Q8_0 products", (crate::mma::marker(crate::mma::Codes::Q8, rows, cols, rows, 0), vec![]))), ..p }
+    let mma = units.then(|| {
+        let (marker, shape) = crate::mma::run_in(&set.placed, crate::mma::Codes::Q8, rows, cols, rows, 0);
+        (make("Q8_0 products", (marker, vec![])), shape)
+    });
+    Product { mma, ..p }
 }
 
 /// A product of this many rows or fewer (the mixers' down products, 260 rows of 8,192 at
@@ -1303,6 +1318,7 @@ pub struct Qwen4 {
     raws: Vec<Buffer>,  // each attention layer's ring of the indexer's raw keys, `raw_ring` positions of it (k::IDX_PREP)
     pooled: Vec<Buffer>, // each attention layer's pooled keys, a row of 128 a block of four positions (k::IDX_POOL): for `park`
     filed: Vec<Buffer>,  // the shared buffers that hold the attention layers' keys and values from byte 0 on, `key_bytes` a position: for `park`
+    attn_rows: [Buffer; 4], // the attention's rows of a run: q, qkv, att and the indexer's choice (KEYHOLE_DUMP_ATTN)
     raw_ring: usize,
     checkpoints: Vec<Checkpoint>, // of the sequence so far, by position (`keep`, `rewind`)
     pinned: [Option<usize>; keep::STAYS],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
@@ -1317,6 +1333,7 @@ pub struct Qwen4 {
     cpu_host: Buffer, // in RAM: the RAM experts' sum, for the GPU
     cpu_out: *mut u8,
     cpu_bar: Option<*mut u8>, // cpu_in where it is in VRAM the CPU writes: a run in one piece's CPU part writes its sums there (encode.rs `join_bar`)
+    long_x: Option<batch::LongX>, // a long piece's h′ to the CPU by the copy engine (batch.rs `LongX`)
     events: Vec<[vk::Event; 2]>, // [layer]: h′ and the picks are in x_host; the CPU's sum is in cpu_host
     warm_up: Option<WarmUp>,     // a step's read of the next layer's weights while the GPU waits for the CPU
     busy: Option<busy::Busy>,    // a piece's card kept busy while it waits for the CPU's experts

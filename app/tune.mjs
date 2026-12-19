@@ -42,7 +42,7 @@ export function inspectTune({ program, model, env, cwd }) {
             try { said = JSON.parse(out); } catch {}
             const note = (said?.warnings ?? []).find(w => typeof w === "string" && w.startsWith("tune: ")) ?? null, e = said?.tune_entry;
             // Of the entry, what the page says: not the defaults it was judged against, nor its kernels' hashes.
-            const entry = e ? { state: e.state, date: e.date, driver: e.driver, file: e.file, verdict: e.verdict, kept: ["step", "read", "kq"].flatMap(part => (e[part] ?? []).map(x => x.entry)) } : null;
+            const entry = e ? { state: e.state, date: e.date, driver: e.driver, file: e.file, verdict: e.verdict, kept: ["step", "read", "kq", "placed", "many"].flatMap(part => (e[part] ?? []).map(x => x.entry)) } : null;
             resolve(typeof said?.tune === "string" && typeof said.tune_covers === "boolean" ? { state: said.tune, entry, covers: said.tune_covers, note } : null);
         });
     });

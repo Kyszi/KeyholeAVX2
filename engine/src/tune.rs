@@ -1,7 +1,7 @@
 //! Tune for this card: which shapes a load's kernels take, and `engine tune`, which finds this card's own.
 //!
-//! Which shape of a kernel is fastest differs by card (step_shapes.rs, kquant_reads.rs, kquant_wide.rs: the same bits in
-//! every shape). The shapes are a value of the loaded model (`Set`), not of the process, so that one process can hold
+//! Which shape of a kernel is fastest differs by card (step_shapes.rs, kquant_reads.rs, kquant_wide.rs, mma/placed.rs,
+//! kquant_many.rs: the same bits in every shape). The shapes are a value of the loaded model (`Set`), not of the process, so that one process can hold
 //! two sets and run them in turn (`engine tune`'s verdict, tune/verdict.rs). What a load takes, in order:
 //!
 //! 1. a verified tune of this card, this driver and this model's kernels, from the tune file (`file`): this card's own
@@ -10,8 +10,8 @@
 //! 3. else the set of the card's maker (AMD's measured on an RX 7900 GRE, NVIDIA's on an RTX 3090);
 //! 4. else every kernel as built.
 //!
-//! KEYHOLE_TUNED=0 leaves the tune file out. KEYHOLE_STEP_SHAPES, KEYHOLE_READ_SHAPES and KEYHOLE_KQ_SHAPE, where set,
-//! give their part themselves, whatever the layers above say. A load says in one line where a tune could matter and
+//! KEYHOLE_TUNED=0 leaves the tune file out. KEYHOLE_STEP_SHAPES, KEYHOLE_READ_SHAPES, KEYHOLE_KQ_SHAPE, KEYHOLE_MMA_PLACED
+//! and KEYHOLE_KQ_MANY, where set, give their part themselves, whatever the layers above say. A load says in one line where a tune could matter and
 //! there is none, or the one there is runs no more (`Chosen::note`): the card has no built-in set and no verdict for this
 //! driver and this model's kernels, its tune was made with another driver or other defaults, or its kernels changed.
 //! Only for a file a tune covers (`untunable`): Qwen4-35B-A3B's files with experts in K-quants or IQ4_XS. `layered`
@@ -23,40 +23,50 @@ pub mod verdict;
 
 use crate::gguf::Gguf;
 use crate::kquants::Kq;
-use crate::{kquant_reads, kquant_wide, step_shapes};
+use crate::mma::placed;
+use crate::{kquant_many, kquant_reads, kquant_wide, step_shapes};
 
-/// The shapes of a load's kernels: a step's and a short run's (step_shapes.rs), a read's (kquant_reads.rs) and the VRAM
-/// experts' (kquant_wide.rs). A value of the loaded model.
+/// The shapes of a load's kernels: a step's and a short run's (step_shapes.rs), a read's (kquant_reads.rs), the VRAM
+/// experts' (kquant_wide.rs), a long piece's fixed products on AMD's matrix units (mma/placed.rs) and a piece's experts
+/// by expert (kquant_many.rs). A value of the loaded model.
 #[derive(Clone, Debug, Default)]
 pub struct Set {
     pub step: step_shapes::Shapes,
     /// None: every kernel of a read as built.
     pub read: Option<kquant_reads::Asked>,
     pub kq: kquant_wide::Asked,
+    /// None named: each product in `placed::rule`'s shape.
+    pub placed: placed::Asked,
+    /// None named: the experts by expert in the kernels they took before kquant_many.
+    pub many: kquant_many::Asked,
 }
 
 impl Set {
-    /// The set of three lists, as the switches write them (an empty one: every such kernel as built).
-    pub fn parse(step: &str, read: &str, kq: &str) -> Result<Set, String> {
+    /// The set of five lists, by `file::Part`, as the switches write them (an empty one: every such kernel as built, or
+    /// as its rule has it).
+    pub fn parse(texts: [&str; 5]) -> Result<Set, String> {
+        let [step, read, kq, placed, many] = texts;
         let read = match read {
             "" | "0" => None,
             text => Some(text.parse::<kquant_reads::Asked>()?),
         };
-        Ok(Set { step: step.parse()?, read, kq: kq.parse()? })
+        Ok(Set { step: step.parse()?, read, kq: kq.parse()?, placed: placed.parse()?, many: many.parse()? })
     }
 
-    /// The three lists, as `parse` reads them.
-    pub fn texts(&self) -> [String; 3] {
-        [self.step.to_string(), self.read.as_ref().map_or(String::new(), |r| r.to_string()), self.kq.to_string()]
+    /// The five lists, as `parse` reads them.
+    pub fn texts(&self) -> [String; 5] {
+        [self.step.to_string(), self.read.as_ref().map_or(String::new(), |r| r.to_string()), self.kq.to_string(), self.placed.to_string(), self.many.to_string()]
     }
 
     /// The set of a card's maker for a file whose experts are in `kinds` (step_shapes::of_card, kquant_reads::of_card,
-    /// kquant_wide::of_card), each part left out where the card cannot run it (`fits`).
+    /// kquant_wide::of_card, kquant_many::of_card; the placed kernels' rule, `placed::rule`), each part left out where the
+    /// card cannot run it (`fits`).
     pub fn of_maker(vendor: u32, kinds: &[[Kq; 3]], limits: &wgpu::Limits, subgroups: bool) -> Set {
         let step = Some(step_shapes::of_card(vendor).parse::<step_shapes::Shapes>().expect("a card's own shapes")).filter(|s| s.too_large(limits, subgroups).is_none()).unwrap_or_default();
         let read = kquant_reads::of_card(vendor, kinds).map(|v| v.parse::<kquant_reads::Asked>().expect("a card's own shapes")).filter(|a| a.too_large(limits).is_none());
         let kq = Some(kquant_wide::of_card(vendor).parse::<kquant_wide::Asked>().expect("a card's own shapes")).filter(|k| subgroups || !k.passes()).unwrap_or_default();
-        Set { step, read, kq }
+        let many = Some(kquant_many::of_card(vendor, kinds)).filter(|m| m.too_large(limits).is_none()).unwrap_or_default();
+        Set { step, read, kq, placed: placed::Asked::default(), many }
     }
 
     /// This set with `over`'s entries in the place of its own of the same kernels (a tune over the defaults).
@@ -66,12 +76,17 @@ impl Set {
             (None, Some(over)) => Some(kquant_reads::Asked::default().merged(over)),
             (own, None) => own.clone(),
         };
-        Set { step: self.step.merged(&over.step), read, kq: self.kq.merged(&over.kq) }
+        Set { step: self.step.merged(&over.step), read, kq: self.kq.merged(&over.kq), placed: self.placed.merged(&over.placed), many: self.many.merged(&over.many) }
     }
 
     /// What keeps a card of these limits from running the set, if anything does.
     pub fn too_large(&self, limits: &wgpu::Limits, subgroups: bool) -> Option<String> {
-        self.step.too_large(limits, subgroups).or_else(|| self.read.as_ref().and_then(|r| r.too_large(limits)).map(|s| format!("{s} takes {} threads a workgroup and {} bytes of workgroup memory, more than this card has", s.group, s.memory()))).or_else(|| (self.kq.passes() && !subgroups).then(|| format!("{} needs the card's subgroup operations (KEYHOLE_SUBGROUPS=1)", self.kq)))
+        self.step
+            .too_large(limits, subgroups)
+            .or_else(|| self.read.as_ref().and_then(|r| r.too_large(limits)).map(|s| format!("{s} takes {} threads a workgroup and {} bytes of workgroup memory, more than this card has", s.group, s.memory())))
+            .or_else(|| (self.kq.passes() && !subgroups).then(|| format!("{} needs the card's subgroup operations (KEYHOLE_SUBGROUPS=1)", self.kq)))
+            .or_else(|| self.placed.too_large(limits))
+            .or_else(|| self.many.too_large(limits))
     }
 
     /// Whether it names no shape at all.
@@ -85,6 +100,8 @@ impl Set {
             file::Part::Step => !self.step.is_empty(),
             file::Part::Read => self.read.as_ref().is_some_and(|r| !r.is_empty()),
             file::Part::Kq => !self.kq.is_empty(),
+            file::Part::Placed => !self.placed.is_empty(),
+            file::Part::Many => !self.many.is_empty(),
         }
     }
 }
@@ -257,7 +274,13 @@ pub struct Chosen {
 }
 
 /// The switches that give a part of the shapes themselves, by the part each gives and what it is of.
-const SWITCHES: [(file::Part, &str, &str); 3] = [(file::Part::Step, "KEYHOLE_STEP_SHAPES", "a step's and a short run's"), (file::Part::Read, "KEYHOLE_READ_SHAPES", "a read's"), (file::Part::Kq, "KEYHOLE_KQ_SHAPE", "the VRAM experts'")];
+pub const SWITCHES: [(file::Part, &str, &str); 5] = [
+    (file::Part::Step, "KEYHOLE_STEP_SHAPES", "a step's and a short run's"),
+    (file::Part::Read, "KEYHOLE_READ_SHAPES", "a read's"),
+    (file::Part::Kq, "KEYHOLE_KQ_SHAPE", "the VRAM experts'"),
+    (file::Part::Placed, "KEYHOLE_MMA_PLACED", "the placed kernels'"),
+    (file::Part::Many, "KEYHOLE_KQ_MANY", "the experts by expert's"),
+];
 
 /// The tune file's entries, unless KEYHOLE_TUNED=0 leaves it out; and why there are none where it does not read.
 fn entries_of(env: &dyn Fn(&str) -> Option<String>) -> (Vec<file::Entry>, Option<String>) {
@@ -371,12 +394,20 @@ pub fn layered(card: &Card, model: &str, kinds: &[[Kq; 3]], limits: &wgpu::Limit
     if let Some(v) = env("KEYHOLE_KQ_SHAPE") {
         set.kq = v.parse().map_err(|e| format!("KEYHOLE_KQ_SHAPE: {e}"))?;
     }
+    // KEYHOLE_MMA_PLACED gives every product its shape at the kernel (placed::shape_for), or with 0 turns the placed
+    // kernels off: no entry of a set's then counts.
+    if env("KEYHOLE_MMA_PLACED").is_some() {
+        set.placed = Default::default();
+    }
+    if let Some(v) = env("KEYHOLE_KQ_MANY") {
+        set.many = kquant_many::Asked::switch(&v).map_err(|e| format!("KEYHOLE_KQ_MANY: {e}"))?;
+    }
     if !switched.is_empty() {
         if let Some(why) = set.too_large(limits, subgroups) {
             return Err(why);
         }
     }
-    // Where the person chose every part (the three switches), or left the file out, nothing is said of a tune missing.
+    // Where the person chose every part (every switch), or left the file out, nothing is said of a tune missing.
     let chose = off || switched.len() == SWITCHES.len();
     Ok(Chosen { set, state, note: note.filter(|_| !chose), said, fresh, marked: None, entry: entry.cloned() })
 }
@@ -440,7 +471,7 @@ mod tests {
         let stopped = take(&other, std::slice::from_ref(&mine), &none, &|_: &Entry| Some("failed in its first run (why)".into()));
         let moved = take(&card(0x7550, "2.0"), std::slice::from_ref(&mine), &none, &not);
         let mut then = mine.clone();
-        then.defaults = ["back=4".into(), String::new(), String::new()];
+        then.defaults = ["back=4".into(), String::new(), String::new(), String::new(), String::new()];
         let other_defaults = take(&other, &[then], &none, &not);
         assert!([&stopped, &moved, &other_defaults].iter().all(|c| c.state == State::Unverified && c.set.texts() == maker.texts() && c.note.is_some() && c.fresh.is_none() && c.said.is_none()));
         assert!(moved.note.as_deref().is_some_and(|n| n.contains("(1.0 to 2.0)")), "{:?}", moved.note);
@@ -460,7 +491,7 @@ mod tests {
         let checked = take(&other, &[entry(&other, State::Checked, vec![], false)], &none, &not);
         assert_eq!((checked.state, checked.note.is_none(), checked.set.texts()), (State::Checked, true, maker.texts()));
         let mut was = entry(&other, State::Checked, vec![], false);
-        was.defaults = ["back=4".into(), String::new(), String::new()];
+        was.defaults = ["back=4".into(), String::new(), String::new(), String::new(), String::new()];
         let stale = take(&other, &[was.clone()], &none, &not);
         let mut on_gre = was.clone();
         on_gre.card = gre.clone();
@@ -482,5 +513,44 @@ mod tests {
         let one = take(&other, &[], &|n: &str| (n == "KEYHOLE_KQ_SHAPE").then(|| "0".to_string()), &not);
         assert!(one.state == State::None && one.note.is_some());
         assert!(layered(&other, "m", &kinds, &limits, &hash, &[], &|n: &str| (n == "KEYHOLE_READ_SHAPES").then(|| "q5k=nothing".to_string()), &not, true).is_err());
+    }
+
+    /// The placed kernels' and the experts by expert's parts: without a tune, a load takes the shapes the engine took
+    /// before a tune could name them (the placed kernels' rule; AMD's experts by expert where gate and up are IQ4_XS, on an
+    /// RX 7900 GRE's family and on any other AMD card alike, none on NVIDIA's); a tune's entries go over them; their
+    /// switches give their parts.
+    #[test]
+    fn a_load_takes_the_placed_and_the_experts_by_expert_shapes() {
+        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_size_x: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
+        let (iq4xs, q5) = ([[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]], [[Kq::Q5k, Kq::Q5k, Kq::Q6k]]);
+        let hash = |part: Part, e: &str| Some(format!("{part:?}{e}"));
+        let (none, not) = (|_: &str| None, |_: &Entry| None);
+        let amd = "gate=16x1x512/w8,down=16x1x512/w8";
+        let (gre, other) = (card(0x744C, "1.0"), card(0x7550, "1.0"));
+        for c in [&gre, &other] {
+            let built = layered(c, "m", &iq4xs, &limits, &hash, &[], &none, &not, true).unwrap();
+            assert_eq!((built.set.texts()[3].as_str(), built.set.texts()[4].as_str()), ("", amd));
+            assert_eq!(layered(c, "m", &q5, &limits, &hash, &[], &none, &not, true).unwrap().set.texts()[4], "");
+        }
+        let nvidia = Card { vendor: 0x10DE, ..card(0x2204, "1.0") };
+        assert_eq!(layered(&nvidia, "m", &iq4xs, &limits, &hash, &[], &none, &not, true).unwrap().set.texts()[3..], [String::new(), String::new()]);
+        // A tune's entries of both parts over the defaults.
+        let mine = Entry {
+            entries: vec![(Part::Placed, "q8@8192:few=64x32x2x2".into(), "Placedq8@8192:few=64x32x2x2".into()), (Part::Many, "gate=16x1x256/w4".into(), "Manygate=16x1x256/w4".into())],
+            ..entry(&other, State::Tuned, vec![], false)
+        };
+        let mut mine = mine;
+        mine.defaults = Set::of_maker(other.vendor, &iq4xs, &limits, false).texts();
+        let tuned = layered(&other, "m", &iq4xs, &limits, &hash, std::slice::from_ref(&mine), &none, &not, true).unwrap();
+        assert_eq!((tuned.state, tuned.set.texts()[3].as_str(), tuned.set.texts()[4].as_str()), (State::Tuned, "q8@8192:few=64x32x2x2", "gate=16x1x256/w4,down=16x1x512/w8"));
+        // KEYHOLE_MMA_PLACED gives the placed kernels' part (no entry of the tune's then), KEYHOLE_KQ_MANY the other.
+        let placed_off = layered(&other, "m", &iq4xs, &limits, &hash, std::slice::from_ref(&mine), &|n: &str| (n == "KEYHOLE_MMA_PLACED").then(|| "0".to_string()), &not, true).unwrap();
+        assert!(placed_off.set.placed.is_empty() && placed_off.set.texts()[4] == tuned.set.texts()[4] && placed_off.said.as_deref().is_some_and(|s| s.contains("KEYHOLE_MMA_PLACED gives")), "{:?}", placed_off.said);
+        let many = |v: &str| layered(&other, "m", &iq4xs, &limits, &hash, &[], &|n: &str| (n == "KEYHOLE_KQ_MANY").then(|| v.to_string()), &not, true);
+        assert_eq!((many("0").unwrap().set.texts()[4].as_str(), many("16x1x256/w4").unwrap().set.texts()[4].as_str()), ("", "gate=16x1x256/w4,down=16x1x256/w4"));
+        assert!(many("16x1x500").is_err());
+        // A card whose workgroups take fewer threads than AMD's shape: the experts by expert as before.
+        let small = wgpu::Limits { max_compute_invocations_per_workgroup: 256, max_compute_workgroup_size_x: 256, ..limits.clone() };
+        assert_eq!(layered(&other, "m", &iq4xs, &small, &hash, &[], &none, &not, true).unwrap().set.texts()[4], "");
     }
 }

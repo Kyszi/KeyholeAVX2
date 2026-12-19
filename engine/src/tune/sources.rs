@@ -223,6 +223,34 @@ fn experts(d: &Dims, entry: &str) -> Option<String> {
     Some(text)
 }
 
+/// The words of a placed kernels' entry (mma/placed.rs): the kernel in the entry's shape for a product of its class, and
+/// in the rule's in its place (`placed::rule`), SPIR-V as this engine writes it.
+fn placed(entry: &str) -> Option<String> {
+    let asked: crate::mma::placed::Asked = entry.parse().ok()?;
+    let (what, _) = entry.split_once('=')?;
+    let (kind, rest) = what.split_once('@')?;
+    let cols: u32 = rest.split_once(':')?.0.parse().ok()?;
+    let class = rest.split_once(':')?.1;
+    let codes = [crate::mma::Codes::Q8, crate::mma::Codes::Iq4, crate::mma::Codes::Iq4xs, crate::mma::Codes::Q4k, crate::mma::Codes::Q5k, crate::mma::Codes::Q6k].into_iter().find(|&c| crate::mma::placed::name_of(c) == kind)?;
+    let rows = [crate::mma::placed::Class::Few, crate::mma::placed::Class::Mid, crate::mma::placed::Class::Tall].into_iter().find(|c| c.word() == class)?.rows();
+    let blocks = cols / 32;
+    let words = |sh: crate::mma::Shape| crate::mma::placed::product(rows, blocks, sh, codes, rows, 0, false);
+    let all = [words(crate::mma::placed::rule(codes, rows)), words(asked.of(codes, rows, cols)?)].concat();
+    Some(all.iter().map(|w| format!("{w:08x}")).collect())
+}
+
+/// The texts of an experts by expert's entry (kquant_many.rs): the kernel in the entry's shape and in AMD's in its place,
+/// for every packing it may serve.
+fn many(d: &Dims, entry: &str) -> Option<String> {
+    let asked: crate::kquant_many::Asked = entry.parse().ok()?;
+    let (cols, shape) = match (asked.gate, asked.down) {
+        (Some(s), None) => (d.d, s),
+        (None, Some(s)) => (d.ff, s),
+        _ => return None,
+    };
+    Some(KINDS.into_iter().map(|kq| crate::kquant_many::kernel(kq, cols, crate::kquant_many::AMD) + &crate::kquant_many::kernel(kq, cols, shape)).collect())
+}
+
 /// The hash of the sources of the kernels a tune's entry in `part`'s syntax names, as this engine writes them; None where
 /// it names none this engine has (then the entry is left out).
 pub fn hash(d: &Dims, part: Part, entry: &str) -> Option<String> {
@@ -230,6 +258,8 @@ pub fn hash(d: &Dims, part: Part, entry: &str) -> Option<String> {
         Part::Step => step(d, entry),
         Part::Read => read(d, entry),
         Part::Kq => experts(d, entry),
+        Part::Placed => placed(entry),
+        Part::Many => many(d, entry),
     })
     .ok()
     .flatten()?;
@@ -256,6 +286,14 @@ mod tests {
                 }
             }
         }
+        for (part, entry) in [(Part::Placed, "q8@8192:few=64x32x2x2"), (Part::Placed, "q5k@2048:tall=64x32x2x2"), (Part::Many, "gate=16x1x256/w4"), (Part::Many, "down=8x1x512/w8")] {
+            let h = hash(&d, part, entry);
+            assert!(h.is_some() && h == hash(&d, part, entry), "{entry}");
+        }
+        assert_ne!(hash(&d, Part::Placed, "q8@8192:few=64x32x2x2"), hash(&d, Part::Placed, "q8@8192:few=64x64x2x2"));
+        assert_ne!(hash(&d, Part::Placed, "q8@8192:few=64x32x2x2"), hash(&d, Part::Placed, "q8@8192:mid=64x32x2x2"));
+        assert_ne!(hash(&d, Part::Many, "gate=16x1x256/w4"), hash(&d, Part::Many, "down=16x1x256/w4"));
+        assert!(hash(&d, Part::Placed, "q8@8192:few=64x30x2x2").is_none() && hash(&d, Part::Many, "gate=16x1x512/w8,down=16x1x512/w8").is_none());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@2=1x1a8"));
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@4=1x1a4"));
         assert!(hash(&d, Part::Step, "nothing=1").is_none() && hash(&d, Part::Kq, "in:q7=32x1").is_none());

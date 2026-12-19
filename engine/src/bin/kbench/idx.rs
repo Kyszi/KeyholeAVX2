@@ -375,12 +375,21 @@ pub fn long(count: usize, rounds: usize) {
     let iq = random(202, count * 4 * 128);
     let row = k::score_row(ctx);
     let budget = [("BUDGET", f(BLOCKS)), ("ROW", f(row))];
-    let kernels = [
+    let mut kernels = vec![
         (gpu.kernel(&k::idx_scores(), &budget), [(row / k::IDX_TILE) as u32, count as u32, 1]),
         (gpu.kernel(&k::idx_scores_long(), &budget), [(row / k::LONG_WG) as u32, count.div_ceil(k::LONG_PER) as u32, 1]),
     ];
+    // KBENCH_LONG=FORM,...: IDX_SCORES_LONG in other forms beside it (`long_form`).
+    let forms: Vec<String> = std::env::var("KBENCH_LONG").map_or(vec![], |v| v.split(',').map(String::from).collect());
+    for form in &forms {
+        let source = long_form(form).unwrap_or_else(|| panic!("KBENCH_LONG: no form {form}"));
+        if let Some(dir) = std::env::var_os("KBENCH_SOURCE") {
+            std::fs::write(std::path::Path::new(&dir).join(format!("long-{form}.wgsl")), &source).expect("writing the source");
+        }
+        kernels.push((gpu.kernel(&source, &budget), [(row / k::LONG_WG) as u32, count.div_ceil(k::LONG_PER) as u32, 1]));
+    }
     let select = gpu.kernel(&k::idx_select(), &budget);
-    let scored = [gpu.storage((count * row * 4) as u64), gpu.storage((count * row * 4) as u64)];
+    let scored: Vec<Buffer> = kernels.iter().map(|_| gpu.storage((count * row * 4) as u64)).collect();
     let chosen = gpu.storage((count * BLOCKS * 4) as u64);
     let (read, flush, out) = (gpu.kernel(READ, &[]), gpu.storage(256 << 20), gpu.storage(4));
     let pool = gpu.stamps(6);
@@ -396,18 +405,24 @@ pub fn long(count: usize, rounds: usize) {
         for (i, (pipe, groups)) in kernels.iter().enumerate() {
             run(&gpu, &[(pipe, &[&params, &iq, &pooled, &scored[i]], *groups)]);
         }
-        let (a, b) = (words(&gpu, &scored[0], count * row), words(&gpu, &scored[1], count * row));
-        let (mut compared, mut differ) = (0usize, 0usize);
-        for at in 0..count {
-            let blocks = (pos + at + 1) / 4;
-            if blocks > BLOCKS {
-                compared += blocks;
-                differ += a[at * row..][..blocks].iter().zip(&b[at * row..][..blocks]).filter(|(x, y)| x != y).count();
+        let a = words(&gpu, &scored[0], count * row);
+        let (mut compared, mut differs) = (0usize, vec![0usize; kernels.len()]);
+        for (i, differ) in differs.iter_mut().enumerate().skip(1) {
+            let b = words(&gpu, &scored[i], count * row);
+            compared = 0;
+            for at in 0..count {
+                let blocks = (pos + at + 1) / 4;
+                if blocks > BLOCKS {
+                    compared += blocks;
+                    *differ += a[at * row..][..blocks].iter().zip(&b[at * row..][..blocks]).filter(|(x, y)| x != y).count();
+                }
             }
         }
-        good &= differ == 0;
+        let differ = differs[1];
+        good &= differs.iter().all(|&d| d == 0);
         // The time: each kernel after a flush of the cache, timed alone.
         let mut t: Vec<[f64; 3]> = vec![];
+        let mut form_t: Vec<Vec<f64>> = vec![vec![]; forms.len()];
         for round in 0..rounds + 1 {
             let mut enc = encoder(&gpu);
             let jobs: [(&ComputePipeline, Vec<&Buffer>, [u32; 3]); 3] = [
@@ -432,6 +447,24 @@ pub fn long(count: usize, rounds: usize) {
             if round > 0 {
                 t.push([0, 1, 2].map(|i| (at[2 * i + 1] as f64 - at[2 * i] as f64) / 1e6));
             }
+            for (f, (pipe, groups)) in kernels.iter().enumerate().skip(2) {
+                let mut enc = encoder(&gpu);
+                for (p, b, g, timed) in [(&read, vec![&flush, &out], [1280u32, 1, 1], false), (pipe, vec![&params, &iq, &pooled, &scored[f]], *groups, true)] {
+                    let bind = gpu.bind(p, &b);
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(p);
+                    pass.set_bind_group(0, &bind, &[]);
+                    pass.dispatch_workgroups(g[0], g[1], g[2]);
+                    drop(pass);
+                    gpu.stamp(&mut enc, pool, timed as u32, (!timed).then_some(2));
+                }
+                gpu.queue.submit([enc.finish()]);
+                gpu.wait();
+                let at = gpu.stamped(pool, 2);
+                if round > 0 {
+                    form_t[f - 2].push((at[1] as f64 - at[0] as f64) / 1e6);
+                }
+            }
         }
         let col = |j: usize| median(&mut t.iter().map(|r| r[j]).collect::<Vec<f64>>());
         let fmas = (0..count).map(|at| (pos + at + 1) / 4).filter(|&b| b > BLOCKS).sum::<usize>() as f64 * 512.0;
@@ -443,6 +476,31 @@ pub fn long(count: usize, rounds: usize) {
             fmas / col(1) / 1e9,
             col(2)
         );
+        for (f, form) in forms.iter().enumerate() {
+            let ms = median(&mut form_t[f]);
+            println!("    {form}: {} of {compared} words differ; {ms:.3} ms ({:.1} T)", differs[f + 2], fmas / ms / 1e9);
+        }
     }
     println!("{}", if good { "ALL THE SAME" } else { "SOMETHING DIFFERS" });
+}
+
+/// IDX_SCORES_LONG in another form, by name: `bN`, each head's queries asked for N vec4 at a time before the
+/// multiply-adds that take them (the same chains in the same order).
+fn long_form(name: &str) -> Option<String> {
+    let base = k::idx_scores_long();
+    let n: usize = name.strip_prefix('b')?.parse().ok()?;
+    assert!(32 % n == 0);
+    let chains: String = (0..4).rev().map(|g| format!("            d{g} = dot4(iq[q + {}u], k0, d{g});\n", 32 * g)).collect();
+    let first = (0..4).rev().flat_map(|g| (0..32).map(move |k| (g, k))).map(|(g, k)| format!("            d{g} = dot4(iq[q + {}u], k{k}, d{g});\n", 32 * g + k)).collect::<String>();
+    assert!(base.contains(&first) && !chains.is_empty());
+    let mut batched = String::new();
+    for g in (0..4).rev() {
+        for start in (0..32).step_by(n) {
+            batched += "            {\n";
+            batched += &(start..start + n).map(|k| format!("            let a{k} = iq[q + {}u];\n", 32 * g + k)).collect::<String>();
+            batched += &(start..start + n).map(|k| format!("            d{g} = dot4(a{k}, k{k}, d{g});\n")).collect::<String>();
+            batched += "            }\n";
+        }
+    }
+    Some(base.replace(&first, &batched))
 }

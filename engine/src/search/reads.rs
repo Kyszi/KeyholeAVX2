@@ -610,7 +610,12 @@ pub fn search_with<'p>(gpu: &Gpu, model: &mut Model, plan: Plan<'p>, own: Own<'p
             false => format!("as built {}, at the defaults {}, with the shapes taken {}", one(v[0]), one(v[1]), one(v[2])),
         }
     };
-    let notes = vec![format!("by length of piece, 64, 150, 300 and 1,024 positions: the fixed products of a layer, us a position: {}; the experts by expert, gate, up and down, us a pair: {}", line(&b.layer), line(&b.pair))];
+    // The experts by expert where they were raced (not where kquant_many's kernels take them).
+    let pair = match b.pair.iter().flatten().any(|&v| v > 0.0) {
+        true => format!("; the experts by expert, gate, up and down, us a pair: {}", line(&b.pair)),
+        false => String::new(),
+    };
+    let notes = vec![format!("by length of piece, 64, 150, 300 and 1,024 positions: the fixed products of a layer, us a position: {}{pair}", line(&b.layer))];
     Searched { units: b.units, proposals, kernels: b.kernels, not_bits: b.not_bits, notes }
 }
 

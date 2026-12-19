@@ -40,6 +40,7 @@ export function tuneReport({ start, verdict, done = null, file = null, how = "th
         "|---|---:|---:|---:|:---:|:---:|",
         row("Writing", w),
         row("Reading", r),
+        ...(v.long ? [row("Long pieces (the matrix units' shapes)", v.long)] : []),
         "",
         "The gains are of the GPU's own time against the defaults', the noise the half width of the gain's interval; a part is decided where it is kept (its gain less its noise is 2% or more) or settled as no gain of 2%, and one left undecided keeps its defaults.",
         "",

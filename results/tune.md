@@ -12,8 +12,9 @@ The PC: RX 7900 GRE (PCI device 0x744C, as the engine reads it from Vulkan), Vul
 
 ## What a run does
 
-1. **The search** (engine/src/search.rs), a process of its own: every kernel of the model's three kinds of shapes (a
-   written pass's, a read's, the VRAM experts'), as built, in the card's default shape and in every known family's,
+1. **The search** (engine/src/search.rs), a process of its own: every kernel of the model's five kinds of shapes (a
+   written pass's, a read's, the VRAM experts', AMD's placed kernels' and kquant_many's experts by expert's: the last
+   two since 2026-12-19, below), as built, in the card's default shape and in every known family's,
    each checked for the bits of the kernel as built and timed in alternation on the GPU's clock; the kernels that make
    90% of each kind's time at the defaults are the ones that may change, each only where a shape takes at most 97% of
    the default's time in two timings. Reads are weighted by pieces of 64, 150 and 300 positions (0.3 each) and 1,024
@@ -27,7 +28,8 @@ The PC: RX 7900 GRE (PCI device 0x744C, as the engine reads it from Vulkan), Vul
    piece is read three times from the same position, by the defaults, the proposals and the defaults again (the arms),
    the context taken back to the piece's start between two (the bits are the same under both sets, so the context
    holds the same numbers whichever arm read last), the arm that reads first turning from one such piece to the next;
-   the pieces between are read once, with the defaults. The reply's passes go to the arms in threes, the first of each
+   the pieces between are read once, with the defaults (where the proposals name the placed kernels' shapes, long
+   rounds too, below). The reply's passes go to the arms in threes, the first of each
    three turning, and the arm of a reply's first pass turning from reply to reply. Each timed run starts without
    commands made ahead (the head's next draft step's included). A run's time is the GPU's own work on its clock
    (`Qwen4::gpu_work`: the layers up to their picks, the shared and VRAM experts, the output and the head's draft
@@ -357,6 +359,79 @@ processes end when its last handle closes).
 passed with no warning, and `KEYHOLE_NO_GPU=1 cargo test --release --offline --manifest-path engine/Cargo.toml tune`
 9 and 1 passed (the stop passed to a part among them). Nothing ran on a GPU under Linux.
 
+## The placed kernels and the experts by expert (2026-12-19)
+
+Two kernel families of 2026-12-19 took their shapes from this card's measurements alone: AMD's placed kernels for a
+long piece's fixed products on the matrix units (engine/src/mma/placed.rs: 128x32 for Q4_K and Q5_K of 4,096 rows or
+more, 64x16 under 512 rows, else 64x32) and kquant_many's experts by expert (engine/src/kquant_many.rs: 16x1x512/w8
+where gate and up are IQ4_XS on AMD's cards). Another card ran them in this card's shapes. They are now the fourth and
+fifth parts of a set (`placed`, `many` in the tune file), with their switches `KEYHOLE_MMA_PLACED` and
+`KEYHOLE_KQ_MANY`:
+
+- **The defaults.** The RX 7900 GRE's family and AMD's set hold today's choices: no placed entry (each product in the
+  rule's shape, `placed::rule`) and `gate=16x1x512/w8,down=16x1x512/w8` where kquant_many took the experts by expert
+  before. A placed entry names a kind of product: its packing, row length and class of rows (`q5k@2048:tall`, classes
+  few under 512 rows, mid, tall from 4,096), the classes the rule takes a shape by; a run's kernel marker carries the
+  shape where a set names another than the rule's. A tune file's entry of three defaults (before these parts) reads
+  with the two others empty. Each entry's source hash is of its kernel and the default's in its place (the SPIR-V
+  words of the placed kernel for a product of its class; kquant_many's text for every packing).
+- **The twin load.** A load of two sets holds each set's experts by expert (kquant_many's kernels, their tiles, their
+  columns and their bindings) and swaps them with the jobs; where a long piece's experts take kernels of their own
+  (the read shapes' `built`, the matrix units'), the two sets' must still be the same.
+- **The verdict.** The placed kernels run only in pieces of 512 positions or more (`mma::from`), the session's pieces
+  are shorter, so where the proposals name placed shapes the session reads its two prompts again in pieces of 677
+  (1,354 = 2 x 677, 1,200 = 677 + 523), every piece by all three arms, no reply: three long rounds, 12 pieces in four
+  cycles, judged as a third part with rounds of its own as the others go on. Placed entries are kept by the long
+  pieces' judgment; the experts by expert's go with reading (pieces of 64 positions and more take them, so the
+  session's 96 to 300 do). With long rounds the bits are checked in a piece of 600 too, and a new tune's first run is a
+  piece of 512 or more.
+- **The search.** The placed kernels' shapes are raced by kind of product, on the products a load gives the units
+  (engine/src/qwen4/shape.rs `runs`: the mixers', the attention's, the linear attention's, the shared expert's, the
+  output mixer's, the n-gram layer's, as the load makes them from the header), each kind timed on its product of the
+  most multiply-adds with made-up weights in pieces of 512, 1,024 and 2,048 together: the rule's shape and
+  64x32, 128x32, 64x16, 64x64 and 128x64 (kbench mma placed's), checked for the rule's bits at 512, 777 and 2,048 on
+  random and extreme inputs. Proposals that together save less than 2.7% of the placed kernels' time are left out: a
+  long piece's fixed products are some three quarters of its GPU work in the verdict (6.4 us a position a layer of 40
+  at pieces of 677, against 0.333 ms a position of a long piece's work below), so they could not make 2% of it.
+  kquant_many's shapes are raced for gate and up and for down where the defaults take its kernels, on a layer of the
+  file's experts with random picks as the read's experts by expert are: 16x1x512/w8, 16x1x256/w4, 16x1x1024/w8,
+  8x1x512/w8, 32x1x512/w8, 16x2x512/w8 and 16x1x512/w8/alt8; one slower than the default by more than 1% in pieces of
+  1,024 positions is not proposed. Where kquant_many takes the experts by expert, the read's shapes of them, which then
+  do not run, are no longer raced. Neither list has a second stage: every shape is raced on any card.
+
+The commands, with `S` a scratch folder for the tune file and the parts' outputs:
+
+```
+KEYHOLE_TUNE_FILE=$S/tune.json $E tune $MUX --json --head $HEAD4Q --ctx 32768 --ram-gb 16
+KEYHOLE_TUNED=0 $E tune $MUX --part search --out $S/s.json --head $HEAD4Q [--neighbours]
+KEYHOLE_TIMES=1 KEYHOLE_GUESS=0 KEYHOLE_KVRAM=0 KEYHOLE_PAIRS=0 KEYHOLE_TUNED=0 KEYHOLE_HALVES=0 $E tune $MUX --part verdict --out $S/v.json --set $S/set.json --head $HEAD4Q --ctx 32768 --ram-gb 16
+```
+
+| run | what it found |
+|---|---|
+| a whole tune | 56.4 s in all (54 to 57 s before). The search 12.1 s and 333 kernels, proposing `q5k@2048=built` and `gate=16x1x512/w8/alt8`; the verdict: writing -0.0% (noise 0.3%, 134 runs), reading +0.6% (noise 0.4%, 18 runs), `checked`, "the defaults are best here"; no long rounds (`long` null) |
+| the search alone | 12.2 s and 12.5 s in all (19.7 s the first time, the new kernels compiled cold), 333 kernels. Placed: 8 kinds, none faster than the rule's shape (q5k@2048:tall 3.3 us for 64x32's 3.4; q8@2048:tall 2.3, 128x32 2.3; q8@8192:few 0.4, 64x32 0.4). kquant_many: gate's 16x1x512/w8/alt8 25.8 for 28.9 us (weighted, 2 x 40 layers), down's /alt8 and 8x1x512/w8 left out as slower in pieces of 1,024 (0.117 and 0.127 us a pair for 0.110) |
+| the search with stage 2 (`--neighbours`) | 107.5 s and 1,583 kernels, the same two proposals |
+| a verdict of a candidate made by hand: `q8@2048:mid=128x32x2x2` and `gate=16x1x256/w4` | the session 42.9 s (3 rounds and 3 long rounds, 36,096 tokens read); writing -0.15% (noise 0.29%), reading -2.70% (noise 0.90%: gate and up in 4 parts slower, as kbench xmany found), long pieces -0.70% (noise 1.01%, 12 runs: 212.3, 213.8 and 212.0 ms of the GPU's work a long piece by arm); the bits the same, 951 lines of hashes, a piece of 600 among them |
+
+The long rounds cost some 20 s here: the session took 42.9 s with them, about 23 s without. They run only where the
+search proposes placed shapes that clear the 2.7%, which it did not on this card.
+
+**A read of 100,000 tokens against main's executable** (b086d234, built before this change), at the 0.1.19 records'
+variables (`$ENV`, [qwen-read.md](qwen-read.md)), one rig job each order:
+
+```
+env $ENV KEYHOLE_TUNED=0 $E run $MUX $C4/warm-wiki-1200.bin $C/lead/p100k.bin --tokens 2 --ctx 131072 --ram-gb 16 --head $HEAD4Q --draft 8
+```
+
+| order | main's | this |
+|---|---|---|
+| main first | 1,879.33 tok/s (5,540 experts in VRAM) | 1,869.70 (5,541) |
+| this first | 1,861.53 (5,536) | 1,865.00 (5,540) |
+
+The two orders' means, 1,870.4 and 1,867.4 tok/s, are 0.2% apart, less than either job's own (0.5% and 0.2%, the
+second run of each job the slower): the same read.
+
 ## Through keyhole-cli
 
 `keyhole-cli tune` (app/tune/command.mjs) runs the same tune with the file's drafting head, warm-up and switches as a start
@@ -392,7 +467,11 @@ UD-Q4_K_M `60a33d67c58763ac` (and `--batch 4`); UD-Q5_K_M `bca5f6ec7b18dfa3` a s
 Flash-Next `16771c64595339a2` a step at a time and with `--batch 46`; each again with this verdict's build, and with a new
 tune's first run at the load (above); UD-IQ4_XS and the 8-bit file again both ways with the verdict by cycles and the
 first run as it is. `cargo test --release --offline --manifest-path engine/Cargo.toml`: 302 passed, 0 failed, 1 ignored,
-and 12 of the engine's commands passed. `kbench rewrites` ends "THE BITS DIFFER" at "VRAM experts at
+and 12 of the engine's commands passed. With the placed kernels' and the experts by expert's parts (2026-12-19), at each
+of their three steps: UD-IQ4_XS `ccedd55e2892fec9` a step at a time and with `--batch 46`, and `f33cd26bc28fb37a` with
+`KEYHOLE_MMA_FROM=9 --batch 46` (every product of 9 positions or more on the placed kernels); UD-Q4_K_M
+`60a33d67c58763ac` and UD-Q5_K_M `bca5f6ec7b18dfa3` with `--batch 46`, UD-Q5_K_M `d3cd0fcc3e56e0e7` with
+`KEYHOLE_MMA_FROM=9 --batch 46`; `cargo test` 307, 308 and 310 passed, 0 failed, 1 ignored, and 13 of the commands. `kbench rewrites` ends "THE BITS DIFFER" at "VRAM experts at
 2048x512, IQ4_NL, the levels by poly" (and at 2560x640), a trial form of the levels the engine does not take; the build
 before this change printed the same lines.
 
@@ -410,3 +489,9 @@ before this change printed the same lines.
 - A real session that runs to the verdict's cap and ends "could not tell": its words are checked on made-up judgments
   (`a_verdict_comes_to_a_state`); a run to the cap takes longer than a rig job may on this PC.
 - How long the search takes with a cold driver cache: these runs followed others of the same kernels.
+- The placed kernels' and the experts by expert's parts (2026-12-19) on another card, an RX 7900 XTX, an RX 9070 XT or
+  a 7800 XT among them: on this one no placed shape beat the rule's, so no real tune here ran long rounds; they ran on
+  a candidate made by hand. Not run through the test build's stand-in cards, under Linux, or on UD-Q4_K_M and
+  UD-Q5_K_M, where kquant_many is off and the placed kernels' search runs alone.
+- Whether the products of `qwen4::shape::runs` are every product the load gives the units, product for product: it
+  follows open.rs's calls; a product it misses keeps the rule's shape, one the load does not make costs only time.

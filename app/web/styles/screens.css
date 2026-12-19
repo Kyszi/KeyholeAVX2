@@ -256,6 +256,10 @@
 /* Tune for this card (screens/tune.js): the Start page's one line under the file, the Settings screen's row, and a run's
    progress, question or verdict under either; Share and Copy on a line of their own. */
 .tune-line { margin: 4px 0 0; }
+/* The Settings screen's card that the Start page's link leads to (screens/tune.js `toCard`), marked a moment. */
+.setting-group.called { animation: called 1.6s ease-out; }
+@keyframes called { from { box-shadow: 0 0 0 2px var(--accent); } to { box-shadow: 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .setting-group.called { animation: none; } }
 .tune-line > p { margin: 0 0 4px; }
 .tune-run { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 0; }
 .tune-run > span { min-width: 0; overflow-wrap: anywhere; }

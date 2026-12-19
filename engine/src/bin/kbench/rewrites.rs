@@ -1121,6 +1121,71 @@ fn delta_bits(gpu: &Gpu) -> bool {
     all_same
 }
 
+/// A long run's convolution a thread a channel and position, then the state's copies (qwen4_kernels `conv_long`,
+/// `conv_ring`), against CONV's walk, on random inputs at Qwen4-35B-A3B's shapes: runs of 1 to 2,048 positions, from a
+/// state in one copy and in a ring of eight: every word of u and of the state. Prints where they first differ.
+fn conv_bits(gpu: &Gpu) -> bool {
+    let (channels, row) = (8192usize, 12352usize);
+    let mut all_same = true;
+    for (copies, slot) in [(1usize, 0usize), (8, 3)] {
+        let constants = [("CHANNELS", channels as f64), ("ROW", row as f64), ("COPIES", copies as f64)];
+        // KBENCH_CONV_FORM=late: `now` asked for after the three before it, as first written (wrong numbers on this driver).
+        let source = match std::env::var("KBENCH_CONV_FORM").as_deref() {
+            Ok("late") => k::conv_long().replacen("    let now = p[t * ROW + c];\n", "", 1).replace("    let v = weight", "    let now = p[t * ROW + c];\n    let v = weight"),
+            _ => k::conv_long(),
+        };
+        let (walk, long, ring) = (gpu.kernel(&k::conv(), &constants), gpu.kernel(&source, &constants), gpu.kernel(&k::conv_ring(), &constants));
+        for count in [1usize, 2, 3, 4, 5, 9, 23, 64, 300, 2048] {
+            let seed = 1300 + 10 * count as u64 + copies as u64;
+            let p = filled(gpu, count * row * 4, Fill::Floats(-1.0, 1.0), seed);
+            let w = filled(gpu, channels * 4 * 4, Fill::Floats(-1.0, 1.0), seed + 1);
+            let start = words(gpu, &filled(gpu, copies * 3 * channels * 4, Fill::Floats(-1.0, 1.0), seed + 2));
+            let params = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&params, 0, &k::run(0, count, 0, slot));
+            let run = |two: bool| {
+                let (state, u) = (gpu.weights(&start.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>()), gpu.storage((count * channels * 4) as u64));
+                let mut enc = gpu.device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    match two {
+                        false => {
+                            pass.set_pipeline(&walk);
+                            pass.set_bind_group(0, &gpu.bind(&walk, &[&params, &p, &w, &state, &u]), &[]);
+                            pass.dispatch_workgroups(channels.div_ceil(64) as u32, 1, 1);
+                        }
+                        true => {
+                            pass.set_pipeline(&long);
+                            pass.set_bind_group(0, &gpu.bind(&long, &[&params, &p, &w, &state, &u]), &[]);
+                            pass.dispatch_workgroups(channels.div_ceil(64) as u32, count.div_ceil(4) as u32, 1);
+                            pass.set_pipeline(&ring);
+                            pass.set_bind_group(0, &gpu.bind(&ring, &[&params, &p, &state]), &[]);
+                            pass.dispatch_workgroups(channels.div_ceil(64) as u32, 1, 1);
+                        }
+                    }
+                }
+                gpu.queue.submit([enc.finish()]);
+                gpu.wait();
+                (words(gpu, &u), words(gpu, &state))
+            };
+            let ((want_u, want_state), (u, state)) = (run(false), run(true));
+            if count == 1 && copies == 1 && std::env::var_os("KBENCH_CONV_SHOW").is_some() {
+                let (pw, ww) = (words(gpu, &p), words(gpu, &w));
+                let f = |x: u32| f32::from_bits(x);
+                for c in [0usize, 1, 8191] {
+                    let (s0, s1, s2, now) = (f(start[c]), f(start[channels + c]), f(start[2 * channels + c]), f(pw[c]));
+                    let v = f(ww[4 * c]) * s0 + f(ww[4 * c + 1]) * s1 + f(ww[4 * c + 2]) * s2 + f(ww[4 * c + 3]) * now;
+                    println!("channel {c}: state {s0} {s1} {s2}, now {now}, weights {:?}: CPU {} (silu {}), CONV {}, the long kernel {}", &ww[4 * c..4 * c + 4].iter().map(|&x| f(x)).collect::<Vec<_>>(), v, v / (1.0 + (-v).exp()), f(want_u[c]), f(u[c]));
+                }
+            }
+            let first = |a: &[u32], b: &[u32]| a.iter().zip(b).position(|(x, y)| x != y);
+            let (du, ds) = (u.iter().zip(&want_u).filter(|(a, b)| a != b).count(), state.iter().zip(&want_state).filter(|(a, b)| a != b).count());
+            println!("convolution, {count} positions, {copies} copies from {slot}: {du} of {} words of u differ (first at {:?}), {ds} of {} of the state (first at {:?})", u.len(), first(&u, &want_u), state.len(), first(&state, &want_state));
+            all_same &= du == 0 && ds == 0;
+        }
+    }
+    all_same
+}
+
 /// The write-backs with every element asked for at once (qwen4_kernels `after_moe_at`,
 /// `after_mixer_at`) against AFTER_MOE and AFTER_MIXER, on random inputs at Qwen4-35B-A3B's width
 /// (2,048) and Flash-Next's (2,560), runs of 1, 3 and 8 positions, the first layer's and the
@@ -1210,6 +1275,9 @@ pub fn all(args: &[String]) {
     }
     if which == "all" || which == "experts" {
         same &= expert_bits(&gpu);
+    }
+    if which == "all" || which == "conv" {
+        same &= conv_bits(&gpu);
     }
     if which == "all" || which == "writes" {
         same &= writes_bits(&gpu);

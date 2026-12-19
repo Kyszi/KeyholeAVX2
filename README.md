@@ -32,7 +32,8 @@ app downloads the model, starts the engine and lets the model work in your folde
 ## Benchmarks
 
 One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11), the same files and 1,354-token code prompt, the
-most likely token: Keyhole 0.1.19 (Flash-Next 0.1.15) against llama.cpp b13358 on Vulkan at its best placement.
+most likely token: Keyhole 0.1.19, its long read 0.1.21's (Flash-Next 0.1.15), against llama.cpp b13358 on Vulkan at its
+best placement.
 Tokens a second:
 
 | | Keyhole | llama.cpp | |
@@ -41,7 +42,7 @@ Tokens a second:
 | UD-Q4_K_XL (36 GB) | **260.5** | 43.9 | **5.9x** |
 | UD-Q5_K_M (42 GB) | **225.7** | 36.8 | **6.1x** |
 | UD-Q6_K_XL (52 GB) | **195.5** | 34.3 | **5.7x** |
-| Reading a 100,000-token prompt, UD-IQ4_XS | **1,545** | 196.8 | **7.9x** |
+| Reading a 100,000-token prompt, UD-IQ4_XS | **1,857** | 196.8 | **9.4x** |
 | Reading a tool's result, 150 to 300 tokens at a time, the four files | **825 to 993** | 139 to 442 | **2.2 to 5.9x** |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
 | Writing, exact mode | **29.6** | 5.4 | **5.5x** |

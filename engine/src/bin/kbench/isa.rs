@@ -15,6 +15,23 @@ fn source(name: &str) -> String {
     if let Some((name, form)) = name.split_once(':') {
         return crate::rewrites::nl_form(&source(name), form);
     }
+    // read_KQ@SHAPE: a read's experts by expert in a shape of kquant_reads (gate and up's rows of 2,048 for IQ4_XS,
+    // down's of 512 for the K-quants), constants ROWS, BLOCKS and AT.
+    if let Some((name, shape)) = name.strip_prefix("read_").and_then(|n| n.split_once('@')) {
+        use keyhole_engine::kquants::Kq;
+        let (kq, cols) = match name {
+            "iq4xs" => (Kq::Iq4xs, 2048),
+            "q4k" => (Kq::Q4k, 512),
+            "q5k" => (Kq::Q5k, 2048),
+            "q6k" => (Kq::Q6k, 512),
+            _ => panic!("{name}: no K-quant's experts by expert of that name"),
+        };
+        return keyhole_engine::kquant_reads::by_expert(kq, cols, shape.parse().expect("a shape"));
+    }
+    // xmany_KQ@...: the experts by expert of engine/src/kquant_many.rs (its `parse`).
+    if let Some(spec) = name.strip_prefix("xmany_") {
+        return keyhole_engine::kquant_many::source_of(spec).expect("a kernel of kquant_many");
+    }
     // many_KQ@RxT: a K-quant's experts by expert with R rows a half-workgroup and T pairs a column;
     // rows_KQ@T: kquant_rows's, a thread a row, T pairs a column.
     if let Some((name, shape)) = name.split_once('@') {
@@ -42,6 +59,8 @@ fn source(name: &str) -> String {
         "delta_chunk_norm" => k::delta_chunk_norm(),
         "delta_runs_nowrite" => (0..128).fold(k::delta_runs(), |s, r| s.replace(&format!("            state[s1 + {r}u * DK] = c{r};\n"), "")),
         "conv" => k::conv(),
+        "conv_long" => k::conv_long(),
+        "conv_ring" => k::conv_ring(),
         "swiglu" => k::swiglu(),
         "after_moe" => k::after_moe(),
         "after_mixer" => k::after_mixer(),
@@ -54,6 +73,10 @@ fn source(name: &str) -> String {
         "experts_out_plain" => k::experts_out_plain(),
         "attend" => k::attend(),
         "attend_group" => k::attend_group(8, 2051),
+        "idx_scores_long" => k::idx_scores_long(),
+        "combine" => k::combine(),
+        "after_moe_four" => k::after_moe_four(2048).expect("four at 2,048"),
+        "after_mixer_four" => k::after_mixer_four(2048).expect("four at 2,048"),
         "attend_class" => k::attend_class(512, 16),
         "attend_join" => k::attend_join(),
         "attend_scores" => k::attend_scores(),

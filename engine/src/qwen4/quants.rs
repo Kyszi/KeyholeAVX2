@@ -122,9 +122,9 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     });
     let codes = crate::mma::Codes::of(kind);
     let mma = units.then(|| {
-        let shape = crate::mma::way().dense;
+        let (marker, shape) = crate::mma::run_in(&set.placed, codes, rows, cols, row, at);
         let tiles = rows.div_ceil(shape.rt as usize);
-        (make(name, (crate::mma::marker(codes, rows, cols, row, at), vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
+        (make(name, (marker, vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
     });
     KProduct { step, grid, runs, mma }
 }
@@ -173,8 +173,18 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     let mut made: Vec<(([Kq; 3], usize), [(usize, [u32; 3]); 2], [usize; 3])> = vec![];
     let (mut run, mut many) = (vec![], vec![]);
     let thread_a_row = by_rows(store);
-    let shapes = reads::expert_shapes(set.read.as_ref(), d, ff);
-    let as_built = |kind: Kq, cols: usize| if thread_a_row { crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS) } else { kk::experts_many(kind) };
+    // The experts by expert in kquant_many's kernels where the set names their shapes (the same bits as those below):
+    // then in every piece by expert, the read's shapes and the kernels as built left aside.
+    let own = set.many.shapes();
+    let shapes = match own {
+        Some(_) => [None, None],
+        None => reads::expert_shapes(set.read.as_ref(), d, ff),
+    };
+    let as_built = |kind: Kq, cols: usize, part: usize| match own {
+        Some(o) => crate::kquant_many::kernel(kind, cols, o[part / 2]),
+        None if thread_a_row => crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS),
+        None => kk::experts_many(kind),
+    };
     let of_part = |part: usize, kind: Kq, rows: usize, cols: usize, at: usize| ((kind, cols), shapes[part / 2], vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64), ("AT", at as f64)]);
     let parts_of = |kinds: &[Kq; 3], gate: usize| [of_part(0, kinds[0], ff, d, 0), of_part(1, kinds[1], ff, d, gate), of_part(2, kinds[2], d, ff, 2 * gate)];
     for (kinds, &one) in store.kinds.iter().zip(ones) {
@@ -199,27 +209,39 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             };
             assert!(ff % rows_in == 0 && d % rows_out == 0, "the VRAM experts' shapes {}: {ff} rows of gate and up and {d} of down are no whole number of such workgroups", set.kq);
             let experts_out = make("VRAM experts", (out, constants));
-            let parts = parts_of(kinds, layout.gate).map(|((kind, cols), shape, constants)| make("experts by expert", (shape.map_or_else(|| as_built(kind, cols), |s| reads::by_expert(kind, cols, s)), constants)));
+            let parts = [0, 1, 2].map(|part| {
+                let ((kind, cols), shape, constants) = parts_of(kinds, layout.gate)[part].clone();
+                make("experts by expert", (shape.map_or_else(|| as_built(kind, cols, part), |s| reads::by_expert(kind, cols, s)), constants))
+            });
             made.push(((*kinds, one), [(experts_in, in_grid), (experts_out, [(d / rows_out) as u32, 1, 1])], parts));
         }
         let m = made.iter().find(|m| m.0 == (*kinds, one)).expect("made above");
         (run.push(m.1), many.push(m.2));
     }
-    let tiles = |rows: usize| match by_rows(store) {
-        true => crate::kquant_rows::rows_tiles(rows),
-        false => {
+    let tiles = |rows: usize, part: usize| match (own, by_rows(store)) {
+        (Some(o), _) => crate::kquant_many::tiles(o[part], rows),
+        (None, true) => crate::kquant_rows::rows_tiles(rows),
+        (None, false) => {
             let (_, y, z) = kk::product_groups(rows, 1, kk::RE, 1);
             [y, z]
         }
     };
     let built = match set.read.as_ref().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some())) {
-        Some(_) => store.kinds.iter().map(|kinds| parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate).map(|((kind, cols), shape, constants)| shape.map(|_| (as_built(kind, cols), constants)))).collect(),
+        Some(_) => store.kinds.iter().map(|kinds| [0, 1, 2].map(|part| {
+            let ((kind, cols), shape, constants) = parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate)[part].clone();
+            shape.map(|_| (as_built(kind, cols, part), constants))
+        })).collect(),
         None => vec![],
     };
-    let column_built = if thread_a_row { crate::kquant_rows::ROW_PAIRS } else { kk::te() };
-    let column = shapes.map(|s| s.map_or(column_built, |s| s.positions));
-    let in_shape = |part: usize, rows: usize| shapes[part].map_or_else(|| tiles(rows), |s| reads::tiles(s, rows));
-    KExperts { run, many, tiles: [in_shape(0, ff), in_shape(1, d)], tiles_built: [tiles(ff), tiles(d)], column, column_built, built }
+    let column_of = |part: usize| match own {
+        Some(o) => o[part].pairs,
+        None if thread_a_row => crate::kquant_rows::ROW_PAIRS,
+        None => kk::te(),
+    };
+    let column_built = column_of(0);
+    let column = [0, 1].map(|part| shapes[part].map_or(column_of(part), |s| s.positions));
+    let in_shape = |part: usize, rows: usize| shapes[part].map_or_else(|| tiles(rows, part), |s| reads::tiles(s, rows));
+    KExperts { run, many, tiles: [in_shape(0, ff), in_shape(1, d)], tiles_built: [tiles(ff, 0), tiles(d, 1)], column, column_built, built }
 }
 
 /// Whether a long piece's experts by expert take kquant_rows::experts_rows_for, a thread a row,

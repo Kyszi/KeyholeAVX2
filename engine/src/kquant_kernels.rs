@@ -2051,9 +2051,9 @@ mod tests {
 
     /// At Qwen4-35B-A3B's shapes (2,048 by 512, 8 picks of 12 experts, 6 positions), the kernels the
     /// engine runs for a run of positions (experts_in_together, experts_out_sized) against those it
-    /// runs by expert (kquant_rows::experts_rows_for and experts_many, many_act, many_sum, every
-    /// position's pairs in one run of the sum): every activation, every pick's down and every sum the
-    /// same bits, which a short piece by expert keeps (qwen4/batch.rs `by_expert`).
+    /// runs by expert (kquant_rows::experts_rows_for, experts_many and kquant_many's, many_act, many_sum,
+    /// every position's pairs in one run of the sum): every activation, every pick's down and every sum
+    /// the same bits, which a short piece by expert keeps (qwen4/batch.rs `by_expert`).
     #[test]
     fn experts_by_expert_at_the_models_shapes() {
         let Some(gpu) = Gpu::of_a_test() else { return };
@@ -2107,8 +2107,16 @@ mod tests {
             let (xrow_b, own_b, take_b, picked_b) = (gpu.weights(&words(&xrow)), gpu.weights(&words(&own)), gpu.weights(&words(&take)), gpu.weights(&words(&picked)));
             let (k_act, k_sum) = (gpu.kernel(&crate::qwen4_kernels::many_act(), &[("FF", ff as f64)]), gpu.kernel(&crate::qwen4_kernels::many_sum(), &[("D", cols as f64), ("USED", used as f64)]));
             let n = pairs.len();
-            for (name, by_rows) in [("a thread a row", true), ("experts_many", false)] {
-                let column = if by_rows { crate::kquant_rows::ROW_PAIRS } else { te() };
+            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape and in
+            // the shapes measured by packing (`kquant_many::amd`).
+            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many by packing", 3)] {
+                let by_rows = which == 0;
+                let many_shape = |kind: Kq, part: usize| if which == 2 { crate::kquant_many::AMD } else { crate::kquant_many::amd(kind, part) };
+                let column = match which {
+                    0 => crate::kquant_rows::ROW_PAIRS,
+                    1 => te(),
+                    _ => many_shape(gk, 0).pairs,
+                };
                 let mut columns: Vec<u32> = vec![];
                 for group in pairs.chunk_by(|a, b| a.0 == b.0) {
                     let first = pairs.iter().position(|p| p == &group[0]).unwrap();
@@ -2118,10 +2126,24 @@ mod tests {
                 }
                 let ncols = (columns.len() / 4) as u32;
                 let cols_b = gpu.weights(&words(&columns));
-                let source = |kind: Kq, inputs: usize| if by_rows { crate::kquant_rows::experts_rows_for(kind, inputs, crate::kquant_rows::ROW_PAIRS) } else { experts_many(kind) };
-                let k = |kind: Kq, rows: usize, inputs: usize, at: usize| gpu.kernel(&source(kind, inputs), &[("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", at as f64)]);
-                let (k_gate, k_up, k_down) = (k(gk, ff, cols, 0), k(gk, ff, cols, layout.gate), k(down, cols, ff, 2 * layout.gate));
-                let grid = |rows: usize| if by_rows { (ncols, crate::kquant_rows::rows_tiles(rows)[0], 1) } else { let (_, y, z) = product_groups(rows, 1, RE, 1); (ncols, y, z) };
+                let source = |kind: Kq, inputs: usize, part: usize| match which {
+                    0 => crate::kquant_rows::experts_rows_for(kind, inputs, crate::kquant_rows::ROW_PAIRS),
+                    1 => experts_many(kind),
+                    _ => crate::kquant_many::kernel(kind, inputs, many_shape(kind, part)),
+                };
+                let k = |kind: Kq, rows: usize, inputs: usize, at: usize, part: usize| {
+                    let text = source(kind, inputs, part);
+                    gpu.kernel_as(&text, &[("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", at as f64)], !crate::kquant_reads::uncleared(&text))
+                };
+                let (k_gate, k_up, k_down) = (k(gk, ff, cols, 0, 0), k(gk, ff, cols, layout.gate, 1), k(down, cols, ff, 2 * layout.gate, 2));
+                let grid = |rows: usize| match which {
+                    0 => (ncols, crate::kquant_rows::rows_tiles(rows)[0], 1),
+                    1 => {
+                        let (_, y, z) = product_groups(rows, 1, RE, 1);
+                        (ncols, y, z)
+                    }
+                    _ => (ncols, crate::kquant_many::tiles(many_shape(if rows == cols { down } else { gk }, if rows == cols { 2 } else { 0 }), rows)[0], 1),
+                };
                 let (gate, up, out, mix2) = (gpu.storage((n * ff * 4) as u64), gpu.storage((n * ff * 4) as u64), gpu.storage((n * cols * 4) as u64), gpu.storage((count * cols * 4) as u64));
                 let mix_exp = run(
                     &gpu,

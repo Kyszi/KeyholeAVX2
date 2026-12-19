@@ -26,29 +26,40 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Which switch's syntax an entry's shape is in.
+/// Which switch's syntax an entry's shape is in: KEYHOLE_STEP_SHAPES', KEYHOLE_READ_SHAPES', KEYHOLE_KQ_SHAPE's, the
+/// placed kernels' (mma::placed::Asked) and the experts by expert's (kquant_many::Asked).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Step,
     Read,
     Kq,
+    Placed,
+    Many,
 }
 
 impl Part {
-    pub const ALL: [Part; 3] = [Part::Step, Part::Read, Part::Kq];
+    pub const ALL: [Part; 5] = [Part::Step, Part::Read, Part::Kq, Part::Placed, Part::Many];
 
     pub fn word(self) -> &'static str {
         match self {
             Part::Step => "step",
             Part::Read => "read",
             Part::Kq => "kq",
+            Part::Placed => "placed",
+            Part::Many => "many",
         }
+    }
+
+    /// The part of this word.
+    pub fn of(word: &str) -> Option<Part> {
+        Part::ALL.into_iter().find(|p| p.word() == word)
     }
 }
 
 /// What a tune's verdict found: the median gain of writing and of reading with the tune's shapes against the defaults
 /// (0.031: 3.1% less of the GPU's time), the spread of the defaults against themselves for each (the noise), and the
-/// passes and pieces it judged on.
+/// passes and pieces it judged on; where its session had long rounds (super::verdict::Session::long), the long pieces'
+/// gain, noise and count.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Verdict {
     pub writes: f64,
@@ -56,6 +67,7 @@ pub struct Verdict {
     pub spread: [f64; 2],
     pub passes: usize,
     pub pieces: usize,
+    pub long: Option<(f64, f64, usize)>,
 }
 
 /// A tune of a card, a driver and a model's kernels.
@@ -69,9 +81,10 @@ pub struct Entry {
     pub state: State,
     /// Its entries in each switch's syntax, each with the hash of its kernels' sources (`super::sources::hash`).
     pub entries: Vec<(Part, String, String)>,
-    /// The defaults it was judged against, as the three lists (empty where every such kernel ran as built); the entry
-    /// counts only while they are the defaults.
-    pub defaults: [String; 3],
+    /// The defaults it was judged against, as the five lists (`Part`; empty where every such kernel ran as built, or as
+    /// its rule has it); the entry counts only while they are the defaults. A file written before the last two parts were
+    /// has three, the last two then read as empty.
+    pub defaults: [String; 5],
     pub verdict: Verdict,
     pub date: String,
     pub engine: String,
@@ -83,14 +96,15 @@ impl Entry {
     /// Its entries whose kernels' sources are as they were (`hash` gives this engine's), as a set to go over the
     /// defaults, and those left out.
     pub fn verified(&self, hash: &dyn Fn(Part, &str) -> Option<String>) -> (Set, Vec<String>) {
-        let (mut kept, mut left): ([Vec<&str>; 3], Vec<String>) = (Default::default(), vec![]);
+        let (mut kept, mut left): ([Vec<&str>; 5], Vec<String>) = (Default::default(), vec![]);
         for (part, entry, was) in &self.entries {
             match hash(*part, entry).is_some_and(|now| &now == was) {
                 true => kept[*part as usize].push(entry),
                 false => left.push(entry.clone()),
             }
         }
-        let set = Set::parse(&kept[0].join(","), &kept[1].join(","), &kept[2].join(",")).unwrap_or_else(|e| {
+        let texts = kept.map(|k| k.join(","));
+        let set = Set::parse([&texts[0], &texts[1], &texts[2], &texts[3], &texts[4]].map(String::as_str)).unwrap_or_else(|e| {
             left.push(format!("(the file's entries do not read: {e})"));
             Set::default()
         });
@@ -100,7 +114,10 @@ impl Entry {
     /// Its gains in words, as the load says them.
     pub fn gains(&self) -> String {
         let v = &self.verdict;
-        format!("writing {:+.1}%, reading {:+.1}% of the GPU's time saved, the noise {:.1}% and {:.1}%", 1e2 * v.writes, 1e2 * v.reads, 1e2 * v.spread[0], 1e2 * v.spread[1])
+        match v.long {
+            None => format!("writing {:+.1}%, reading {:+.1}% of the GPU's time saved, the noise {:.1}% and {:.1}%", 1e2 * v.writes, 1e2 * v.reads, 1e2 * v.spread[0], 1e2 * v.spread[1]),
+            Some((long, noise, _)) => format!("writing {:+.1}%, reading {:+.1}%, long pieces {:+.1}% of the GPU's time saved, the noise {:.1}%, {:.1}% and {:.1}%", 1e2 * v.writes, 1e2 * v.reads, 1e2 * long, 1e2 * v.spread[0], 1e2 * v.spread[1], 1e2 * noise),
+        }
     }
 
     /// What the crash marker names it by.
@@ -114,7 +131,11 @@ impl Entry {
         let list = |part: Part| Json::Array(self.entries.iter().filter(|e| e.0 == part).map(|e| object([("entry", e.1.as_str().into()), ("source", e.2.as_str().into())])).collect());
         let number = |x: f64| Json::Number(format!("{x:.5}"));
         let v = &self.verdict;
-        let verdict = object([("writes", number(v.writes)), ("reads", number(v.reads)), ("spread_writes", number(v.spread[0])), ("spread_reads", number(v.spread[1])), ("passes", v.passes.into()), ("pieces", v.pieces.into())]);
+        let mut verdict = vec![("writes", number(v.writes)), ("reads", number(v.reads)), ("spread_writes", number(v.spread[0])), ("spread_reads", number(v.spread[1])), ("passes", v.passes.into()), ("pieces", v.pieces.into())];
+        if let Some((long, noise, pieces)) = v.long {
+            verdict.extend([("long", number(long)), ("spread_long", number(noise)), ("long_pieces", pieces.into())]);
+        }
+        let verdict = Json::Object(verdict.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
         object([
             ("card", card),
             ("driver", self.driver.as_str().into()),
@@ -124,6 +145,8 @@ impl Entry {
             ("step", list(Part::Step)),
             ("read", list(Part::Read)),
             ("kq", list(Part::Kq)),
+            ("placed", list(Part::Placed)),
+            ("many", list(Part::Many)),
             ("defaults", Json::Array(self.defaults.iter().map(|d| d.as_str().into()).collect())),
             ("verdict", verdict),
             ("date", self.date.as_str().into()),
@@ -151,11 +174,12 @@ impl Entry {
             }
         }
         let defaults = match j.get("defaults") {
-            Some(Json::Array(d)) if d.len() == 3 => [0, 1, 2].map(|i| d[i].str().unwrap_or_default().to_string()),
+            Some(Json::Array(d)) if d.len() == 3 || d.len() == 5 => [0, 1, 2, 3, 4].map(|i| d.get(i).and_then(Json::str).unwrap_or_default().to_string()),
             _ => Default::default(),
         };
         let v = j.get("verdict")?;
-        let verdict = Verdict { writes: n(v, "writes")?, reads: n(v, "reads")?, spread: [n(v, "spread_writes")?, n(v, "spread_reads")?], passes: n(v, "passes").unwrap_or(0.0) as usize, pieces: n(v, "pieces").unwrap_or(0.0) as usize };
+        let long = n(v, "long").zip(n(v, "spread_long")).map(|(long, noise)| (long, noise, n(v, "long_pieces").unwrap_or(0.0) as usize));
+        let verdict = Verdict { writes: n(v, "writes")?, reads: n(v, "reads")?, spread: [n(v, "spread_writes")?, n(v, "spread_reads")?], passes: n(v, "passes").unwrap_or(0.0) as usize, pieces: n(v, "pieces").unwrap_or(0.0) as usize, long };
         Some(Entry { driver: card.driver.clone(), card, model: s(j, "model")?, file: s(j, "file").unwrap_or_default(), state, entries, defaults, verdict, date: s(j, "date")?, engine: s(j, "engine").unwrap_or_default(), fresh: j.get("fresh").is_some_and(|f| f == &Json::Bool(true)) })
     }
 }
@@ -439,9 +463,15 @@ mod tests {
             model: "0123456789abcdef".into(),
             file: "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf".into(),
             state: State::Tuned,
-            entries: vec![(Part::Step, "q8:260x8192@2+4=2x2a2".into(), "aa".into()), (Part::Read, "q8@256=16x4x8".into(), "bb".into()), (Part::Kq, "out:q4k=16x4".into(), "cc".into())],
-            defaults: ["back=4".into(), String::new(), "out=16x2".into()],
-            verdict: Verdict { writes: 0.031, reads: -0.004, spread: [0.006, 0.011], passes: 120, pieces: 18 },
+            entries: vec![
+                (Part::Step, "q8:260x8192@2+4=2x2a2".into(), "aa".into()),
+                (Part::Read, "q8@256=16x4x8".into(), "bb".into()),
+                (Part::Kq, "out:q4k=16x4".into(), "cc".into()),
+                (Part::Placed, "q8@8192:few=64x32x2x2".into(), "dd".into()),
+                (Part::Many, "gate=16x1x256/w4".into(), "ee".into()),
+            ],
+            defaults: ["back=4".into(), String::new(), "out=16x2".into(), String::new(), "gate=16x1x512/w8,down=16x1x512/w8".into()],
+            verdict: Verdict { writes: 0.031, reads: -0.004, spread: [0.006, 0.011], passes: 120, pieces: 18, long: Some((0.025, 0.004, 36)) },
             date: "2026-12-19".into(),
             engine: "0.1.20".into(),
             fresh: true,
@@ -451,9 +481,19 @@ mod tests {
         let (set, left) = e.verified(&|part, entry| Some(match (part, entry) {
             (Part::Step, _) => "aa".into(),
             (Part::Read, _) => "bb".into(),
+            (Part::Many, _) => "ee".into(),
             _ => "changed".into(),
         }));
-        assert_eq!((set.texts(), left), (["q8:260x8192@2+4=2x2a2".to_string(), "q8@256=16x4x8".into(), String::new()], vec!["out:q4k=16x4".to_string()]));
+        assert_eq!((set.texts(), left), (["q8:260x8192@2+4=2x2a2".to_string(), "q8@256=16x4x8".into(), String::new(), String::new(), "gate=16x1x256/w4".into()], vec!["out:q4k=16x4".to_string(), "q8@8192:few=64x32x2x2".into()]));
+        // An entry of a file written before the placed kernels' and the experts by expert's parts: its three defaults, the
+        // two others empty.
+        let mut old = e.to_json();
+        if let Json::Object(fields) = &mut old {
+            fields.retain(|(k, _)| k != "placed" && k != "many");
+            fields.iter_mut().filter(|(k, _)| k == "defaults").for_each(|(_, v)| *v = Json::Array(vec!["back=4".into(), "".into(), "out=16x2".into()]));
+        }
+        let read = Entry::from_json(&old).unwrap();
+        assert_eq!((read.defaults.clone(), read.entries.len()), (["back=4".to_string(), String::new(), "out=16x2".into(), String::new(), String::new()], 3));
         assert_eq!(today().len(), 10);
     }
 

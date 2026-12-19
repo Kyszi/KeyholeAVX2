@@ -668,6 +668,68 @@ impl Saved {
 /// --save FILE, keeps the run (`Saved`); with --follow FILE, writes the tokens a kept run wrote
 /// instead of its own, and says how far its logits are from that run's at each of them but the
 /// first (which the prompt gives): the share of the same most likely token, and the mean KL.
+/// KEYHOLE_DUMP_ATTN=DIR (a measurement's tool, `kbench attn`): after a read, the last sparse-attention layer's
+/// rows of the read's last piece as they are left (the queries, the gates, the output and the indexer's choice,
+/// each buffer whole) and that layer's keys and values up to position `end`, each a file of DIR, and `meta.txt`:
+/// the piece's first position and its positions (`count`, if the read's last piece was its last call's).
+fn dump_attention(m: &Qwen4, dir: &Path, end: usize, count: usize) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    m.gpu.wait();
+    let pieces = end.min(count);
+    let mut piece = pieces;
+    while piece > MAX {
+        piece -= MAX;
+    }
+    // The buffers of the layer whose values at the piece's first position are those of qkv's row 0 (the order of
+    // `filed` is that of the experts' homes, not the layers').
+    let bytes_at = |buffer: &Buffer, from: u64, n: u64| {
+        let stage = m.gpu.staging(n);
+        let mut enc = m.gpu.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(buffer, from, &stage, 0, n);
+        m.gpu.submit([enc.finish()]);
+        let mut out = vec![];
+        m.gpu.read(&[&stage], |_, b| out = b.to_vec());
+        out
+    };
+    let qkv_row = m.attn_rows[1].size() / 4 / m.batch_max as u64;
+    let kv_floats = (m.key_bytes / 4) as u64;
+    let want = bytes_at(&m.attn_rows[1], (qkv_row - kv_floats) * 4, kv_floats * 4);
+    let matching: Vec<usize> = (0..m.filed.len() / 2).filter(|&a| bytes_at(&m.filed[2 * a + 1], ((end - piece) * m.key_bytes) as u64, kv_floats * 4) == want).collect();
+    println!("the buffers whose values at {} are qkv's: {matching:?} of {}", end - piece, m.filed.len() / 2);
+    let keys = 2 * matching.first().copied().unwrap_or(m.filed.len() / 2 - 1);
+    // Every layer's values from 2,048 positions before the piece to its end, to find which is which.
+    for a in 0..m.filed.len() / 2 {
+        let from = (end - piece).saturating_sub(2048);
+        let rows = bytes_at(&m.filed[2 * a + 1], (from * m.key_bytes) as u64, ((end - from) * m.key_bytes) as u64);
+        std::fs::write(dir.join(format!("values-{a}-from-{from}.bin")), rows)?;
+    }
+    let parts: Vec<(&str, &Buffer, u64)> = vec![
+        ("q.bin", &m.attn_rows[0], m.attn_rows[0].size()),
+        ("qkv.bin", &m.attn_rows[1], m.attn_rows[1].size()),
+        ("att.bin", &m.attn_rows[2], m.attn_rows[2].size()),
+        ("chosen.bin", &m.attn_rows[3], m.attn_rows[3].size()),
+        ("keys.bin", &m.filed[keys], (end * m.key_bytes) as u64),
+        ("values.bin", &m.filed[keys + 1], (end * m.key_bytes) as u64),
+    ];
+    const CHUNK: u64 = 64 << 20;
+    let stage = m.gpu.staging(CHUNK);
+    for (name, buffer, bytes) in parts {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(dir.join(name))?);
+        let mut done = 0;
+        while done < bytes {
+            let n = (bytes - done).min(CHUNK);
+            let mut enc = m.gpu.device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(buffer, done, &stage, 0, n);
+            m.gpu.submit([enc.finish()]);
+            m.gpu.read(&[&stage], |_, b| out.write_all(&b[..n as usize]).expect("writing the dump"));
+            done += n;
+        }
+    }
+    std::fs::write(dir.join("meta.txt"), format!("pos {}\ncount {piece}\nend {end}\nkey_bytes {}\n", end - piece, m.key_bytes))?;
+    println!("the last sparse-attention layer's rows of the last piece ({piece} positions from {}) and its keys and values up to {end} written to {}", end - piece, dir.display());
+    Ok(())
+}
+
 fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usize, learn: Option<&Path>) -> io::Result<()> {
     let prompt: Vec<u32> = std::fs::read(prompt)?.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
     assert!(!prompt.is_empty(), "the prompt is empty");
@@ -746,6 +808,11 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
             println!("{} of {n} tokens after {at}: {:.1} ms = {:.1} tok/s", if read { "read" } else if written { "written" } else { "text" }, 1e3 * s, n as f64 / s);
         }
         at += n;
+    }
+    // KEYHOLE_DUMP_ATTN=DIR: the last sparse-attention layer's rows of the read's last piece, for `kbench attn`.
+    if let Some(dir) = std::env::var_os("KEYHOLE_DUMP_ATTN") {
+        let last = calls.last().map_or(0, |c| c.0);
+        dump_attention(&m, Path::new(&dir), prompt.len(), last)?;
     }
     // KEYHOLE_PARK_PROBE=FILE (park.rs): the prompt's context parked, another conversation (FILE's tokens) read from
     // position 0, and the prompt's taken back before anything is written; with --follow against a run without it, the

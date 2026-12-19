@@ -362,13 +362,12 @@ only for some uses.
 ### Tune for this card
 
 Which shape of a kernel is fastest differs by card and driver ([setup.md](setup.md#tune-for-this-card)): the engine
-builds in its sets for the card families it knows, and a tune finds a card's own. Where a tune can matter, the Start page
-says so in one line under the file chosen, with one button, and nothing else (no window pops up): where this card has no
-tuned kernel shapes for the file ("This card has no tuned kernel shapes yet. **Tune for this card** (a few minutes) may
-make it faster."), or its tune is unverified since the driver changed ("The driver changed since this card was tuned:
-the defaults run. **Re-check** (under a minute)."). A card with a built-in set, a tune that runs, or a verdict that the
-defaults are best here is told nothing. Settings has the row **Tune this card**, under **This card**, for every card and
-the start chosen: its state in one line (built-in shapes for this card's family; tuned on a date with a driver, and the
+builds in its sets for the card families it knows, and a tune finds a card's own. The Start page has one small line under
+the file chosen, for every card a tune covers: the link **Tune for this card**, which opens Settings at the card **This
+card**, and the card's state for the file: tuned on a date; checked, the defaults best here; built-in shapes for this
+card's family (a tune may still find faster ones for a card of the family); and, marked where a tune can matter, not
+tuned yet, or unverified since the driver changed. No window pops up, and a tune starts from the card only. Settings has
+the row **Tune this card**, under **This card**, for every card and the start chosen: its state in one line (built-in shapes for this card's family; tuned on a date with a driver, and the
 writing's and the reading's gain; checked on a date, the defaults best here; unverified since the driver changed; not
 tuned), and **Tune**, **Re-check** (the verdict alone on the saved tune, offered for a tune that runs or one left
 unverified) and **Forget** (asked on the line first: the defaults run from the engine's next start). While another file's

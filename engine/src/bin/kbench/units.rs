@@ -198,6 +198,42 @@ pub fn exact(count: usize) {
             }
         }
     }
+    // AMD's placed kernels (mma::placed), in the shapes KBENCH_PLACED gives (`placed`'s), each packing, a run of `count`
+    // over 1,040 rows of 2,048 and the same into a wider row; and the 260 rows of 8,192 and 8,192 of 256 of the mixers.
+    if way.units == mma::AMD {
+        let asked = std::env::var("KBENCH_PLACED").unwrap_or_else(|_| "64,32,2,2/1;128,32,2,2/1;64,16,2,1/1;64,64,2,2/1;64,32,2,2".into());
+        let kinds: Vec<(Shape, bool)> = asked.split(';').map(|v| match v.split_once('/') { Some((sh, "1")) => (sh.parse::<Shape>().expect("a shape"), false), _ => (v.parse::<Shape>().expect("a shape"), true) }).collect();
+        println!("the placed kernels on AMD's units: {asked}");
+        for (seed, codes) in CODES.into_iter().enumerate() {
+            for (rows, cols) in [(1040usize, 2048usize), (260, 8192), (8192, 256)] {
+                let blocks = cols / 32;
+                let w = emulate::random(codes, rows, cols, 11 + seed as u64, false);
+                let x = emulate::inputs(count, cols, 23 + seed as u64);
+                let want = emulate::product(codes, &w, rows, blocks, 0, &x, &(0..count).collect::<Vec<_>>());
+                let (wb, xb) = (buffer(&gpu, &w), floats(&gpu, &x));
+                let params = uniform(&gpu, count);
+                let (wide_row, at) = (rows + 96, 40usize);
+                let y = gpu.storage((count * wide_row * 4) as u64);
+                for &(sh, two) in &kinds {
+                    if let Err(why) = mma::placed::fits(sh, blocks as u32, codes, two) {
+                        println!("  {codes:?}, {rows} x {cols}, placed {sh}{}: {why}", if two { "" } else { "/1" });
+                        continue;
+                    }
+                    for placed in [false, true].into_iter().take(if rows == 1040 { 2 } else { 1 }) {
+                        let (row, at) = if placed { (wide_row, at) } else { (rows, 0) };
+                        let kernel = gpu.spirv_kernel(&mma::placed::product(rows as u32, blocks as u32, sh, codes, row as u32, at as u32, two), &[true, false, false, false]);
+                        let bind = gpu.bind(&kernel, &[&params, &wb, &xb, &y]);
+                        let g = sh.grid(rows, count);
+                        let got = read_back(&gpu, &[(&kernel, &bind, (g[0], g[1], g[2]))], &y, count * row);
+                        let got: Vec<u32> = if placed { (0..count).flat_map(|p| got[p * wide_row + at..][..rows].to_vec()).collect() } else { got };
+                        let (same, tail) = against(&got, &want, rows);
+                        (checked, right) = (checked + 1, right + (same == want.len()) as usize);
+                        println!("  {codes:?}, a run of {count} over {rows} x {cols}{}, placed {sh}{}: {same} of {} outputs the CPU's{tail}", if placed { ", into a wider row" } else { "" }, if two { "" } else { "/1" }, want.len());
+                    }
+                }
+            }
+        }
+    }
     println!("{right} of {checked} kernels gave every output the CPU's ({:.0} s)", began.elapsed().as_secs_f64());
 }
 
@@ -332,16 +368,19 @@ pub fn read(path: &Path, rounds: usize) {
         let params: Vec<Buffer> = COUNTS.iter().map(|&n| uniform(gpu, n)).collect();
         let (name, source, constants, groups) = read_kernel(p);
         let read = gpu.kernel_as(&source, &constants, !kr::uncleared(&source));
-        let units = gpu.spirv_kernel(&mma::product_on(way.units, rows as u32, blocks as u32, way.dense, codes, Rows::Run { row: rows as u32, at: 0 }, false), &[true, false, false, false]);
+        // The units' kernel the engine takes for this product (its marker's), in its shape.
+        let (words, _) = mma::from_marker(&mma::marker(codes, rows, cols, rows, 0)).expect("a marker");
+        let shape = mma::run_shape(codes, rows, cols);
+        let units = gpu.spirv_kernel(&words, &[true, false, false, false]);
         // The units' outputs against the CPU's at some positions of a piece of 150.
-        let got = read_back(gpu, &[(&units, &gpu.bind(&units, &[&params[0], &wb, &xb, &y]), { let g = way.dense.grid(rows, COUNTS[0]); (g[0], g[1], g[2]) })], &y, COUNTS[0] * rows);
+        let got = read_back(gpu, &[(&units, &gpu.bind(&units, &[&params[0], &wb, &xb, &y]), { let g = shape.grid(rows, COUNTS[0]); (g[0], g[1], g[2]) })], &y, COUNTS[0] * rows);
         let check = [0usize, 1, 17, 63, 64, 149];
         let want = emulate::product(codes, &w, rows, blocks, 0, &x, &check);
         let got: Vec<u32> = check.iter().flat_map(|&q| got[q * rows..][..rows].to_vec()).collect();
         let (same, tail) = against(&got, &want, rows);
         let all = [
             Timed { name: format!("the read's kernel, {name}"), runs: (0..4).map(|n| (gpu.bind(&read, &[&params[n], &wb, &xb, &y]), groups(COUNTS[n]))).collect(), kernel: read, pre: None },
-            Timed { name: format!("the units, {}", way.dense), runs: (0..4).map(|n| (gpu.bind(&units, &[&params[n], &wb, &xb, &y]), { let g = way.dense.grid(rows, COUNTS[n]); (g[0], g[1], g[2]) })).collect(), kernel: units, pre: None },
+            Timed { name: format!("the units, {}{shape}", if way.placed { "placed " } else { "" }), runs: (0..4).map(|n| (gpu.bind(&units, &[&params[n], &wb, &xb, &y]), { let g = shape.grid(rows, COUNTS[n]); (g[0], g[1], g[2]) })).collect(), kernel: units, pre: None },
         ];
         let t = times(gpu, &all, rounds);
         println!("{kind}@{cols}: {} ({rows} x {cols}); {:.1}% of the fixed products; the units' outputs the CPU's at {same} of {} (positions {check:?}){tail}", p.tensor, 100.0 * p.share / share_all, want.len());
@@ -573,7 +612,7 @@ pub fn parts(path: &Path, rounds: usize) {
     let sh = way.dense;
     println!("{}: units {:?}; a run's products in {sh}; {rounds} rounds, the median; pieces of {COUNTS:?}", gpu.name, way.units);
     let most = COUNTS[3];
-    let names = ["as the engine takes it", "the limbs made ahead", "its epilogue cut", "its limbs cut", "both cut"];
+    let names = ["as the engine takes it", "the limbs made ahead", "its epilogue cut", "its limbs cut", "both cut", "its barriers cut", "all three cut"];
     let mut layer = vec![[0f64; 4]; names.len()];
     for (seed, p) in st.products.iter().enumerate() {
         let (codes, kind) = codes_of(p);
@@ -589,7 +628,7 @@ pub fn parts(path: &Path, rounds: usize) {
         if made_fits {
             words.push(mma::product_on(way.units, rows as u32, blocks as u32, sh, codes, by, true));
         }
-        for cut in [mma::CUT_EPILOGUE, mma::CUT_LIMBS, mma::CUT_EPILOGUE | mma::CUT_LIMBS] {
+        for cut in [mma::CUT_EPILOGUE, mma::CUT_LIMBS, mma::CUT_EPILOGUE | mma::CUT_LIMBS, mma::CUT_SYNC, mma::CUT_EPILOGUE | mma::CUT_LIMBS | mma::CUT_SYNC] {
             mma::cut(cut);
             words.push(mma::product_on(way.units, rows as u32, blocks as u32, sh, codes, by, false));
         }
@@ -628,5 +667,133 @@ pub fn parts(path: &Path, rounds: usize) {
     for (i, name) in names.iter().enumerate() {
         println!("    {name:<28}{}", layer[i].iter().map(|v| format!("{v:>9.3}")).collect::<String>());
     }
+    println!("({:.0} s)", began.elapsed().as_secs_f64());
+}
+
+/// kbench mma placed MODEL [ROUNDS]: the model's fixed products on AMD's units in the kernels written for the places of
+/// the components a thread holds (`mma::placed`), in each shape KBENCH_PLACED gives (rt,pt,tr,tp, and /1 for one stage of
+/// workgroup memory, two otherwise; by semicolons), against the engine's kernel in this process's shape: each kernel's
+/// outputs held against the engine's kernel's at every output of a piece of 2,048, bit for bit, then timed in pieces of
+/// COUNTS. The layer's fixed products by piece, us a position, for each shape and for the fastest shape of each product.
+pub fn placed(path: &Path, rounds: usize) {
+    let began = Instant::now();
+    let Some(mut st) = setup(path) else { return };
+    let gpu = &st.gpu;
+    let way = mma::way();
+    assert!(way.units == mma::AMD, "the placed kernels are AMD's units' alone");
+    let asked = std::env::var("KBENCH_PLACED").unwrap_or_else(|_| "own;64,32,2,2/1;128,32,2,2/1;64,16,2,1/1".into());
+    // shape[/1][@CUT][+m]: CUT the parts of the kernel left out (mma::cut), to time the rest; +m: the limbs made ahead
+    // (mma::limbs, then the product that copies them in). `own`: each product in the shape the engine takes for it
+    // (mma::placed::shape_for), one stage (written as the shape 0,0,0,0).
+    let kinds: Vec<(Shape, bool, u8, bool)> = asked
+        .split(';')
+        .map(|v| {
+            if v == "own" {
+                return (Shape { rt: 0, pt: 0, tr: 0, tp: 0 }, false, 0, false);
+            }
+            let (v, made) = match v.strip_suffix("+m") { Some(v) => (v, true), None => (v, false) };
+            let (v, cut) = match v.split_once('@') { Some((v, c)) => (v, c.parse::<u8>().expect("a cut")), None => (v, 0) };
+            match v.split_once('/') {
+                Some((sh, "1")) => (sh.parse::<Shape>().expect("a shape"), false, cut, made),
+                _ => (v.parse::<Shape>().expect("a shape"), true, cut, made),
+            }
+        })
+        .collect();
+    println!("{}: the engine's kernel in {} against the placed kernels in {asked}; {rounds} rounds, the median; pieces of {COUNTS:?}", gpu.name, way.dense);
+    let most = COUNTS[3];
+    let mut layer = vec![[0f64; 4]; kinds.len() + 2]; // the engine's, each shape, the fastest of each product
+    for (seed, p) in st.products.iter().enumerate() {
+        let (codes, kind) = codes_of(p);
+        let (rows, cols, blocks) = (p.rows, p.cols, p.cols / 32);
+        let w = emulate::words(&st.model.packed(&p.tensor));
+        let x = emulate::inputs(most, cols, 300 + seed as u64);
+        let (wb, xb) = (buffer(gpu, &w), floats(gpu, &x));
+        let y = gpu.storage((most * rows * 4) as u64);
+        let params: Vec<Buffer> = COUNTS.iter().map(|&n| uniform(gpu, n)).collect();
+        let by = Rows::Run { row: rows as u32, at: 0 };
+        let mut words = vec![mma::product_on(way.units, rows as u32, blocks as u32, way.dense, codes, by, false)];
+        let mut shapes = vec![(way.dense, None)];
+        for (k, &(sh, two, cut, made)) in kinds.iter().enumerate() {
+            let sh = if sh.rt == 0 { mma::placed::shape_for(codes, rows as u32, blocks as u32) } else { sh };
+            match mma::placed::fits(sh, blocks as u32, codes, two) {
+                Ok(()) => {
+                    mma::cut(cut);
+                    words.push(mma::placed::product_from(rows as u32, blocks as u32, sh, codes, rows as u32, 0, two, made));
+                    mma::cut(0);
+                    shapes.push((sh, Some(k)));
+                }
+                Err(why) => println!("    {sh}{}: {why}", if two { "" } else { "/1" }),
+            }
+        }
+        let kernels = compiled(gpu, &words, &[true, false, false, false]);
+        // The limbs made ahead, for the kernels that copy them in.
+        let mins = matches!(codes, Codes::Q4k | Codes::Q5k);
+        let any_made = kinds.iter().any(|k| k.3);
+        let records = gpu.storage(if any_made { (most * blocks * mma::RECORD as usize * 16) as u64 } else { 16 });
+        // One shape's per is taken for all made kernels: the first made kind's.
+        let per = kinds.iter().find(|k| k.3).map_or(4, |k| k.0.threads(mma::AMD) / k.0.pt);
+        let limbs = any_made.then(|| gpu.spirv_kernel(&mma::placed::limbs(blocks as u32, mins, per), &[true, false, false]));
+        let (rows_a_group, groups_y) = mma::limbs_grid(blocks);
+        let pre = |n: usize| limbs.as_ref().map(|lk| (lk.clone(), (0..4).map(|i| (gpu.bind(lk, &[&params[i], &xb, &records]), (COUNTS[i].div_ceil(rows_a_group) as u32, groups_y, 1))).collect::<Vec<_>>(), n));
+        let made_of = |k: &Option<usize>| k.is_some_and(|k| kinds[k].3);
+        // Every output of a piece of 2,048 against the engine's kernel's.
+        let outputs: Vec<Vec<u32>> = kernels
+            .iter()
+            .zip(&shapes)
+            .map(|(kernel, (sh, k))| {
+                let g = sh.grid(rows, most);
+                if made_of(k) {
+                    let lk = limbs.as_ref().expect("the limbs' kernel");
+                    let lb = gpu.bind(lk, &[&params[3], &xb, &records]);
+                    read_back(gpu, &[(lk, &lb, (most.div_ceil(rows_a_group) as u32, groups_y, 1)), (kernel, &gpu.bind(kernel, &[&params[3], &wb, &records, &y]), (g[0], g[1], g[2]))], &y, most * rows)
+                } else {
+                    read_back(gpu, &[(kernel, &gpu.bind(kernel, &[&params[3], &wb, &xb, &y]), (g[0], g[1], g[2]))], &y, most * rows)
+                }
+            })
+            .collect();
+        let all: Vec<Timed> = kernels
+            .into_iter()
+            .zip(&shapes)
+            .map(|(kernel, (sh, k))| {
+                let input = if made_of(k) { &records } else { &xb };
+                let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&params[n], &wb, input, &y]), { let g = sh.grid(rows, COUNTS[n]); (g[0], g[1], g[2]) })).collect();
+                let name = match k {
+                    None => format!("the engine's, {sh}"),
+                    Some(k) => format!("placed {sh}{}{}{}", if kinds[*k].1 { "" } else { "/1" }, if kinds[*k].2 > 0 { format!("@{}", kinds[*k].2) } else { String::new() }, if kinds[*k].3 { "+m" } else { "" }),
+                };
+                let pre = if made_of(k) { pre(0).map(|(a, b, _)| (a, b)) } else { None };
+                Timed { name, kernel, runs, pre }
+            })
+            .collect();
+        let t = times(gpu, &all, rounds);
+        println!("{kind}@{cols}: {} ({rows} x {cols})", p.tensor);
+        let mut best = [f64::MAX; 4];
+        for (c, timed) in all.iter().enumerate() {
+            let same = outputs[c].iter().zip(&outputs[0]).filter(|(a, b)| a == b).count();
+            let line: Vec<String> = (0..4).map(|n| format!("{:>8.3} ms {:>5.2} T", t[c][n] * 1e3, (rows * cols * COUNTS[n]) as f64 / t[c][n] / 1e12)).collect();
+            let mark = if same == outputs[0].len() { String::new() } else { format!("  ({same} of {} outputs the engine's)", outputs[0].len()) };
+            println!("    {:<26}{}{mark}", timed.name, line.join(" "));
+            let slot = match shapes[c].1 { None => 0, Some(k) => k + 1 };
+            for n in 0..4 {
+                let us = t[c][n] * p.share / (rows * cols) as f64 / st.layers / COUNTS[n] as f64 * 1e6;
+                layer[slot][n] += us;
+                if same == outputs[0].len() {
+                    best[n] = best[n].min(us);
+                }
+            }
+        }
+        let last = layer.len() - 1;
+        for n in 0..4 {
+            layer[last][n] += best[n];
+        }
+    }
+    println!("the fixed products of a layer, us a position by piece {COUNTS:?}:");
+    let line = |v: &[f64; 4]| v.iter().map(|v| format!("{v:>9.3}")).collect::<String>();
+    println!("    {:<26}{}", format!("the engine's, {}", way.dense), line(&layer[0]));
+    for (k, (sh, two, cut, made)) in kinds.iter().enumerate() {
+        let name = if sh.rt == 0 { "placed, the engine's shapes".to_string() } else { format!("placed {sh}{}{}{}", if *two { "" } else { "/1" }, if *cut > 0 { format!("@{cut}") } else { String::new() }, if *made { "+m" } else { "" }) };
+        println!("    {:<26}{}", name, line(&layer[k + 1]));
+    }
+    println!("    {:<26}{}", "the fastest of each", line(&layer[kinds.len() + 1]));
     println!("({:.0} s)", began.elapsed().as_secs_f64());
 }
