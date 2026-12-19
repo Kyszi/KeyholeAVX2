@@ -661,6 +661,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
                 await page.until(`document.body.classList.contains("pane-open") && document.querySelector(".pane-file-tab[aria-selected=true]")?.dataset.file === "localhost:${ownPort}" && document.querySelector(".preview-frame")?.src === "http://localhost:${ownPort}/" && document.querySelector(".pane-status").textContent === "Live"`,
                     "the pane opened on the server's page by the model's Show");
                 await page.until(`!document.querySelector(".btn.stop")`, "the reply after the Show to end");
+                // A call's row says "shown" once its result is in, which on a slow PC can come a moment after the reply's end.
+                await page.until(`(rows => rows.length === 2 && rows.every(b => b.parentNode.querySelector(".went").textContent === "shown"))([...document.querySelectorAll('.open-file[data-file="server:${ownPort}"]')])`, "both Show calls' rows marked shown");
                 assert.deepStrictEqual(await page.run(`[document.activeElement.className, [...document.querySelectorAll('.open-file[data-file="server:${ownPort}"]')].map(b => [b.textContent, b.parentNode.querySelector(".about").textContent, b.parentNode.querySelector(".went").textContent].join(" | "))]`),
                     ["box", [`Shown | http://localhost:${ownPort}/shop?x=1 | shown`, `Shown | http://127.0.0.1:${ownPort}/ | shown`]]);
                 await page.shot("preview-shown-server-dark-1240");

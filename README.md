@@ -1,6 +1,6 @@
 <div align="center">
 
-![Keyhole, an inference engine: big models through a small door](assets/banners/keyhole/tiers-1280x320.png)
+![Keyhole: local MoE inference beyond VRAM](assets/banners/keyhole/hero-banner-dark.svg)
 
 # Keyhole
 
@@ -103,19 +103,7 @@ at 233 to 244 of 249 positions. Every mode: [docs/modes.md](docs/modes.md).
 Each layer of a mixture-of-experts model holds many small networks, the experts, and a token uses a few:
 Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps those close at hand and never waits for them.
 
-```
-  one layer of one token, Qwen4-35B-A3B on UD-IQ4_XS
-
-   GPU, 16 GB                               CPU, 16 GB of locked RAM
-   fixed weights, attention,                every other expert,
-   the 6,471 most used experts              computed where it sits
-        |                                         ^
-        |------- the token's 8 expert picks ----->|
-        |                                         |
-        |<-------- the CPU's sum of its own ------'
-        v
-   the next layer
-```
+![One layer, two compute paths: the Rust host loads the GGUF files and schedules the work; the GPU computes the experts in VRAM, the CPU those in locked RAM, and the CPU returns its sum to the GPU before the next layer](assets/diagrams/architecture.svg)
 
 - **Each expert where it pays.** VRAM holds the 6,471 most used of the 10,240 experts in the benchmark above;
   locked RAM holds the rest, so the drive is read only at load. Experts trade places as the conversation moves on.

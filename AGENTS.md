@@ -35,7 +35,8 @@ Anthropic's API. Windows 11, and Linux ([docs/linux-app.md](docs/linux-app.md));
 | `results/` | Measurements with their commands. Start with [results/now.md](results/now.md) (where things stand), then [results/README.md](results/README.md) (how to read and repeat them). |
 | `results/archive/`, `lab/archive/` | Records and scripts of models the engine no longer runs (gpt-oss, Ornith-1.5, the first OLMoE studies), kept as written, each with a README: history, not current. |
 | `results/cache/`, `models/` | Local inputs, outputs and model files. Not in git. |
-| `assets/banners/` | The project's banners: `keyhole/tiers-1280x640.png` (GitHub's link preview) and `tiers-1280x320.png` (a strip for the README), drawn from `src/tiers.html` by `node assets/banners/keyhole/src/render.mjs`. |
+| `assets/banners/` | The project's banners: `keyhole/hero-banner-dark.svg` (the README's), and `keyhole/tiers-1280x640.png` (GitHub's link preview) and `tiers-1280x320.png` (the README's strip before it), drawn from `src/tiers.html` by `node assets/banners/keyhole/src/render.mjs`. |
+| `assets/diagrams/` | `architecture.svg`: one layer of Qwen4-35B-A3B, its two compute paths (the README's "How it works"). |
 | `assets/screenshots/` | The README's pictures of the app (`chat.png`, `engine.png`, `preview.png`, `start.png`, `models.png`): the real app against its scripted engine, which says the lines of a real session's log (`src/session.log`: counts and timings, made by `src/session.mjs`), paths put as stand-ins, drawn by `node assets/screenshots/src/capture.mjs`. |
 
 ## Read next, by task
