@@ -347,7 +347,7 @@ impl KvRam {
         let with = |j: &Job, pos: &Buffer, more: &[&Buffer]| -> Vec<Buffer> { bound(&j.bind).into_iter().map(|b| if b == *params { pos.clone() } else { b }).chain(more.iter().map(|&b| b.clone())).collect() };
         let resolve = |pos: &Buffer| -> Vec<Buffer> { [pos, chosen, &c.table, &c.owner, &c.stamp, &c.state, &c.list, &c.free, &c.queue].map(|b| b.clone()).to_vec() };
         let gather = job(k.gather, &[&c.state, &c.list, &c.pool[0], &c.pool[1], keys[0], keys[1]], [k::GATHER_GROUPS, 1, 1], Per::None);
-        let again = |j: &Job| Job { kernel: j.kernel, bind: j.bind.clone(), grid: j.grid, per: j.per, bytes: j.bytes, batch: None };
+        let again = |j: &Job| Job { kernel: j.kernel, bind: j.bind.clone(), grid: j.grid, per: j.per, bytes: j.bytes, batch: None, alt: None };
         let mut jobs = vec![
             job(k.resolve, &resolve(params).iter().collect::<Vec<&Buffer>>(), [1, 1, 1], Per::None),
             again(&gather),
@@ -363,7 +363,7 @@ impl KvRam {
         for who in 0..2 {
             let parts: Vec<Vec<Job>> = (self.subs[who].iter())
                 .map(|sub| {
-                    let on = |kernel: usize, buffers: Vec<Buffer>, grid: [u32; 3], per: Per| Job { kernel, bind: gpu.bind(&pipes[kernel], &buffers.iter().collect::<Vec<&Buffer>>()), grid, per, bytes: 0, batch: None };
+                    let on = |kernel: usize, buffers: Vec<Buffer>, grid: [u32; 3], per: Per| Job { kernel, bind: gpu.bind(&pipes[kernel], &buffers.iter().collect::<Vec<&Buffer>>()), grid, per, bytes: 0, batch: None, alt: None };
                     vec![on(k.resolve, resolve(sub), [1, 1, 1], Per::None), again(&gather), on(k.prep, with(prep, sub, &[&c.table]), prep.grid, prep.per), on(k.through[3], with(group, sub, &[&c.table]), group.grid, Per::Y)]
                 })
                 .collect();

@@ -1,13 +1,17 @@
 //! The VRAM experts' kernels that read each input once for several rows (kquant_wide.rs) beside
 //! kquant_kernels' (`kbench kqwide MODEL [ROUNDS] [in:SHAPE ...] [out:SHAPE ...]`): a layer of the
 //! file's experts in VRAM, 8 picks a position, for 1 and for 8 positions, every candidate in turn round
-//! after round and checked for the bits of the kernel as built; then what the parts of a kernel cost,
-//! by leaving one out; then as built, the load's choice and the fastest over more and more of VRAM.
+//! after round and checked for the bits of the kernel as built, the close calls again
+//! (keyhole_engine::search::wide, the search the engine runs for a card, here against the kernels as
+//! built and with every shape it has), each compiled as a load compiles it; then what the parts of a
+//! kernel cost, by leaving one out; then as built, the load's choice and the fastest over more and
+//! more of VRAM.
 
-use crate::kq::{alternation, pass, read_back, routed, shuffled, Model, USED};
+use crate::kq::{alternation, pass, routed, shuffled, USED};
 use keyhole_engine::gpu::{bytes, Gpu};
 use keyhole_engine::kquant_kernels as kk;
-use keyhole_engine::kquant_wide::{self as kw, Wide};
+use keyhole_engine::kquant_wide as kw;
+use keyhole_engine::search::{self, bench, model::Model, wide as w};
 use std::path::Path;
 use wgpu::{BindGroup, Buffer, ComputePipeline};
 
@@ -19,108 +23,60 @@ struct Candidate {
     same: bool,
 }
 
-const IN: [&str; 30] = [
-    "32x1", "32x1g32", "32x2", "32x4", "32x8", "16x1", "16x2", "16x4", "8x1", "8x2", "8x4", "4x1", "4x2", "4x4", "32x2g128", "32x4g128", "32x4g256", "32x1/gather", "32x2/gather", "32x4/gather", "32x8/gather", "32x4g128/gather", "32x1/pass", "32x2/pass", "32x4/pass", "32x8/pass", "32x4/kept", "32x2/pass/kept",
-    "32x4/pass/kept", "32x8/pass/kept",
-];
-const OUT: [&str; 16] = ["16x1", "16x2", "16x4", "16x8", "16x16", "8x2", "8x4", "4x4", "16x4g128", "16x8g128", "16x4/gather", "16x8/gather", "16x8g128/gather", "16x4/pass", "16x8/pass", "16x8g128/pass"];
-
 /// `text` with every `from` in it as `to`; at least one.
 fn cut(text: &str, from: &str, to: &str) -> String {
     assert!(text.contains(from), "the kernel no longer has {from}");
     text.replace(from, to)
 }
 
-/// The kernels of `all` (name, source, workgroup memory zeroed, rows a workgroup), compiled eight at a time.
-fn compiled(gpu: &Gpu, constants: &[(&str, f64)], all: Vec<(String, String, bool, usize)>) -> Vec<Candidate> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let made: Vec<std::sync::OnceLock<ComputePipeline>> = all.iter().map(|_| Default::default()).collect();
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some((_, source, clear, _)) = all.get(i) else { break };
-                let _ = made[i].set(gpu.kernel_as(source, constants, *clear));
-            });
-        }
-    });
-    all.into_iter().zip(made).map(|((name, _, _, rows), kernel)| Candidate { name, kernel: kernel.into_inner().expect("compiled"), rows, same: true }).collect()
+/// The kernels of `all` (name, source, rows a workgroup), compiled as a load compiles them.
+fn compiled(gpu: &Gpu, constants: &[(&'static str, f64)], all: Vec<(String, String, usize)>) -> Vec<Candidate> {
+    let kernels = bench::compiled(gpu, &all.iter().map(|a| (a.1.as_str(), constants)).collect::<Vec<_>>());
+    all.into_iter().zip(kernels).map(|((name, _, rows), kernel)| Candidate { name, kernel, rows, same: true }).collect()
 }
 
 pub fn wide(path: &Path, rounds: usize, asked: &[String]) {
     let gpu = Gpu::new().expect("a GPU");
-    let stamps = gpu.stamps(2);
-    let mut model = Model::open(path);
+    let stamps = bench::Stamps::new(&gpu, 2);
+    let stamps = stamps.pool;
+    let mut model = Model::open(path).unwrap_or_else(|e| panic!("{e}"));
+    println!("{}: {}", path.file_name().unwrap().to_string_lossy(), model.summary());
     let (cols, ff, experts) = (model.cols, model.ff, model.experts);
     let (kinds, layers) = model.groups[0].clone();
     let layout = kk::Layout::new(cols, ff, kinds);
-    let mut layer = vec![0u8; experts * layout.bytes()];
-    let mut file: Vec<Vec<u8>> = (0..3).map(|p| vec![0u8; model.matrix_bytes(kinds, p)]).collect();
-    for e in 0..experts {
-        (0..3).for_each(|p| model.read(layers[0], e, p, &mut file[p]));
-        kk::pack_expert([(&file[0], kinds[0]), (&file[1], kinds[1]), (&file[2], kinds[2])], cols, ff, &mut layer[e * layout.bytes()..][..layout.bytes()]);
+    println!("gate and up {}, down {}; {:.2} and {:.2} MB for a position's 8 picks; {rounds} rounds, us a layer at the median and the best; every kernel compiled as a load compiles it", kinds[0].name(), kinds[2].name(), (USED * 32 * layout.gate) as f64 / 1e6, (USED * (layout.bytes() - 32 * layout.gate)) as f64 / 1e6);
+    let t0 = std::time::Instant::now();
+    let (mut say, mut done) = (|line: String| println!("{line}"), || ());
+    let plan = search::Plan { rounds, defaults: "", known: vec![], wide: true, only: None, every: true, given: asked.to_vec(), say: &mut say, done: &mut done, until: None };
+    let (found, fastest) = w::search_with(&gpu, &mut model, plan);
+    println!("  ({} kernels compiled; {:.1} s)", found.kernels, t0.elapsed().as_secs_f64());
+    let shape = |part: &str| fastest.iter().find(|f| f.0.starts_with(part)).map(|f| f.1.clone());
+    let named = |s: &Option<String>| s.clone().map_or("as built".to_string(), |s| if s.is_empty() { "as built".into() } else { s });
+    let (bi, bo) = (shape("in:"), shape("out:"));
+    println!("the fastest by both lengths: gate and up {}, down {}", named(&bi), named(&bo));
+    if !found.not_bits.is_empty() {
+        println!("not the bits of the kernel as built: {}", found.not_bits.join(" "));
     }
-    let hot = gpu.weights(&layer);
-    drop(layer);
+    println!("the clear wins (search::TAKEN in two timings), as the experts' list of shapes writes them: {}", found.proposals.iter().map(|p| p.entry.clone()).collect::<Vec<_>>().join(","));
+    // The same as KEYHOLE_KQ_SHAPE takes them: one shape for every packing.
+    if let (Some(i), Some(o)) = (bi.clone().filter(|s| !s.is_empty()), bo.clone().filter(|s| !s.is_empty())) {
+        println!("KEYHOLE_KQ_SHAPE={i}+{o}");
+    }
+
+    // A layer of the first packing's experts, for what follows.
+    let hot = gpu.weights(&model.layer(kinds, layers[0]));
     let constants = layout.constants(cols, ff);
     const MOST: usize = 8;
-    // Runs of 1 and of 8 positions, as many windows of either as the layer's experts fill; the first half untimed.
     let order = shuffled(experts, 5);
     let window = |from: usize, count: usize| gpu.weights(&(0..count).flat_map(|t| routed(&(0..USED).map(|i| order[(from + t * USED + i) % experts] as u32).collect::<Vec<u32>>())).collect::<Vec<u8>>());
     let runs: Vec<(usize, Vec<Buffer>)> = [1, MOST].into_iter().map(|count| (count, (0..experts / USED / count).map(|k| window(k * USED * count, count)).collect())).collect();
     let xin = gpu.weights(bytes(&crate::cpu::floats(MOST * cols, 3)));
     let (act, mix) = (gpu.storage((MOST * 12 * ff * 4) as u64), gpu.storage((MOST * cols * 4) as u64));
-    let passes = gpu.device.features().contains(wgpu::Features::SUBGROUP);
     let few = kk::fewer_threads();
-    println!("gate and up {}, down {}; {:.2} and {:.2} MB for a position's 8 picks; {rounds} rounds, us a layer at the median and the best; what is not marked zeroed leaves workgroup memory as it was", kinds[0].name(), kinds[2].name(), (USED * 32 * layout.gate) as f64 / 1e6, (USED * (layout.bytes() - 32 * layout.gate)) as f64 / 1e6);
-
-    // The candidates: as built and the load's shapes, with workgroup memory zeroed as the engine has it and without; kquant_wide's.
-    let shapes = |part: &str, all: &[&str]| -> Vec<Wide> {
-        let own: Vec<Wide> = asked.iter().filter_map(|a| a.strip_prefix(part)).map(|a| a.parse().expect("a shape")).collect();
-        let all = if asked.is_empty() { all.iter().map(|s| s.parse().expect("a shape")).collect() } else { own };
-        all.into_iter().filter(|w: &Wide| !w.passes() || passes).collect()
-    };
-    let (mut ins, mut outs) = (vec![], vec![]);
-    for clear in [true, false] {
-        let name = |what: &str| format!("{what}{}", if clear { ", zeroed" } else { "" });
-        ins.push((name("as built"), kk::experts_in_together(kinds[0]), clear, kk::ROWS_IN));
-        let (source, rows) = kk::experts_in_sized(kinds[0], cols, ff, true);
-        ins.push((name("0.1.14's, fewer threads"), kk::together(&source), clear, rows));
-        outs.push((name("as built"), kk::experts_out(kinds[2]), clear, kk::ROWS_OUT));
-        let (source, rows) = kk::experts_out_sized(kinds[2], ff, true);
-        outs.push((name("0.1.14's, fewer threads"), source, clear, rows));
-    }
-    for (i, w) in shapes("in:", &IN).into_iter().filter(|w| kk::fits(cols / 32, w.threads) && ff % w.rows_a_group() == 0).enumerate() {
-        let source = kw::experts_in(kinds[0], cols, w, true);
-        ins.push((w.to_string(), source.clone(), false, w.rows_a_group()));
-        if i == 2 {
-            ins.push((format!("{w}, zeroed"), source, true, w.rows_a_group()));
-        }
-    }
-    for w in shapes("out:", &OUT).into_iter().filter(|w| kk::fits(ff / 32, w.threads) && cols % w.rows == 0) {
-        outs.push((w.to_string(), kw::experts_out(kinds[2], ff, w), false, w.rows));
-    }
-    let t0 = std::time::Instant::now();
-    let (mut ins, mut outs) = (compiled(&gpu, &constants, ins), compiled(&gpu, &constants, outs));
-    println!("  ({} kernels compiled in {:.1} s)", ins.len() + outs.len(), t0.elapsed().as_secs_f64());
-
-    // The bits: every position's act and mix in the first window of 8, against the kernel as built's.
     let bind_in = |k: &ComputePipeline, r: &Buffer, hot: &Buffer| gpu.bind(k, &[r, hot, &xin, &act]);
     let bind_out = |k: &ComputePipeline, r: &Buffer, hot: &Buffer| gpu.bind(k, &[r, hot, &act, &mix]);
     let in_grid = |c: &Candidate, count: usize| (USED as u32, count as u32, (ff / c.rows) as u32);
     let out_grid = |c: &Candidate, count: usize| ((cols / c.rows) as u32, count as u32, 1);
-    let first = &runs[1].1[0];
-    let act_of = |c: &Candidate| read_back(&gpu, &[(&c.kernel, &bind_in(&c.kernel, first, &hot), in_grid(c, MOST))], &act, MOST * 12 * ff);
-    let want = act_of(&ins[0]);
-    let same: Vec<bool> = ins.iter().map(|c| act_of(c) == want).collect();
-    ins.iter_mut().zip(same).for_each(|(c, s)| c.same = s);
-    act_of(&ins[0]);
-    let mix_of = |c: &Candidate| read_back(&gpu, &[(&c.kernel, &bind_out(&c.kernel, first, &hot), out_grid(c, MOST))], &mix, MOST * cols);
-    let want = mix_of(&outs[0]);
-    let same: Vec<bool> = outs.iter().map(|c| mix_of(c) == want).collect();
-    outs.iter_mut().zip(same).for_each(|(c, s)| c.same = s);
-
-    // Each alone, for either length of run.
     type Grid<'a> = &'a dyn Fn(&Candidate, usize) -> (u32, u32, u32);
     type Bind<'a> = &'a dyn Fn(&ComputePipeline, &Buffer, &Buffer) -> BindGroup;
     let time = |all: &[Candidate], bind: Bind, grid: Grid| -> Vec<[(f64, f64); 2]> {
@@ -141,21 +97,6 @@ pub fn wide(path: &Path, rounds: usize, asked: &[String]) {
             println!("  {:<42} {:>8.1} {:>7.1} {:>10.1} {:>7.1}{}", c.name, t[0].0, t[0].1, t[1].0, t[1].1, if c.same { "" } else { "   NOT THE BITS" });
         }
     };
-    let t_in = time(&ins, &bind_in, &in_grid);
-    show("gate and up", &ins, &t_in);
-    let t_out = time(&outs, &bind_out, &out_grid);
-    show("down and the weighted sum", &outs, &t_out);
-    let best = |all: &[Candidate], t: &[[(f64, f64); 2]]| (0..all.len()).filter(|&c| all[c].same).min_by(|&a, &b| (8.0 * t[a][0].0 + t[a][1].0).total_cmp(&(8.0 * t[b][0].0 + t[b][1].0))).expect("the kernel as built");
-    let (bi, bo) = (best(&ins, &t_in), best(&outs, &t_out));
-    println!("the fastest by both lengths: gate and up {}, down {}", ins[bi].name, outs[bo].name);
-    // The same among the shapes KEYHOLE_KQ_SHAPE takes, as it takes them.
-    let shape = |all: &[Candidate], t: &[[(f64, f64); 2]]| {
-        let named: Vec<usize> = (0..all.len()).filter(|&c| all[c].same && all[c].name.parse::<Wide>().is_ok()).collect();
-        named.into_iter().min_by(|&a, &b| (8.0 * t[a][0].0 + t[a][1].0).total_cmp(&(8.0 * t[b][0].0 + t[b][1].0)))
-    };
-    if let (Some(i), Some(o)) = (shape(&ins, &t_in), shape(&outs, &t_out)) {
-        println!("KEYHOLE_KQ_SHAPE={}+{}", ins[i].name, outs[o].name);
-    }
 
     // What a kernel's parts cost: one left out, so not the bits.
     if asked.is_empty() && kinds[0] == keyhole_engine::kquants::Kq::Iq4xs {
@@ -184,15 +125,40 @@ pub fn wide(path: &Path, rounds: usize, asked: &[String]) {
             ("  without its reads of the codes", cut(&shared, codes, no_codes), 8),
             ("  without either", cut(&without(&shared), levels, no_levels), 8),
         ]
-        .map(|(name, source, rows)| (name.to_string(), source, false, rows));
+        .map(|(name, source, rows)| (name.to_string(), source, rows));
         let parts = compiled(&gpu, &constants, parts.into());
         let t = time(&parts, &bind_in, &in_grid);
         show("gate and up with a part left out", &parts, &t);
     }
 
     // The layer's 8 picks in the step's order, over copies of the layer in more and more of VRAM.
-    let mut pairs = vec![(0, 0), (1, 1), (3, 3), (bi, bo)];
-    pairs.dedup();
+    let shaped = |part: &str, s: &Option<String>, down: bool| -> (String, String, usize) {
+        match s.as_deref().filter(|s| !s.is_empty()) {
+            None if down => {
+                let (source, rows) = kk::experts_out_sized(kinds[2], ff, false);
+                ("as built".into(), source, rows)
+            }
+            None => ("as built".into(), kk::together(&kk::experts_in_sized(kinds[0], cols, ff, false).0), kk::ROWS_IN),
+            Some(s) => {
+                let w: kw::Wide = s.parse().expect("a shape");
+                match down {
+                    true => (format!("{part}{s}"), kw::experts_out(kinds[2], ff, w), w.rows),
+                    false => (format!("{part}{s}"), kw::experts_in(kinds[0], cols, w, true), w.rows_a_group()),
+                }
+            }
+        }
+    };
+    let (few_in, few_rows_in) = kk::experts_in_sized(kinds[0], cols, ff, true);
+    let (few_out, few_rows_out) = kk::experts_out_sized(kinds[2], ff, true);
+    let load = |down: bool| kw::of_card(gpu.vendor).parse::<kw::Asked>().expect("a card's own").of(if down { kinds[2] } else { kinds[0] }, down).map(|w| w.to_string());
+    let ins = compiled(&gpu, &constants, vec![shaped("", &None, false), ("0.1.14's, fewer threads".into(), kk::together(&few_in), few_rows_in), shaped("", &load(false), false), shaped("", &bi, false)]);
+    let outs = compiled(&gpu, &constants, vec![shaped("", &None, true), ("0.1.14's, fewer threads".into(), few_out, few_rows_out), shaped("", &load(true), true), shaped("", &bo, true)]);
+    let mut pairs: Vec<(usize, usize)> = vec![];
+    for p in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+        if !pairs.iter().any(|q| ins[q.0].name == ins[p.0].name && outs[q.1].name == outs[p.1].name) {
+            pairs.push(p);
+        }
+    }
     let one = hot.size();
     let room = gpu.vram().map_or(0, |(budget, used)| budget.saturating_sub(used + 3_000_000_000) / one) as usize;
     let mut held: Vec<(Buffer, ash::vk::DeviceMemory)> = vec![];
@@ -205,7 +171,7 @@ pub fn wide(path: &Path, rounds: usize, asked: &[String]) {
     }
     gpu.wait();
     let hots: Vec<&Buffer> = std::iter::once(&hot).chain(held.iter().map(|h| &h.0)).collect();
-    println!("gate, up and down in a step's order, 40 layers one after another, us a layer at the median and the best (the load's choice on this card: {})", [(kinds[0], false), (kinds[2], true)].map(|(kq, down)| kw::shape(gpu.vendor, kq, down).map_or(if few { "0.1.14's".to_string() } else { "as built".into() }, |w| w.to_string())).join("+"));
+    println!("gate, up and down in a step's order, 40 layers one after another, us a layer at the median and the best (the load's choice on this card: {})", [(kinds[0], false), (kinds[2], true)].map(|(kq, down)| kw::of_card(gpu.vendor).parse::<kw::Asked>().expect("a card's own").of(kq, down).map_or(if few { "0.1.14's".to_string() } else { "as built".into() }, |w| w.to_string())).join("+"));
     println!("{:<44} {:>16} {:>18}", "", "1 position", "8 positions");
     let mut spans: Vec<usize> = [1, 8, 20].into_iter().filter(|&n| n < hots.len()).collect();
     spans.push(hots.len());

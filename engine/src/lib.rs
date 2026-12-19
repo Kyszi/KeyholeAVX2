@@ -9,6 +9,8 @@
 //! - `gpu`: the Vulkan device
 //! - `calls`: kernels recorded past wgpu, for a chain's draft steps
 //! - `step_shapes`: with KEYHOLE_STEP_SHAPES, other shapes for a step's and a short run's kernels
+//! - `tune`: which kernel shapes a load takes (this card's tune, its family's, its maker's), and `engine tune`, which finds this card's own
+//! - `search`: the search for a card's fastest shapes of a model's kernels, against the shapes a load takes without one
 //! - `mma`: kernels on the card's matrix units, written as SPIR-V by the engine itself, for a long piece's products
 //! - `kernels`: the GPU kernels of the experts in VRAM, and the layout of packed weights in VRAM
 //! - `sampling`: the next token from the logits, from a seeded generator
@@ -48,6 +50,7 @@ pub mod qwen4_kernels;
 pub mod qwen4_vision;
 pub mod sampling;
 pub mod scores;
+pub mod search;
 pub mod server;
 pub mod simd;
 pub mod sources;
@@ -55,4 +58,5 @@ pub mod step_shapes;
 pub mod store;
 pub mod tokenizer;
 pub mod tiers;
+pub mod tune;
 pub mod unroll;

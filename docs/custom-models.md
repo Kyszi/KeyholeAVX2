@@ -102,8 +102,11 @@ model's shape and which model of the catalog it is of (`family`), where its n-gr
 missing, the tensors the load would repack, whether the file holds every setting and tensor the load reads in a packing
 it reads, its tokenizer (a pre-tokenizer the engine knows) and the chat format's special tokens, the head the flags
 choose or why each one tried does not fit, whether a vision file is the model's, whether a warm-up trace given with
-`--warm` is of this model, and the values of `serve`'s flags given after the model. It ends with status 1 where a start
-would stop. With `--json` it is one object, for the app. `serve` and `chat` make the same checks before they load, so a
+`--warm` is of this model, the values of `serve`'s flags given after the model, and the kernel shapes a load would take
+on this PC's card ([setup.md](setup.md#tune-for-this-card)): in its JSON `tune` (the state `/health` says), `tune_entry`
+(the tune file's entry of this card and model that the load's rule finds, as the file holds it: its date, driver, verdict
+and shapes; null where there is none) and `tune_covers` (false for a file a tune does not cover). It ends with status 1
+where a start would stop. With `--json` it is one object, for the app. `serve` and `chat` make the same checks before they load, so a
 wrong input ends a start in a second, its file or flag named, not after the load.
 
 ## The server's name for the model

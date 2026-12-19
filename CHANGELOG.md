@@ -4,6 +4,14 @@
 
 ### The app (`app/`)
 
+- **A new look.** The app's colours follow the banner: a teal-black ground, rules of one grey and orange for what acts
+  (in the light look a darker orange on a warm white, for its contrast). The mark is the banner's: a memory tile with
+  two corners clipped and the keyhole cut out of it, at the head of the left bar, on an empty conversation, and as the
+  window's and the page's icon. The places, **Chat**, **Engine**,
+  **Models** and **Settings**, are tabs in the top bar, each with its sign (the signs alone in a narrow window), and the
+  left bar opens with Keyhole's mark, name and version, then **New chat** in the accent. Every text keeps a contrast of
+  5:1 or more on the dark grounds; the 118 pictures of `node app/tests/preview.mjs` report no contrast under 4.5.
+
 - **Swift-Qwen4-35B-A3B, a model of its own.** ukisai's fine-tune of Qwen4-35B-A3B is on the Models screen after the
   uncensored copy, with the stock card's files but the one made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL,
   Q5_K_XL and Q6_K_XL, each unsloth's recipe of that packing by its header, pinned to the repository's revision and
@@ -27,9 +35,60 @@
   the flag the lines on standard error stay as they were, those into a pipe every 2 s instead of every 10, and a pull
   also says which of the extras it uses are here already
   ([docs/other-tools.md](docs/other-tools.md#the-progress-of-a-pull-as-json-lines)).
+- **Tune for this card, in the app.** Where a tune can matter, the Start page says so in one line under the file
+  chosen: this card has no tuned kernel shapes for it (**Tune for this card**, a few minutes), or its tune is
+  unverified since the driver changed (**Re-check**, under a minute); a card with a built-in set, or one tuned or checked,
+  is told nothing, and nothing pops up. Settings has **Tune this card** for every card: the state in one line (built-in,
+  tuned on a date with its gains, checked, unverified, not tuned), **Tune**, **Re-check** and **Forget**. The state is
+  the engine's: the running engine's `tune`, else `engine inspect` of each of Qwen4-35B-A3B's files here. A tune runs as
+  Measure this PC does: the engine stopped first and started again after, the rig held, one line of progress with
+  **Stop** (nothing changes), then the verdict in a sentence and **Share on GitHub**, a filled-in issue under the new
+  "Tune result" template (the card and its PCI numbers, its driver, the system, the file, the verdict, the shapes kept;
+  every absolute path in the engine's words put as a stand-in, no name). Refused at once while another job holds the rig,
+  and on a laptop's battery (on Linux a wireless mouse's battery does not count, a USB-C charger does); the progress is
+  written in place, so a field being typed in keeps its text ([docs/app.md](docs/app.md#tune-for-this-card)).
+- **Tune for this card, in `keyhole-cli`.** `keyhole-cli tune [NAME]` runs the engine's tune of a file with its drafting
+  head, warm-up and switches as a start takes them, at a context of 32,768 (without NAME, the file the app would
+  start): with the engine stopped (refused while one answers or another job holds the rig, and on a laptop's battery),
+  its progress on standard error or, with `--json`, the engine's lines passed through as they are, and each failure of
+  its own (a refusal, a file not here, an engine that ended without saying why) as an `error` line too; `--check` and
+  `--forget` as the engine's; `--share` prints the run's report and the link that opens GitHub's form for a new issue
+  with it, under a new "Tune result" template. `keyhole-cli serve` passes the engine's `tune:` line through as it is
+  ([docs/other-tools.md](docs/other-tools.md#a-program-that-starts-the-engine-itself)).
+- **Measure this PC says which kernel shapes ran**: its report has a line "Kernel shapes" (this card's own tune, the
+  defaults a tune found best, the card family's built-in set, or the defaults with the reason the load gave), so that
+  shared numbers compare.
 
 ### The engine (`engine/`)
 
+- **`engine inspect --json` says the tune file's entry** (`tune_entry`: the entry of this card and model that the load's
+  rule finds, its date, driver, verdict and shapes as the file holds them) and whether a tune covers the file at all
+  (`tune_covers`), beside the state it said (`tune`): the app's account of a tune comes from them.
+- **Tune for this card: `keyhole-engine tune MODEL`.** A card's fastest kernel shapes differ by card and driver (an
+  RTX 3090 wrote 41 to 60% faster with its own than with the RX 7900 GRE's). A load now takes, in order: this card's
+  tune of the model from the tune file, a built-in set by the card's PCI device (the RX 7900 GRE's family, the RTX
+  3090's), its maker's set, or the kernels as built; the shapes are a value of the loaded model, no longer of the
+  process. `tune` searches the kernels that make most of the GPU's time (the search moved from `kbench writes`, `reads`
+  and `kqwide` into the engine, which kbench now calls), then loads the model with the defaults and the proposals and
+  runs a fixed session on the GPU's clock: every third piece of its prompts read by the defaults, the proposals and the
+  defaults again from the same position, the reply's passes by the three in turn. Writing and reading are each kept
+  where the gain less its noise (the half width of its interval, from the runs' own spread) is 2% or more, and settled
+  as no gain where the gain and its noise come to less than 2%; where a part is neither, the session goes on a round
+  at a time until both are decided (at most four times its rounds, or three minutes), and only a part still undecided
+  then leaves the file as it was ("could not tell"). The session's tokens and every layer's numbers must be the same
+  under both. `--check` judges a saved tune again after a
+  driver update, `--forget` drops it, `--json` says the progress as JSON lines. On the RX 7900 GRE a run took 57 s and
+  found the defaults best (writing -0.1%, reading -1.4%, the noise 0.3% and 0.4%); judged against the kernels as built,
+  AMD's sets saved 7.0% of writing's GPU time and 10.4% of reading's ([results/tune.md](results/tune.md)). Where a card
+  has no built-in set and no tune of the model, or its tune was made with another driver or other defaults, the load
+  says so in one line and `engine inspect` as a warning (only for the files a tune covers: Qwen4-35B-A3B's in K-quants
+  or IQ4_XS); `GET /health` and `/v1/models` say `"tune"`. `KEYHOLE_TUNED=0` leaves the file out
+  ([docs/setup.md](docs/setup.md#tune-for-this-card)). A new tune's first load runs a piece, a short run and a pass with
+  it before its crash marker goes, so that a tune whose kernels end the process stays off by itself. The search's time
+  is bounded (`--search-s`, 240 s), a card with too little free memory is told so first, a stop (Ctrl+C, SIGTERM or the
+  stop file) reaches the process that runs and changes nothing, and the tune's processes end with it. Stood in for on
+  this PC as a card of no known family, and as one whose defaults are the kernels as built (where the tune kept 37
+  shapes: writing +6.9%, reading +9.6%), and run on UD-Q4_K_M's several packings. The gates print what they printed.
 - **Fewer GPU resets on Linux when the card fills during a pass.** amdgpu could evict one of the engine's buffers while
   its GPU work waited for the CPU, and reset the GPU after 10 s (`ring gfx_0.0.0 timeout`); the engine then spun on a
   core. On Linux the VRAM budget now counts the memory amdgpu moved out of VRAM for other programs (a load right after

@@ -8,7 +8,7 @@
 //!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
 //!                               conversation by its window read one of them), and with `keyhole`: {context: the
 //!                               same, pictures: whether pictures are seen, ...}
-//!   GET  /health                 whether the model is loaded and whether a request is with it
+//!   GET  /health                 whether the model is loaded and whether a request is with it, and where its kernel shapes came from
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
 //!
 //! The two GETs are answered while a reply is written too, and while the model loads `/health` says so (`door.rs`).
@@ -414,7 +414,7 @@ impl Server {
             eprintln!("  other devices of the network: the same under this PC's address there, port {}, with the key of KEYHOLE_LAN_KEY as the API key", door.at.port());
         }
         self.park_said();
-        door.loaded(self.models());
+        door.loaded(self.models(), self.m.tune.word());
         while let Some(asked) = door.next() {
             self.moments.accepted = Some(self.moments.ended.map_or(asked.taken, |ended| ended.max(asked.taken)));
             self.moments.handled = Some(Instant::now());
@@ -435,7 +435,8 @@ impl Server {
     /// The answer to GET /v1/models, the same for as long as the model is served.
     fn models(&self) -> String {
         // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+        // `tune`: where the load's kernel shapes came from (crate::tune::State: tuned, checked, built-in, unverified, none).
+        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head())), ("tune", self.m.tune.word().into())]);
         if let Json::Object(fields) = &mut own {
             fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
         }

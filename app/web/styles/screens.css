@@ -252,3 +252,23 @@
 .update-bar.busy > span { width: 30%; animation: sweep 1.2s ease-in-out infinite; }
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 @media (prefers-reduced-motion: reduce) { .update-bar.busy > span { animation: none; width: 100%; opacity: 0.5; } .update-bar > span { transition: none; } }
+
+/* Tune for this card (screens/tune.js): the Start page's one line under the file, the Settings screen's row, and a run's
+   progress, question or verdict under either; Share and Copy on a line of their own. */
+.tune-line { margin: 4px 0 0; }
+.tune-line > p { margin: 0 0 4px; }
+.tune-run { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 0; }
+.tune-run > span { min-width: 0; overflow-wrap: anywhere; }
+.tune-run.notice { display: block; }
+.tune-verdict { margin: 4px 0 0; }
+.tune-verdict > p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.tune-verdict b { color: var(--text); font-weight: 600; }
+.tune-share { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.tune-share .btn { text-decoration: none; }
+.tune-verdict .tiny { font-size: var(--tiny); }
+.tune-ask { margin: 4px 0 0; color: var(--second); }
+.tune-said { margin: 4px 0 0; color: var(--muted); }
+.tune-said.bad { color: var(--bad); }
+.setting.kind-tune .setting-control { flex-wrap: wrap; justify-content: flex-end; }
+.tune-under { grid-column: 1 / -1; }
+.tune-under:empty { display: none; }

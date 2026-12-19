@@ -515,6 +515,7 @@ mod commands; // the engine's commands
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
+mod twin; // two sets of kernel shapes in one load, run in turn (engine tune's verdict)
 
 use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
 use encode::{chosen, enc, Ahead, Enc, Made, dispatch};
@@ -706,7 +707,7 @@ const MASK: u64 = 64;
 const MASKS: u64 = 256;
 
 /// How a run's number of positions enters a kernel's grid of workgroups.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Per {
     None, // the kernel walks the positions itself
     X,    // one workgroup a position in x
@@ -743,6 +744,7 @@ enum Per {
 /// weights if it is a product (`time_gpu`), and a product's kernels for more than one position
 /// (`Product`): each for runs of up to so many positions, with its grid,
 /// whose x is the positions a workgroup takes; `dispatch` takes the first that serves the run.
+#[derive(Clone)]
 struct Job {
     kernel: usize,
     bind: BindGroup,
@@ -750,6 +752,39 @@ struct Job {
     per: Per,
     bytes: u64,
     batch: Option<Vec<(usize, usize, BindGroup, [u32; 3])>>,
+    /// Where the load holds a second set of kernel shapes (`Qwen4::use_shapes`, crate::tune) and this job is another in
+    /// it: the job as that set has it, which `swap` puts in its place.
+    alt: Option<Box<Job>>,
+}
+
+/// A descriptor of a load's kernels for each of its two sets of shapes (`Qwen4::use_shapes`): the first set's, then the
+/// second's, the same as the first's where the load holds one set.
+type Two<T> = [T; 2];
+
+/// `f` of each set (0 and 1): of the second only where the load holds two (`two`), else the first's again.
+fn both<T: Clone>(two: bool, mut f: impl FnMut(usize) -> T) -> Two<T> {
+    let first = f(0);
+    let second = if two { f(1) } else { first.clone() };
+    [first, second]
+}
+
+/// Whether two jobs run the same kernels on the same grids for every length of run.
+fn same(a: &Job, b: &Job) -> bool {
+    let runs = |j: &Job| j.batch.as_ref().map(|many| many.iter().map(|m| (m.0, m.1, m.3)).collect::<Vec<_>>());
+    (a.kernel, a.grid, a.per) == (b.kernel, b.grid, b.per) && runs(a) == runs(b)
+}
+
+/// The jobs of the first set of shapes, `a`, each with the second's, `b`, beside it where that differs (`Job::alt`):
+/// where one list is the longer (one set has a kernel that does what several do, `Job::but`), the other's places past
+/// its end hold those jobs never run (`Job::never`), so that both lists have the same places.
+fn union(mut a: Vec<Job>, mut b: Vec<Job>) -> Vec<Job> {
+    for i in a.len()..b.len() {
+        a.push(b[i].clone().never());
+    }
+    for i in b.len()..a.len() {
+        b.push(a[i].clone().never());
+    }
+    a.into_iter().zip(b).map(|(a, b)| if same(&a, &b) { a } else { a.or(Some(b)) }).collect()
 }
 
 /// A product's kernels (qwen4_kernels.rs PRODUCT): a step's, a row and a position a
@@ -764,7 +799,7 @@ struct Job {
 /// it 2.3 ms of a run of 2's layers up to their picks, against a step's (`kbench step`: the
 /// hc_attn and hc_ffn products, 4.10 ms for 1.79). Each position's sums are the same in every
 /// kernel of a product (qwen4_kernels.rs PRODUCT), so the bits are too.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Product {
     step: usize,
     pair: usize,
@@ -784,9 +819,9 @@ struct Product {
     shapes: [Option<(usize, [u32; 3])>; 5],
 }
 
-/// The shapes chosen for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
+/// The shapes `set` has for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
 /// (`Product::shapes`).
-fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, format: &str, rows: usize, cols: usize) -> [Option<(usize, [u32; 3])>; 5] {
+fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize) -> [Option<(usize, [u32; 3])>; 5] {
     let (source, period): (fn(k::Tile) -> String, usize) = match format {
         "q8" => (k::q8_as, k::period(cols / 4)),
         "q4" => (k::q4_as, k::period(cols / 8)),
@@ -794,7 +829,7 @@ fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str
     };
     let mut made: Vec<(k::Tile, usize)> = vec![];
     crate::step_shapes::LENGTHS.map(|length| {
-        let tile: k::Tile = crate::step_shapes::of(&format!("{format}:{rows}x{cols}"), length)?;
+        let tile: k::Tile = set.step.shape(&format!("{format}:{rows}x{cols}"), length)?;
         let kernel = match made.iter().find(|m| m.0 == tile) {
             Some(m) => m.1,
             None => {
@@ -836,10 +871,10 @@ fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>
 }
 
 /// The shared expert's activation and down product of `rows` rows by `cols` in one kernel (k::glu_as), for the runs
-/// with a shape of it (step_shapes.rs `fused`).
-fn glu(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, q8: bool, rows: usize, cols: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
+/// with a shape of it in `set` (step_shapes.rs `fused`).
+fn glu(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, q8: bool, rows: usize, cols: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
     let period = k::period(cols / if q8 { 4 } else { 8 });
-    crate::step_shapes::fused(&format!("glu{}:{rows}x{cols}", if q8 { 8 } else { 4 }), |tile: k::Tile| {
+    set.step.fused(&format!("glu{}:{rows}x{cols}", if q8 { 8 } else { 4 }), |tile: k::Tile| {
         (make(kind, (k::glu_as(q8, tile), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)])), tile.grid(rows, period))
     })
 }
@@ -852,14 +887,14 @@ fn run_rows() -> usize {
 }
 
 /// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel on the
-/// card's matrix units (crate::mma) as well; with a shape for such rows in KEYHOLE_READ_SHAPES the
+/// card's matrix units (crate::mma) as well; with a shape for such rows among `set`'s read shapes the
 /// batch's in that shape, where the units do not take the piece: the same bits (crate::kquant_reads).
-fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, units: bool, rows: usize, cols: usize) -> Product {
+fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, units: bool, rows: usize, cols: usize) -> Product {
     use crate::kquant_reads as reads;
     let period = k::period(cols / 4);
-    let shapes = product_shapes(make, "Q8_0 products", "q8", rows, cols);
+    let shapes = product_shapes(make, set, "Q8_0 products", "q8", rows, cols);
     let mut p = product_in(make, "Q8_0 products", k::q8, rows, cols, period, shapes);
-    if let Some(shape) = reads::product_shape("q8", cols) {
+    if let Some(shape) = reads::product_shape(set.read.as_ref(), "q8", cols) {
         let batch = make("Q8_0 products", (reads::product_q8(cols, shape), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
         p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
     }
@@ -921,6 +956,31 @@ fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)
 }
 
 impl Job {
+    /// This job, with `other` beside it as the load's second set of shapes has it (`alt`), where there is one.
+    fn or(mut self, other: Option<Job>) -> Job {
+        self.alt = other.map(Box::new);
+        self
+    }
+
+    /// The second set's job in this one's place, and this one beside it (`Qwen4::use_shapes`).
+    fn swap(&mut self) {
+        if let Some(alt) = self.alt.take() {
+            let was = std::mem::replace(self, *alt);
+            self.alt = Some(Box::new(was));
+        }
+    }
+
+    /// The same job, never run: every grid of it without workgroups (`dispatch` passes it by). Where one set of shapes
+    /// has a kernel that does what several do (`Job::but`) and the other does not, the other's place holds this.
+    fn never(mut self) -> Job {
+        self.grid[1] = 0;
+        self.per = Per::None;
+        if let Some(many) = &mut self.batch {
+            many.iter_mut().for_each(|m| m.3[1] = 0);
+        }
+        self
+    }
+
     fn groups(&self, count: usize) -> [u32; 3] {
         let mut g = self.grid;
         match self.per {
@@ -966,6 +1026,7 @@ impl Job {
     /// low-rank step, up product and output). A product's grids for those runs hold no
     /// workgroups (`dispatch` passes them by); another job's positions go in y (Per::Long).
     fn long(mut self) -> Job {
+        self.alt = self.alt.map(|a| Box::new(a.long()));
         match &mut self.batch {
             Some(many) => {
                 self.grid[1] = 0;
@@ -1220,6 +1281,12 @@ pub struct Qwen4 {
     stages: [std::sync::OnceLock<(Buffer, usize)>; 2],
     pipes: Vec<ComputePipeline>,
     kinds: Vec<&'static str>, // [pipeline]: what it computes, for `time_gpu`
+    /// The shapes of this load's kernels (crate::tune): one set, or two where `engine tune` asked for a second
+    /// (`use_shapes`, twin.rs); which runs now; and where the first came from: this card's tune, its family's built-in
+    /// set or none (`tune`, as /health and /v1/models say it).
+    shapes: Vec<crate::tune::Set>,
+    shapes_now: usize,
+    pub tune: crate::tune::State,
     labels: Vec<String>,      // [pipeline]: its constants, for `time_gpu`
     layer: Vec<Layer>,
     output: Vec<Job>,

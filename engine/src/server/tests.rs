@@ -215,14 +215,14 @@ fn the_door_answers_while_the_model_loads_and_works() {
     let models = std::thread::spawn(move || get("/v1/models"));
     wait();
     assert!(!models.is_finished());
-    door.loaded("the model".into());
+    door.loaded("the model".into(), "built-in");
     assert!(models.join().unwrap().ends_with("\r\n\r\nthe model"));
-    assert!(get("/health").ends_with(r#"{"status":"ok","busy":false}"#), "{}", get("/health"));
+    assert!(get("/health").ends_with(r#"{"status":"ok","busy":false,"tune":"built-in"}"#), "{}", get("/health"));
     // A request is with the model, and what needs none is answered all the same.
     let _chat = post("/v1/chat/completions");
     let asked = door.next().unwrap();
     assert!(matches!(asked.to, To::Chat) && asked.body == b"{}");
-    assert!(get("/health").ends_with(r#"{"status":"ok","busy":true}"#), "{}", get("/health"));
+    assert!(get("/health").ends_with(r#"{"status":"ok","busy":true,"tune":"built-in"}"#), "{}", get("/health"));
     assert!(get("/v1/models?of=it").starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(get("/v1/nothing").starts_with("HTTP/1.1 404 "));
     assert!(ask(at, "GET /health HTTP/1.1\r\nHost: evil.example\r\n\r\n").starts_with("HTTP/1.1 403 "));
@@ -257,7 +257,7 @@ fn other_devices_are_let_in_on_this_pcs_addresses_as_they_change() {
     let on = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.2", "not an address", "0.0.0.0", "127.0.0.2"]}"#);
     assert!(on.starts_with("HTTP/1.1 200 ") && on.ends_with(&format!(r#"{{"lan":true,"at":["{two}"],"refused":[]}}"#)), "{on}");
     assert!(open(two) && !open(three));
-    door.loaded("the model".into());
+    door.loaded("the model".into(), "built-in");
     assert!(ask(two, &format!("GET /health HTTP/1.1\r\nHost: {at}\r\n\r\n")).starts_with("HTTP/1.1 200 "));
     // The address changes: the old listener is ended at once, and its port is free again.
     let moved = lan(r#"{"key": "abcdefghijklmnop0123", "at": ["127.0.0.3"]}"#);

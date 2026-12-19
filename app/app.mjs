@@ -34,6 +34,7 @@ import { downloads, httpGet, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
 import { parts, watch as pcWatch } from "./pc.mjs";
 import { resets, wevtutil } from "./resets.mjs";
+import { tuner } from "./tune.mjs";
 import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as realFile, folder as real, launch, ownFiles, takes } from "./settings.mjs";
 
 /** The catalog as the page shows it: each model and its files, their packing, modes and flags, without the shards' hashes
@@ -251,6 +252,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // This PC's parts (pc.mjs), read once, for the panels.
     let pc = null;
     const reading = parts(engine).then(found => { pc = found; forgetEarlierFigures(); tell(); }, () => {}); // a start waits for it: its defaults are reckoned from it
+    reading.then(() => tunes.look()).catch(() => {}); // each file's tune, as a load would take it (tune.mjs), once this PC's defaults are known
     /** The context and the RAM stay "auto" (a context of 0, no RAM set) until the person sets them: each start reckons
      *  them from its own file and this PC (fit.mjs), and the Start page shows that file's figures before it is started.
      *  Earlier versions settled them at the first open from the settings' mode, Flash-Next's before any file was chosen,
@@ -320,7 +322,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     if (trouble) hooks.say(`app: the settings file could not be taken whole: ${trouble.why}; it is kept as ${path.basename(trouble.kept)}`);
     const view = () => ({ phase, holder, why, lanNear, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), tune: tunes.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     // Where the network's other devices reach the engine started last, the key they need, and this PC's addresses they
     // are let in on and those left closed to them (engine/lan.mjs); `lanTold`, the addresses that engine was last given.
@@ -396,14 +398,14 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // they were made from the earlier one. The SHA-256 the app reads of files whose release it must know are kept
     // beside the settings (sums.json).
     const modelsFolder = () => { const named = settings.get().models; return named ? (path.isAbsolute(named) ? named : path.join(repo, named)) : path.join(repo, "models"); };
-    const fetched = downloads({ folder: modelsFolder, tell: () => tell(), done: (id, how) => { if (how?.updated) remake(id); look(); }, say: line => hooks.say(line), get,
+    const fetched = downloads({ folder: modelsFolder, tell: () => tell(), done: (id, how) => { if (how?.updated) remake(id); look(); tunes.look(); }, say: line => hooks.say(line), get,
         running: () => !!child || starting() || phase === "stopping", sums: path.join(path.dirname(settings.file), "sums.json") });
     const remake = id => {
         for (const m of ITEMS.filter(i => i.from === id && i.shards.every(s => present(modelsFolder(), i, s)))) {
             try { makes.start(m.id, { again: true }); } catch (e) { hooks.say(`models: ${m.id} was not made again from ${id}'s newer release: ${e.message}`); }
         }
     };
-    const makes = maker({ folder: modelsFolder, root: repo, engine, tell: () => tell(), running: () => !!child || starting() || phase === "stopping", done: () => look(), say: line => hooks.say(line), kept: (file, sha) => fetched.keep(file, sha), older: id => fetched.older(id) });
+    const makes = maker({ folder: modelsFolder, root: repo, engine, tell: () => tell(), running: () => !!child || starting() || phase === "stopping" || tunes.busy(), done: () => { look(); tunes.look(); }, say: line => hooks.say(line), kept: (file, sha) => fetched.keep(file, sha), older: id => fetched.older(id) });
     /** Each start's word with what a start of it would lack now (app/engine/modes.mjs): why it cannot start, the extras
      *  it would go without, and the ones made on this PC that would make it faster. */
     const startsNow = () => Object.fromEntries(STARTS.map(s => {
@@ -426,15 +428,21 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // "Measure this PC" (bench.mjs): each run as a start of the file would be at the README's context, this PC's settings
     // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
     // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json).
+    const measured = word => {
+        const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
+        delete given.env.KEYHOLE_LORA;
+        const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
+        return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra,
+            ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
+    };
     const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
-        running: () => !!child || starting() || phase === "stopping" || makes.busy(),
-        vars: word => {
-            const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
-            delete given.env.KEYHOLE_LORA;
-            const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
-            return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra,
-                ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
-        } });
+        running: () => !!child || starting() || phase === "stopping" || makes.busy() || tunes.busy(), vars: measured });
+    // "Tune for this card" (tune.mjs): the engine's tune of a start's file with its files, flags and switches as "Measure
+    // this PC" runs it (a context of 32,768, no LoRA adapter), with the engine stopped; and each file's tune as a load
+    // would take it, from `engine inspect`, for the Start page and the Settings screen.
+    const tunes = tuner({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), vars: measured,
+        running: () => !!child || starting() || phase === "stopping" || makes.busy() || bench.busy() });
+    let closing = false; // the host's end: a tune stopped then does not start the engine again
     // What this PC has (app/checks.mjs): before the first start (no load kept yet), after a start that failed, and
     // when the person asks. One look at a time.
     let checked = null;
@@ -660,13 +668,15 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         claudeOpen: () => !!terminal,
         /** The host's end: a Claude Code that is open keeps the engine until its terminal is closed; then it stops. */
         async end() {
+            closing = true; // first: a tune that ends meanwhile does not start the engine again
             await makes.stop(); // a file being made is not left half written, nor the engine making it running
             await bench.stop(); // nor a measurement's engine left running, or the rig held
+            await tunes.stop(); // nor a tune's
             if (terminal) { hooks.say("app: the window is closed; the engine stays until Claude Code's terminal is closed"); await new Promise(resolve => closed.push(resolve)); }
             return stop();
         },
         routes: {
-            "POST /api/app/check": () => { look(); return {}; },
+            "POST /api/app/check": () => { look(); tunes.look(); return {}; }, // this PC looked at again, each file's tune with it
             // The logs, opened on this PC: the engine's (results/cache/code.log), the last run's that did not close, or the
             // folder of the logs with the engine's selected. Only these: no path comes from the page.
             "POST /api/app/open-log": b => {
@@ -695,6 +705,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
             "POST /api/app/start": b => {
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
                 if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
+                if (tunes.busy()) throw refuse(409, "this card is being tuned: wait for it, or stop it");
                 if (child || starting() || phase === "stopping") throw refuse(409, "the engine runs: stop it first, or restart it");
                 if (hooks.busy()) throw refuse(409, "a reply is being written: stop it first");
                 begin(choose(b));
@@ -704,15 +715,36 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
             // Measure this PC (bench.mjs); with `stop`, the engine that serves is stopped first, the person's click asking for it.
             "POST /api/app/bench": async b => {
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
+                if (tunes.busy()) throw refuse(409, "this card is being tuned: wait for it, or stop it");
                 if (b.stop === true) await stop();
                 bench.start(String(b.word ?? ""));
                 return {};
             },
             "POST /api/app/bench-stop": async () => { await bench.stop(); return {}; },
             "POST /api/app/bench-save": () => ({ file: bench.save() }),
+            // Tune for this card (tune.mjs), or with `check` its saved tune judged again. An engine that runs is stopped
+            // first where the person's click asks for it (`stop`), and started again after with the file, mode, folder and
+            // model of one's own it ran, and the effort and context the settings say then (a start, which the settings
+            // keep as their start again); a reply being written is stopped with it only where the click says so too
+            // (`reply`).
+            "POST /api/app/tune": async b => {
+                if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
+                if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
+                const was = !!child || starting();
+                if (was && b.stop !== true) throw refuse(409, "the engine is running: stop it first");
+                if (was && hooks.busy() && b.reply !== true) throw refuse(409, "a reply is being written: stop it first");
+                const s = settings.get(), again = ran && { mode: ran.mode, effort: s.effort, context: s.context, folder: ran.folder, ...(ran.own && { own: ran.own.id }) };
+                await tunes.start(String(b.word ?? ""), { check: b.check === true,
+                    before: was ? () => stop() : null,
+                    after: was && again ? () => { if (!closing && !child && !starting() && phase !== "stopping") begin(choose(again)); } : null });
+                return {};
+            },
+            "POST /api/app/tune-stop": async () => { await tunes.stop(); return {}; },
+            "POST /api/app/tune-forget": async b => ({ said: await tunes.forget(String(b.word ?? "")) }),
             "POST /api/app/restart": b => {
                 if (makes.busy()) throw refuse(409, "a model file is being made: wait for it, or stop it");
                 if (bench.busy()) throw refuse(409, "this PC is being measured: wait for it, or stop it");
+                if (tunes.busy()) throw refuse(409, "this card is being tuned: wait for it, or stop it");
                 const choice = choose(b);
                 if (child || starting() || phase === "stopping") { next = choice; stop(); } else begin(choice);
                 return {};
@@ -731,6 +763,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
             "POST /api/app/settings": async b => {
                 const now = settings.set(b.set ?? {});
                 hooks.settings?.(now);
+                if (["switches", "models"].some(k => k in (b.set ?? {}))) tunes.look(); // a switch over the shapes, or another folder of files
                 if ("lan" in (b.set ?? {}) || "lanKey" in (b.set ?? {})) { await switchLan(); await lookNear().catch(() => {}); } // at once, where the engine runs
                 tell();
                 return { settings: settings.get() };

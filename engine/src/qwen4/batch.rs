@@ -1215,6 +1215,14 @@ impl Qwen4 {
     /// With KEYHOLE_TIMES, where a run's layers spent their time (`name` says which run).
     pub(super) fn piece_times(&mut self, p: &Part, name: &str) {
         let layers = self.layers;
+        // The piece's work on the GPU's clock (`Times::piece_work`): of a pair, its first piece's.
+        if let (Some(piece), 0) = (self.times.as_ref().and_then(|t| t.piece_pool), p.who) {
+            let s = self.gpu.stamped(piece, 4 * layers as u32);
+            let work: f64 = s.chunks_exact(4).map(|s| (s[1].saturating_sub(s[0]) + s[3].saturating_sub(s[2])) as f64 / 1e9).sum();
+            if let Some(t) = self.times.as_mut() {
+                t.piece_work += work;
+            }
+        }
         if let Some(t) = self.times.as_ref() {
             let [read, moves, hot, reads, pack, sent, cpu, late, pairs, room] = p.laps.map(|s| s / layers as f64);
             let [drive, settled] = p.split.map(|s| 1e3 * s / layers as f64);

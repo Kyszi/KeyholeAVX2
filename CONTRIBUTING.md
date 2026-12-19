@@ -73,7 +73,9 @@ its own way, and may round the last bits its own way: when the reference PC's we
 Qwen4-35B-A3B's 8-bit file moved, for release 0.1.16's engine as for a newer one, and those of
 unsloth's six files did not. Every pick and KL stayed, and a batch still gives a step's bits. The table has the newer
 driver's hashes; the older one's, which the records name, stand after them as "was". So before a
-hash that differs is taken for a fault, run the build before the change on the same PC. On an RX 9070 XT
+hash that differs is taken for a fault, run the build before the change on the same PC. A tune of the card
+([docs/setup.md](docs/setup.md#tune-for-this-card)) changes only shapes that give the same bits, so the gates print the
+same with it; `KEYHOLE_TUNED=0` leaves it out. On an RX 9070 XT
 under Linux a step and a batch of 9 or more gave two hashes ([results/linux.md](results/linux.md)). The CPU's AVX2 kernels give the AVX-512 kernels' bits:
 with `KEYHOLE_SIMD=avx2` on the reference PC, the gates of Flash-Next (46 tokens, the budget of 8,
 going back with the head) and of Qwen4-35B-A3B's 4-bit experts printed the hashes they print without

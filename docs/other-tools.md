@@ -245,12 +245,14 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 |---|---|
 | `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
 | `keyhole-cli pull NAME [--json]` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error, or with `--json` as JSON lines on standard output (below). Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
-| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
+| `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so. The engine's lines come through as it prints them, its `tune:` line among them where a tune could make this card faster ([setup.md](setup.md#tune-for-this-card)) |
+| `keyhole-cli tune [NAME] [--check \| --forget] [--json] [--share]` | this card's own kernel shapes for the file, kept where a session writes or reads faster with them than with the defaults: the engine's `tune` ([setup.md](setup.md#tune-for-this-card)) with the file's drafting head, warm-up and switches as `serve` takes them, at a context of 32,768 unless `--ctx` says another (a few minutes). `--check` judges a saved tune again after a driver update (under a minute), `--forget` takes it out (the defaults run). Without NAME, the file the app would start. Refused while an engine answers on the app's port or another job holds the rig, and on a laptop's battery. Its progress is short lines on standard error; with `--json` the engine's lines on standard output, every one passed through as it is (below), and a failure of the command's own (a refusal, a file that is not here, an engine that could not start or ended without its error line) written as an `error` line too, as the engine writes its own. Ctrl+C stops it and changes nothing. `--share` prints, after it, the report of the run and the link that opens GitHub's form for a new issue with it filled in (the "Tune result" template): the card, its driver, the system, Keyhole's version, the file, the verdict and the shapes kept, no path and no name |
 
 A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
 that before the app's setting, and that before this PC's own default. `--models DIR` names the folder of the models'
 files. `serve` ends with status 0 when it was asked to stop, and 1 when the engine ended by itself; ended hard, it leaves
 no engine behind: on Windows the engine ends with it, and elsewhere a watcher stops the engine about a second later.
+`tune` ends with status 0 when the tune ended, whatever it found, and 1 when it failed or was stopped.
 
 `list --json` gives `version`, `folder` (where the models' files are) and `models`, each with:
 
@@ -326,6 +328,31 @@ whose bytes are not the file's):
 
 Without `--json` the lines on standard error are as before: on a terminal one line, written over, of what the pull does
 now; into a pipe or a file a line when the file or its step changes and every 2 s.
+
+## The progress of a tune, as JSON lines
+
+`keyhole-engine tune MODEL --json` ([setup.md](setup.md#tune-for-this-card)), and `keyhole-cli tune NAME --json` which
+passes its lines through, says what the tune does as one JSON object a line on standard output, for a program that shows
+it, as `pull --json` does (`keyhole-cli` adds an `error` line of its own where it fails before or around the engine: then
+the last line is always `done` or `error`); what its two parts print goes to
+`tune-last.log` beside the tune file, and nothing else to standard output. The exit status is 0 when the tune ended
+(whatever it found), 1 when it failed.
+
+Every line has `event`; the lines between `start` and the verdict have `step` (1 the search, 2 the verdict; with
+`--check`, 1 the verdict) of `steps`.
+
+| `event` | When | Its fields besides those above |
+|---|---|---|
+| `start` | first, once | `version`, `model`, `card` (`name`, `vendor` and `device` by their PCI numbers, `driver`, `subgroups`: the threads of a subgroup whose operations the kernels use, 0 where they use none), `mode` (`tune` or `check`), `said` (a sentence to show) |
+| `searching` | the search's kernels: at its first and last, and about every 0.5 s between | `done` and `total`, `unit` (`kernels`) |
+| `deciding` | the verdict's session: likewise | `done` and `total`, `unit` (`tokens`, read and written); `total` grows where the session goes on (a part undecided after a judgment): each round more adds its tokens, up to four times the session's rounds |
+| `verdict` | once the verdict is in | `state`: `tuned` (shapes kept), `checked` (the defaults are best here), `none` (could not tell: a part's interval still spanned 2% where the session ended; nothing written) or, of `--check`, `forgotten` (nothing of the tune was left to judge: every kernel it named changed since, or the defaults it found best are no longer the engine's; its entry is taken out of the file and the defaults run); `writes` and `reads`, each with `gain` and `noise` (fractions of the GPU's time; the noise is the half width of the gain's interval), `runs`, `kept` and `decided` (kept, or settled as no gain of 2%), with `runs` 0 where no session ran; `extensions` (the rounds the session went on for, 0 where it did not or none ran); `kept` (the entries kept); `said`; and `searched` (`kernels`, `seconds`, `proposed`), null where no search ran (`--check`) |
+| `done` | last, when it ended | `state`, `said`, `exit_code` (0) |
+| `error` | last, when it failed or was stopped | `message`, `stopped` (true where a stop was asked: Ctrl+C, or the file `KEYHOLE_STOP` names; the tune waits for its part to end first), `exit_code` (1) |
+
+`--forget` gives `done` alone, with `state` `forgotten`; where the tune file did not read, its `said` says that it was
+kept as `tune.json.bad` and written anew, every tune in it gone. A run on the reference PC, its progress cut to the first and last
+lines, is in [results/tune.md](../results/tune.md).
 
 ## What was checked
 

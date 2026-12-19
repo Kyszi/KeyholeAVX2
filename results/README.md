@@ -288,6 +288,7 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `foresight.md` | a learned guess of a written token's misses (the picks VRAM does not hold) from h′, a token or a layer ahead, on traces of `engine run --foresight`: no gain |
 | `qwen-check.md` | a release check of main 57da17f (Flash-Next) |
 | `client.md` | Claude Code as the client: what it sends, what the server does, the real sessions |
+| `tune.md` | `keyhole-engine tune` on the RX 7900 GRE: its search and its verdict on UD-IQ4_XS (the defaults best here), the verdict's noise with the defaults against themselves and against the kernels as built, the load with a tune file, the gates |
 
 ## Archive
 

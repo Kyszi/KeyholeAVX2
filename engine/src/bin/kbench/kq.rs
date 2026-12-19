@@ -183,14 +183,9 @@ impl Drop for Ram {
     }
 }
 
-pub fn shuffled(n: usize, seed: u64) -> Vec<usize> {
-    let mut r = Rng::new(seed);
-    let mut v: Vec<usize> = (0..n).collect();
-    for i in (1..n).rev() {
-        v.swap(i, (r.next() % (i as u64 + 1)) as usize);
-    }
-    v
-}
+/// The searches' helpers (keyhole_engine::search), which kbench's other benchmarks share.
+pub use keyhole_engine::search::bench::{alternation, pass, read_back};
+pub use keyhole_engine::search::wide::{routed, shuffled};
 
 pub fn cpu(path: &Path, gb: f64, gap_us: f64, inputs: usize) {
     macro_rules! has {
@@ -396,15 +391,6 @@ fn words(gpu: &Gpu, v: &[u32]) -> wgpu::Buffer {
     gpu.weights(&v.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>())
 }
 
-/// Kernel runs in one pass.
-pub fn pass(enc: &mut wgpu::CommandEncoder, steps: &[(&ComputePipeline, &wgpu::BindGroup, (u32, u32, u32))]) {
-    let mut pass = enc.begin_compute_pass(&Default::default());
-    for (kernel, bind, g) in steps {
-        pass.set_pipeline(kernel);
-        pass.set_bind_group(0, *bind, &[]);
-        pass.dispatch_workgroups(g.0, g.1, g.2);
-    }
-}
 
 /// `pass`, where a step's grid (0, 0, k) is a dispatch indirect from `args[k]`.
 fn pass_args(enc: &mut wgpu::CommandEncoder, steps: &[(&ComputePipeline, &wgpu::BindGroup, (u32, u32, u32))], args: &[wgpu::Buffer]) {
@@ -751,10 +737,6 @@ pub fn narrow(path: &Path, rounds: usize) {
     }
 }
 
-/// kernels::routed for these picks, weights 1/8 each.
-pub fn routed(picks: &[u32]) -> [u8; 112] {
-    keyhole_engine::kernels::routed(picks, &vec![1.0 / USED as f32; picks.len()])
-}
 
 pub fn gpu(path: &Path) {
     let gpu = Gpu::new().expect("a GPU");
@@ -1261,42 +1243,6 @@ pub fn batch(path: &Path, count: usize, rounds: usize) {
         let same: Vec<bool> = (0..all.len()).map(|i| read_back(&gpu, &[(&all[i].1, &binds[i], all[i].2)], &y, count * rows) == want).collect();
         line(&format!("{name} {kq:?} {rows} x {cols}, {count} positions"), (rows * cols * count) as f64, &all, &binds, &same);
     }
-}
-
-/// Each of `n` candidates' work timed in turn, `rounds` times over, each the best of 3 runs in
-/// a round, so that a drift of the card's clock reaches all of them alike: per candidate the
-/// median over the rounds and the best, in seconds. A run is `warm` (its work in the same
-/// submission, not timed: the card at its clock, and the cache filled with other bytes) and
-/// then `work` between two timestamps.
-pub fn alternation(gpu: &Gpu, stamps: ash::vk::QueryPool, rounds: usize, n: usize, mut warm: impl FnMut(&mut wgpu::CommandEncoder, usize), mut work: impl FnMut(&mut wgpu::CommandEncoder, usize)) -> Vec<(f64, f64)> {
-    let mut all = vec![vec![]; n];
-    for _ in 0..rounds {
-        for (c, times) in all.iter_mut().enumerate() {
-            let mut best = f64::MAX;
-            for _ in 0..3 {
-                let mut enc = gpu.device.create_command_encoder(&Default::default());
-                warm(&mut enc, c);
-                gpu.stamp(&mut enc, stamps, 0, Some(2));
-                work(&mut enc, c);
-                gpu.stamp(&mut enc, stamps, 1, None);
-                gpu.queue.submit([enc.finish()]);
-                gpu.wait();
-                let at = gpu.stamped(stamps, 2);
-                best = best.min((at[1] - at[0]) as f64 / 1e9);
-            }
-            times.push(best);
-        }
-    }
-    all.iter().map(|t| (median(t), t.iter().cloned().fold(f64::MAX, f64::min))).collect()
-}
-
-/// `out`'s words after `steps`.
-pub fn read_back(gpu: &Gpu, steps: &[(&ComputePipeline, &wgpu::BindGroup, (u32, u32, u32))], out: &wgpu::Buffer, len: usize) -> Vec<u32> {
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    pass(&mut enc, steps);
-    let mut got = vec![0f32; len];
-    gpu.finish(enc, out, &gpu.staging((len * 4) as u64), &mut got);
-    got.iter().map(|v| v.to_bits()).collect()
 }
 
 /// The shapes `kqstep` tries for gate and up, for down and for a dense step's product, as many as

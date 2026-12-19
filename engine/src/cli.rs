@@ -16,6 +16,7 @@ pub mod job {
     }
 }
 pub mod serve;
+pub mod tune;
 pub mod tools;
 #[cfg(windows)]
 pub mod watch;

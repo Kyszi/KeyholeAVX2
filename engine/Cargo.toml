@@ -7,6 +7,11 @@ license = "Apache-2.0"
 authors = ["iTroy0"]
 publish = false
 
+[features]
+# A test seam of `engine tune` (engine/src/tune.rs `seam`): KEYHOLE_TEST_CARD, KEYHOLE_TEST_LIMITS and KEYHOLE_TEST_FREE_MB
+# make a build with it take this PC's card for another. No release is built with it.
+tune-test = []
+
 [dependencies]
 wgpu = "24" # Vulkan, as rigprobe uses it
 ash = "0.38" # wgpu's own Vulkan device, for events and mapped RAM; the version wgpu-hal 24 uses

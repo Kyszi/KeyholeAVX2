@@ -1,7 +1,8 @@
 //! `inspect`: what a start of a model would find, from its files' headers alone, before anything loads (no GPU, no
 //! RAM locked): whether the engine runs it, its packings, its n-gram table, the tensors the load would repack in Q8_0
 //! (qwen4/fit.rs) and whether it holds every setting and tensor the load reads (qwen4/shape.rs), its tokenizer and the
-//! chat format's special tokens, the drafting head the flags choose (qwen4/mtp.rs), the vision file, a warm-up trace
+//! chat format's special tokens, the drafting head the flags choose (qwen4/mtp.rs), the kernel shapes this PC's card
+//! would take (crate::tune: its adapter is listed, not opened), the vision file, a warm-up trace
 //! given with --warm, and the values of serve's flags given after the model. The app's "Use own model" asks it of a
 //! file before a start (app/app.mjs, `inspect`), so that a file the engine would stop at is said there.
 
@@ -136,6 +137,29 @@ pub fn report(model: &Path, args: &[String]) -> Json {
         }
     };
     parts.push(("mtp", head));
+    // The kernel shapes a load of it on this PC's card would take (keyhole_engine::tune, the load's own rules), from the
+    // tune file and the switches, the card not opened: its state, and as a warning the line the load would say; the tune
+    // file's entry of this card and model that the rule found (as the file holds it: its date, driver, verdict and
+    // shapes), for the app's account of it; and whether a tune covers the file at all (Flash-Next's files and those whose
+    // experts are in another packing take the engine's own shapes).
+    let covers = keyhole_engine::tune::untunable(&g, &keyhole_engine::tune::kinds_of(&g)).is_none();
+    match keyhole_engine::tune::inspected(&g) {
+        Some(Ok(chosen)) => {
+            parts.push(("tune", chosen.state.word().into()));
+            parts.push(("tune_entry", chosen.entry.as_ref().map_or(Json::Null, |e| e.to_json())));
+            warnings.extend(chosen.note);
+        }
+        Some(Err(e)) => {
+            parts.push(("tune", Json::Null));
+            parts.push(("tune_entry", Json::Null));
+            errors.push(e);
+        }
+        None => {
+            parts.push(("tune", Json::Null));
+            parts.push(("tune_entry", Json::Null));
+        }
+    }
+    parts.push(("tune_covers", Json::Bool(covers)));
     // The vision file: its header against the model's (serve.rs `vision_fits`).
     if let Some(file) = vision_file {
         let file = if file.starts_with("--") { "" } else { file };

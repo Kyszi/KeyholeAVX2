@@ -332,6 +332,8 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_NODE` | `code.sh` | the Node.js that runs the tools' servers (the app gives its own) | `node` on the PATH |
 | `KEYHOLE_SERVED=1` | `code.sh` | Claude Code alone, on an engine that runs already on `KEYHOLE_PORT` (the app's): no rig, no server | the engine is started |
 | `KEYHOLE_SIMD` | the engine | `avx2` or `scalar`: the CPU's kernels on that path on a processor that has more, to check it; the same bits, slower | the best the processor has |
+| `KEYHOLE_TUNED=0` | the engine | the tune file left out: the card's family's built-in set, its maker's, or the kernels as built ([below](#tune-for-this-card)) | this card's tune of the model where the file has one |
+| `KEYHOLE_TUNE_FILE` | the engine | the tune file `engine tune` writes and every load reads, and the folder of its other files | `tune.json` in the app's data folder |
 | `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/rx9070xt-host.md](../results/rx9070xt-host.md)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/qwen4-35b.md](../results/qwen4-35b.md), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
 | `KEYHOLE_DRY` | `chat.sh`, `refresh.sh` | anything: print what would run; take no rig, read no model | the command runs |
 | `KEYHOLE_RIG_HELD=1` | `chat.sh`, `refresh.sh` | the caller holds the rig already (a job of `rig.sh`): no lock is taken | the lock is taken |
@@ -357,8 +359,9 @@ these for the words named, each only where it is not set already; the records of
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
 `KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
-two shapes as `32x4/gather+16x2` with each input read once for several rows; unless it is set the load chooses by card and
-packing, [results/kernels-kq.md](../results/kernels-kq.md), "By card and packing"), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+two shapes as `32x4/gather+16x2` with each input read once for several rows, or a list by packing as a tune keeps it,
+`in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2`; unless it is set the load chooses by card and packing,
+[results/kernels-kq.md](../results/kernels-kq.md), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
@@ -401,6 +404,73 @@ ends with a line that says so, where it spun on a CPU core until it was killed.
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same
 way, and a second Ctrl+C ends it at once. An engine ended in the middle of its GPU work often made Windows reset the
 GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
+
+### Tune for this card
+
+Which shape of a kernel is fastest differs by card and driver; every shape gives the same bits. A load takes, in order:
+this card's tune of the model, if the tune file has one for its driver; else the built-in set of the card's family by
+its PCI device number (the RX 7900 GRE's, 0x744C, which the RX 7900 XT, XTX and the laptops' 7900M share; the RTX 3090's,
+0x2204: both as the PCI ID list `pci.ids` names them); else the
+set of its maker (AMD's, NVIDIA's); else the kernels as built. `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES` and
+`KEYHOLE_KQ_SHAPE`, where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the file out.
+
+```
+keyhole-engine tune MODEL.gguf --head HEAD.gguf [--ctx N] [--ram-gb G] [--json]   # search, then a verdict in a session: about a minute here
+keyhole-engine tune MODEL.gguf --check ...    # the verdict alone on the saved tune, after a driver update (nothing left of it to judge: it is forgotten)
+keyhole-engine tune MODEL.gguf --forget       # this card's tune of the model out of the file: the defaults run
+```
+
+The search's time is bounded (`--search-s S`, 240 by default): past half of it each kernel is timed in one round, past
+all of it the kernels not raced keep their defaults. A card with too little free memory for the search (a layer's
+experts of each packing the file has, some 0.7 GB for UD-IQ4_XS) is told so before anything is made, and shapes a card
+cannot run are left out. Ctrl+C, SIGTERM, or the file `KEYHOLE_STOP` names made, stops a tune at any point and changes
+nothing: the tune passes the stop to the process that runs, which stops as an engine does. Its two processes end with it
+however it ends. `--rounds N` are the search's timings of a kernel (3), `--session-rounds N` the verdict's rounds of its
+session (3, the fewest that gives it the runs it needs).
+
+`tune` runs in two processes of its own after each other, with the engine not serving: a search of the kernels that
+make most of the GPU's time, in the shapes of every known card family (and more, for a card of no known family), then
+a load of the model with the defaults and the proposals on a fixed session, each run timed on the GPU's clock: every
+third piece of its prompts is read by the defaults, the proposals and the defaults again from the same position (in
+cycles of three such pieces, each of the three reading first, second and third once, so that a first read's own cost
+counts for none of them), and the reply's passes go to the three in turn. Writing and reading are judged apart: a part's
+gain is the median of its runs against the defaults', its noise the half width of that gain's interval from the runs'
+own spread (or the defaults' second run's distance from the first, where that is more), and a part is kept where the
+gain less its noise is 2% or more, and settled as no gain where the gain and its noise come to less than 2%; the tokens
+and every layer's numbers must be the same under both. Where nothing is kept and both parts are settled, the verdict
+"the defaults are best here" is kept too. Where a part is neither, the session goes on a round at a time, every piece
+then read by all three, judged again after each round, until both parts are decided, for at most four times its rounds
+or three minutes of session; a part kept after the first judgment must clear 2% by one and a half times its noise.
+Where a part is still undecided at the end, nothing is written: `could not tell: writing X% ± Y%, reading ...: the
+interval spans 2%; nothing changed. Other programs at work make it wider: close them and tune again`. Where the GPU's
+clock gave too few timings, nothing is written either. On this PC a run took about a minute and found the defaults
+best ([results/tune.md](../results/tune.md)). It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
+(unsloth's); the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.
+
+The tune file is `tune.json` in the app's data folder (`%LOCALAPPDATA%\Keyhole` on Windows; on Linux
+`$XDG_DATA_HOME/Keyhole` where that is a full path, else `~/.local/share/Keyhole`), or `KEYHOLE_TUNE_FILE`'s; the engine
+reads it at every load. An entry is one card, one driver and one model's kernels (files of one packing share it), with
+the shapes kept, each with a hash of its kernels' sources, and the defaults they were judged against: an engine whose
+kernel changed leaves that entry out and keeps the others. After a driver update, or where the engine's defaults
+changed, the defaults run until `--check` passes again. Before the first load with a new tune a marker file is written
+beside it, and once that load and a first run with the tune's kernels (a piece long enough for every read shape, a
+short run and a written pass) are done, it goes; it goes too where the load ends in an error of its own before that run,
+or the engine is stopped as asked with its GPU idle. A load whose batch or context holds less runs what they hold, and
+the tune stays new until a load runs all of it. A load that finds the marker there (the first load ended in a crash,
+hung its GPU, was killed, or its first run failed, which the marker then says) leaves the tune out and says so. A tune
+and a load may write the file at once: each takes the system's lock of a file beside it, which goes however the process
+ends, and reads the file again first. A file that does not read is kept as `tune.json.bad` by the next `tune` or
+`--forget`, which write it anew.
+
+Where a tune could matter and there is none, or the one there is runs no more, every load says so in one line, and
+`engine inspect` as a warning (one rule makes both): `tune: this card (NAME, driver X) has no tuned kernel shapes for
+this model; keyhole-cli tune (a few minutes) may make it faster`, or after a driver update `tune: the driver changed
+since this card was tuned (A to B): the defaults run; keyhole-cli tune --check (under a minute) checks it again`, and
+likewise where the engine's defaults changed or every kernel of the tune did. A card with a built-in set is told
+nothing of a tune it has not got, nor of one whose every kernel changed (its set runs, and `--check` says why), and a
+file a tune does not cover says nothing. A switch over a tune is named in the load's line of
+the tune. `GET /health` and `GET /v1/models` (under `keyhole`) say `"tune"`: `tuned`, `checked` (the defaults found
+best), `built-in` (the card's family's set, or a file a tune does not cover), `unverified` or `none`.
 
 ### Contexts
 

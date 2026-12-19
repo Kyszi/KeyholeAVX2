@@ -104,6 +104,21 @@ export async function take(root, { told = () => {}, signal, what = "serve", gone
     return { lock, line, release: () => { clearInterval(fresh); free(lock, line); } };
 }
 
+/** Who holds the rig now, without waiting: their line, without when their process began; "" where nobody does (no lock,
+ *  a lock nobody has touched for 12 minutes, or one whose holder from here has ended: the next `take` clears either).
+ *  With KEYHOLE_RIG_HELD set the caller holds it already: "". */
+export async function holder(root) {
+    if (process.env.KEYHOLE_RIG_HELD) return "";
+    const lock = path.join(shared(root), "rig.lock");
+    let line = "";
+    try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 12 * 60000) return "";
+    } catch { return ""; }
+    try { line = fs.readFileSync(path.join(lock, "who"), "utf8").trim(); } catch { return "a job that has just begun"; }
+    if (HOLDER.test(line) && !(await runs(line, new Map()))) return "";
+    return line.replace(HOLDER, m => m.replace(/, began \d+/, "")) || "a job that has just begun";
+}
+
 /** Whether the lock is still held under this line. */
 export const holds = (lock, line) => { try { return fs.readFileSync(path.join(lock, "who"), "utf8").trim() === line; } catch { return false; } };
 /** Frees the lock if it is still held under this line (never another holder's). */

@@ -190,8 +190,10 @@ try {
     await page.until(`document.querySelector(".settings-screen")`, "the Settings screen");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".place[aria-current=page]").textContent, [...document.querySelectorAll(".settings-screen > .setting-cards > .setting-group h2")].map(h => h.textContent),
         [...document.querySelectorAll(".settings-screen > details.advanced .setting-group h2")].map(h => h.textContent), document.querySelector("details.advanced").open,
-        document.querySelector(".settings-for b").textContent, document.querySelector(".others").open, /^\\d+ settings for other modes$/.test(document.querySelector(".others summary").textContent), /^\\d+ settings$/.test(document.querySelector(".settings-count").textContent)]`),
-        ["Settings", ["Chat", "Memory", "Files and port", "Replies", "Window", "Updates"], ["Exact mode", "Making room", "Further switches"], false, "Qwen3.8-Flash-Next-IQ4_NL, exact", false, true, true]);
+        document.querySelector(".settings-for b").textContent, document.querySelector(".others").open, /^\\d+ settings for other modes$/.test(document.querySelector(".others summary").textContent), /^\\d+ settings$/.test(document.querySelector(".settings-count").textContent),
+        document.querySelector("[data-name=tune-state]").textContent, document.querySelector("[data-name=tune-go]").disabled]`),
+        ["Settings", ["Chat", "Memory", "Files and port", "Replies", "Window", "Updates", "This card"], ["Exact mode", "Making room", "Further switches"], false, "Qwen3.8-Flash-Next-IQ4_NL, exact", false, true, true,
+            "A tune is of Qwen4-35B-A3B's files: this one takes its maker's shapes.", true]); // "Tune this card" is for every start; Flash-Next's files take their maker's shapes
     await page.run(clickText(".place", "Engine"));
     await page.until(`${field("start")}`, "the Start page again");
     await pick("context", 65536);
@@ -266,6 +268,48 @@ try {
         await page.run(`(() => { let el = ${BENCH}; while (el && el.scrollHeight <= el.clientHeight) el = el.parentElement; if (el) el.scrollTop = ${was}; })()`);
     }
     await page.run(`${BENCH}.querySelector("summary").click()`);
+
+    // Tune for this card (screens/tune.js), the card a scripted one of no known family, never tuned (fake.mjs, `tuneFile`):
+    // the Start page's line under the IQ4_XS file, a tune from it with its progress and its verdict, Share; then the
+    // Settings screen's row: the state from the tune file's entry, Forget asked on the line, a refusal on the battery.
+    const tuneFile = path.join(box.home, "tune.json"), TUNE_LINE = `document.querySelector("[data-name=tune-line]")?.textContent ?? ""`;
+    fs.writeFileSync(tuneFile, JSON.stringify({ untuned: "none", driver: "D2" }));
+    Object.assign(process.env, { FAKE_TUNE: tuneFile, FAKE_TUNE_MS: "2500", KEYHOLE_TEST_BATTERY: "0" });
+    await pick("file", "Qwen4-35B-A3B-UD-IQ4_XS");
+    await lookAgain();
+    await page.until(`${TUNE_LINE} === "This card has no tuned kernel shapes yet. Tune for this card (a few minutes) may make it faster."`, "the Start page's tune line");
+    await shot("2d-tune-offer");
+    await page.run(`document.querySelector("[data-name=tune-line] [data-name=tune-go]").click()`);
+    const TUNE_SAYS = `document.querySelector("[data-name=tune-progress]")?.textContent ?? ""`;
+    await page.until(`/^Searching: kernel \\d+ of 106Stop$/.test(${TUNE_SAYS})`, "the search's progress");
+    await page.until(`/^Deciding: token [\\d,]+ of 14,070Stop$/.test(${TUNE_SAYS})`, "the verdict's progress");
+    await shot("2d-tune-run");
+    await page.until(`document.querySelector("[data-name=tune-verdict]")`, "the tune's verdict");
+    const tuneShare = new URL(await page.run(`document.querySelector("[data-name=tune-share]").href`));
+    assert.deepStrictEqual([await page.run(`document.querySelector("[data-name=tune-verdict] p").textContent`), tuneShare.searchParams.get("template"), /^Tune result: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole /.test(tuneShare.searchParams.get("title"))],
+        ["Tuned. Kept: writing +3.1% (noise 0.3%), reading +0.6% (noise 0.4%) of the GPU's time saved.", "tune.md", true]); // the engine's sentence, as it gave it
+    await shot("2d-tune-verdict");
+    await page.run(`document.querySelector("[data-name=tune-done]").click()`);
+    await page.until(`!document.querySelector("[data-name=tune-line]")`, "the line gone: this card is tuned");
+    await page.run(`${field("all-settings")}.click()`);
+    await page.until(`document.querySelector("[data-name=tune-state]")`, "the Settings screen's tune row");
+    const TUNE_STATE = `document.querySelector("[data-name=tune-state]").textContent`, today = `new Date(new Date().toISOString().slice(0, 10) + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long" })`;
+    assert.deepStrictEqual(await page.run(`[${TUNE_STATE}, "Tuned on " + ${today} + ", driver D2: writing +3.1%, reading +0.6% of the GPU's time.", ...["tune-go", "tune-recheck", "tune-forget"].map(n => document.querySelector(".kind-tune [data-name=" + n + "]").disabled)]`).then(([a, b, ...rest]) => [a === b, ...rest]),
+        [true, false, false, false]);
+    await shot("8-settings-tune");
+    await page.run(`document.querySelector(".kind-tune [data-name=tune-forget]").click()`);
+    await page.until(`/^Forget this card's tune of Qwen4-35B-A3B-UD-IQ4_XS\\? The defaults run from the engine's next start\\. /.test(document.querySelector("[data-name=tune-ask]")?.textContent ?? "")`, "Forget, asked");
+    await page.run(`document.querySelector("[data-name=tune-forget-yes]").click()`);
+    await page.until(`${TUNE_STATE} === "Not tuned: this card has no tuned kernel shapes for this file yet." && document.querySelector(".tune-said")?.textContent === "This card's tune of Qwen4-35B-A3B-UD-IQ4_XS is forgotten: the defaults run."`, "the tune forgotten");
+    assert.deepStrictEqual(await page.run(`["tune-recheck", "tune-forget"].map(n => document.querySelector(".kind-tune [data-name=" + n + "]").disabled)`), [true, true]); // nothing saved to judge or take out
+    process.env.KEYHOLE_TEST_BATTERY = "1";
+    await page.run(`document.querySelector(".kind-tune [data-name=tune-go]").click()`);
+    await page.until(`document.querySelector(".tune-said.bad")?.textContent === "Not tuned: this PC runs on its battery: plug it in first, then tune (on the battery the GPU's clocks are not those it runs at plugged in)."`, "the refusal on the battery");
+    process.env.KEYHOLE_TEST_BATTERY = "0";
+    await page.run(clickText(".place", "Engine"));
+    await page.until(`${field("start")}`, "the Start page after the tune");
+    await pick("file", "Qwen3.8-Flash-Next-IQ4_NL");
+    await page.until(`${field("file")}.value === "Qwen3.8-Flash-Next-IQ4_NL" && ${CHOSEN}`, "Flash-Next chosen again after the tune");
 
     // 3. Start: the scripts run, the shelf fills while the model loads, and the load's own line ends it. In the chat
     // meanwhile the top bar and the right bar say so; when the engine answers, the chat is ready.
@@ -770,7 +814,7 @@ try {
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(path.dirname(box.settings), "updates.json"), "utf8")), { v: 1, dismissed: "9.9.9" });
 
     // 9. Nothing was refused by the page's own rules, and when the window is gone the host ends, its engine stopped.
-    assert.deepStrictEqual(page.errors.filter(e => !/403|claim/.test(e) && !/status of 400.*\/api\/app\/settings/.test(e)), []); // the RAM of 30 GB above, refused on purpose
+    assert.deepStrictEqual(page.errors.filter(e => !/403|claim/.test(e) && !/status of 400.*\/api\/app\/settings/.test(e) && !/status of 409.*\/api\/app\/tune$/.test(e)), []); // the RAM of 30 GB above, and the tune on the battery, refused on purpose
     page.close();
     assert.strictEqual(await Promise.race([host.ended.then(() => "ended"), sleep(12000).then(() => "still there")]), "ended");
     // No engine of the scratch copy's is left (asked by its command line: a process id alone may by now be another

@@ -126,6 +126,17 @@ fn resume(pid: u32) -> io::Result<()> {
     checked(resumed)
 }
 
+/// Puts `child` in a job of this process's own (`make`, one for all its children): this process holds the job's handle
+/// to its end, however it ends (killed too), and Windows then ends `child` with it. `engine tune`'s parts (cli/tune.rs),
+/// which hold the GPU and locked RAM until they finish. Where Windows refuses, `child` runs as before.
+pub fn tie(child: &std::process::Child) {
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| make(None).map_or(0, |job| job as usize)) as Handle;
+    if !job.is_null() {
+        unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as Handle) };
+    }
+}
+
 /// `engine job keep NAME` and `engine job run NAME PROGRAM ARGS...` (the module's documentation).
 pub fn job(args: &[String]) -> io::Result<()> {
     match (args.get(1).map(String::as_str), args.get(2)) {

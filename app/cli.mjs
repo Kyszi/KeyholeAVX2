@@ -14,6 +14,14 @@
 //   node app/cli.mjs serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
 //                                    serves it to other programs, on http://127.0.0.1:8080/v1, until Ctrl+C; with --lan to
 //                                    the network's other devices too, with the key it says (engine/lan.mjs)
+//   node app/cli.mjs tune [NAME] [--check | --forget] [--json] [--share]
+//                                    this card's own kernel shapes for the file, kept where a session writes or reads
+//                                    faster with them (the engine's `tune`, docs/setup.md "Tune for this card"; a few
+//                                    minutes, with the engine stopped); --check judges a saved tune again (under a
+//                                    minute), --forget takes it out; --json passes the engine's JSON lines through
+//                                    (docs/other-tools.md, "The progress of a tune, as JSON lines"); --share prints the
+//                                    report and the link to share it (app/tune/command.mjs). Without NAME, the file the
+//                                    app would start; the context is 32,768 unless --ctx says another.
 //
 // NAME is a name of the list, which is also the model's id on the server; or a start's word (chat.sh's, such as
 // qwen4-35b-iq4xs), which names the mode too, where a file's name alone is the first mode the app lists for it. With
@@ -28,6 +36,7 @@ import { plan, served } from "./engine/modes.mjs";
 import { shared, take } from "./engine/rig.mjs";
 import { address } from "./engine/lan.mjs";
 import { launch as launchEngine } from "./engine/serve.mjs";
+import { errorLine, tuneCommand } from "./tune/command.mjs";
 import { earlierFigures, fit } from "./fit.mjs";
 import { FILES, ITEMS, STARTS, bytes, where } from "./models/catalog.mjs";
 import { downloads, present } from "./models/download.mjs";
@@ -44,6 +53,11 @@ const USAGE = `Keyhole ${VERSION}, without its window:
   keyhole-cli serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
                                 serves it on http://127.0.0.1:8080/v1 until Ctrl+C;
                                 --lan: to your network's other devices too, with a key
+  keyhole-cli tune [NAME] [--check | --forget] [--json] [--share]
+                                finds this card's own kernel shapes for the file (a few
+                                minutes, the engine stopped); --check judges a saved tune
+                                again, --forget drops it; --json: its progress as JSON lines;
+                                --share: a report, and the link that shares it on GitHub
   --models DIR                  with any of them: the folder of the models' files`;
 /** The flags, each the variable of the launch scripts that says the same. */
 const FLAGS = { "--ctx": "KEYHOLE_CTX", "--port": "KEYHOLE_PORT", "--ram-gb": "KEYHOLE_RAM_GB", "--models": "KEYHOLE_MODELS" };
@@ -296,9 +310,27 @@ export async function serve(name, given, { engine = [engineExe()] } = {}) {
     return end.signal.aborted ? 0 : code || 1;
 }
 
+/** A tune of a start's file on this card (app/tune/command.mjs): `name` as `serve` takes it, else the start the app
+ *  would make (its settings' mode); its files and flags as a start's, at a context of 32,768 unless a flag says another
+ *  (a tune's session is short: a longer context only holds VRAM from the experts). */
+export async function tune(name, given, { engine = [engineExe()], json = false, check = false, forget = false, share = false } = {}) {
+    try {
+        const word = name ?? (STARTS.some(s => s.word === given.settings?.mode) ? given.settings.mode : undefined);
+        const start = startOf(word), { vars, flags } = choices(start, { ...given, flags: { KEYHOLE_CTX: "32768", ...given.flags } }), { file } = start;
+        if (!here(vars.KEYHOLE_MODELS, file)) throw new Error(`${file.id} is not in ${vars.KEYHOLE_MODELS}: keyhole-cli pull ${file.id} brings it`);
+        delete vars.KEYHOLE_LORA; // the model as it is released, as "Measure this PC" runs it
+        const made = plan(start.word, vars, KEYHOLE, flags);
+        if (made.error) throw new Error(made.error);
+        return await tuneCommand({ file, args: made.args, env: { ...process.env, ...vars, ...made.env }, port: +(vars.KEYHOLE_PORT ?? 8080), engine, check, forget, json, share });
+    } catch (e) {
+        if (json) errorLine(e); // with --json, every failure is a line on standard output too, as pull's are
+        throw e;
+    }
+}
+
 /** One command; gives its exit status. `own`: the engine's program and the downloads' GET of a check (app/tests/cli.mjs). */
 export async function main(argv, own = {}) {
-    const flags = {}, words = [];
+    const flags = {}, words = [], asked = new Set();
     let json = false, lan = false;
     for (let i = 0; i < argv.length; i++) {
         const name = FLAGS[argv[i]];
@@ -306,16 +338,20 @@ export async function main(argv, own = {}) {
         if (name) flags[name] = argv[i] === "--models" ? path.resolve(argv[++i]) : argv[++i];
         else if (argv[i] === "--json") json = true;
         else if (argv[i] === "--lan") lan = true;
+        else if (["--check", "--forget", "--share"].includes(argv[i])) asked.add(argv[i].slice(2));
         else if (argv[i].startsWith("-")) { words.length = 0; break; } // --help, and a flag there is not
         else words.push(argv[i]);
     }
-    const [command, name, more] = words, run = { pull, serve }[command];
-    if (more !== undefined || (command === "list" ? name !== undefined : !run || (json && command !== "pull")) || (lan && command !== "serve")) { say(USAGE); return 2; }
+    const [command, name, more] = words, run = { pull, serve, tune }[command];
+    // tune's own flags: --check or --forget, not both; --share with neither --forget nor --json (its report goes where
+    // the JSON lines go).
+    const tuneOnly = asked.size > 0 && (command !== "tune" || (asked.has("check") && asked.has("forget")) || (asked.has("share") && (json || asked.has("forget"))));
+    if (more !== undefined || (command === "list" ? name !== undefined : !run || (json && !["pull", "tune"].includes(command))) || (lan && command !== "serve") || tuneOnly) { say(USAGE); return 2; }
     const kept = store(path.join(DATA, "settings.json")), trouble = kept.trouble();
     if (trouble) say(trouble.says);
     if (lan && !kept.get().lanKey) kept.set({ lanKey: null }); // one is made, and kept for the next start
     const given = { flags, settings: { ...kept.get(), ...(lan && { lan }) }, absent: kept.absent(), pc: await parts() };
-    if (run) return run(name, given, { ...own, json });
+    if (run) return run(name, given, { ...own, json, check: asked.has("check"), forget: asked.has("forget"), share: asked.has("share") });
     const list = models(given), wide = Math.max(...list.models.map(m => m.name.length));
     if (json) console.log(JSON.stringify(list, null, 2));
     else console.log([`${"NAME".padEnd(wide)}      SIZE  HERE  WHAT IT IS`,

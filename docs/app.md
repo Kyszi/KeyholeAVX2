@@ -50,16 +50,17 @@ memory on the Start page, 188 MB while a long reply streams, and no GPU memory; 
 
 ## The window
 
-- **The top bar**: Keyhole's name with this copy's version beside it; what runs (the model, its mode's word, the effort,
-  the context), which opens the Engine screen;
+- **The top bar**: the app's places, **Chat**, **Engine** (with the engine's lamp), **Models** and **Settings**, each a
+  tab with its sign (in a narrow window the signs alone); what runs (the model, its mode's word, the effort, the
+  context), which opens the Engine screen;
   **Open in Claude Code** where Claude Code is installed; a sign when a newer release is out; and the engine's state,
   a lamp and a word (lit for ready, reading, writing and waiting for your answer; a ring while it loads or nothing
   runs; red when it stopped), with the speed while it reads a prompt or writes, and after a reply the speed it was
   written at, so that it shows with the engine's panel folded too. At each end a **fold** for that side's
   bar; each choice is kept, and a fold holds over the chat and every screen alike. A folded bar's signs bring it back over
   the chat or the screen; a click outside it, or Esc, folds it again.
-- **The left bar**: the app's places, **Chat**, **Engine**, **Models** and **Settings**; then **New chat**, a search
-  through the conversations' titles, and the conversations by day (a second click on the cross deletes one).
+- **The left bar**: Keyhole's mark and name with this copy's version beside it; then **New chat**, a search through
+  the conversations' titles, and the conversations by day (a second click on the cross deletes one).
 - **The right bar**: the engine's panel and the conversation's files ("The side panel" below).
 - **The middle**: the conversation, or one of the app's screens over it (Esc goes back to the chat). Over the message
   box a status line says what the turn does now, how long it has run and the tokens it wrote, and afterwards the last
@@ -223,8 +224,11 @@ says nothing more until the run ends). Its numbers stand beside the reference PC
 with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
-PC's GPU (its memory and driver), CPU, RAM, Windows, the RAM locked for experts and the settings beyond the app's own; no
-path and no name of the person's. From a terminal: `node app/bench.mjs [WORD] [--models DIR]`.
+PC's GPU (its memory and driver), CPU, RAM, Windows, the RAM locked for experts, the settings beyond the app's own, and
+the kernel shapes the run's load took, as its own line says (this card's own tune and its date, the defaults a tune found
+best, the card family's built-in set, the defaults with the reason the load gave, the switches' where they gave every
+part, or the defaults where `KEYHOLE_TUNED=0` left the tune file out), so that shared numbers compare; no path and no name
+of the person's. From a terminal: `node app/bench.mjs [WORD] [--models DIR]`.
 
 The same two runs also say why this PC is as fast as it is, with nothing added to them: above the numbers, a line with
 the **verdict** (the main limit on this PC's writing and, where the numbers back one, one change); folded under them,
@@ -355,10 +359,48 @@ the model files and the rate the drive last read one at; on Linux also the GPU's
 open it, the RAM it may lock (`RLIMIT_MEMLOCK`) and the Vulkan loader), each fine, not fine with what to do, or needed
 only for some uses.
 
+### Tune for this card
+
+Which shape of a kernel is fastest differs by card and driver ([setup.md](setup.md#tune-for-this-card)): the engine
+builds in its sets for the card families it knows, and a tune finds a card's own. Where a tune can matter, the Start page
+says so in one line under the file chosen, with one button, and nothing else (no window pops up): where this card has no
+tuned kernel shapes for the file ("This card has no tuned kernel shapes yet. **Tune for this card** (a few minutes) may
+make it faster."), or its tune is unverified since the driver changed ("The driver changed since this card was tuned:
+the defaults run. **Re-check** (under a minute)."). A card with a built-in set, a tune that runs, or a verdict that the
+defaults are best here is told nothing. Settings has the row **Tune this card**, under **This card**, for every card and
+the start chosen: its state in one line (built-in shapes for this card's family; tuned on a date with a driver, and the
+writing's and the reading's gain; checked on a date, the defaults best here; unverified since the driver changed; not
+tuned), and **Tune**, **Re-check** (the verdict alone on the saved tune, offered for a tune that runs or one left
+unverified) and **Forget** (asked on the line first: the defaults run from the engine's next start). While another file's
+tune is under way, the row says so and its buttons wait.
+
+What the state is comes from the engine alone: the running engine's own word (`tune` in `/v1/models`) where it runs the
+file, else `engine inspect` of each of Qwen4-35B-A3B's files here, which reads the tune file as a load does and opens no
+GPU; it is looked at again after a tune, a Forget, a download or a make, a change of the switches, and **look again**.
+Where neither says, nothing is shown.
+
+A tune (`app/tune.mjs`) is the engine's `tune` of the file with its drafting head, warm-up and switches as "Measure this
+PC" runs it (a context of 32,768, no LoRA adapter). It is refused at once, before anything is stopped, while another job
+holds the rig (its line is said) and on a laptop's battery. An engine that serves is stopped first (the click asks it;
+where a reply is being written, the line asks first whether to stop it), the rig is held, and one line says how far it is,
+as the engine counts it ("Searching: kernel 40 of 106", then "Deciding: token 6,612 of 14,070", a total that may grow),
+written in place, so that a field being typed in elsewhere on the screen keeps its text; **Stop** changes nothing. Then
+the verdict: a head by its state (Tuned, Checked, Nothing written, Forgotten) and the engine's own sentence, and **Share on GitHub**: GitHub's form for a new issue
+under the "Tune result" template, filled in, for the person to read and send, or **Copy** its Markdown. The report holds
+the card's name, maker and device by their PCI numbers, its driver, the system, Keyhole's version, the file and its
+packings, the verdict of each part (its gain, noise and runs, decided or not, kept or not) and the rounds the session went
+on for, the shapes kept, the search's time and
+kernels, the bits' check, and the engine's lines of the start and the verdict; no path and no name. Each one helps
+choose the shapes a release builds in for that card and driver; every text of the engine's in it has each absolute path
+put as "[a path]", and the user's name only where it is a folder's name. A laptop on its battery is told to plug in first
+(where the app can read the power state; on Linux the batteries of devices, a wireless mouse's, do not count, and a charger
+on USB-C does). An engine that ran before the tune is started again after it with the file, mode, folder and model of
+one's own it ran, and the effort and context the settings say then; that start is the one the settings keep. From a terminal: `keyhole-cli tune` ([other-tools.md](other-tools.md#a-program-that-starts-the-engine-itself)).
+
 ## Settings
 
 Every setting the app keeps, a card a group, the groups most used first: the MCP servers' card, then Chat, Memory, Files
-and port, Replies, Window and Updates. The groups few change (Exact mode, Making room, Never waiting, Further switches)
+and port, Replies, Window, Updates and This card (Tune this card, above). The groups few change (Exact mode, Making room, Never waiting, Further switches)
 are folded under **Advanced**, which is open while one of their settings is changed. The cards stand in two columns
 where the screen is wide (the window's first size with the engine's panel folded), in one otherwise. Each line has the
 setting's name, its control (the fields end at one edge, their units after them, numbers to the right), and the first
@@ -916,6 +958,8 @@ For someone changing it: the app is Node.js with no dependencies, a part a file.
 | `app/opencode.mjs` | OpenCode set up for the engine and taken out again, from the Engine screen or a terminal ([other-tools.md](other-tools.md)) |
 | `app/bench.mjs` | Measure this PC: the README's measurement of a Qwen4-35B-A3B file here, and its report to share |
 | `app/bench/` | its parts: the runs' lines read (`lines.mjs`), the verdict (`verdict.mjs`), where the time goes (`where.mjs`), the results kept (`history.mjs`) |
+| `app/tune.mjs` | Tune for this card: the engine's tune of a file with the engine stopped, Re-check, Forget, and each file's tune as `engine inspect` gives it |
+| `app/tune/` | its parts: the engine's `tune` run and its JSON lines read (`run.mjs`), the report to share (`report.mjs`), the shapes a run's load took (`shapes.mjs`), the power state (`power.mjs`), and `keyhole-cli tune` (`command.mjs`) |
 | `app/web/` | the page, this repository's code alone: `ui/` the frame and the chat, `screens/` the Start page, Engine, Models and Settings, `pane/` the preview pane, `styles/`, `text.js` Markdown as text |
 | `app/claude/tools-server.mjs` | web search, web fetch and a file writer for Claude Code, through `code-mcp.json` |
 | `app/native/` | `Keyhole.exe` (Tauri 2) |
@@ -991,10 +1035,11 @@ node app/tests/models.mjs        # downloads (a pause and its range, a shared sh
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, the verdict and where the time goes on real runs' lines (app/tests/bench-runs), the results kept, other programs' VRAM read, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved, measured again after a driver's change), its host ended hard (no engine left, the rig freed)
-node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull, and a pull's JSON lines (a download stopped and resumed, its check, files here, a make)
+node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused, its tune line), a pull, a pull's JSON lines (a download stopped and resumed, its check, files here, a make), and a tune (its JSON lines, its short lines, --share, --check, --forget, a stop, refused while an engine answers and on the battery)
+node app/tests/tune.mjs          # Tune for this card in the app: each file's account from engine inspect, refusals, a tune, a re-check, a stop, a failure, a tune while the engine runs (stopped and started again), Forget, a driver update
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; an MCP tool's question
-node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices, its addresses and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release
+node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices, its addresses and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report, Tune for this card from the Start page and Settings), Models, a stop, an engine that ends, the notice of a newer release
 node app/tests/pane.mjs [--shots DIR]   # the preview pane: the host's record of changes, saves, undo, the preview's server and its refusals, Show, code blocks; then the pane in the browser
 node app/tests/look.mjs          # the tool Look and what Show tells of a page, with this PC's Edge or Chrome without a window: pictures, screens, widths, what went wrong, the network off and on, another server asked about, Show of a server's page by its address; prints a call's time and the browser's memory
 node app/tests/shell.mjs         # the host's link to Keyhole.exe: its address, the dialogs and their answers, its end when the link ends, no request outside the PC (through a stand-in proxy that refuses each)

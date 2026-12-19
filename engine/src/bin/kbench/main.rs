@@ -43,10 +43,12 @@
 //!   kbench kqwide MODEL [ROUNDS] [in:SHAPE ...] [out:SHAPE ...]   the VRAM experts' kernels that read each input once for several
 //!                                       rows (kquant_wide.rs), beside those as built, for 1 and 8 positions (wide.rs)
 //!   kbench reads MODEL [ROUNDS] [KIND=SHAPE ...]   the kernels of a read that compute several rows from each fetch of the
-//!                                       input (kquant_reads.rs) beside those as built, for pieces of 150, 512 and 1,024
-//!                                       positions, and the KEYHOLE_READ_SHAPES that reads fastest on this card (reads.rs)
+//!                                       input (kquant_reads.rs) beside those as built, for pieces of 64, 150, 300 and
+//!                                       1,024 positions, and the KEYHOLE_READ_SHAPES that reads fastest on this card (reads.rs)
 //!   kbench writes MODEL [HEAD] [ROUNDS] [only=NAMES]   a written pass's kernels as built and in the shapes KEYHOLE_STEP_SHAPES
 //!                                       takes, for runs of 1 to 8, and that variable's value for the fastest (writes.rs)
+//!   kbench search MODEL [HEAD] [ROUNDS] [neighbours]   the search the engine runs for a card (keyhole_engine::search),
+//!                                       against this card maker's sets, AMD's and NVIDIA's as the known ones (search.rs)
 //!   kbench kqstep | kqshort | kqlong | kqbatch | kqmany MODEL ...   the K-quant kernels' second pass: a step's,
 //!                                       a short run's, a piece's, the ceiling, the experts by expert (kq.rs)
 //!   kbench qlong [COUNT] [ROUNDS]       a piece's dense products of this model by candidate, the halving
@@ -213,6 +215,8 @@ mod units;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod rewrites;
 #[cfg(any(windows, target_os = "linux"))]
+mod search;
+#[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod step;
 #[cfg(windows)]
@@ -238,6 +242,7 @@ fn main() {
         Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
         Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("writes") => writes::writes(&args[1..]),
+        Some("search") => search::search(&args[1..]),
         Some("chains") => {
             let gpu = Gpu::new().expect("a GPU");
             let pool = gpu.stamps(2);
@@ -338,10 +343,11 @@ fn main() {
         Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
         Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("writes") => writes::writes(&args[1..]),
+        Some("search") => search::search(&args[1..]),
         Some("mma") if args.get(1).is_some_and(|a| a == "wide") => mma::wide(),
         Some("mma") if args.get(1).is_some_and(|a| a == "wide-alone") => mma::wide_alone(), // `mma wide`'s probe, in a process of its own
         _ => {
-            eprintln!("usage on Linux: kbench card | mma wide | kqwide MODEL [ROUNDS] | reads MODEL [ROUNDS] | writes MODEL [HEAD] [ROUNDS]. The other benchmarks are Windows only yet: they use kernel32 and a completion port.");
+            eprintln!("usage on Linux: kbench card | mma wide | kqwide MODEL [ROUNDS] | reads MODEL [ROUNDS] | writes MODEL [HEAD] [ROUNDS] | search MODEL [HEAD] [ROUNDS] [neighbours]. The other benchmarks are Windows only yet: they use kernel32 and a completion port.");
             std::process::exit(2);
         }
     }

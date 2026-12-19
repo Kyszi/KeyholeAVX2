@@ -266,7 +266,7 @@ fn codes_of(p: &Fixed) -> (Codes, &'static str) {
 fn read_kernel(p: &Fixed) -> (String, String, Vec<(&'static str, f64)>, Box<dyn Fn(usize) -> (u32, u32, u32)>) {
     let (rows, cols, period) = (p.rows, p.cols, k::period(p.cols / 4));
     let (_, kind) = codes_of(p);
-    match (p.kind, kr::product_shape(kind, cols)) {
+    match (p.kind, kr::product_shape(READS.get().and_then(|r| r.as_ref()), kind, cols)) {
         (Some(kq), Some(s)) => (s.to_string(), kr::product(kq, cols, s, rows, 0), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], Box::new(move |n| kr::grid(s, rows, n))),
         (None, Some(s)) => (s.to_string(), kr::product_q8(cols, s), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)], Box::new(move |n| kr::grid_q8(s, rows, period, n))),
         (Some(kq), None) => {
@@ -276,6 +276,10 @@ fn read_kernel(p: &Fixed) -> (String, String, Vec<(&'static str, f64)>, Box<dyn 
         (None, None) => (format!("as built, {}x{}", k::RB, k::TB), k::batch(k::q8(k::RB, k::TB), rows, cols), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)], Box::new(move |n| (n.div_ceil(k::TB) as u32, 256, k::tiles(rows, period).div_ceil(256) as u32))),
     }
 }
+
+/// The read's shapes this card takes, as a load takes them without a tune (crate::tune): KEYHOLE_READ_SHAPES', else the
+/// card's own.
+static READS: std::sync::OnceLock<Option<kr::Asked>> = std::sync::OnceLock::new();
 
 /// The files' fixed products and a layer's experts, what `read` and `shapes` time.
 struct Setup {
@@ -293,9 +297,15 @@ fn setup(path: &Path) -> Option<Setup> {
     }
     let model = Model::open(path);
     let kinds: Vec<[Kq; 3]> = model.groups.iter().flat_map(|(kinds, layers)| layers.iter().map(move |_| *kinds)).collect();
-    if let Ok(Some(asked)) = kr::choose(gpu.vendor, &kinds, &gpu.device.limits()) {
+    let asked = match std::env::var("KEYHOLE_READ_SHAPES") {
+        Ok(v) if v.is_empty() || v == "0" => None,
+        Ok(v) => Some(v.parse::<kr::Asked>().unwrap_or_else(|e| panic!("KEYHOLE_READ_SHAPES: {e}"))),
+        Err(_) => kr::of_card(gpu.vendor, &kinds).map(|v| v.parse::<kr::Asked>().expect("a card's own shapes")).filter(|a| a.too_large(&gpu.device.limits()).is_none()),
+    };
+    if let Some(asked) = &asked {
         println!("the read's kernels in this card's shapes (KEYHOLE_READ_SHAPES=0: as built): {asked}");
     }
+    let _ = READS.set(asked);
     let products = fixed(&model);
     let layers = model.groups.iter().map(|g| g.1.len()).sum::<usize>() as f64;
     Some(Setup { gpu, model, products, layers })
@@ -411,7 +421,7 @@ fn experts(st: &mut Setup, rounds: usize, shapes: &[Shape]) -> Option<Vec<Vec<f6
     let ab = floats(gpu, &act);
     let out = gpu.storage((pairs[3] * cols.max(ff) * 4) as u64);
     let by_rows = kinds[0] == Kq::Iq4xs; // as qwen4/quants.rs `by_rows` has it
-    let [gate_shape, down_shape] = kr::expert_shapes(cols, ff);
+    let [gate_shape, down_shape] = kr::expert_shapes(READS.get().and_then(|r| r.as_ref()), cols, ff);
     let mut each = vec![vec![0f64; 4]; 1 + shapes.len()];
     for (part, kq, rows, inputs, at, asked) in [("up, which gate is like,", kinds[1], ff, cols, layout.gate, gate_shape), ("down", kinds[2], cols, ff, 2 * layout.gate, down_shape)] {
         let down = part == "down";

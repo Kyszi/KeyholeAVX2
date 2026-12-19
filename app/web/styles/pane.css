@@ -51,16 +51,13 @@ body.pane-open:not(.on-screen).show-side .side { display: flex; position: fixed;
     body.pane-open:not(.on-screen) .main, body.pane-open:not(.on-screen) .pane { grid-column: 1; }
 }
 
-/* The left bar folded, beside the pane or by the top bar's fold, over the chat or a screen: the places' signs, New chat's
-   sign, and at its foot the button that brings the whole bar back over the rest. */
-.place-sign, .rail .unfold { display: none; }
+/* The left bar folded, beside the pane or by the top bar's fold, over the chat or a screen: the mark, New chat's sign,
+   and at its foot the button that brings the whole bar back over the rest. */
+.rail .unfold { display: none; }
 @media (min-width: 761px) {
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .rail { align-items: center; gap: 8px; padding: 12px 0; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .places { display: flex; flex-direction: column; gap: 6px; padding: 0 0 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .place { position: relative; width: 40px; height: 36px; padding: 0; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .place-sign { display: inline-flex; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .place .lamp { position: absolute; top: 6px; right: 6px; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.place-name, .new-words) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .brand { justify-content: center; width: 40px; padding: 0 0 10px; height: auto; border-bottom: 1px solid var(--line); }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .brand-name, .rail .brand-version, .new-words) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .new { width: 40px; height: 36px; padding: 0; }
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .search, .rail .chats) { display: none; }
     body:is(.pane-open:not(.on-screen), .fold-rail) .rail .unfold { display: inline-flex; margin-top: auto; }

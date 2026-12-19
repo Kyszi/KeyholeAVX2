@@ -34,7 +34,7 @@ fn products_of(kind: Kq) -> &'static str {
 /// pieces (`Reads::from`) with the former's before it (else 0 positions, for none). Each gives a row and a position the step's bits
 /// (kquant_kernels.rs, the test `dense_products_of_a_step_and_of_a_batch`), so a batch gives a
 /// step's numbers here as with the other packings.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct KProduct {
     pub(super) step: usize,
     pub(super) grid: [u32; 2],
@@ -47,7 +47,7 @@ pub(super) struct KProduct {
 
 /// The kernels of a product of `rows` rows of `cols` weights in `kind`, writing its rows from
 /// element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
-pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {
+pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {
     let name = products_of(kind);
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)];
     let placed = |source: String| if row == rows { source } else { k::into(source, row, at) };
@@ -57,15 +57,15 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     let (_, y, z) = narrow.map_or_else(|| kk::product_groups(rows, 1, 1, 1), |shape| kk::groups_of(rows, 1, kk::rows_a_group(shape)));
     // Runs of 5 and 6 in shapes of their own (kquant_kernels::run_shape; KEYHOLE_FIVE_SIX=0: SHORT's, as before).
     let five_six = std::env::var_os("KEYHOLE_FIVE_SIX").is_none_or(|v| v != "0");
-    // A batch's kernel in KEYHOLE_READ_SHAPES' shape for these rows, if it names one (kquant_reads), where the matrix
+    // A batch's kernel in the set's read shape for these rows, if it names one (kquant_reads), where the matrix
     // units do not take the piece; but not the output matrix's, which a read computes for its last position alone.
-    let read = reads::product_shape(reads::name_of(kind), cols).filter(|_| rows < 100_000);
+    let read = reads::product_shape(set.read.as_ref(), reads::name_of(kind), cols).filter(|_| rows < 100_000);
     let before = read.filter(|s| s.from > SHORT + 1).map_or(0, |s| s.from - 1);
     // A step's and the short runs' in the shapes chosen for the card (step_shapes.rs), by length of run; `others`: the
     // runs that take other kernels altogether (`kmixer_up`), whose jobs of these have no workgroups (`Job::but`).
     let mut made: Vec<(kw::Dense, usize)> = vec![];
     let shaped = crate::step_shapes::LENGTHS.map(|length| {
-        let shape: kw::Dense = crate::step_shapes::of(&crate::step_shapes::name_of(kind, rows, cols, false), length)?;
+        let shape: kw::Dense = set.step.shape(&crate::step_shapes::name_of(kind, rows, cols, false), length)?;
         let kernel = made.iter().find(|m| m.0 == shape).map(|m| m.1).unwrap_or_else(|| {
             let source = kw::product_for(kind, cols, shape);
             make(name, (if row == rows { source } else { kw::into(source, row, at) }, constants.clone()))
@@ -131,9 +131,9 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
 
 /// The kernels of a mixer's low-rank step, its up product in `kind` and its output in one (kquant_wide::mixer_up_for),
 /// for the runs with a shape of it (step_shapes.rs `fused`).
-pub(super) fn kmixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: Kq, d: usize, low: usize, inject: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
+pub(super) fn kmixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, d: usize, low: usize, inject: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
     let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 256) as f64), ("D", d as f64), ("CROW", (low + inject) as f64), ("INJECT", inject as f64)];
-    crate::step_shapes::fused(&crate::step_shapes::name_of(kind, 4 * d, low, true), |shape: kw::Dense| (make(products_of(kind), (kw::mixer_up_for(kind, low, shape), constants.clone())), shape.elements(d)))
+    set.step.fused(&crate::step_shapes::name_of(kind, 4 * d, low, true), |shape: kw::Dense| (make(products_of(kind), (kw::mixer_up_for(kind, low, shape), constants.clone())), shape.elements(d)))
 }
 
 /// The packing of a tensor of the model's file, if it is one of these. Such a tensor loads as
@@ -166,13 +166,14 @@ pub(super) struct KExperts {
     pub(super) built: Vec<[Option<(String, Vec<(&'static str, f64)>)>; 3]>,
 }
 
-pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], few: bool, vendor: u32) -> KExperts {
+pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], set: &crate::tune::Set) -> KExperts {
+    let few = set.kq.fewer;
     let (d, ff, used) = (store.cols, store.ff, store.per_token);
     assert!(ones.iter().all(|&one| one % 16 == 0), "an expert's slot is not a whole number of vec4");
     let mut made: Vec<(([Kq; 3], usize), [(usize, [u32; 3]); 2], [usize; 3])> = vec![];
     let (mut run, mut many) = (vec![], vec![]);
     let thread_a_row = by_rows(store);
-    let shapes = reads::expert_shapes(d, ff);
+    let shapes = reads::expert_shapes(set.read.as_ref(), d, ff);
     let as_built = |kind: Kq, cols: usize| if thread_a_row { crate::kquant_rows::experts_rows_for(kind, cols, crate::kquant_rows::ROW_PAIRS) } else { kk::experts_many(kind) };
     let of_part = |part: usize, kind: Kq, rows: usize, cols: usize, at: usize| ((kind, cols), shapes[part / 2], vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64), ("AT", at as f64)]);
     let parts_of = |kinds: &[Kq; 3], gate: usize| [of_part(0, kinds[0], ff, d, 0), of_part(1, kinds[1], ff, d, gate), of_part(2, kinds[2], d, ff, 2 * gate)];
@@ -183,7 +184,7 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             // A short run's positions next to each other in the grid (qwen4_kernels::positions_together).
             let together = crate::qwen4_kernels::positions_together();
             // As built, with fewer threads a row (`few`), or in the card's own shape (kquant_wide): the same bits.
-            let (gate_up, rows_in) = match kw::shape(vendor, kinds[0], false) {
+            let (gate_up, rows_in) = match set.kq.of(kinds[0], false) {
                 Some(w) => (kw::experts_in(kinds[0], d, w, together), w.rows_a_group()),
                 None => {
                     let (gate_up, rows_in) = kk::experts_in_sized(kinds[0], d, ff, few);
@@ -192,11 +193,11 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             };
             let experts_in = make("VRAM experts", (gate_up, constants.clone()));
             let in_grid = if together { [used as u32, 1, (ff / rows_in) as u32] } else { [(ff / rows_in) as u32, used as u32, 1] };
-            let (out, rows_out) = match kw::shape(vendor, kinds[2], true) {
+            let (out, rows_out) = match set.kq.of(kinds[2], true) {
                 Some(w) => (kw::experts_out(kinds[2], ff, w), w.rows),
                 None => kk::experts_out_sized(kinds[2], ff, few),
             };
-            assert!(ff % rows_in == 0 && d % rows_out == 0, "KEYHOLE_KQ_SHAPE: {ff} rows of gate and up and {d} of down are no whole number of such workgroups");
+            assert!(ff % rows_in == 0 && d % rows_out == 0, "the VRAM experts' shapes {}: {ff} rows of gate and up and {d} of down are no whole number of such workgroups", set.kq);
             let experts_out = make("VRAM experts", (out, constants));
             let parts = parts_of(kinds, layout.gate).map(|((kind, cols), shape, constants)| make("experts by expert", (shape.map_or_else(|| as_built(kind, cols), |s| reads::by_expert(kind, cols, s)), constants)));
             made.push(((*kinds, one), [(experts_in, in_grid), (experts_out, [(d / rows_out) as u32, 1, 1])], parts));
@@ -211,7 +212,7 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             [y, z]
         }
     };
-    let built = match reads::asked().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some())) {
+    let built = match set.read.as_ref().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some())) {
         Some(_) => store.kinds.iter().map(|kinds| parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate).map(|((kind, cols), shape, constants)| shape.map(|_| (as_built(kind, cols), constants)))).collect(),
         None => vec![],
     };

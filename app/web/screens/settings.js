@@ -6,7 +6,7 @@
 // focus in it, Enter goes to the first setting found, Esc empties it; settings-find.js). The settings the chosen start's
 // engine does not take are folded at the end. Each change is kept at once; a row tagged "next start" takes effect at the
 // engine's next start, and a changed row has a mark, its default and its own reset. The Start page shows the few a start
-// needs.
+// needs. After the groups in view, "Tune this card" (tune.js): this card's own kernel shapes for the chosen file.
 import { el, sign } from "../ui/dom.js";
 import { page, redraw } from "../ui/page.js";
 import { changedNotice } from "./engine.js";
@@ -15,6 +15,7 @@ import { drawn, head } from "./parts.js";
 import { about, again, away, changed, scope, set, settingRow, settingsVersion, takes } from "./setting-row.js";
 import { filter } from "./settings-find.js";
 import { grouped } from "./settings-groups.js";
+import { freshen, tuneKey, tuneRow } from "./tune.js";
 
 let query = "", sure = false, others = false, advanced = null, advancedAuto = false, drawnFor = "", servers = "";
 const words = () => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -43,7 +44,9 @@ export function drawSettings(root, word) {
     const running = ["waiting", "starting", "loading", "ready"].includes(app.phase), pick = (app.modes ?? []).find(m => m.word === word);
     // The MCP servers' states move by themselves: while a field of their card is typed in, they wait for its end.
     if (!typing()) servers = JSON.stringify(app.mcp);
-    const key = JSON.stringify([s, app.absent, schema, word, settingsVersion(), app.fits?.byFile, servers, app.switches, app.stale, running, sure, pick?.file]);
+    const key = JSON.stringify([s, app.absent, schema, word, settingsVersion(), app.fits?.byFile, servers, app.switches, app.stale, running, sure, pick?.file, app.phase, tuneKey(app), page.state.status?.served?.tune, page.state.busy,
+        (app.models ?? []).filter(i => i.here).map(i => i.id)]);
+    freshen(app); // a tune's progress, in place (screens/tune.js)
     if (root.dataset.screen === "settings" && key === drawnFor) return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [key, "settings"];
     const { view, advanced: deep } = grouped(schema);
@@ -70,7 +73,7 @@ export function drawSettings(root, word) {
             pick && el("span", { class: "settings-for small muted" }, "For ", el("b", {}, `${pick.file}, ${pick.mode.toLowerCase()}`), " · ",
                 el("button", { type: "button", class: "link", title: "Choose another start on the Engine screen", onclick: () => redraw.go("engine") }, "another start"))),
         mcpCard(app, again),
-        el("div", { class: "setting-cards" }, mine.map(g => block(g, at))),
+        el("div", { class: "setting-cards" }, mine.map(g => block(g, at)), tuneRow(app, word, again)),
         mineDeep.length > 0 && el("details", { class: "advanced fold", open: advanced ?? advancedAuto,
             // The person's choice is kept until it is the one the changes would make again; what the filter opens is not theirs.
             ontoggle: e => { if (!words().length) advanced = e.target.open === advancedAuto ? null : e.target.open; } },

@@ -274,6 +274,16 @@ The unnamed lists at the head of this area, one a pass of kernel rewrites that k
 | Eight numbers a scalar load in the attention | measured | no gain; one way of writing it ends the driver's compiler | 150 to 153 ms for 152 | 2026-12-17 |
 | A product's next block asked for before a block's multiply-adds | measured | too small | the four products 236 to 241 ms for 245 to 247 | 2026-12-17 |
 
+### Tuning a card's kernel shapes
+
+| Idea | How judged | Verdict | The number that decided it | When |
+|---|---|---|---|---|
+| Q5_K's batch product as built on the RX 7900 GRE (`q5k@2048=built`) | measured | no gain | reading +0.4% and +0.6% in the first verdict's session, -0.6% to -1.3% in this one's, for 7% to 13% in the search | 2026-12-19 |
+| The verdict's runs timed as they come after a change of set | measured | lost | the defaults against themselves -1.24% (noise 1.12%) | 2026-12-19 |
+| The bits compared from the first run after the timed session | measured | lost | the defaults against themselves parted at position 312 | 2026-12-19 |
+| The verdict's pieces each read once, the arm by its place in its text | measured | lost | the defaults' first arm's pieces 8.6% cheaper than its second's: the depths, not the PC | 2026-12-19 |
+| Every piece of the verdict read by the three arms | measured | too slow for what it tells | 49.5 s of session for a reading noise of 0.11%; every third piece, 29.7 s for 0.14% | 2026-12-19 |
+
 ### On an RX 9070 XT and a Ryzen 9 5900X
 
 | Idea | How judged | Verdict | The number that decided it | When |
@@ -302,6 +312,7 @@ One line an area; every entry is below, in the order listed. Overturned ones are
 - [A long context's old keys and values in RAM](#a-long-contexts-old-keys-and-values-in-ram): every position's keys in RAM with a cache of the indexer's blocks in VRAM (`KEYHOLE_KVRAM`); built again since, free below its cache, it pays past some 150,000 positions; its blocks found in fewer steps; the indexer's scores in chunks of a piece; a neighbour layer's indexer choice (lossy, priced); its slots' choice stopped where a run misses no block; a cache of half the size for more experts in VRAM; the buffers sized for the whole context grown with it.
 - [A pass's commands and the CPU's pool](#a-passs-commands-and-the-cpus-pool): a checking run's commands made only while its picks are not there; a made run in one command buffer with its output; two layers of commands a CPU part; every worker of the pool looking; smaller tasks; a run's read-ahead and n-gram rows after its first submission; every worker looking through a written run's layers; a checking run of two in halves; a pass of eight in halves; the commands' thread waiting out the pool's calls; a run of four's commands made ahead; a long run's commands behind its last layer made during its layers; the CPU taking some of VRAM's experts in a written pass; late experts a layer later (lossy); the cache warm-up in every run on the files in 4 or 5 bits; the pool's wake-ups shared, alone, outside the engine; the GPU's share of a written pass's RAM experts; the pinned pool by default; the moves kept out of the CPU's expert window.
 - [A picture's encoder](#a-pictures-encoder): the attention through workgroup memory without its rescale, with four keys' sums side by side, with more queries a tile; eight numbers a scalar load; a product's next block asked for early
+- [Tuning a card's kernel shapes](#tuning-a-cards-kernel-shapes): Q5_K's batch product as built on the RX 7900 GRE; the verdict's runs timed as they come after a change of set; the bits compared from the first run after the timed session; the verdict's pieces read once each, at their own depths; every piece read by the three arms.
 - [On an RX 9070 XT and a Ryzen 9 5900X](#on-an-rx-9070-xt-and-a-ryzen-9-5900x): the CPU's pool on fewer threads; UD-IQ4_XS's experts by expert on RDNA4's matrix units; the scratch from RAM at the default load; the scratch's own room in VRAM.
 
 ## Reading from the drive
@@ -2046,6 +2057,37 @@ kernels in shapes of their own"); each of these gives the same bits, and none wa
   dispatch 1.02 us for 1.85, but on top of the other shapes UD-IQ4_XS wrote 240.00 and 237.92 tok/s for 240.60 and 236.30.
 - **The Q8_0 products with sixteen threads a row and four words a fetch**: no faster than one word a thread on this card,
   whose reads are limited by their bytes; kept as shapes for cards whose reads are limited by their number.
+
+## Tuning a card's kernel shapes
+
+`keyhole-engine tune` on the RX 7900 GRE with UD-IQ4_XS ([results/tune.md](../results/tune.md)).
+
+- **Q5_K's batch product as built** (`q5k@2048=built`, attn_qkv_gate's product in a read, where AMD's set takes
+  `1x1x16g128/ahead/from41`), measured 2026-12-19. The search proposed it in two runs of three: 145.8 and 154.5 us a
+  piece's weighted position for the default's 164.4 and 167.3, a close call that its second timing takes or not. In
+  the session it saved 0.4% (noise 0.2%) and 0.6% (noise 0.4%) of reading's GPU time, under the 2% a part must gain;
+  the verdict of pieces read at one depth (below) found it 0.6% to 1.3% slower (noise 0.3% to 0.4%), in four runs. The
+  design's caution held: a bench's gain does not carry into a session.
+- **The verdict's runs timed as they come after a change of set** (measured 2026-12-19). A change of set drops the
+  commands made ahead with the set before, and in threes of arms the second and third come after a change more often
+  than the first: the defaults against themselves (both sets the same) gave writing -1.24% (noise 1.12%) over 133
+  runs. With every timed run starting without them (`Qwen4::afresh`), +0.09% (noise 0.33%).
+- **The bits compared from the first run after the timed session** (measured 2026-12-19). The session moves experts,
+  and moves arrive late (moves.rs `Late`), so VRAM changed during the first run of the check: the defaults against
+  themselves parted at position 312, layer 0, the hash of what the layer handed the CPU (which says where its picks
+  are), the picks and their weights the same. A first run with the defaults not compared, then the two, gave 584 of
+  584 lines the same, with the defaults against themselves and with a candidate.
+- **The verdict's pieces each read once, the arm by its place in its text** (measured 2026-12-19). The arms took a
+  text's pieces in turn from its first, so the defaults' first arm always read position 0 and the others deeper pieces,
+  whose attention costs more: with the defaults against themselves its pieces took 113.9 ms of the GPU's work a run for
+  the second arm's 121.5 and the candidate's 124.7. The gain and the noise each carried a depth of their own, and the
+  noise, one draw of the distance between two medians, said nothing of the runs' spread. Each third piece read by the
+  three arms from the same position (the context taken back between them) gave 127.0, 127.0 and 126.9 ms, and the noise
+  is now the width of the gain's interval from the runs' own spread.
+- **Every piece of the verdict read by the three arms** (measured 2026-12-19): the defaults against themselves 121.0,
+  120.9 and 120.9 ms, reading +0.03% (noise 0.11%) of 54 runs, but the session took 49.5 s for the first form's 19.5,
+  which put `--check` past a minute. Every third piece: +0.01% (noise 0.14%) of 18 runs in 29.7 s, a noise far under the
+  1% at which the verdict can no longer tell 2%.
 
 ## On an RX 9070 XT and a Ryzen 9 5900X
 

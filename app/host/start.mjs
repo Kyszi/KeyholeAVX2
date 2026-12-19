@@ -202,12 +202,14 @@ export async function start(opts) {
         const app = h.app;
         if (!h.ready && (!app || app.looking())) {
             // The engine answers: it says how long its context is and whether the model sees pictures, and its model's id,
-            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js).
+            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js); and the
+            // kernel shapes its load took (`tune`: tuned, checked, built-in, unverified or none; null from an engine of a
+            // release before it), which the Start page and the Settings screen say (web/screens/tune.js).
             const models = await fetch(new URL("/v1/models", h.engine), { signal: AbortSignal.timeout(1000) }).then(res => (res.ok ? res.json() : null), () => null);
             const says = models?.data?.[0]?.keyhole ?? {};
             if (models && (!app || app.looking())) {
                 Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity),
-                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0 } });
+                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0, tune: typeof says.tune === "string" ? says.tune : null } });
                 h.env.sees = says.pictures === true;
             }
             if (h.ready) app?.answered();

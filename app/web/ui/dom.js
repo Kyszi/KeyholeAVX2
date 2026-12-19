@@ -44,12 +44,11 @@ export function drawing(box, size, shapes, cls = "") {
     }
     return svg;
 }
-/** The mark: light through a keyhole. */
-export const mark = size => drawing(64, size, [["rect", { class: "plate", x: 3, y: 3, width: 58, height: 58, rx: 15 }], ["path", { class: "light", d: "M32 14a10 10 0 0 0-5.4 18.4L23 49h18l-3.6-16.6A10 10 0 0 0 32 14z" }]], "mark");
+/** The mark: a memory tile with two corners clipped, the keyhole cut out of it. */
+export const mark = size => drawing(100, size, [["path", { class: "plate", d: "M0 24L24 0H100V76L76 100H0ZM43 55A16 16 0 1 1 57 55L65 87H35Z", "fill-rule": "evenodd" }]], "mark");
 
 // The signs on the controls, drawn on a box of 24 with strokes.
 export const SIGNS = {
-    keyhole: "M12 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM10 13.5 8.5 21h7L14 13.5",
     plus: "M12 5v14M5 12h14",
     search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5",
     folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",

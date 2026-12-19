@@ -103,9 +103,12 @@ impl Wide {
     }
 }
 
-/// The shape of the VRAM experts' kernel for gate and up, or with `down` for down, in the packing `kq` on a card of
-/// `vendor`; None: as kquant_kernels builds it. KEYHOLE_KQ_SHAPE names two shapes for every packing, gate and up's and
-/// down's ("32x2+16x4"), or with 0 and 1 none (1: kquant_kernels::fewer_threads). Every shape gives the same bits.
+/// The VRAM experts' kernels' shapes of a load (a value of the loaded model, crate::tune::Set), by packing: gate and up's
+/// (`in`) and down's (`out`); None as kquant_kernels builds them. Written as a list by commas: `in=SHAPE` for gate and up
+/// of every packing, `in:KIND=SHAPE` of one (KIND: q4k, q5k, q6k, iq4xs), `out=SHAPE` and `out:KIND=SHAPE` likewise for
+/// down, `built` in a SHAPE's place for the kernel as built, and `fewer` for kquant_kernels' kernels with fewer threads
+/// a row (`kquant_kernels::fewer_threads`). KEYHOLE_KQ_SHAPE takes that list, or as before two shapes, gate and up's and
+/// down's, for every packing ("32x2+16x4"), 0 (as built) or 1 (`fewer`). Every shape gives the same bits.
 ///
 /// Measured with kbench kqwide on unsloth's UD files of Qwen4-35B-A3B, us a layer's 8 picks of one position and of eight,
 /// the median of 7 and 9 rounds in alternation:
@@ -116,18 +119,102 @@ impl Wide {
 /// - an RX 7900 GRE, gate and up as built and in 32x1g32: IQ4_XS 29.1 and 159 for 21.0 and 148, Q5_K 25.8 and 240 for 26.0
 ///   and 194; but Q4_K 21.6 and 152 for 22.3 and 160, and Q6_K 29.2 and 223 for 30.1 and 219, which stay as built. Down in
 ///   16x2: Q4_K 13.2 and 77.2 for 12.1 and 75.7, Q5_K 14.8 and 91.4 for 13.9 and 90.9, Q6_K 17.0 and 107 for 16.4 and 108.
-pub fn shape(vendor: u32, kq: Kq, down: bool) -> Option<Wide> {
-    let one = |s: &str| Some(s.parse().unwrap_or_else(|e| panic!("KEYHOLE_KQ_SHAPE: {e}")));
-    match (std::env::var("KEYHOLE_KQ_SHAPE").ok(), vendor) {
-        (Some(two), _) if two.contains('x') => {
-            let (gate_up, mixed) = two.split_once('+').unwrap_or_else(|| panic!("KEYHOLE_KQ_SHAPE is {two}: two shapes, gate and up's and down's, as 32x2+16x4"));
-            one(if down { mixed } else { gate_up })
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asked {
+    /// (the packing, None for every one; down; the shape, None as built), the later before the earlier.
+    shapes: Vec<(Option<Kq>, bool, Option<Wide>)>,
+    /// kquant_kernels' kernels with fewer threads a row where no shape is named.
+    pub fewer: bool,
+}
+
+/// A packing by its word in the list.
+fn kind_named(word: &str) -> Option<Kq> {
+    [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs].into_iter().find(|&kq| crate::kquant_reads::name_of(kq) == word)
+}
+
+impl std::str::FromStr for Asked {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Asked, String> {
+        let mut asked = Asked::default();
+        match s {
+            "" | "0" => return Ok(asked),
+            "1" => return Ok(Asked { fewer: true, ..asked }),
+            two if two.contains('+') && !two.contains('=') => {
+                let (gate_up, down) = two.split_once('+').expect("a +");
+                return Ok(Asked { shapes: vec![(None, false, Some(gate_up.parse()?)), (None, true, Some(down.parse()?))], fewer: false });
+            }
+            _ => {}
         }
-        (Some(_), _) => None,
-        (None, 0x10DE | 0x1002) if down => one("16x2"),
-        (None, 0x10DE) => one("32x4/gather"),
-        (None, 0x1002) if matches!(kq, Kq::Iq4xs | Kq::Q5k) => one("32x1g32"),
-        _ => None,
+        for one in s.split(',').filter(|one| !one.is_empty()) {
+            if one == "fewer" {
+                asked.fewer = true;
+                continue;
+            }
+            let bad = || format!("{one}: in=SHAPE, in:KIND=SHAPE, out=SHAPE, out:KIND=SHAPE (KIND q4k, q5k, q6k or iq4xs; SHAPE built for as built) or fewer");
+            let (what, shape) = one.split_once('=').ok_or_else(bad)?;
+            let (part, kind) = what.split_once(':').map_or((what, None), |(part, kind)| (part, Some(kind)));
+            let down = match part {
+                "in" => false,
+                "out" => true,
+                _ => return Err(bad()),
+            };
+            let kind = kind.map(|k| kind_named(k).ok_or_else(bad)).transpose()?;
+            let shape = if shape == "built" { None } else { Some(shape.parse::<Wide>()?) };
+            asked.shapes.retain(|a| (a.0, a.1) != (kind, down));
+            asked.shapes.push((kind, down, shape));
+        }
+        Ok(asked)
+    }
+}
+
+impl std::fmt::Display for Asked {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.entries().join(","))
+    }
+}
+
+impl Asked {
+    /// The shape of the kernel for gate and up, or with `down` for down, in the packing `kq`; None as built.
+    pub fn of(&self, kq: Kq, down: bool) -> Option<Wide> {
+        let find = |kind: Option<Kq>| self.shapes.iter().rev().find(|a| a.0 == kind && a.1 == down).map(|a| a.2);
+        find(Some(kq)).or_else(|| find(None)).flatten()
+    }
+
+    /// These shapes with the entries of `over` in the place of their own of the same part and packing, and `over`'s
+    /// `fewer` too: a tune's entries over a card's own (crate::tune).
+    pub fn merged(&self, over: &Asked) -> Asked {
+        let mut shapes = self.shapes.clone();
+        for o in &over.shapes {
+            shapes.retain(|a| (a.0, a.1) != (o.0, o.1));
+            shapes.push(*o);
+        }
+        Asked { shapes, fewer: self.fewer || over.fewer }
+    }
+
+    /// Each entry as written, one for each.
+    pub fn entries(&self) -> Vec<String> {
+        let shapes = self.shapes.iter().map(|(kind, down, shape)| format!("{}{}={}", if *down { "out" } else { "in" }, kind.map_or(String::new(), |k| format!(":{}", crate::kquant_reads::name_of(k))), shape.map_or("built".to_string(), |w| w.to_string())));
+        shapes.chain(self.fewer.then(|| "fewer".to_string())).collect()
+    }
+
+    /// Whether it names nothing: every kernel as built.
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && !self.fewer
+    }
+
+    /// Whether a shape it names needs a subgroup's operations.
+    pub fn passes(&self) -> bool {
+        self.shapes.iter().any(|a| a.2.is_some_and(|w| w.passes()))
+    }
+}
+
+/// A card's own shapes, by its maker (the measurements above): gate and up of IQ4_XS and Q5_K in 32x1g32 on AMD's cards,
+/// of every packing in 32x4/gather on NVIDIA's; down in 16x2 on both.
+pub fn of_card(vendor: u32) -> &'static str {
+    match vendor {
+        0x1002 => "in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2",
+        0x10DE => "in=32x4/gather,out=16x2",
+        _ => "",
     }
 }
 
@@ -708,6 +795,25 @@ mod tests {
         let mut got = vec![0f32; len];
         gpu.finish(enc, out, &gpu.staging(len as u64 * 4), &mut got);
         got.iter().map(|v| v.to_bits()).collect()
+    }
+
+    /// The VRAM experts' shapes as their list and KEYHOLE_KQ_SHAPE's older forms write them, a card's own among them.
+    #[test]
+    fn the_experts_shapes_are_read_as_written() {
+        let amd: Asked = of_card(0x1002).parse().unwrap();
+        assert_eq!([(Iq4xs, false), (Q5k, false), (Q4k, false), (Q6k, true)].map(|(kq, down)| amd.of(kq, down).map(|w| w.to_string())), [Some("32x1g32".into()), Some("32x1g32".into()), None, Some("16x2".into())]);
+        let nvidia: Asked = of_card(0x10DE).parse().unwrap();
+        assert_eq!((nvidia.of(Q4k, false).map(|w| w.to_string()), nvidia.to_string().as_str()), (Some("32x4/gather".into()), "in=32x4/gather,out=16x2"));
+        let two: Asked = "32x2+16x4".parse().unwrap();
+        assert_eq!((two.of(Q6k, false).unwrap().rows, two.of(Q6k, true).unwrap().rows, two.fewer), (2, 4, false));
+        assert!("1".parse::<Asked>().unwrap().fewer && "0".parse::<Asked>().unwrap().is_empty());
+        let tune: Asked = "in:iq4xs=built,out:q4k=16x4,fewer".parse().unwrap();
+        let both = amd.merged(&tune);
+        assert_eq!((both.of(Iq4xs, false), both.of(Q5k, false).map(|w| w.rows), both.of(Q4k, true).map(|w| w.rows), both.of(Q5k, true).map(|w| w.rows), both.fewer), (None, Some(1), Some(4), Some(2), true));
+        assert_eq!(both.to_string().parse::<Asked>().unwrap(), both);
+        for bad in ["in:q7=32x1", "up=32x1", "in=33x1", "in", "32x2+"] {
+            assert!(bad.parse::<Asked>().is_err(), "{bad}");
+        }
     }
 
     fn differing(a: &[u32], b: &[u32]) -> usize {

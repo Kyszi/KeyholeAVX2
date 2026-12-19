@@ -85,6 +85,10 @@ pub struct Gpu {
     pub integrated: bool,
     /// The card's maker by its PCI number (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel).
     pub vendor: u32,
+    /// The card's PCI device number (0x744C an RX 7900 GRE, XT or XTX; 0x2204 an RTX 3090): its family (crate::tune).
+    pub device_id: u32,
+    /// The driver as Vulkan names it and its version, as the driver says it (crate::tune: a tune is for one driver).
+    pub driver: String,
     raw: ash::Device,
     memory: vk::PhysicalDeviceMemoryProperties,
     instance: ash::Instance,
@@ -284,6 +288,8 @@ pub mod stop {
     static ASKED: AtomicBool = AtomicBool::new(false);
     static STOPPING: AtomicBool = AtomicBool::new(false);
     static WATCHED: Once = Once::new();
+    static LISTENED: Once = Once::new();
+    static BEFORE_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
 
     #[cfg(windows)]
     #[repr(C)]
@@ -412,14 +418,36 @@ pub mod stop {
         }
     }
 
-    /// Starts the watcher, once a process: it waits for a stop to be asked, releases the GPU and
-    /// ends the process.
-    pub(super) fn watch(device: wgpu::Device, raw: ash::Device, events: Arc<Mutex<Vec<vk::Event>>>) {
-        WATCHED.call_once(|| {
+    /// Ctrl+C and the console's closing (Windows), SIGINT and SIGTERM (Linux) taken as a stop asked, once a process: by
+    /// the watcher, or alone where a process opens no GPU and waits for others that do (`engine tune`'s, cli/tune.rs),
+    /// which then asks `asked`.
+    pub fn listen() {
+        LISTENED.call_once(|| {
             #[cfg(windows)]
             unsafe { SetConsoleCtrlHandler(Some(console), 1) };
             #[cfg(target_os = "linux")]
             unsafe { SetConsoleCtrlHandler(None, 1) };
+        });
+    }
+
+    /// Whether a stop was asked by Ctrl+C or a signal since `listen`.
+    pub fn asked() -> bool {
+        ASKED.load(SeqCst)
+    }
+
+    /// What a stop does before the process ends, once it has released the GPU or tried for 2 s: `f(idle)`, the first one
+    /// given, idle where nothing of the GPU's was left waiting (crate::tune::file: the tune file's part this process was
+    /// writing, and the crash marker of a new tune's first load, which goes only where the GPU was idle: one still busy
+    /// may be a kernel of the tune that hangs).
+    pub fn before_end(f: fn(bool)) {
+        let _ = BEFORE_END.set(f);
+    }
+
+    /// Starts the watcher, once a process: it waits for a stop to be asked, releases the GPU and
+    /// ends the process.
+    pub(super) fn watch(device: wgpu::Device, raw: ash::Device, events: Arc<Mutex<Vec<vk::Event>>>) {
+        WATCHED.call_once(|| {
+            listen();
             let (on_panic, file) = ((device.clone(), raw.clone(), events.clone()), std::env::var_os("KEYHOLE_STOP").filter(|f| !f.is_empty()).map(std::path::PathBuf::from));
             let before = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
@@ -440,6 +468,9 @@ pub mod stop {
                 let idle = release(&device, &raw, &events);
                 let how = if idle { "nothing of the GPU's was left waiting" } else { "the GPU was still busy after 2 s" };
                 eprintln!("the engine stops as asked, in {:.0} ms: {how}", 1e3 * t0.elapsed().as_secs_f64());
+                if let Some(f) = BEFORE_END.get() {
+                    f(idle);
+                }
                 unsafe { TerminateProcess(GetCurrentProcess(), 0) };
             });
         });
@@ -471,6 +502,38 @@ pub mod stop {
     }
 }
 
+/// The adapter the engine opens (`Gpu::new`): a discrete GPU before any other. On Linux a CPU adapter (llvmpipe) is never
+/// taken silently: its binding limit is far below the output matrix, so it only panics later and less clearly. A missing
+/// GPU adapter there usually means no access to /dev/dri/renderD* (the user is not in the render group, or the seat ACL
+/// was lost), which Gpu::new's error says. Windows keeps the rule it had, virtual adapters and all.
+pub fn chosen_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
+    let adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter();
+    #[cfg(target_os = "linux")]
+    let adapters = adapters.filter(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu));
+    adapters.max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)
+}
+
+/// Whether the engine asks `adapter`'s device for subgroup operations, for the kernels that pass values among a
+/// subgroup's threads (kquant_wide.rs, step_shapes.rs). With the feature on, wgpu leaves every kernel's subgroup size to
+/// the driver, which may then choose another than it does without: so they are on where it has one size alone, NVIDIA's
+/// 32 (an RTX 3090 wrote the same text with them and without), and elsewhere with KEYHOLE_SUBGROUPS=1 alone;
+/// KEYHOLE_SUBGROUPS=0: off on every card.
+pub fn subgroups_of(adapter: &wgpu::Adapter) -> bool {
+    let asked = match std::env::var("KEYHOLE_SUBGROUPS").ok().as_deref() {
+        Some("1") => true,
+        Some(_) => false,
+        None => adapter.get_info().vendor == 0x10DE,
+    };
+    asked && adapter.features().contains(wgpu::Features::SUBGROUP)
+}
+
+/// The threads of a subgroup whose operations the kernels use on `adapter`'s device (`Gpu::wave`): its one size, where
+/// they are asked for (`subgroups_of`) and the device has one size alone; else 0.
+pub fn wave_of(adapter: &wgpu::Adapter) -> u32 {
+    let limits = adapter.limits();
+    if subgroups_of(adapter) && limits.min_subgroup_size == limits.max_subgroup_size { limits.min_subgroup_size } else { 0 }
+}
+
 impl Gpu {
     /// The GPU of a unit test. None, and the test ends there, where KEYHOLE_NO_GPU=1 says that this machine has none, as
     /// the machines that build every change on GitHub; anywhere else a GPU that cannot be had fails the test.
@@ -492,17 +555,7 @@ impl Gpu {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..Default::default() });
-                // On Linux a CPU adapter (llvmpipe) is never taken silently: its binding limit is far
-                // below the output matrix, so it only panics later and less clearly. A missing GPU
-                // adapter there usually means no access to /dev/dri/renderD* (the user is not in the
-                // render group, or the seat ACL was lost), which the error below says. Windows keeps
-                // the rule it had, virtual adapters and all.
-                #[cfg(target_os = "linux")]
-                let adapter = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter()
-                    .filter(|a| matches!(a.get_info().device_type, wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu))
-                    .max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)?;
-                #[cfg(not(target_os = "linux"))]
-                let adapter = instance.enumerate_adapters(wgpu::Backends::VULKAN).into_iter().max_by_key(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu)?;
+                let adapter = chosen_adapter(&instance)?;
                 Some((instance, adapter))
             })
             .ok_or(if cfg!(target_os = "linux") { "no Vulkan GPU adapter found (CPU/llvmpipe adapters are not used). Check access to /dev/dri/renderD*: the user may need the render group." } else { "no Vulkan adapter found" })?;
@@ -512,17 +565,7 @@ impl Gpu {
         if !passthrough {
             mma::refuse(if mma::wanted() { "wgpu takes no kernel as SPIR-V on this device" } else { "KEYHOLE_MMA=0" });
         }
-        // Subgroup operations for the kernels that pass values among a subgroup's threads
-        // (kquant_wide.rs, step_shapes.rs). With the feature on, wgpu leaves every kernel's subgroup size
-        // to the driver, which may then choose another than it does without: so they are on where it has
-        // one size alone, NVIDIA's 32 (an RTX 3090 wrote the same text with them and without), and
-        // elsewhere with KEYHOLE_SUBGROUPS=1 alone; KEYHOLE_SUBGROUPS=0: off on every card.
-        let asked = match std::env::var("KEYHOLE_SUBGROUPS").ok().as_deref() {
-            Some("1") => true,
-            Some(_) => false,
-            None => adapter.get_info().vendor == 0x10DE,
-        };
-        let subgroups = asked && adapter.features().contains(wgpu::Features::SUBGROUP);
+        let subgroups = subgroups_of(&adapter);
         let descriptor = wgpu::DeviceDescriptor {
             label: None,
             required_features: if passthrough { wgpu::Features::SPIRV_SHADER_PASSTHROUGH } else { wgpu::Features::empty() } | if subgroups { wgpu::Features::SUBGROUP } else { wgpu::Features::empty() },
@@ -643,8 +686,7 @@ impl Gpu {
         });
         let period = unsafe { instance.get_physical_device_properties(physical) }.limits.timestamp_period as f64;
         let watch_mb = std::env::var("KEYHOLE_VRAM_WATCH").ok().and_then(|v| v.parse::<f64>().ok()).filter(|mb| mb.is_finite() && *mb > 0.0).unwrap_or(0.0);
-        let limits = adapter.limits();
-        let wave = if subgroups && limits.min_subgroup_size == limits.max_subgroup_size { limits.min_subgroup_size } else { 0 };
+        let wave = wave_of(&adapter);
         let vendor = adapter.get_info().vendor;
         let held = match std::env::var("KEYHOLE_VRAM_HELD").ok().as_deref() {
             Some("0") => false,
@@ -653,7 +695,8 @@ impl Gpu {
             _ => vendor == 0x10DE || cfg!(target_os = "linux"),
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
+        let driver = crate::tune::driver_of(&adapter.get_info());
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
         // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
         // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
         // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine

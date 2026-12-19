@@ -15,6 +15,7 @@ import { MOST, history, since } from "../bench/history.mjs";
 import { detail, unitsOf } from "../bench/lines.mjs";
 import { EXPERTS, verdict } from "../bench/verdict.mjs";
 import { where } from "../bench/where.mjs";
+import { shapesOf } from "../tune/shapes.mjs";
 import { APP, KEYHOLE } from "../common.mjs";
 import { plan } from "../engine/modes.mjs";
 import { MODEL_FILES, sparse } from "./scratch.mjs";
@@ -58,6 +59,22 @@ try {
     assert.deepEqual([url.searchParams.get("template"), url.searchParams.get("title"), url.searchParams.get("body")], ["benchmark.md", r.title, r.text]);
     assert.ok(r.url.length < 8000, `${r.url.length} characters`);
     const other = report({ word: "qwen4-35b-q4km", got, pc: null }); // no reference, no parts read
+    // The kernel shapes the run's load took, as its lines say them (app/tune/shapes.mjs), in the report: shared numbers
+    // compare only where they are known.
+    const TUNED = "  tune: this card's own kernel shapes, tuned 2026-12-19 (writing +3.1%, reading +0.6% of the GPU's time saved, the noise 0.3% and 0.4%; KEYHOLE_TUNED=0: the defaults)";
+    assert.deepEqual(shapesOf(`loaded in 1.0 s\n${TUNED}`), { state: "tuned", words: "this card's own, tuned 2026-12-19 (writing +3.1%, reading +0.6% of the GPU's time saved, the noise 0.3% and 0.4%)" });
+    assert.deepEqual(shapesOf("  tune: the defaults are best on this card, checked 2026-12-19 (KEYHOLE_TUNED=0: the file left out)"), { state: "checked", words: "the defaults, which a tune on 2026-12-19 found best on this card" });
+    assert.equal(shapesOf("tune: this card (Intel Arc A770, driver 1) has no tuned kernel shapes for this model; keyhole-cli tune (a few minutes) may make it faster").state, "none");
+    assert.deepEqual(shapesOf("tune: the driver changed since this card was tuned (A to B): the defaults run; keyhole-cli tune --check (under a minute) checks it again"), { state: "unverified", words: "the defaults: the driver changed since this card was tuned (A to B)" });
+    assert.deepEqual(shapesOf("tune: the first load with this card's new tune (2026-12-19) did not end: the defaults run; keyhole-cli tune --check checks it again"), { state: null, words: "the defaults: the first load with this card's new tune (2026-12-19) did not end" });
+    assert.equal(shapesOf("loaded in 1.0 s: 6305 experts in VRAM").state, "built-in");
+    // No line, where the switches gave every part, or the tune file was left out: said so, not "built in".
+    assert.deepEqual(shapesOf("loaded in 1.0 s", { KEYHOLE_STEP_SHAPES: "0", KEYHOLE_READ_SHAPES: "0", KEYHOLE_KQ_SHAPE: "32x1g32" }),
+        { state: "switches", words: "the switches' (KEYHOLE_STEP_SHAPES=0, KEYHOLE_READ_SHAPES=0, KEYHOLE_KQ_SHAPE=32x1g32)" });
+    assert.equal(shapesOf("loaded in 1.0 s", { KEYHOLE_KQ_SHAPE: "32x1g32" }).state, "built-in");
+    assert.deepEqual(shapesOf("loaded in 1.0 s", { KEYHOLE_TUNED: "0" }), { state: "off", words: "the defaults, the tune file left out (KEYHOLE_TUNED=0)" });
+    assert.ok(report({ word: "qwen4-35b-iq4xs", got, pc, shapes: shapesOf(TUNED) }).text.includes("\n- Kernel shapes: this card's own, tuned 2026-12-19 (writing +3.1%"));
+    assert.ok(!r.text.includes("Kernel shapes"), "none said where the run's lines were not read");
     assert.ok(other.text.includes("| **180.4** | – |") && other.text.includes("This PC: GPU not read; CPU not read; RAM not read"));
 
     // The lines of real runs read (app/bench/lines.mjs). The reference PC's first run: its load, each part's split of a
@@ -174,6 +191,7 @@ try {
     assert.deepEqual(job.got, { writing: 250, pass: 4.2, prompt: 967.14, vram: 6305, tool: 857.14 });
     assert.deepEqual(job.ref, REFERENCE.words["qwen4-35b-iq4xs"]);
     assert.ok(job.report.text.includes("| **250.0** | 274.4 |"));
+    assert.ok(job.report.text.includes("\n- Kernel shapes: built in (the card family's set, or the engine's own where a tune does not cover the file)\n"), job.report.text);
     assert.ok(logged.at(-1).startsWith("bench: Qwen4-35B-A3B-UD-IQ4_XS wrote 250 tok/s (4.2 tokens a pass)") && tells >= 3);
     // Its verdict and where the time goes, from the scripted engine's lines (the reference PC's), in the report too; the
     // result kept, with nothing before it.

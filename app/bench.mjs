@@ -27,6 +27,7 @@ import { detail } from "./bench/lines.mjs";
 import { verdict } from "./bench/verdict.mjs";
 import { where } from "./bench/where.mjs";
 import { fit } from "./fit.mjs";
+import { shapesOf } from "./tune/shapes.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
 import { watch } from "./pc.mjs";
@@ -84,7 +85,7 @@ export function parse(text) {
 const num = (n, places = 1) => (n == null ? "–" : n.toLocaleString("en-US", { minimumFractionDigits: places, maximumFractionDigits: places }));
 const gb = bytes => Math.round(bytes / 1024 ** 3);
 /** The operating system in the report; Windows' build number distinguishes Windows 10 and 11. */
-const platformLine = () => {
+export const platformLine = () => {
     if (process.platform === "win32") {
         const build = +os.release().split(".")[2] || 0;
         return build ? `Windows ${build >= 22000 ? 11 : 10} (build ${build})` : `Windows ${os.release()}`;
@@ -96,10 +97,11 @@ export const pcLine = pc => [pc?.gpu ? `${pc.gpu.name}, ${pc.gpu.integrated ? "i
     pc?.cpu ? `${pc.cpu.name} (${pc.cpu.threads} threads)` : "CPU not read", pc?.ram ? `${gb(pc.ram)} GB of RAM` : "RAM not read", platformLine()].join("; ");
 
 /** The report of a measurement `got` ({ writing, pass, prompt, vram, tool }) of the start `word` on this PC `pc`, with
- *  the RAM it locked for experts (`ram`, GB), `extra` (the settings it ran with beyond the app's own) and `why` (the lines
- *  of where the time goes, app/bench/where.mjs): its title, its text in Markdown, and the link that opens GitHub's form for
- *  a new issue with both filled in. */
-export function report({ word, got, pc, ram = null, extra = [], why = [] }) {
+ *  the RAM it locked for experts (`ram`, GB), `extra` (the settings it ran with beyond the app's own), `why` (the lines
+ *  of where the time goes, app/bench/where.mjs) and `shapes` (the kernel shapes its load took, app/tune/shapes.mjs: tuned,
+ *  checked, built in or the defaults): its title, its text in Markdown, and the link that opens GitHub's form for a new
+ *  issue with both filled in. */
+export function report({ word, got, pc, ram = null, extra = [], why = [], shapes = null }) {
     const start = STARTS.find(s => s.word === word), ref = REFERENCE.words[word], file = start?.file.id ?? word;
     const short = file.replace(/^Qwen4-35B-A3B-(UD-)?/, "");
     const title = `Benchmark: ${pc?.gpu?.name ?? "a PC"}, ${short}, Keyhole ${VERSION}`;
@@ -118,6 +120,7 @@ export function report({ word, got, pc, ram = null, extra = [], why = [] }) {
         `- Keyhole ${VERSION}, ${file}, exact`,
         `- This PC: ${pcLine(pc)}${ram ? `; ${ram} GB of RAM locked for experts` : ""}`,
         `- Settings beyond the app's own: ${extra.length ? extra.join(", ") : "none"}`,
+        ...(shapes ? [`- Kernel shapes: ${shapes.words}`] : []),
         `- The reference PC: ${REFERENCE.pc}, Keyhole ${REFERENCE.version} (README.md, "Benchmarks")`,
         ...(why.length ? ["", "**Where the time goes**, from the same runs:", "", ...why.map(line => `- ${line}`)] : []),
     ].join("\n");
@@ -217,7 +220,7 @@ export function bencher({ root = KEYHOLE, engine = [engineExe(root)], folder, va
             const before = results.last(word);
             try { results.add(entry); } catch (e) { say(`bench: the result was not kept (${e.code ?? e.message})`); }
             Object.assign(job, { state: "done", since: Date.now(), step: "", got, verdict: told, where: why, before, changed: since(entry, before),
-                report: report({ word, got, pc: parts, ram: limits.ram, extra: v.extra ?? [], why }) });
+                report: report({ word, got, pc: parts, ram: limits.ram, extra: v.extra ?? [], why, shapes: shapesOf(first, runEnv) }) });
             say(`bench: ${job.file} wrote ${got.writing} tok/s (${got.pass ?? "?"} tokens a pass), read the prompt at ${got.prompt}, the pieces at ${got.tool}; ${got.vram} experts in VRAM. ${told.line}`);
         } catch (e) {
             Object.assign(job, { state: abort.signal.aborted ? "stopped" : "error", since: Date.now(), step: "", error: abort.signal.aborted ? "" : e.message });

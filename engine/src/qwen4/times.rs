@@ -53,6 +53,9 @@ pub(super) struct Times {
     /// A batch's piece on the GPU's clock: four places a layer, where it starts, where its
     /// picks are done, where its shared and VRAM experts start and where they end (`piece`).
     pub(super) piece_pool: Option<vk::QueryPool>,
+    /// The pieces' work on the GPU's clock, seconds: of every layer, up to its picks and its shared and VRAM experts,
+    /// without the waits between (`Qwen4::gpu_work`, tune/verdict.rs).
+    pub(super) piece_work: f64,
     /// The cache warm-up's reads (`WarmUp::tally`): MiB read, reads the CPU's word stopped,
     /// reads, the watcher's looks at the word, MiB the stopped ones read.
     pub(super) warm: [f64; 5],

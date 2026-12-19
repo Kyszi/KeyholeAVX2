@@ -13,7 +13,9 @@
 //                                          side bar's Files; pane-code, pane-edit, pane-conflict, pane-changes and the live
 //                                          preview-desktop at the three sizes, pane-split, preview-tablet, preview-phone and
 //                                          preview-console at 1240; setting-show-preview-1240); then zoom-chat and zoom-restart (the
-//                                          window at a zoom of 125%). Under each picture's name, what it may hide: a text
+//                                          window at a zoom of 125%); and Tune for this card (engine-start-tune: the Start
+//                                          page's line for a card with no tuned shapes, settings-tune: its row, then
+//                                          settings-tune-run and settings-tune-verdict). Under each picture's name, what it may hide: a text
 //                                          under WCAG AA's contrast, a text cut with no sign, a control past the edge.
 //
 // --native: in Keyhole.exe's own window (WebView2) at the size it opens with, in place of the headless Edge.
@@ -30,6 +32,11 @@ const out = path.resolve(process.argv[2] ?? "preview"), at = process.argv.indexO
 fs.mkdirSync(out, { recursive: true });
 Object.assign(process.env, { FAKE_DEMO: "1", FAKE_DRIVE: "6.26" });
 const box = await scratch("keyhole-preview-");
+// The card is one of no known family, never tuned (app/tests/fake.mjs, `tuneFile`): the Start page offers a tune of
+// Qwen4-35B-A3B's file, and its run takes long enough to be drawn.
+const tuneFile = path.join(box.home, "tune.json");
+fs.writeFileSync(tuneFile, JSON.stringify({ untuned: "none", card: { name: "Intel Arc A770 Graphics", vendor: 32902, device: 22176, subgroups: 0 }, driver: "Intel Corporation 32.0.101.6979" }));
+Object.assign(process.env, { FAKE_TUNE: tuneFile, FAKE_TUNE_MS: "8000", KEYHOLE_TEST_BATTERY: "0" });
 process.env.FAKE_LOAD_MS = "1500";
 // The working folder's files that the demo's task reads and edits. The page, shown in the live preview, has one bug (a
 // script that looks for a button it does not have), so that its console counts an error.
@@ -245,6 +252,23 @@ try {
     await go("Chat");
     await page.run(`document.querySelector("#side-tab-files").click()`);
     await looks(`files-stopped-${SIZES[0][0]}`);
+    // Tune for this card: Qwen4-35B-A3B's file chosen on the Start page, its line; the Settings screen's row for it; a run
+    // under way; its verdict.
+    await go("Engine");
+    await page.until(`document.querySelector(".screen:not([hidden]) [data-name=file]")`, "the Start page");
+    await page.run(`(() => { const n = document.querySelector("[data-name=file]"); n.value = "Qwen4-35B-A3B-UD-IQ4_XS"; n.dispatchEvent(new Event("change")); })()`);
+    await page.until(`document.querySelector("[data-name=tune-line] [data-name=tune-go]")`, "the Start page's tune line");
+    await every("engine-start-tune");
+    await go("Settings");
+    await page.until(`document.querySelector("[data-name=tune-state]")`, "the Settings screen's tune row");
+    await find("tune");
+    await every("settings-tune");
+    await page.run(`document.querySelector(".kind-tune [data-name=tune-go]").click()`);
+    await page.until(`/^Searching: kernel/.test(document.querySelector("[data-name=tune-progress]")?.textContent ?? "")`, "a tune's progress");
+    await every("settings-tune-run");
+    await page.until(`document.querySelector("[data-name=tune-verdict]")`, "the tune's verdict", 1200);
+    await every("settings-tune-verdict");
+    await find("");
 } finally {
     if (page.errors.length) console.log("the page's errors:\n" + [...new Set(page.errors)].join("\n"));
     page.close();

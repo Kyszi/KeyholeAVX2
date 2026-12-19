@@ -161,6 +161,7 @@ fn run() -> io::Result<()> {
         ),
         Some("kernels") if args.len() == 2 => kernel_checks(Path::new(&args[1])),
         Some("inspect") if args.len() >= 2 => inspect(Path::new(&args[1]), &args),
+        Some("tune") if args.len() >= 2 => cli::tune::tune(&args),
         Some("vision") => keyhole_engine::qwen4_vision::command(&args),
         Some("make") => keyhole_engine::make::command(&args),
         Some("job") => job(&args),
@@ -193,6 +194,7 @@ fn run() -> io::Result<()> {
             eprintln!("       engine keep TRACE.bin WARM.bin [--ram N] [--vram N] [--prompt N] [--rule lru|worth] [--back]");
             eprintln!("       engine kernels MODEL.gguf");
             eprintln!("       engine inspect MODEL.gguf [--ple PLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]");
+            eprintln!("       engine tune MODEL.gguf [--check | --forget] [--json] [--warm WARM.bin] [--rounds N] [--session-rounds N] [--neighbours] [--search-s S] [serve's flags]   (cli/tune.rs)");
             eprintln!("       engine vision ...   (qwen4_vision.rs)");
             eprintln!("       engine tokens MODEL.gguf TEXT|@FILE [OUT.bin]");
             eprintln!("       engine tokcheck MODEL.gguf FILE.bin...");

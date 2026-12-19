@@ -1,6 +1,7 @@
 //! The kernels of a read that compute several rows from each fetch of the input: the fixed products of
 //! a batch in the K-quants, IQ4_XS and Q8_0, and a piece's K-quant experts by expert. Which a load takes
-//! is the card's own choice for the file's packings (`of_card`) or KEYHOLE_READ_SHAPES' (`choose`).
+//! is the card's own choice for the file's packings (`of_card`), a tune's (crate::tune) or KEYHOLE_READ_SHAPES': a
+//! value of the loaded model (crate::tune::Set).
 //!
 //! An RTX 3090 fetches 468 G vec4 a second where the 32 threads of a subgroup fetch one vec4 or 32 in
 //! a row, 437 where eight neighbours share one, and 60 where each thread fetches 128 bytes from the
@@ -145,9 +146,11 @@ impl Reads {
 /// q4k, q5k, q6k, iq4xs and q8 are the fixed products of a batch in those packings, with @COLS of rows
 /// of so many weights alone (before one without); gate the experts' gate and up by expert and down
 /// their down. What it does not name stays as built, and with `built=N` so do the experts by expert of
-/// pieces of N positions and more. 0: everything as built.
+/// pieces of N positions and more. 0: everything as built. KIND=built names a kernel as built, which matters
+/// where a tune's entries go over a card's own (`merged`).
+#[derive(Clone, Debug, Default)]
 pub struct Asked {
-    shapes: Vec<(String, Option<usize>, Reads)>,
+    shapes: Vec<(String, Option<usize>, Option<Reads>)>, // None: as built
     /// From how many positions on a piece's experts by expert are as built.
     pub built: Option<usize>,
 }
@@ -169,35 +172,63 @@ impl std::str::FromStr for Asked {
             if !["q4k", "q5k", "q6k", "iq4xs", "q8", "gate", "down"].contains(&kind) {
                 return Err(format!("{kind}: q4k, q5k, q6k, iq4xs, q8, gate or down"));
             }
+            if shape == "built" {
+                asked.shapes.push((kind.to_string(), cols, None));
+                continue;
+            }
             let shape: Reads = shape.parse()?;
             if shape.from > 0 && ["q8", "gate", "down"].contains(&kind) {
                 return Err(format!("{one}: /from is for q4k, q5k, q6k and iq4xs"));
             }
-            asked.shapes.push((kind.to_string(), cols, shape));
+            asked.shapes.push((kind.to_string(), cols, Some(shape)));
         }
         Ok(asked)
     }
 }
 
 impl Asked {
-    /// The shape for `kind` with rows of `cols`.
+    /// The most positions a piece needs before one of its shapes serves it (`Reads::from`; 0 where none asks for more).
+    pub fn most_from(&self) -> usize {
+        self.shapes.iter().filter_map(|s| s.2.as_ref().map(|r| r.from)).max().unwrap_or(0)
+    }
+
+    /// The shape for `kind` with rows of `cols`; None as built.
     pub fn of(&self, kind: &str, cols: usize) -> Option<Reads> {
         let find = |at: Option<usize>| self.shapes.iter().find(|a| a.0 == kind && a.1 == at).map(|a| a.2);
-        find(Some(cols)).or_else(|| find(None))
+        find(Some(cols)).or_else(|| find(None)).flatten()
+    }
+
+    /// The first shape a card with these limits cannot run.
+    pub fn too_large(&self, limits: &wgpu::Limits) -> Option<Reads> {
+        self.shapes.iter().filter_map(|a| a.2).find(|s| !s.runs_on(limits))
+    }
+
+    /// These shapes with the entries of `over` in the place of their own of the same kind and rows, and `over`'s
+    /// `built` where it has one: a tune's entries over a card's own (crate::tune).
+    pub fn merged(&self, over: &Asked) -> Asked {
+        let mut shapes = self.shapes.clone();
+        for o in &over.shapes {
+            shapes.retain(|a| (&a.0, a.1) != (&o.0, o.1));
+            shapes.push(o.clone());
+        }
+        Asked { shapes, built: over.built.or(self.built) }
+    }
+
+    /// Each entry as written, one for each.
+    pub fn entries(&self) -> Vec<String> {
+        let shapes = self.shapes.iter().map(|(kind, cols, shape)| format!("{kind}{}={}", cols.map_or(String::new(), |c| format!("@{c}")), shape.map_or("built".to_string(), |s| s.to_string())));
+        shapes.chain(self.built.map(|n| format!("built={n}"))).collect()
+    }
+
+    /// Whether it names nothing.
+    pub fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && self.built.is_none()
     }
 }
 
 impl std::fmt::Display for Asked {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let shapes = self.shapes.iter().map(|(kind, cols, shape)| format!("{kind}{}={shape}", cols.map_or(String::new(), |c| format!("@{c}"))));
-        f.write_str(&shapes.chain(self.built.map(|n| format!("built={n}"))).collect::<Vec<_>>().join(","))
-    }
-}
-
-impl Asked {
-    /// The first shape a card with these limits cannot run.
-    pub fn too_large(&self, limits: &wgpu::Limits) -> Option<Reads> {
-        self.shapes.iter().map(|a| a.2).find(|s| !s.runs_on(limits))
+        f.write_str(&self.entries().join(","))
     }
 }
 
@@ -208,7 +239,7 @@ impl Asked {
 /// Q5_K's takes 16 positions a workgroup for 8 as built: pieces of 21 and 22 computed 32 for 24, and read slower by it.
 /// NVIDIA's, on an RTX 3090 with UD-IQ4_XS alone (results/rtx3090.md): its kernels as built are slow enough there that
 /// Q5_K's 16 positions win in short pieces too; gate and up as found where they are IQ4_XS, as built elsewhere (not timed).
-fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
+pub fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
     let all = |kq: Kq| !kinds.is_empty() && kinds.iter().all(|k| k[0] == kq && k[1] == kq);
     let down = |shape: &str| if kinds.is_empty() { String::new() } else { format!(",down={shape}") };
     match vendor {
@@ -227,29 +258,10 @@ fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
     }
 }
 
-static CHOSEN: std::sync::OnceLock<Option<Asked>> = std::sync::OnceLock::new();
-
-/// The shapes of this process's model, from here on (`asked`): KEYHOLE_READ_SHAPES' where it is set, else the card's own
-/// for the packings of the file's experts (`of_card`), if it can run them all. A load calls it before it makes its first
-/// kernel. An error where the variable is none of shapes, or of one the card cannot run.
-pub fn choose(vendor: u32, kinds: &[[Kq; 3]], limits: &wgpu::Limits) -> Result<Option<&'static Asked>, String> {
-    let chosen: Option<Asked> = match std::env::var("KEYHOLE_READ_SHAPES") {
-        Ok(v) if v.is_empty() || v == "0" => None,
-        Ok(v) => {
-            let asked: Asked = v.parse()?;
-            if let Some(s) = asked.too_large(limits) {
-                return Err(format!("{s} takes {} threads a workgroup and {} bytes of workgroup memory, more than this card has", s.group, s.memory()));
-            }
-            Some(asked)
-        }
-        Err(_) => of_card(vendor, kinds).map(|v| v.parse().expect("a card's own shapes")).filter(|a: &Asked| a.too_large(limits).is_none()),
-    };
-    Ok(CHOSEN.get_or_init(|| chosen).as_ref())
-}
-
-/// What `choose` chose; None, every kernel as built, where it chose nothing or was not called (a test, a benchmark).
-pub fn asked() -> Option<&'static Asked> {
-    CHOSEN.get()?.as_ref()
+/// The set a card of `vendor` takes for experts in `kinds` where no tune and no KEYHOLE_READ_SHAPES says otherwise, as the
+/// variable writes it: a search's baseline (search.rs).
+pub fn of_vendor(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
+    of_card(vendor, kinds)
 }
 
 /// `kind`'s name in KEYHOLE_READ_SHAPES.
@@ -262,15 +274,15 @@ pub fn name_of(kind: Kq) -> &'static str {
     }
 }
 
-/// The shape asked for a fixed product in `kind` (`name_of`, or "q8") of rows of `cols`, if it serves them.
-pub fn product_shape(kind: &str, cols: usize) -> Option<Reads> {
-    asked()?.of(kind, cols).filter(|s| if kind == "q8" { s.fits_q8(cols) } else { s.fits(cols) })
+/// The shape `asked` has for a fixed product in `kind` (`name_of`, or "q8") of rows of `cols`, if it serves them.
+pub fn product_shape(asked: Option<&Asked>, kind: &str, cols: usize) -> Option<Reads> {
+    asked?.of(kind, cols).filter(|s| if kind == "q8" { s.fits_q8(cols) } else { s.fits(cols) })
 }
 
-/// The shapes asked for the experts by expert, where they serve them: gate's and up's, of `ff` rows of `cols`, and down's,
-/// of `cols` rows of `ff`.
-pub fn expert_shapes(cols: usize, ff: usize) -> [Option<Reads>; 2] {
-    let of = |kind: &str, rows: usize, cols: usize| asked()?.of(kind, cols).filter(|s| s.fits(cols) && rows % s.rows_a_group() == 0);
+/// The shapes `asked` has for the experts by expert, where they serve them: gate's and up's, of `ff` rows of `cols`, and
+/// down's, of `cols` rows of `ff`.
+pub fn expert_shapes(asked: Option<&Asked>, cols: usize, ff: usize) -> [Option<Reads>; 2] {
+    let of = |kind: &str, rows: usize, cols: usize| asked?.of(kind, cols).filter(|s| s.fits(cols) && rows % s.rows_a_group() == 0);
     [of("gate", ff, cols), of("down", cols, ff)]
 }
 
@@ -666,9 +678,15 @@ mod tests {
         assert_eq!((asked.to_string().as_str(), asked.built), (all, Some(2048)));
         assert_eq!([512, 2048].map(|cols| asked.of("q8", cols).unwrap().threads), [16, 64]);
         assert!(asked.of("q6k", 256).is_none());
-        for s in ["q7=4x2x8", "q5k", "q5k@x=4x2x8", "built=long", "q8=4x4x8/from48", "q5k=4x2x8/from"] {
+        for s in ["q7=4x2x8", "q5k", "q5k@x=4x2x8", "built=long", "q8=4x4x8/from48", "q5k=4x2x8/from", "q7=built"] {
             assert!(s.parse::<Asked>().is_err(), "{s}");
         }
+        // A tune's entries over a card's own: by kind and rows, and `built` for as built.
+        let own: Asked = "q5k@2048=1x1x16g128/ahead/from41,q6k@2048=2x2x8,q8@256=8x4x8,gate=8x4x4,down=8x4x8,built=2048".parse().unwrap();
+        let tune: Asked = "q6k@2048=built,q8@256=16x4x8,down=4x4x8".parse().unwrap();
+        let both = own.merged(&tune);
+        assert_eq!((both.of("q6k", 2048), both.of("q8", 256).map(|s| s.threads), both.of("down", 512).map(|s| s.threads), both.of("gate", 2048).map(|s| s.threads), both.built), (None, Some(16), Some(4), Some(8), Some(2048)));
+        assert_eq!(both.to_string().parse::<Asked>().unwrap().to_string(), both.to_string());
     }
 
     /// A card's own shapes are read as they are written and serve the rows they name, in every packing of the experts.
@@ -679,7 +697,7 @@ mod tests {
         for (vendor, kinds) in [0x1002u32, 0x10DE].into_iter().flat_map(|v| files.iter().map(move |k| (v, k))) {
             let asked: Asked = of_card(vendor, kinds).unwrap().parse().unwrap();
             for (kind, cols, s) in &asked.shapes {
-                let cols = cols.unwrap_or(if kind == "gate" { 2048 } else { 512 });
+                let (cols, s) = (cols.unwrap_or(if kind == "gate" { 2048 } else { 512 }), s.expect("a card's own names shapes"));
                 assert!(if kind == "q8" { s.fits_q8(cols) } else { s.fits(cols) }, "{vendor:x}: {kind}@{cols}={s}");
             }
             let same = |kq: crate::kquants::Kq| !kinds.is_empty() && kinds.iter().all(|k| k[0] == kq);

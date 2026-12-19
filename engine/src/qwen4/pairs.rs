@@ -88,6 +88,7 @@ pub(super) fn rebound(gpu: &Gpu, pipes: &[ComputePipeline], bound: &std::collect
             per: j.per,
             bytes: j.bytes,
             batch: j.batch.as_ref().map(|many| many.iter().map(|(most, kernel, b, grid)| (*most, *kernel, bind(b, *kernel), *grid)).collect()),
+            alt: None, // a load with two sets of shapes has no pairs (twin.rs)
         })
         .collect()
 }

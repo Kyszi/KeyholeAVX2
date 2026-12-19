@@ -4,8 +4,9 @@
 //! server which does not say that it is well would end it in the middle of a long read. So the door answers what needs
 //! no model, and the other requests wait in the model's line, in the order they came whole (`next`).
 //!
-//!   GET /health      503 {"status":"loading"} while the model loads, then 200 {"status":"ok","busy":B}, B whether a
-//!                    request is with the model now
+//!   GET /health      503 {"status":"loading"} while the model loads, then 200 {"status":"ok","busy":B,"tune":T}, B
+//!                    whether a request is with the model now, T where the load's kernel shapes came from
+//!                    (crate::tune::State: tuned, checked, built-in, unverified or none)
 //!   GET /v1/models   once the model is loaded, so that a program that waits for this answer waits for the load, as
 //!                    code.sh and the app do
 //!
@@ -51,6 +52,7 @@ pub(super) struct Asked {
 #[derive(Default)]
 struct Served {
     models: OnceLock<String>, // the answer to GET /v1/models, there once the model is loaded
+    tune: OnceLock<&'static str>, // where the load's kernel shapes came from (crate::tune::State::word)
     busy: AtomicBool,         // a request is with the model
     bodies: Arc<Bodies>,      // those being read, those in the model's line and the one with the model
 }
@@ -143,8 +145,10 @@ impl Door {
         Ok(Door { at: door_at, lan: !key.is_empty(), line, served })
     }
 
-    /// The model is loaded, and `models` is the answer to GET /v1/models from now on.
-    pub(super) fn loaded(&self, models: String) {
+    /// The model is loaded, and `models` is the answer to GET /v1/models from now on; `tune`, where its kernel shapes
+    /// came from (crate::tune::State::word), what /health says of them.
+    pub(super) fn loaded(&self, models: String, tune: &'static str) {
+        let _ = self.served.tune.set(tune);
         let _ = self.served.models.set(models);
     }
 
@@ -311,7 +315,7 @@ fn answer(s: TcpStream, taken: Instant, line: &Sender<Asked>, served: &Arc<Serve
         }
         ("GET", "/health") => {
             let _ = match served.models.get() {
-                Some(_) => reply(&s, 200, &object([("status", "ok".into()), ("busy", Json::Bool(served.busy.load(Relaxed)))]).to_string()),
+                Some(_) => reply(&s, 200, &object([("status", "ok".into()), ("busy", Json::Bool(served.busy.load(Relaxed))), ("tune", served.tune.get().copied().unwrap_or("none").into())]).to_string()),
                 None => reply(&s, 503, &object([("status", "loading".into())]).to_string()),
             };
             return;

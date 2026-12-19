@@ -17,6 +17,7 @@ import { connectCard, nearLan } from "./connect.js";
 import { ownCard } from "./own.js";
 import { card, checkSummary, drawn, head } from "./parts.js";
 import { changed, scope, settingRow, settingsVersion, takes } from "./setting-row.js";
+import { freshen, tuneKey, tuneLine } from "./tune.js";
 import { updateNotice } from "./update.js";
 
 let draft = null, wide = { folder: "", why: "" }, said = "", begun = false, choosing = false, drawnFor = [];
@@ -204,7 +205,8 @@ function picker(app, files, set) {
                 file.modes.map(m => el("label", { class: "mode-option" + (m.word === draft.mode ? " chosen" : "") },
                     el("input", { type: "radio", name: "start", value: m.word, checked: m.word === draft.mode }), el("span", {}, says(m)))))
             : el("div", { class: "mode-list", "data-name": "mode" }, el("p", { class: "mode-option chosen" }, el("span", {}, says(file.modes[0]))))),
-        file && lacks(app, draft.mode));
+        file && lacks(app, draft.mode),
+        file && tuneLine(app, draft.mode, again));
 }
 
 /** What a start of `word` lacks now, by the host's plan of it (app.starts; app/engine/modes.mjs): why it cannot start;
@@ -322,9 +324,10 @@ export function drawEngine(root) {
     // typed in, would be taken away by a drawing: while one of the screen's fields has the focus, only a change of the
     // first kind draws it.
     const chosen = [app.phase, JSON.stringify(draft), wide.why, said, choosing, app.why, app.holder, JSON.stringify(app.load), app.modes?.length, JSON.stringify(app.loads), JSON.stringify(app.checks),
-        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), JSON.stringify(app.crashed), app.advice, app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
+        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), JSON.stringify(app.crashed), app.advice, app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench), tuneKey(app), st.status?.served?.tune, st.busy].join("|");
     const moving = [JSON.stringify(s), JSON.stringify(app.models), JSON.stringify(app.starts), JSON.stringify(app.make), JSON.stringify(app.tail), JSON.stringify(app.usage), JSON.stringify(app.hw), JSON.stringify(app.pc), st.chat.items.length, loading && Math.floor(Date.now() / 1000)].join("|");
     const typing = root.contains(document.activeElement) && document.activeElement.matches("select, textarea, input:not([type=checkbox], [type=button])");
+    freshen(app); // a tune's progress, in place (screens/tune.js)
     if (root.dataset.screen === "engine" && chosen === drawnFor[0] && (moving === drawnFor[1] || typing)) return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [[chosen, moving], "engine"];
     if (!running(app) || choosing) {

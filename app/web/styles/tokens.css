@@ -1,5 +1,6 @@
-/* Graphite: the app's colours, type and sizes, in one place. Dark is the app's own look; light follows the same
-   roles. The page sets data-theme on <html> when the person chose one; without it, the system's choice decides. */
+/* The app's colours, type and sizes, in one place. Dark is the app's own look, the banner's: a ground of teal-black and
+   orange for what acts; light follows the same roles. The page sets data-theme on <html> when the person chose one;
+   without it, the system's choice decides. */
 
 /* The type: Inter and JetBrains Mono, carried in app/web/fonts (both under the SIL Open Font License, beside them),
    so the page reads the same on every PC and with no network. Windows' own faces stand in for anything they lack. */
@@ -29,37 +30,37 @@
     --side: 312px;   /* the right bar: the engine */
     --column: 820px; /* the conversation's measure */
 
-    /* Dark, the default: grounds a step lighter than near-black (each text keeps 4.6:1 or more on all of them). */
-    --bg: #18191e;
-    --bar: #1c1d22;
-    --card: #1c1d22;
-    --well: #1f2025;
-    --chip: #282a31;
-    --raised: #25262c;
-    --hover: #24262c;
-    --here: #2b2d34;
-    --mine: #2c2f39;
-    --line: #2e3037;
-    --edge: #3b3e46;
-    --text: #eef0f3;
-    --prose: #dde0e5;
-    --code: #d1d5dc;
-    --second: #c3c7ce;
-    --muted: #b4b9c2;
-    --faint: #9399a4;
-    --accent: #8b97ff;
-    --on-accent: #111216;
-    --link: #aeb6ff;
-    --link-hover: #d3d8ff;
+    /* Dark, the default: grounds of teal-black, rules of one grey (each text keeps 5:1 or more on all grounds). */
+    --bg: #101516;
+    --bar: #151b1c;
+    --card: #192122;
+    --well: #141a1b;
+    --chip: #232c2d;
+    --raised: #1c2425;
+    --hover: #1f2829;
+    --here: #252f30;
+    --mine: #242e30;
+    --line: #364243;
+    --edge: #364243;
+    --text: #f5f6ef;
+    --prose: #e3e7e1;
+    --code: #d2d8d3;
+    --second: #c2cac6;
+    --muted: #b0bdbb;
+    --faint: #97a5a2;
+    --accent: #ff7846;
+    --on-accent: #1b0f09;
+    --link: #ff9467;
+    --link-hover: #ffbc9c;
     --good: #3dd68c;
     --warm: #f5b54a;
-    --bad: #f0846a;
-    --cool: #5ec2d6;
+    --bad: #f2777a;
+    --cool: #5cc8bc;
     --good-soft: rgb(61 214 140 / 12%);
     --warm-soft: rgb(245 181 74 / 12%);
-    --bad-soft: rgb(240 132 106 / 12%);
-    --cool-soft: rgb(94 194 214 / 14%);
-    --accent-soft: rgb(139 151 255 / 14%);
+    --bad-soft: rgb(242 119 122 / 12%);
+    --cool-soft: rgb(92 200 188 / 14%);
+    --accent-soft: rgb(255 120 70 / 14%);
     --danger: #422529;
     --on-danger: #ffb4a8;
     --hl-keyword: #c792ea;
@@ -77,11 +78,11 @@
 /* Light: the same roles on white. */
 @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
-        --bg: #f6f6f7; --bar: #ffffff; --card: #ffffff; --well: #f3f3f5; --chip: #eeeff2; --raised: #f0f1f3; --hover: #f0f1f3;
-        --here: #e9eaee; --mine: #e8eaf8; --line: #e3e4e8; --edge: #d4d6dc; --text: #16181d; --prose: #24272e; --code: #2b2f37;
-        --second: #464a53; --muted: #4f545e; --faint: #5f656e; --accent: #5560e8; --on-accent: #ffffff; --link: #4650d8;
-        --link-hover: #2f38b8; --good: #0e7a4b; --warm: #8f5a00; --bad: #b03d25; --cool: #1c8ba0;
-        --good-soft: rgb(19 138 85 / 10%); --warm-soft: rgb(168 106 0 / 10%); --bad-soft: rgb(196 73 47 / 10%); --cool-soft: rgb(28 139 160 / 10%); --accent-soft: rgb(85 96 232 / 10%);
+        --bg: #f4f5f1; --bar: #ffffff; --card: #ffffff; --well: #f0f2ee; --chip: #e9ece8; --raised: #eef1ed; --hover: #eef1ed;
+        --here: #e6eae6; --mine: #f8ece5; --line: #c5cfca; --edge: #c5cfca; --text: #141919; --prose: #1f2626; --code: #283030;
+        --second: #3a4747; --muted: #455454; --faint: #566664; --accent: #ba390a; --on-accent: #ffffff; --link: #a8340a;
+        --link-hover: #7a2a06; --good: #0e7a4b; --warm: #8f5a00; --bad: #b03d25; --cool: #1c8ba0;
+        --good-soft: rgb(19 138 85 / 10%); --warm-soft: rgb(168 106 0 / 10%); --bad-soft: rgb(196 73 47 / 10%); --cool-soft: rgb(28 139 160 / 10%); --accent-soft: rgb(186 57 10 / 10%);
         --danger: rgb(196 73 47 / 10%); --on-danger: #b03d25;
         --hl-keyword: #8a3cc4; --hl-string: #2f7d32; --hl-number: #8f5a00; --hl-comment: #5f656e; --hl-command: #1f5fa8; --hl-variable: #b0302a;
         --k-html: #b4570f; --k-css: #1f6fa8; --k-js: #8a6d00; --k-json: #2f7d32; --k-md: #4f545e; --k-image: #8a3cc4; --k-code: #1f6fa8;
@@ -90,11 +91,11 @@
     }
 }
 :root[data-theme="light"] {
-    --bg: #f6f6f7; --bar: #ffffff; --card: #ffffff; --well: #f3f3f5; --chip: #eeeff2; --raised: #f0f1f3; --hover: #f0f1f3;
-    --here: #e9eaee; --mine: #e8eaf8; --line: #e3e4e8; --edge: #d4d6dc; --text: #16181d; --prose: #24272e; --code: #2b2f37;
-    --second: #464a53; --muted: #4f545e; --faint: #5f656e; --accent: #5560e8; --on-accent: #ffffff; --link: #4650d8;
-    --link-hover: #2f38b8; --good: #0e7a4b; --warm: #8f5a00; --bad: #b03d25; --cool: #1c8ba0;
-    --good-soft: rgb(19 138 85 / 10%); --warm-soft: rgb(168 106 0 / 10%); --bad-soft: rgb(196 73 47 / 10%); --cool-soft: rgb(28 139 160 / 10%); --accent-soft: rgb(85 96 232 / 10%);
+    --bg: #f4f5f1; --bar: #ffffff; --card: #ffffff; --well: #f0f2ee; --chip: #e9ece8; --raised: #eef1ed; --hover: #eef1ed;
+    --here: #e6eae6; --mine: #f8ece5; --line: #c5cfca; --edge: #c5cfca; --text: #141919; --prose: #1f2626; --code: #283030;
+    --second: #3a4747; --muted: #455454; --faint: #566664; --accent: #ba390a; --on-accent: #ffffff; --link: #a8340a;
+    --link-hover: #7a2a06; --good: #0e7a4b; --warm: #8f5a00; --bad: #b03d25; --cool: #1c8ba0;
+    --good-soft: rgb(19 138 85 / 10%); --warm-soft: rgb(168 106 0 / 10%); --bad-soft: rgb(196 73 47 / 10%); --cool-soft: rgb(28 139 160 / 10%); --accent-soft: rgb(186 57 10 / 10%);
         --danger: rgb(196 73 47 / 10%); --on-danger: #b03d25;
     --hl-keyword: #8a3cc4; --hl-string: #2f7d32; --hl-number: #8f5a00; --hl-comment: #5f656e; --hl-command: #1f5fa8; --hl-variable: #b0302a;
     --k-html: #b4570f; --k-css: #1f6fa8; --k-js: #8a6d00; --k-json: #2f7d32; --k-md: #4f545e; --k-image: #8a3cc4; --k-code: #1f6fa8;
