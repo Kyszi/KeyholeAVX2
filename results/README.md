@@ -268,6 +268,7 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `rx9070xt.md` | a second PC (RX 9070 XT, Ryzen 9 5900X without AVX-512): its matrix units, five GPU tests that failed on its driver and the change that makes them pass, its RAM and PCIe |
 | `linux.md` | Linux on the RX 9070 XT: the gates (every pick the lab's; a step's hash and a batch's differ there), pictures through the API and the app, the app's tests |
 | `rx9070xt-host.md` | the same PC: where a written token's CPU time went, the changes that moved commands off the critical path, and the same changes on the reference PC |
+| `linux-gpu-reset.md` | the same PC under Linux: the GPU reset when the card fills during a pass (amdgpu's eviction against a submission that waits for the CPU), the budget, room and commands made ahead that make it rarer, the gates both ways, and a day it could not be reproduced |
 | `rtx4070.md` | a third PC, the first NVIDIA card (RTX 4070 of 12 GB, Ryzen 7 9800X3D): UD-IQ4_XS's writing and reads on release 0.1.12 beside the reference PC's, where a written token's time goes on it, the unit tests, and `kbench rewrites`, whose delta rule's rewrites give other bits there |
 | `qwen.md` | Qwen3.8-Flash-Next: the numbers, stage by stage; opens with "What holds today" |
 | `qwen-quality.md` | the yardstick for Qwen3.8-Flash-Next against its control |

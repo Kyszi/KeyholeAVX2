@@ -379,6 +379,24 @@ say all other programs hold, and keeps 0.3 GB more free, which that driver takes
 budget alone; `=1`: so on every card). NVIDIA's cards also take the kernels measured fastest on an RTX 3090, with their subgroup
 operations on (`KEYHOLE_SUBGROUPS=0`: off; `=1`: on any card that has them; [results/rtx3090.md](../results/rtx3090.md)).
 
+**On Linux the engine keeps more room, because a full card can make amdgpu reset the GPU.** amdgpu makes room in VRAM
+by evicting buffers. If it picks one of the engine's while the engine's GPU work waits for an event the CPU sets, the
+eviction holds the engine's buffer lock until that work ends. The engine's next submission waits for the lock, the event
+is never set, and after 10 s the kernel resets the GPU (`ring gfx_0.0.0 timeout ... Process keyhole-engine`). On an
+RX 9070 XT this happened when another program took memory, when a load counted the desktop's memory that amdgpu had just
+moved out as free, or when the engine's own command memory grew in a reply's first passes
+([results/linux-gpu-reset.md](../results/linux-gpu-reset.md)). On Linux, therefore:
+
+- the budget also counts the memory amdgpu has moved out of VRAM for other programs (`amd-evicted-vram` in their fdinfo;
+  `KEYHOLE_VRAM_HELD=0`: the driver's budget alone);
+- 0.4 GB more than the spare is kept for the engine's own growth (`KEYHOLE_GROWTH_GB`);
+- checking runs of up to 8 positions have their commands made ahead (`KEYHOLE_MADE_RUNS`, 3 elsewhere), so the engine
+  does not submit in the middle of a pass.
+
+The 0.4 GB costs some 300 experts in VRAM, which was 1.5% of the code reply's writing on that card beside a light
+desktop. If the GPU is reset anyway, an engine that has waited 30 s for its GPU work (`KEYHOLE_GPU_WAIT_S`, 0: forever)
+ends with a line that says so, where it spun on a CPU core until it was killed.
+
 **How an engine is stopped.** The app and the scripts make the file `KEYHOLE_STOP` names; the engine then leaves its
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same
 way, and a second Ctrl+C ends it at once. An engine ended in the middle of its GPU work often made Windows reset the

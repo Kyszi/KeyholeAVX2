@@ -130,9 +130,16 @@ fn one_pass() -> bool {
 /// in one submission, and its CPU does nothing but its parts of the layers: made as it runs, in
 /// six submissions, the GPU lost some 70 us at each of the five later ones and the CPU came late
 /// for its picks, by some 150 us, at 10 to 15% of a checking run's layers.
+///
+/// On Linux the default is 8, every checking run of `--draft 8`: a run made as it goes submits while its GPU work
+/// waits for an event the CPU sets, and where another program's memory has amdgpu evict one of the engine's buffers
+/// meanwhile, the eviction holds the engine's VM lock until that work ends, the submission waits for the lock, the
+/// event is never set, and the GPU is reset after 10 s. Under a burst of 3 GB beside the engine: 4 resets in 10 runs
+/// made as they go, 0 in 11 made ahead; and 1.8% more written (results/linux-gpu-reset.md).
 fn made_runs() -> usize {
     static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("KEYHOLE_MADE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(3))
+    let default = if cfg!(target_os = "linux") { 8 } else { 3 };
+    *MOST.get_or_init(|| std::env::var("KEYHOLE_MADE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(default))
 }
 
 /// What a run's commands are made of beside the model's weights (`Qwen4::enc`), borrowed apart from
