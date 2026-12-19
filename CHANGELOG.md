@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### The app (`app/`)
+
+- **Swift-Qwen4-35B-A3B, a model of its own.** ukisai's fine-tune of Qwen4-35B-A3B is on the Models screen after the
+  uncensored copy, with the stock card's files but the one made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL,
+  Q5_K_XL and Q6_K_XL, each unsloth's recipe of that packing by its header, pinned to the repository's revision and
+  SHA-256, with its publisher's own figures marked as theirs. Its words (`qwen4-35b-swift` for IQ4_XS,
+  `qwen4-35b-swift-exact` for the 8-bit file, `qwen4-35b-swift-q5km` and so on; the app, `chat.sh` and `keyhole-cli`)
+  start each file as the stock word of its packing starts unsloth's, with the stock model's drafting head and vision
+  file. Each second part is unsloth's of the same packing byte for byte: a download of either links it to the other's
+  where that is here, whichever came first (fetched where the link cannot be made). On each model's own reply the stock head drafts as many tokens a pass
+  for it as for the stock model ([docs/qwen4-35b.md](docs/qwen4-35b.md#11-swift-qwen4-35b-a3b),
+  [results/swift.md](results/swift.md)). The default stays UD-IQ4_XS.
+- **A part two files share says so on the Models screen.** A file here whose part is one file with another file's
+  (a hard link) says which part, with which file, and what **Delete** frees, since the part stays for the other file;
+  the folder's total counts it once (it counted it for each file). **Download**'s title says what is linked rather than
+  fetched.
+- **`keyhole-cli pull --json`: a download's progress for a program** (issue #22). One JSON object a line on standard
+  output and nothing else there: first every file the pull covers, the extras and each part of a file included, with
+  its exact bytes, what is here already and what is still to come; then each file's `downloading`, `checking` and
+  `making`, about every 0.5 s while bytes move; a `file_done` for each file (here already, downloaded, linked or made);
+  and `done` or `error` last, with the exit status. Every line from the first to `done` carries the files finished and
+  the bytes here, of all of them. A download that goes on from its part counts from there. Without
+  the flag the lines on standard error stay as they were, those into a pipe every 2 s instead of every 10, and a pull
+  also says which of the extras it uses are here already
+  ([docs/other-tools.md](docs/other-tools.md#the-progress-of-a-pull-as-json-lines)).
+
 ## 0.1.20 (2026-12-19)
 
 For Windows and Linux.

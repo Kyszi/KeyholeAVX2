@@ -21,7 +21,8 @@ Sections:
 - [8. Pictures](#8-pictures)
 - [9. The experts in 4 bits](#9-the-experts-in-4-bits)
 - [10. An uncensored copy](#10-an-uncensored-copy)
-- [11. Not checked](#11-not-checked)
+- [11. Swift-Qwen4-35B-A3B](#11-swift-qwen4-35b-a3b)
+- [12. Not checked](#12-not-checked)
 
 ## 1. The files
 
@@ -110,7 +111,7 @@ the file of Ornith-1.5-122B (a model the engine no longer runs) had none (result
 Its pre-tokenizer is `qwen4`, which Flash-Next's file names `qwen35`. llama.cpp (master, December 2026)
 splits `qwen4` text with the same expression as `qwen35` and sets `ignore_merges`: a piece that is a
 token of the vocabulary as a whole is that token, without its merges. The engine does the same for
-`qwen4` (`tokenizer.rs`, `whole`). Its tokens were not compared with llama.cpp's (section 11).
+`qwen4` (`tokenizer.rs`, `whole`). Its tokens were not compared with llama.cpp's (section 12).
 
 ## 5. The chat format
 
@@ -139,7 +140,7 @@ by the order of the calls they answer when every result names a call of the turn
 keeps the order they were sent in (clients send them in that order).
 
 When a reply thinks to its cap, the server closes the thinking with Flash-Next's close,
-`\n</think>\n\n` (`qwen::CLOSE`); section 11 says what was not checked about it.
+`\n</think>\n\n` (`qwen::CLOSE`); section 12 says what was not checked about it.
 
 ## 6. The gate
 
@@ -322,7 +323,66 @@ model's 4-bit head and vision part. It wrote 138.48 and 139.93 tok/s on the code
 the stock file 129.37 in the same sitting on another text ([results/qwen4-35b.md](../results/qwen4-35b.md),
 "An uncensored copy"). It has no gate hash of its own in the record.
 
-## 11. Not checked
+## 11. Swift-Qwen4-35B-A3B
+
+ukisai's fine-tune of Qwen4-35B-A3B, `ukisai/Swift-Qwen4-35B-A3B-GGUF` at revision
+`13978aa0c053a7fc10fd10b8e68daf6bb4627f10`, in `models/Swift-Qwen4-35B-A3B-GGUF/`. The app offers seven of its files,
+those of the stock model's card but the IQ4_NL-experts file made on this PC, each from the repository's folder of its
+packing (`IQ4_XS/`, `Q8_0/`, ...) in two parts, and each with a word that runs it as the stock word of the same packing
+runs unsloth's file, flag for flag and variable for variable (`app/tests/app.mjs` compares every pair at a context of
+32,768 and of 262,144; `chat.sh` and `app/engine/modes.mjs` agree):
+
+| Word | Runs as | First file | Bytes | SHA-256 | Second file: unsloth's of |
+|---|---|---|---:|---|---|
+| `qwen4-35b-swift` | `qwen4-35b-iq4xs` | `Swift-Qwen4-35B-A3B-IQ4_XS-00001-of-00002.gguf` | 20,516,282,336 | `5789d454f5edafd01ad383212d223d30ed7c6859c1525f98f8c251adb45bb2b3` | UD-IQ4_XS |
+| `qwen4-35b-swift-exact` | `qwen4-35b-exact` | `Swift-Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf` | 38,232,743,904 | `657e8f1d7e59073bb6edef638c4e0e0faf53c667aba64ffe1b3c1303037a6e30` | Q8_0 |
+| `qwen4-35b-swift-q5km` | `qwen4-35b-q5km` | `Swift-Qwen4-35B-A3B-Q5_K_M-00001-of-00002.gguf` | 27,017,822,688 | `63ea07fc18077a07c8fc7d778da0fbf7116a24659e9d4ef4b292134d707ce88d` | UD-Q5_K_M |
+| `qwen4-35b-swift-q4km` | `qwen4-35b-q4km` | `Swift-Qwen4-35B-A3B-Q4_K_M-00001-of-00002.gguf` | 23,664,328,672 | `0ff258f1acaa79f95d713c1e2b9fdb20bbe8d149ec5928cb4d30a5882916961a` | UD-Q4_K_M |
+| `qwen4-35b-swift-q4kxl` | `qwen4-35b-q4kxl` | `Swift-Qwen4-35B-A3B-Q4_K_XL-00001-of-00002.gguf` | 24,719,106,016 | `c0b1a1570b8bb9bc44d91f6b7782e509ca9dedd73da0858c1530a78b507df712` | UD-Q4_K_XL |
+| `qwen4-35b-swift-q5kxl` | `qwen4-35b-q5kxl` | `Swift-Qwen4-35B-A3B-Q5_K_XL-00001-of-00002.gguf` | 27,838,636,512 | `11ca43e5dde00db9f9249f20ccf2215b2781161c6487a26d7352c0f9c01bd1f4` | UD-Q5_K_XL |
+| `qwen4-35b-swift-q6kxl` | `qwen4-35b-q6kxl` | `Swift-Qwen4-35B-A3B-Q6_K_XL-00001-of-00002.gguf` | 30,450,999,264 | `f9b59c41bfce41578a0b5b2fcce34d2f6cd4969afc10caabd5c78e6d92c21a30` | UD-Q6_K_XL |
+
+Each file is unsloth's recipe of its packing ([quants.md](quants.md)): each first file's header, read from its first 12
+MB (an HTTP range request at the revision above, beside unsloth's at the catalog's), holds the same 911 tensors as
+unsloth's file of the same packing, each of the same packing and shape, and its tensors' data takes the same bytes
+([results/swift.md](../results/swift.md), "The headers"). The 8-bit file keeps them in unsloth's order, each at the same
+offset; the six others keep them in another order. Their settings differ in the file's name (`Src`) and unsloth's
+tags, and the 8-bit file's also in the importance matrix it names, which Q8_0 does not use; each first file is 128 bytes
+smaller than unsloth's, the 8-bit one 128 larger. Each second file, the n-gram table alone, is unsloth's of the same
+packing byte for byte (the same SHA-256, `419b9385...`, `93667399...` or `537fac73...`): where one of the two is here, a
+download of the other links its second part to it rather than fetch it again ([app.md](app.md), "Models"). The 8-bit
+file has the exact word alone: the stock 8-bit file's never-waiting word (`qwen4-35b`) has no Swift twin, as the
+uncensored copy's 8-bit file has none.
+
+The words draft with the stock model's head, its 4-bit copy where it is made but for the 8-bit word, which takes the
+8-bit head as `qwen4-35b-exact` does, and serve pictures through the stock vision file: `inspect --mtp default
+--vision models/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf` on the IQ4_XS file chooses the head `mtp-Qwen4-35B-A3B-Q4_0.gguf`
+and finds the vision file fits. Swift's files hold a drafting layer of their own (block 40, 30 tensors), as unsloth's
+do; the words do not read it, and whether it drafts better for Swift was not tried.
+
+Its publisher's own figures, at full precision (BF16 in vLLM), effort xhigh, five seeds, against the stock model; none
+of them was measured here:
+
+| | Swift-Qwen4-35B-A3B | Qwen4-35B-A3B |
+|---|---:|---:|
+| Terminal-Bench 2.1 | 77.12 | 70.11 |
+| LiveCodeBench | 72.16 | 65.03 |
+| GPQA-D | 87.17 | 87.07 |
+| MMLU-Pro | 84.48 | 84.91 |
+
+and 54.2% fewer thinking tokens, by the median, on Terminal-Bench.
+
+Measured here on the IQ4_XS file alone ([results/swift.md](../results/swift.md)), with "Measure this PC"'s runs: it
+reads as fast as unsloth's UD-IQ4_XS (the article in pieces of 300 at 982 to 988 tok/s, against 976 to 984), and each
+load held as many experts in VRAM (6,156 and 6,472). It wrote the 3,000 tokens it finds most likely after the code prompt at 322 to 324
+tok/s, 5.28 tokens a pass, where the stock file wrote 264 to 265, 4.22 a pass. That is the texts' doing, not the
+model's: the two texts part at their 54th token; from about its 550th token Swift's repeats one pattern, which drafts
+easily, while the stock model's reply ends at its 298th and the run goes on with unrelated files. On each model's own
+reply, its first 290 tokens, the stock head drafted as well for Swift as for the stock model: 3.33 tokens a pass on
+both, 203 drafts kept of 270 and of 281, 223 tok/s against 220 and 221. Drawn at the model's settings (seed 1), 2.97
+tokens a pass against 3.14.
+
+## 12. Not checked
 
 - **The tokenizer against llama.cpp or transformers.** The model's own tokenizer files were not
   downloaded, and llama.cpp's tokens were not compared. Whether `ignore_merges` gives other ids than
@@ -338,4 +398,6 @@ the stock file 129.37 in the same sitting on another text ([results/qwen4-35b.md
   from 32-bit ones at 120,000 positions ([results/qwen4-35b.md](../results/qwen4-35b.md), "What holds
   today"), and run in sessions to 255,000 tokens ([results/kv-ram.md](../results/kv-ram.md), "Two
   sessions in the app").
-- **The model's answers**: no task was given to it.
+- **The model's answers**: no task was given to it. Nor to Swift-Qwen4-35B-A3B (section 11): its publisher's figures
+  were not checked, no session was run on it, and it has no gate hash of its own. Of its files only the IQ4_XS one was
+  downloaded and run; the six others were read by their headers alone.

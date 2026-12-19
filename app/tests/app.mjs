@@ -159,15 +159,24 @@ try {
 
     // 1. Nothing runs before a start; the scripts' words are the modes; every call of the app's needs the token.
     await until(s => s.app?.modes, "the launch script's modes");
-    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen", "qwen-exact", "qwen-q8"]]);
+    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8"]]);
     // A start is a file and a mode, each pair a word: a kept word (the settings' mode) is the same file and mode. The UD
     // files run as the 4-bit-experts file does (results/quants.md); the files being checked have no start yet.
     assert.deepStrictEqual([wordOf({ file: "Qwen4-35B-A3B-UD-Q5_K_M", mode: "Exact" }), wordOf({ file: "Qwen4-35B-A3B-Q8_0", mode: "Never waiting" }), wordOf("qwen4-35b-q4"), STARTS.find(s => s.word === "qwen4-35b-q4").file.id,
         STARTS.some(s => s.file.checking), plan("qwen4-35b-q6kxl", {}, repo).args.slice(2, 6).join(" ")], ["qwen4-35b-q5km", "qwen4-35b", "qwen4-35b-q4", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", false, "--ctx 32768 --ram-gb 17"]);
     // The side bar's File of each start: the catalog's name of the file after its model's, unsloth's files included.
     assert.deepStrictEqual(state.app.modes.map(m => typeOf(m)), ["UD-IQ4_XS", "Q8_0", "Q8_0", "UD-Q5_K_M", "UD-Q4_K_M", "Q8_0-experts-IQ4_NL", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
-        "Q8_0", "Q8_0-experts-IQ4_NL", "IQ4_NL", "IQ4_NL", "Q8_0"]);
+        "Q8_0", "Q8_0-experts-IQ4_NL", "IQ4_XS", "Q8_0", "Q5_K_M", "Q4_K_M", "Q4_K_XL", "Q5_K_XL", "Q6_K_XL", "IQ4_NL", "IQ4_NL", "Q8_0"]);
     const ud = plan({ file: "Qwen4-35B-A3B-UD-IQ4_XS", mode: "Exact" }, { KEYHOLE_CTX: "262144" }, repo);
+    // Each of Swift's files starts as unsloth's file of its packing does, flag for flag and variable for variable, its own
+    // file in its place.
+    const swifts = { "qwen4-35b-swift": ["qwen4-35b-iq4xs", "IQ4_XS"], "qwen4-35b-swift-exact": ["qwen4-35b-exact", "Q8_0"], "qwen4-35b-swift-q5km": ["qwen4-35b-q5km", "Q5_K_M"],
+        "qwen4-35b-swift-q4km": ["qwen4-35b-q4km", "Q4_K_M"], "qwen4-35b-swift-q4kxl": ["qwen4-35b-q4kxl", "Q4_K_XL"], "qwen4-35b-swift-q5kxl": ["qwen4-35b-q5kxl", "Q5_K_XL"], "qwen4-35b-swift-q6kxl": ["qwen4-35b-q6kxl", "Q6_K_XL"] };
+    assert.deepStrictEqual(STARTS.filter(s => s.file.model === "qwen4-35b-swift").map(s => s.word), Object.keys(swifts));
+    for (const [word, [stock, quant]] of Object.entries(swifts)) for (const ctx of ["32768", "262144"]) {
+        const [a, b] = [stock, word].map(w => plan(w, { KEYHOLE_CTX: ctx }, repo));
+        assert.deepStrictEqual([b.args[0].replaceAll("\\", "/"), b.args.slice(1), b.env], [`models/Swift-Qwen4-35B-A3B-GGUF/Swift-Qwen4-35B-A3B-${quant}-00001-of-00002.gguf`, a.args.slice(1), a.env], `${word} ${ctx}`);
+    }
     assert.deepStrictEqual([ud.args[0].replaceAll("\\", "/"), ud.args.slice(2).join(" "), ud.env.KEYHOLE_HALVES, ud.env.KEYHOLE_KV16, ud.env.KEYHOLE_WARM],
         ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "--ctx 262144 --ram-gb 16", "0", "1", "share"]);
     // This PC's defaults (app/fit.mjs): what a start that names no RAM locks, and the recommended file.
@@ -247,8 +256,8 @@ try {
     assert.deepStrictEqual([fs.existsSync(mark), starts().length, state.app.phase, fs.readFileSync(path.join(home, "settings", "settings.json"), "utf8")], [false, 0, "idle", before]); // the settings untouched
     // A context of 262,144 is Qwen4-35B-A3B's alone (above: refused for qwen), with its keys and values in 16 bits there;
     // 524,288 its exact modes' of the files in 4 to 6 bits alone (above: refused for the 8-bit file, in both its modes).
-    assert.deepStrictEqual(["qwen", "qwen4-35b-q4", "qwen4-35b-iq4xs", "qwen4-35b-unc", "qwen4-35b-exact", "qwen4-35b-unc-q8", "qwen4-35b"].map(word => state.app.contextsOf[word].at(-1)),
-        [131072, 524288, 524288, 524288, 262144, 262144, 262144]);
+    assert.deepStrictEqual(["qwen", "qwen4-35b-q4", "qwen4-35b-iq4xs", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-q6kxl", "qwen4-35b-exact", "qwen4-35b-unc-q8", "qwen4-35b-swift-exact", "qwen4-35b"].map(word => state.app.contextsOf[word].at(-1)),
+        [131072, 524288, 524288, 524288, 524288, 524288, 262144, 262144, 262144, 262144]);
     assert.deepStrictEqual([131072, 262144].map(n => plan("qwen4-35b-exact", { KEYHOLE_CTX: String(n) }, repo).env.KEYHOLE_KV16), [undefined, "1"]);
     assert.deepStrictEqual(["KEYHOLE_KV16", "KEYHOLE_KVRAM"].map(name => plan("qwen4-35b-iq4xs", { KEYHOLE_CTX: "524288" }, repo).env[name]), ["1", "1"]);
     // Past 131,072 Qwen4-35B-A3B's exact modes keep the old positions' keys and values in RAM (KEYHOLE_KVRAM), unless the

@@ -102,6 +102,7 @@ catalog's; each file's SHA-256 is in the catalog, in [qwen4-35b.md](qwen4-35b.md
 | `Qwen4-35B-A3B-GGUF/` | the drafting head `mtp-Qwen4-35B-A3B-Q8_0.gguf` (2.0 GB), used by every word | the same, revision `252c8a4e6592`, `MTP/` there | |
 | `Qwen4-35B-A3B-GGUF/` | `Qwen4-35B-A3B-Q8_0-experts-IQ4_NL` (43.5 GB) and the head's 4-bit copy `mtp-Qwen4-35B-A3B-Q4_0.gguf` (1.1 GB), made on this PC | not downloaded | `qwen4-35b-q4`; the copy serves every 4- to 6-bit word |
 | `Qwen4-35B-A3B-Uncensored-GGUF/` | `Qwen4-35B-A3B-Uncensored-Q8_0` (59.4 GB, OpenUncensored's) and `...-Q8_0-experts-IQ4_NL` (43.0), made on this PC | `OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF`, revision `81a0b3d826fc` | `qwen4-35b-unc-q8`, `qwen4-35b-unc` |
+| `Swift-Qwen4-35B-A3B-GGUF/` | ukisai's `Swift-Qwen4-35B-A3B-IQ4_XS` (32.0 GB), `Q8_0` (60.0), `Q5_K_M` (42.4), `Q4_K_M` (35.2), `Q4_K_XL` (36.2), `Q5_K_XL` (43.2), `Q6_K_XL` (52.2), each in two parts; each second part is unsloth's file of the same packing's, linked where that is here | `ukisai/Swift-Qwen4-35B-A3B-GGUF`, revision `13978aa0c053`, a folder of each name there | `qwen4-35b-swift`, `-swift-exact`, `-swift-q5km`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5kxl`, `-swift-q6kxl` ([qwen4-35b.md](qwen4-35b.md), section 11) |
 
 The files made on this PC are made by the engine from the files above them: the app's **Make**, or from a terminal,
 each command in its files' folder,
@@ -289,7 +290,8 @@ From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (Ope
 `http://127.0.0.1:8080/v1` and Anthropic's Messages API on `/v1/messages`), `bash code.sh WORD` (Claude Code in the
 folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. Without
 Git, and in a release too: `keyhole-cli list`, `keyhole-cli pull NAME` and `keyhole-cli serve NAME` list, download and
-serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself"). A
+serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself";
+`pull --json` gives a download's progress as JSON lines, "The progress of a pull, as JSON lines" there). A
 client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
 from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
 [other-tools.md](other-tools.md) has the settings of some coding tools; the app's Engine screen gives them filled in.

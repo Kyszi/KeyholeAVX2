@@ -441,24 +441,39 @@ try {
     assert.deepStrictEqual(await page.run(contrast([".connect-card .segments button", ".connect-card .small", ".connect-card .fact dd"])), []);
     await shot("6g-start-other-device-dark");
     await page.run(`document.querySelector('[data-name="connect-here"]').click()`);
+    // Swift's IQ4_XS here too, its second part one file with UD-IQ4_XS's (a hard link, as a download of either makes it
+    // where the other is here).
+    const swift = path.join(models, "Swift-Qwen4-35B-A3B-GGUF"), SWIFT = `document.querySelector("[data-file='Swift-Qwen4-35B-A3B-IQ4_XS']")`;
+    sparse(swift, { "Swift-Qwen4-35B-A3B-IQ4_XS-00001-of-00002.gguf": 20516282336 });
+    fs.linkSync(path.join(ud, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"), path.join(swift, "Swift-Qwen4-35B-A3B-IQ4_XS-00002-of-00002.gguf"));
     await page.run(clickText(".place", "Models"));
+    await page.run(clickText(".pc-sum .link", "look again"));
     // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
-    await page.until(`document.querySelectorAll(".model h2").length === 3`, "the models' screen");
+    const looked = `[...document.querySelectorAll(".pc-sum .link")].some(b => b.textContent.startsWith("look again"))`;
+    await page.until(`document.querySelectorAll(".model h2").length === 4 && ${SWIFT}?.classList.contains("here") && ${looked}`, "the models' screen");
     // A card a model under its name, in the catalog's order, a row a file or an extra: Qwen4-35B-A3B's UD-IQ4_XS here,
-    // and Qwen3.8-Flash-Next's 4-bit file and its two extras, with what can be done to each.
+    // Swift's IQ4_XS, and Qwen3.8-Flash-Next's 4-bit file and its two extras, with what can be done to each.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".screen .notice")].filter(n => !n.closest(".model")).length, [...document.querySelectorAll(".model h2")].map(h => h.textContent), [...document.querySelectorAll(".model .file.here b")].map(b => b.textContent),
         [...document.querySelector(".model .file.here .file-do").querySelectorAll(".btn")].map(b => b.textContent), document.querySelectorAll(".model .file").length]`),
-        [0, ["Qwen4-35B-A3B", "Qwen4-35B-A3B-Uncensored", "Qwen3.8-Flash-Next"],
-            ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Delete"], 17]);
+        [0, ["Qwen4-35B-A3B", "Qwen4-35B-A3B-Uncensored", "Swift-Qwen4-35B-A3B", "Qwen3.8-Flash-Next"],
+            ["Qwen4-35B-A3B-UD-IQ4_XS", "Swift-Qwen4-35B-A3B-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Delete"], 24]);
     // Under an extra's row, what it gives; under a file made on this PC from another, how it is made, and in its row what
-    // it is made from while that is not here. A model with a file here says which extras its starts would go without,
-    // with a button that downloads them; the uncensored copy's card names the stock model's.
-    assert.deepStrictEqual(await page.run(`["mtp-Qwen4-35B-A3B-Q4_0", "mmproj-F16", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", "Qwen4-35B-A3B-UD-IQ4_XS"].map(id => {
+    // it is made from while that is not here; under a file here that shares a part with another file here, which part,
+    // with which, and what a delete frees (Delete's title too), and the folder's total counts that part once (155 GB, not
+    // 166). A model with a file here says which extras its starts would go without, with a button that downloads them;
+    // the uncensored copy's card and Swift's name the stock model's.
+    assert.deepStrictEqual(await page.run(`["mtp-Qwen4-35B-A3B-Q4_0", "mmproj-F16", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", "Qwen4-35B-A3B-UD-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL"].map(id => {
         const m = document.querySelector("[data-file='" + id + "'] .file-more");
         return m && [m.querySelector("p").textContent.split(" ").slice(0, 4).join(" "), m.querySelectorAll("p").length];
-    })`), [["A smaller copy of", 2], ["Lets the model see", 1], ["Not downloaded: Keyhole makes", 1], null]);
+    })`), [["A smaller copy of", 2], ["Lets the model see", 1], ["Not downloaded: Keyhole makes", 1], ["Its second part (12", 1], null]);
+    assert.deepStrictEqual(await page.run(`[["Qwen4-35B-A3B-UD-IQ4_XS", "Swift-Qwen4-35B-A3B-IQ4_XS"].map(id => [document.querySelector("[data-file='" + id + "'] .file-shared").textContent, document.querySelector("[data-name='delete-" + id + "']").title]),
+        document.querySelector(".models-folder span:last-child").textContent]`),
+        [[["Its second part (12 GB) is shared with Swift-Qwen4-35B-A3B-IQ4_XS: Delete frees 21 GB, and that file keeps it.", "Delete the file's shards from this PC: frees 21 GB; the part it shares stays for the other file"],
+            ["Its second part (12 GB) is shared with Qwen4-35B-A3B-UD-IQ4_XS: Delete frees 21 GB, and that file keeps it.", "Delete the file's shards from this PC: frees 21 GB; the part it shares stays for the other file"]],
+            "· 3 files here, 155 GB"]);
+    const without = "Without Qwen4-35B-A3B's drafting head, replies come slower; without Qwen4-35B-A3B's vision file, the model does not see pictures. Download them, 2.9 GB";
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".model-extras")].map(p => p.textContent), ["mtp-Qwen4-35B-A3B-Q4_0", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL"].map(id => document.querySelector("[data-file='" + id + "'] .file-state").textContent)]`),
-        [["Without the drafting head, replies come slower; without the vision file, the model does not see pictures. Download them, 2.9 GB", "Its starts use Qwen4-35B-A3B's drafting head and vision file, above."],
+        [["Without the drafting head, replies come slower; without the vision file, the model does not see pictures. Download them, 2.9 GB", "Its starts use Qwen4-35B-A3B's drafting head and vision file, above.", without],
             ["needs the drafting head first", "needs Qwen4-35B-A3B-Q8_0 first"]]);
     // A download that came in part (a part of its first shard here): how much came, Resume and Cancel; Cancel deletes it.
     const part = path.join(ud, "Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf.part");
@@ -478,6 +493,13 @@ try {
     assert.deepStrictEqual(await page.run(contrast(MODELS)), []);
     await shot("7b-models-light");
     await look("dark");
+    await page.run(`document.querySelector("[aria-label='Swift-Qwen4-35B-A3B']").scrollIntoView({ block: "start" })`);
+    await shot("7c-models-shared-dark");
+    // Swift's file gone again: UD-IQ4_XS keeps its second part, and no longer says it shares it.
+    fs.rmSync(swift, { recursive: true });
+    await page.run(clickText(".pc-sum .link", "look again"));
+    await page.until(`!${SWIFT}.classList.contains("here") && !document.querySelector(".file-shared") && ${looked}`, "Swift's file gone");
+    assert.ok(fs.existsSync(path.join(ud, "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf")));
     await page.run(clickText(".place", "Engine"));
 
     // 5. The engine ends by itself: the top bar says so with the stop's lamp, and the Start page in the log's words. (A

@@ -244,7 +244,7 @@ app/cli.mjs`), so that the process it holds is the one that serves.
 | Command | What it does |
 |---|---|
 | `keyhole-cli list` | the model files Keyhole runs: name, size, whether each is here; with `--json` as below |
-| `keyhole-cli pull NAME` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error. Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
+| `keyhole-cli pull NAME [--json]` | downloads a file with its drafting head and its vision file, each checked as the app checks it, and makes the head's 4-bit copy; stopped, the next pull goes on from there. What it does now is said on standard error, or with `--json` as JSON lines on standard output (below). Refused while the app downloads the same file (and the app is refused while it does), and where the app's models' folder is on a drive that is not plugged in: `--models DIR` names another |
 | `keyhole-cli serve NAME [--port N] [--ctx TOKENS] [--ram-gb N] [--lan]` | serves a file as the app would start it, until Ctrl+C; with `--lan` to the network's other devices too (above). `GET /health` says when the model is loaded. One engine runs at a time: beside the app's, it waits for that one to end, and says so |
 
 A flag comes before the launchers' variable of the same name ([setup.md](setup.md), "The launch scripts' switches"),
@@ -264,6 +264,69 @@ no engine behind: on Windows the engine ends with it, and elsewhere a watcher st
 | `ram_gb`, `fits` | the RAM it locks for experts, in GB; whether VRAM and RAM hold all of them at that context, so that no token waits for the drive |
 | `modes` | the word that starts it in each of its modes ([modes.md](modes.md)); its name alone starts the first |
 
+## The progress of a pull, as JSON lines
+
+`keyhole-cli pull NAME --json` says what the pull does as one JSON object a line on standard output, for a program that
+shows a model's download: first every file the pull covers, with its exact size, then each file's steps and bytes as
+they go, then one line that ends it. Nothing else is written on standard output; an error's words go to standard error
+too. The exit status is the one without the flag: 0 when the pull is done, 1 when it failed or was stopped (Ctrl+C,
+SIGTERM), 2 for a command it does not take (said on standard error, with no JSON).
+
+A pull covers the file named; then the extras a start of it uses, its drafting head and its vision file; then, for the
+files with 4- and 5-bit experts, the drafting head's 4-bit copy, made on this PC from the head. A file made on this PC
+(`made_from` in `list --json`) comes after the file it is made from. A file in several parts counts here as a file a
+part: each part is a file on the drive, downloaded and checked by itself.
+
+Every line has `event`. A line about one file has `index` (from 1, in the pull's order), `file_count`, `name` (the
+file's name on the drive) and `item` (the name `list` gives the file it is a part of). Every line from `start` to `done`
+has `bytes_done` of `bytes_total`: the bytes of all the pull's files, the extras included. `bytes_done` counts a file
+that is here already, a download's part that is here already (the download goes on from its end), a download's bytes as
+they come, and a file made on this PC once it is made; `bytes_total` stays what `start` said. Every such line has
+`files_done` too: the files finished of `file_count`, those here already counted from `start` on, as their bytes are.
+
+| `event` | When | Its fields besides those above |
+|---|---|---|
+| `start` | first, once | `version` (Keyhole's), `model`, `mode` (the start's word), `folder` (the models' folder), `file_count`, `bytes_to_download` (the bytes still to come from the network), and `files`, each with `index`, `name`, `item`, `role`, `required`, `how`, `bytes`, `bytes_done` and `path` (where it is, or goes) |
+| `downloading` | a file's bytes coming: at its start, then about every 0.5 s while bytes come, and once more with `done` equal to `total` when all of it has come | `done` and `total`: the file's bytes here and all of them, `unit` (`bytes`), `rate` (bytes a second, over the last second; 0 in a download's first second) |
+| `checking` | the file's SHA-256 read and compared with the catalog's, after its download or its make: at its start, then about every 0.5 s | `done` and `total`: the bytes read and the file's, `unit` (`bytes`) |
+| `making` | a file made on this PC by the engine: at its start, then about every 0.5 s while the engine says it goes on | `done` and `total`: the tensors written and all of them, as the engine says them (0 of 0 until its first), `unit` (`tensors`) |
+| `file_done` | a file whose bytes are all here, in the pull's order | `how`: `present` (here already, left as it is and not read again), `downloaded`, `linked` (a hard link to the same bytes here under another file's name) or `made`; `bytes` |
+| `file_failed` | a file that the pull goes on without (`required` false: the head's 4-bit copy) could not be made | `required`, `message` (why) |
+| `done` | last, when the pull is done | `model`, `file_count`, `failed` (the names of the files of `file_failed`, whose bytes `bytes_done` lacks), `exit_code` (0) |
+| `error` | last, when the pull failed or was stopped | `message` (words to show), `stopped` (true where it was asked to stop: the next pull goes on from what came), the `index`, `file_count`, `name` and `item` of the file it was at where there was one, `exit_code` (1) |
+
+In `start`'s `files`, `role` is `model` (the file named), `source` (a file the file named is made from), `head` (a
+drafting head) or `vision`; `required` is false for what the pull goes on without; and `how` is what the pull does with
+it: `present` (here already), `download`, `update` (an earlier release of it is here: downloaded over it), `link` (to the
+same bytes here under another file's name) or `make`. `bytes` is the file's size on the drive where it is here, else
+its size in the catalog, which a download or a make reaches exactly. A pull whose files are all here gives `start`, a
+`file_done` for each, and `done`.
+
+These lines are of `app/tests/cli.mjs`'s repository, which sends zeros in place of the file (so its check fails), for a
+pull of Flash-Next's 4-bit file whose first part had 3 MB here already; `start`'s `files` and the folder are cut short:
+
+```json
+{"event":"start","version":"0.1.20","model":"Qwen3.8-Flash-Next-IQ4_NL","mode":"qwen","folder":"...","file_count":4,"files_done":3,"bytes_done":104857319328,"bytes_total":104865264896,"bytes_to_download":7945568,"files":[{"index":1,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","role":"model","required":true,"how":"download","bytes":10945568,"bytes_done":3000000,"path":"..."},...]}
+{"event":"downloading","index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","done":3000000,"total":10945568,"unit":"bytes","rate":0,"files_done":3,"bytes_done":104857319328,"bytes_total":104865264896}
+{"event":"downloading","index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","done":7370069,"total":10945568,"unit":"bytes","rate":3079682,"files_done":3,"bytes_done":104861689397,"bytes_total":104865264896}
+{"event":"downloading","index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","done":10945568,"total":10945568,"unit":"bytes","rate":2918487,"files_done":3,"bytes_done":104865264896,"bytes_total":104865264896}
+{"event":"checking","index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","done":0,"total":10945568,"unit":"bytes","files_done":3,"bytes_done":104865264896,"bytes_total":104865264896}
+{"event":"error","message":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf is not the file expected (its SHA-256 differs), so it was deleted: start the download again","stopped":false,"index":1,"file_count":4,"name":"Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf","item":"Qwen3.8-Flash-Next-IQ4_NL","exit_code":1}
+```
+
+A pull that ends well ends so (UD-IQ4_XS with its extras here, the head's 4-bit copy made by a stand-in of the engine,
+whose bytes are not the file's):
+
+```json
+{"event":"file_done","index":4,"file_count":5,"name":"mmproj-F16.gguf","item":"mmproj-F16","how":"present","bytes":899283200,"files_done":4,"bytes_done":34942629888,"bytes_total":36012500448}
+{"event":"making","index":5,"file_count":5,"name":"mtp-Qwen4-35B-A3B-Q4_0.gguf","item":"mtp-Qwen4-35B-A3B-Q4_0","done":2,"total":3,"unit":"tensors","files_done":4,"bytes_done":34942629888,"bytes_total":36012500448}
+{"event":"file_failed","index":5,"file_count":5,"name":"mtp-Qwen4-35B-A3B-Q4_0.gguf","item":"mtp-Qwen4-35B-A3B-Q4_0","required":false,"message":"the file made is not the bytes expected (its SHA-256 differs), so it was deleted: the engine's make of head-q4 did not match this PC's source","files_done":4,"bytes_done":34942629888,"bytes_total":36012500448}
+{"event":"done","model":"Qwen4-35B-A3B-UD-IQ4_XS","file_count":5,"files_done":4,"bytes_done":34942629888,"bytes_total":36012500448,"failed":["mtp-Qwen4-35B-A3B-Q4_0.gguf"],"exit_code":0}
+```
+
+Without `--json` the lines on standard error are as before: on a terminal one line, written over, of what the pull does
+now; into a pipe or a file a line when the file or its step changes and every 2 s.
+
 ## What was checked
 
 The settings are those each program's own documentation gives (read in December 2026), and `code.sh`'s for Claude
@@ -278,7 +341,10 @@ prompts and tools is not measured.
 `keyhole-cli serve` was run on the reference PC with UD-IQ4_XS at a context of 32,768. While the engine read a prompt of
 12,307 tokens and wrote 600, `GET /health` and `GET /v1/models` were asked every 100 ms: 188 answers, all 200, the slowest
 after 2.2 ms. Release 0.1.16 has no `/health`, and names its model only once the reply has ended. `app/tests/cli.mjs` checks the commands with a
-scripted engine; no program that keeps several engines was run with them.
+scripted engine; no program that keeps several engines was run with them. It checks `pull --json` with a stand-in of the
+repository that sends zeros: the lines all JSON and in order, a download stopped and then gone on from its part with its
+bytes adding up to the totals, files here already, a make's steps, a failure's line and status. No `pull --json` has
+downloaded a model from Hugging Face yet, so a check that passes and a `file_done` of a download were not seen.
 
 `keyhole-cli serve --lan` was run there too, and asked at this PC's own address in the network, which the engine takes for
 another device's: 401 without the key and with a wrong one, on `/health` and `/v1/models` alike; with it, both APIs

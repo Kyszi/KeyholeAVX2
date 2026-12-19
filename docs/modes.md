@@ -39,6 +39,8 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
 | `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 151 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products, `ssm_beta_alpha`) load repacked in Q8_0, and the load says so | yes |
+| `qwen4-35b-swift`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5km`, `-swift-q5kxl`, `-swift-q6kxl` | Swift-Qwen4-35B-A3B, ukisai's fine-tune, its files in unsloth's recipes (IQ4_XS, Q4_K_M, ...) | exact, with the stock model's head, as `qwen4-35b-iq4xs`, `-q4km`, ... | yes |
+| `qwen4-35b-swift-exact` | Swift-Qwen4-35B-A3B, its 8-bit file | exact, with the stock model's head, as `qwen4-35b-exact` | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
 | `qwen-exact` | the same | exact, with the head where its file is | yes |
 | `qwen-q8` (experimental) | Qwen3.8-Flash-Next, the 8-bit file | exact, without the head | yes, among the experimental files |
@@ -68,6 +70,7 @@ from the 8-bit file's on the kept code and prose replies ([results/quants.md](..
 | `qwen4-35b` (8 bits, never waiting) | 73.1 to 77.0 on 250 tokens, where exact wrote 77.8 to 80.3 in the same rounds | another reply than exact's |
 | `qwen4-35b-unc` | 138.5 and 139.9 on 600 tokens on 2026-12-04, where `qwen4-35b-q4` wrote 129.4 in the same sitting (another reply) | another model |
 | `qwen4-35b-unc-q8` | not measured | another model |
+| `qwen4-35b-swift` (IQ4_XS; the other Swift words not measured) | 321.84 and 323.71 on 3,000 tokens on 0.1.20's engine, where `qwen4-35b-iq4xs` wrote 263.62 and 265.12 in the same sitting, each its own text ([results/swift.md](../results/swift.md)); 223.3 and 223.5 on its own reply's first 290 tokens, where UD-IQ4_XS wrote 220.4 and 221.1 | another model |
 
 (The older rows: [results/qwen4-35b.md](../results/qwen4-35b.md), "After the ninth kernel pass", "Speeds" and "An
 uncensored copy in the 4-bit-experts layout".) The larger a file's experts, the fewer VRAM holds and the more

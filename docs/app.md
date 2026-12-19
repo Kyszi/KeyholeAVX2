@@ -89,7 +89,7 @@ and **Dismiss**; and a line where the settings' file could not be taken whole, w
 ("Settings").
 
 - **What to start.** **Model** lists the model files on this PC by their published names, under their models' names
-  (Qwen4-35B-A3B, Qwen4-35B-A3B-Uncensored, Qwen3.8-Flash-Next). Under it: the file's size, what its weights are packed
+  (Qwen4-35B-A3B, Qwen4-35B-A3B-Uncensored, Swift-Qwen4-35B-A3B, Qwen3.8-Flash-Next). Under it: the file's size, what its weights are packed
   in, whether it fits this PC ("fits this PC"; "reads N GB from the drive" where not every expert fits VRAM and RAM, so
   exact mode waits for those experts; "needs N GB more RAM" where the engine could not load at all), and the tags
   **fastest** and **nearest the 8-bit file** ("Defaults from this PC"). Then **Mode**: each mode the file has, with a
@@ -297,8 +297,12 @@ The folder the files go to is under the title, with **Change folder…** (the se
 each missing shard from the file's repository at the revision Keyhole pins (`app/models/catalog.mjs`) into `NAME.part`;
 **Pause** keeps what came and **Resume** goes on from there; **Cancel** deletes what came of the file. A shard is checked
 by its SHA-256 before it takes its name: one that differs is deleted and never used. A shard whose bytes another file
-already has here (two files' second parts that are one n-gram table, such as UD-Q4_K_M's and UD-IQ4_XS's) is a hard
-link to it, not fetched again. One file downloads at a time; a file asked for meanwhile waits its turn. A download is
+already has here (two files' second parts that are one n-gram table, such as UD-Q4_K_M's and UD-IQ4_XS's, or each of
+Swift-Qwen4-35B-A3B's files and unsloth's of the same packing) is a hard link to it, not fetched again, whichever of the two came first;
+where the link cannot be made (the other file on another drive), it is fetched. Such a file says so under its row, "Its
+second part (12 GB) is shared with Qwen4-35B-A3B-UD-IQ4_XS: Delete frees 21 GB, and that file keeps it", and so does
+**Delete**'s title: the part stays while the other file is here. The folder's total under the title counts it once. One
+file downloads at a time; a file asked for meanwhile waits its turn. A download is
 refused at once where the drive lacks room for what is still to come of it and of the downloads before it, with 2 GB
 to spare. A connection that carries no byte for 60 s, or a server that sends more than a shard has, ends the download
 with an error that says so; **Retry** goes on from what came. So does a drive that takes no more of it (full, gone in the
@@ -332,7 +336,15 @@ the 8-bit head where it is here (a draft step of 1.0 to 1.2 ms for 1.7, and 385 
 same).
 
 A model whose starts would go without its drafting head or its vision file says so over its files, with **Download
-them**. The uncensored copy's starts use the stock model's head and vision file; its card says whether they are here.
+them**. The uncensored copy's starts and Swift-Qwen4-35B-A3B's use the stock model's head and vision file; their cards
+say whether they are here.
+
+**Swift-Qwen4-35B-A3B** is ukisai's fine-tune of Qwen4-35B-A3B. Its card offers the stock card's files but the
+IQ4_NL-experts file made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL, Q5_K_XL and Q6_K_XL, each unsloth's recipe of
+that packing, and each started exact as unsloth's file of the packing is (`qwen4-35b-swift` as `qwen4-35b-iq4xs`,
+`qwen4-35b-swift-exact` as `qwen4-35b-exact`, `qwen4-35b-swift-q5km` as `qwen4-35b-q5km`, and so on). Its card gives its
+publisher's own figures against the stock model, marked as theirs; what was measured here is in
+[qwen4-35b.md](qwen4-35b.md), section 11. The default stays UD-IQ4_XS.
 
 Under the models, **This PC**: every line of the app's look (`app/checks.mjs`: Node.js, Git for Windows, the engine,
 RAM beside what the next start locks for experts (the setting, or this PC's figure for the chosen file), the GPU the
@@ -979,7 +991,7 @@ node app/tests/models.mjs        # downloads (a pause and its range, a shared sh
 node app/tests/skills.mjs        # skills: a SKILL.md read, the skills found, what a message asks for, what the model is sent and told
 node app/tests/opencode.mjs      # OpenCode's settings: found as OpenCode finds them, set up, kept as they were, left alone with comments, undone, the terminal's command
 node app/tests/bench.mjs         # Measure this PC: a run's lines read, a start's arguments as a run's, the report and its link, the verdict and where the time goes on real runs' lines (app/tests/bench-runs), the results kept, other programs' VRAM read, a measurement with the scripted engine (done, refused, failed, stopped through its stop file, saved, measured again after a driver's change), its host ended hard (no engine left, the rig freed)
-node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull
+node app/tests/cli.mjs           # keyhole-cli: the list, the names a start takes, a start's choices, a serve with the scripted engine (stopped, its caller ended, its engine's own end, refused), a pull, and a pull's JSON lines (a download stopped and resumed, its check, files here, a make)
 node app/tests/claude-tools.mjs  # the tools for Claude Code: the web (with a server of its own), the file writer
 node app/tests/page.mjs          # the chat's page in this PC's Edge or Chrome without a window, both looks, narrow; tags in what is written stay text; an MCP tool's question
 node app/tests/app-page.mjs      # the app's screens the same way: Start, Settings and its filter, the MCP servers' card, Engine (and its settings for other programs, the switch for other devices, its addresses and its restart, OpenCode set up and undone, a selection held while it is drawn, Measure this PC and its report), Models, a stop, an engine that ends, the notice of a newer release

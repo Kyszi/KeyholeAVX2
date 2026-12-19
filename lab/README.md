@@ -109,6 +109,7 @@ routing: counts only, no model and no GPU, unless its line says otherwise.
 | Script | What it does |
 |---|---|
 | `gguf_bytes.py` | a GGUF file's bytes by tensor group, and what a token reads |
+| `gguf_compare.py` | two GGUF files' headers side by side, from their first bytes alone: each tensor's name, packing and shape, and the settings that differ |
 | `kquants.py` | ggml's K-quants Q4_K, Q5_K and Q6_K and its IQ4_XS dequantized in numpy as ggml-quants.c does it, to the bit, and their products; writes the engine's fixture of real rows (`results/kernels-kq.md`, `results/quants.md`) |
 
 ## Archive

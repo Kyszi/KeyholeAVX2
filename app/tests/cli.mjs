@@ -1,8 +1,8 @@
 // keyhole-cli (app/cli.mjs), with the scripted engine (app/tests/fake.mjs) and model files that take no disk: the list, the
 // names a start takes, what a start is planned from (a flag over the caller's variable over the app's setting over this
 // PC's default), a serve (its arguments and variables, a stop, a caller ended hard, an engine that ends by itself, what
-// is refused) and a pull (what is here, what does not come, what is not made). No model, no GPU, no window, no outside
-// request:  node app/tests/cli.mjs
+// is refused) and a pull (what is here, what does not come, what is not made; with --json its events: a download stopped
+// and resumed, its check, files here, a make). No model, no GPU, no window, no outside request:  node app/tests/cli.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,7 +14,7 @@ import "./pc32.mjs";
 import { address } from "../engine/lan.mjs";
 import { choices, models, startOf } from "../cli.mjs";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
-import { FILES } from "../models/catalog.mjs";
+import { FILES, ITEMS } from "../models/catalog.mjs";
 import { store } from "../settings.mjs";
 import { MODEL_FILES, removed, sparse } from "./scratch.mjs";
 
@@ -23,6 +23,21 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const IQ4 = "Qwen4-35B-A3B-UD-IQ4_XS", HEAD = "Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q8_0.gguf", VISION = "Qwen4-35B-A3B-GGUF/mmproj-F16.gguf";
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const until = async (test, what) => { for (let i = 0; i < 300; i++, await sleep(50)) if (await test()) return; throw new Error(`waited in vain for ${what}`); };
+/** The repository's stand-in, in the command's own process: every file answered 404; with GET_SIZE set, that many bytes of
+ *  zeros from where a range asks, in 20 pieces over GET_MS ms, ended where the download is stopped. */
+async function repository(url, { headers = {}, signal } = {}) {
+    if (!process.env.GET_SIZE) return { ok: false, status: 404, headers: {} };
+    const { Readable } = await import("node:stream"), size = +process.env.GET_SIZE, from = +(/^bytes=(\d+)-$/.exec(headers.range ?? "")?.[1] ?? 0);
+    const each = Math.max(1, Math.ceil((size - from) / 20)), body = Readable.from((async function* () {
+        for (let at = from; at < size; at += each) { await new Promise(resolve => setTimeout(resolve, +process.env.GET_MS / 20)); yield Buffer.alloc(Math.min(each, size - at)); }
+    })());
+    signal?.addEventListener("abort", () => body.destroy(new Error("aborted")), { once: true });
+    return { ok: true, status: from ? 206 : 200, headers: from ? { "content-range": `bytes ${from}-${size - 1}/${size}` } : {}, body };
+}
+/** The JSON lines of a command's output that are whole, each read. */
+const lines = text => text.split("\n").slice(0, -1).map(line => JSON.parse(line));
+/** The events' names in their order, each run of one name once. */
+const phases = events => events.map(e => e.event).filter((e, i, all) => e !== all[i - 1]);
 try {
     sparse(folder, Object.fromEntries(Object.entries(MODEL_FILES).filter(([name]) => name.includes("IQ4_XS"))));
     // The settings the app would have written: a context and a port of its own.
@@ -63,7 +78,7 @@ try {
     // process of its own, its settings the ones above. A line on its standard input is Ctrl+C in its terminal.
     const runner = path.join(top, "runner.mjs"), fake = path.join(import.meta.dirname, "fake.mjs");
     fs.writeFileSync(runner, `import { main } from ${JSON.stringify(pathToFileURL(path.join(KEYHOLE, "app", "cli.mjs")).href)};\nprocess.stdin.on("data", () => process.emit("SIGINT")).unref();\n`
-        + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: async () => ({ ok: false, status: 404, headers: {} }) }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
+        + `main(process.argv.slice(2), { engine: [process.execPath, ${JSON.stringify(fake)}], get: ${repository} }).then(code => (process.exitCode = code), e => { console.error(e.message); process.exitCode = 1; });\n`);
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEYHOLE_"))), HOME: top,
         ...(process.platform === "win32" ? { LOCALAPPDATA: top } : { XDG_DATA_HOME: top }), KEYHOLE_RIG_HELD: "1", FAKE_SEEN: seen, FAKE_LOAD_MS: "200" };
     const run = (args, more = {}) => {
@@ -150,6 +165,105 @@ try {
     [code, out, err] = await whole(["pull", "qwen4-35b-iq4xs"]);
     assert.ok(code === 0 && /^mtp-Qwen4-35B-A3B-Q4_0 was not made, and replies come a little slower without it: /m.test(err) && err.trim().endsWith(`keyhole-cli serve ${IQ4} starts it`), err);
 
+    // 6. A pull's progress as JSON lines on standard output and nothing else there (docs/other-tools.md): its files and
+    // bytes first, the phases in order, bytes that add up to the totals, a download stopped and then resumed from its
+    // part, files here already, a make's steps, a failure's event and status.
+    [code, out, err] = await whole(["pull", "nothing", "--json"]);
+    assert.deepEqual([code, lines(out), err], [1, [{ event: "error", message: "there is no model nothing: keyhole-cli list names them", stopped: false, exit_code: 1 }], "there is no model nothing: keyhole-cli list names them\n"]);
+    // Flash-Next's 4-bit file, its second part here, its first (10.9 MB) to come, and its head and vision file.
+    const FLASH = "Qwen3.8-Flash-Next-IQ4_NL", flash = FILES.find(f => f.id === FLASH), [one, two] = flash.shards;
+    sparse(folder, { [`${flash.folder}/${two.name}`]: two.size });
+    const part = path.join(folder, flash.folder, `${one.name}.part`), extras = ["mtp-Qwen3.8-Flash-Next-Q4_0", "mmproj-Qwen3.8-Flash-Next-Q8_0"].map(id => ITEMS.find(i => i.id === id));
+    const fromNothing = [two.size, one.size + extras[0].shards[0].size + extras[1].shards[0].size];
+    r = run(["pull", FLASH, "--json"], { GET_SIZE: String(one.size), GET_MS: "8000" });
+    await until(() => lines(r.out).some(e => e.event === "downloading" && e.done > 0), "the download's first bytes");
+    r.child.stdin.write("\n"); // stopped: what came is kept
+    assert.equal(await r.ended, 1);
+    let events = lines(r.out), [begun] = events;
+    assert.deepEqual(begun.files.map(f => [f.index, f.name, f.item, f.role, f.required, f.how, f.bytes, f.bytes_done]), [[1, one.name, FLASH, "model", true, "download", one.size, 0],
+        [2, two.name, FLASH, "model", true, "present", two.size, two.size], ...extras.map((x, i) => [3 + i, x.shards[0].name, x.id, x.kind, true, "download", x.shards[0].size, 0])]);
+    assert.deepEqual([begun.event, begun.model, begun.mode, begun.folder, begun.file_count, begun.bytes_total, begun.bytes_done, begun.bytes_to_download, begun.files[1].path],
+        ["start", FLASH, "qwen", folder, 4, fromNothing[0] + fromNothing[1], fromNothing[0], fromNothing[1], path.join(folder, flash.folder, two.name)]);
+    assert.deepEqual([phases(events), events.at(-1), r.err], [["start", "downloading", "error"],
+        { event: "error", message: "stopped: the next pull goes on from what came", stopped: true, index: 1, file_count: 4, name: one.name, item: FLASH, exit_code: 1 }, "stopped: the next pull goes on from what came\n"]);
+    const came = fs.statSync(part).size;
+    assert.ok(came > 0 && came < one.size && came >= events.at(-2).done, `${came} bytes came`);
+    // Again: the download goes on from the part, its bytes counted from there to the file's size, then its check, which
+    // fails (these bytes are not the file's), and the part is deleted.
+    [code, out, err] = await whole(["pull", FLASH, "--json"], { GET_SIZE: String(one.size), GET_MS: "2000" });
+    events = lines(out);
+    const fetched = events.filter(e => e.event === "downloading"), checked = events.filter(e => e.event === "checking");
+    assert.deepEqual([code, phases(events), err], [1, ["start", "downloading", "checking", "error"], `${one.name} is not the file expected (its SHA-256 differs), so it was deleted: start the download again\n`]);
+    assert.deepEqual([events[0].files[0].bytes_done, events[0].bytes_done, events[0].bytes_to_download], [came, fromNothing[0] + came, fromNothing[1] - came]);
+    assert.ok(fetched.length >= 4, `${fetched.length} downloading events in 2 s`);
+    assert.deepEqual([fetched[0].done, fetched.at(-1).done, fetched.at(-1).bytes_done], [came, one.size, fromNothing[0] + one.size]);
+    for (const [i, e] of fetched.entries()) {
+        assert.deepEqual([e.index, e.name, e.total, e.unit, e.bytes_total, e.bytes_done - e.done, typeof e.rate], [1, one.name, one.size, "bytes", begun.bytes_total, fromNothing[0], "number"]);
+        assert.ok(i === 0 || e.done >= fetched[i - 1].done, "the bytes only grow");
+    }
+    assert.ok(checked.every(e => e.total === one.size && e.done <= e.total && e.unit === "bytes" && e.bytes_done === fromNothing[0] + one.size), JSON.stringify(checked));
+    assert.ok(events.filter(e => e.event !== "error").every((e, i, a) => typeof e.files_done === "number" && e.files_done >= (a[i - 1]?.files_done ?? 0)), out); // never fewer
+    assert.deepEqual([events.at(-1).stopped, events.at(-1).index, fs.existsSync(part)], [false, 1, false]);
+    // UD-IQ4_XS with its head and vision file here (5. left them): each told as here, then the head's 4-bit copy made, in
+    // the engine's steps, and checked; it is not the file (the scripted engine's), so the pull goes on without it, and ends
+    // well.
+    [code, out, err] = await whole(["pull", IQ4, "--json"], { FAKE_MAKE_MS: "1500" });
+    events = lines(out);
+    const small = ITEMS.find(i => i.id === "mtp-Qwen4-35B-A3B-Q4_0").shards[0], all = events[0].bytes_total;
+    assert.deepEqual([code, err, phases(events)], [0, "", ["start", "file_done", "making", "checking", "file_failed", "done"]]);
+    assert.deepEqual(events[0].files.map(f => [f.item, f.role, f.required, f.how]), [[IQ4, "model", true, "present"], [IQ4, "model", true, "present"],
+        ["mtp-Qwen4-35B-A3B-Q8_0", "head", true, "present"], ["mmproj-F16", "vision", true, "present"], ["mtp-Qwen4-35B-A3B-Q4_0", "head", false, "make"]]);
+    assert.deepEqual([all, events[0].bytes_done, events[0].bytes_to_download], [events[0].files.reduce((n, f) => n + f.bytes, 0), all - small.size, 0]);
+    assert.deepEqual(events.filter(e => e.event === "file_done").map(e => [e.index, e.how, e.bytes_done]), [1, 2, 3, 4].map(i => [i, "present", all - small.size]));
+    const steps = events.filter(e => e.event === "making");
+    assert.ok(steps.every((e, i) => e.index === 5 && e.unit === "tensors" && [0, 3].includes(e.total) && (i === 0 || e.done >= steps[i - 1].done)) && steps.some(e => e.done > 0), JSON.stringify(steps));
+    assert.ok(events.filter(e => e.event === "checking").every(e => e.index === 5 && e.total === small.size), out);
+    const [lost, end] = events.slice(-2);
+    assert.deepEqual([lost.index, lost.name, lost.required, lost.bytes_done], [5, small.name, false, all - small.size]);
+    assert.match(lost.message, /^the file made is not the bytes expected/);
+    assert.deepEqual(end, { event: "done", model: IQ4, file_count: 5, files_done: 4, bytes_done: all - small.size, bytes_total: all, failed: [small.name], exit_code: 0 });
+    // The files finished, of file_count, on every line: the four here from the start, none added by the copy that failed.
+    assert.deepEqual([...new Set(events.map(e => e.files_done))], [4]);
+
+    // 7. A file whose second part another file here has, the same bytes by the catalog (Swift's IQ4_XS and unsloth's
+    // UD-IQ4_XS, one n-gram table): its own word and name, that part told as "link" before anything comes and "linked"
+    // once it is here, nothing downloaded, one file under the two names; and the other way round, the stock file's part
+    // linked from Swift's. Then a serve of it, with the stock model's head and vision file.
+    const SWIFT = "Swift-Qwen4-35B-A3B-IQ4_XS", swift = FILES.find(f => f.id === SWIFT), iq4 = FILES.find(f => f.id === IQ4);
+    const ino = file => fs.statSync(file, { bigint: true }).ino, second = f => path.join(folder, f.folder, f.shards[1].name);
+    assert.deepEqual([startOf("qwen4-35b-swift").file.id, startOf(SWIFT.toLowerCase()).word, swift.shards[1].sha256 === iq4.shards[1].sha256], [SWIFT, "qwen4-35b-swift", true]);
+    sparse(folder, { [`${swift.folder}/${swift.shards[0].name}`]: swift.shards[0].size });
+    [code, out, err] = await whole(["pull", "qwen4-35b-swift", "--json"], { FAKE_MAKE_MS: "200" });
+    events = lines(out);
+    assert.deepEqual([code, err, events[0].files.slice(0, 2).map(f => [f.item, f.how, f.bytes_done]), events[0].bytes_to_download,
+        events.filter(e => e.event === "file_done").slice(0, 2).map(e => [e.index, e.how]), ino(second(swift)) === ino(second(iq4)), events.at(-1).event],
+        [0, "", [[SWIFT, "present", swift.shards[0].size], [SWIFT, "link", 0]], 0, [[1, "present"], [2, "linked"]], true, "done"]);
+    fs.rmSync(second(iq4));
+    [code, out, err] = await whole(["pull", IQ4, "--json"], { FAKE_MAKE_MS: "200" });
+    events = lines(out);
+    assert.deepEqual([code, events[0].files[1].how, events.find(e => e.event === "file_done" && e.index === 2)?.how, ino(second(iq4)) === ino(second(swift))], [0, "link", "linked", true]);
+    assert.deepEqual(models({ settings, pc, env: {} }).models.filter(m => m.installed).map(m => [m.name, m.modes.map(x => x.word)]), [[IQ4, ["qwen4-35b-iq4xs"]], [SWIFT, ["qwen4-35b-swift"]]]);
+    r = run(["serve", "qwen4-35b-swift", "--ctx", "8192"]);
+    await until(answers, "the engine's answer for Swift");
+    const served = JSON.parse(fs.readFileSync(seen, "utf8").trim().split("\n").at(-1)), arg = flag => served.args[served.args.indexOf(flag) + 1];
+    r.child.stdin.write("\n");
+    assert.deepEqual([await r.ended, served.args[0], arg("--head"), arg("--vision"), served.env.KEYHOLE_HEAD_LIST, served.env.KEYHOLE_HALVES],
+        [0, path.join(folder, swift.folder, swift.shards[0].name), path.join(folder, HEAD), path.join(folder, VISION), "65536", "0"]); // the settings here say KEYHOLE_HEAD_SEEN=0
+    // Swift's other files: each word names its file, each second part is unsloth's of the same packing, and its 8-bit file's
+    // part is linked from the stock 8-bit file's (another n-gram table than UD-IQ4_XS's) by a pull of its exact word.
+    const words = { "qwen4-35b-swift-exact": "Q8_0", "qwen4-35b-swift-q5km": "UD-Q5_K_M", "qwen4-35b-swift-q4km": "UD-Q4_K_M", "qwen4-35b-swift-q4kxl": "UD-Q4_K_XL",
+        "qwen4-35b-swift-q5kxl": "UD-Q5_K_XL", "qwen4-35b-swift-q6kxl": "UD-Q6_K_XL" };
+    for (const [word, quant] of Object.entries(words)) {
+        const f = startOf(word).file, stock = FILES.find(x => x.id === `Qwen4-35B-A3B-${quant}`);
+        assert.deepEqual([f.id, f.shards[1].sha256, f.shards[1].size], [`Swift-Qwen4-35B-A3B-${quant.replace(/^UD-/, "")}`, stock.shards[1].sha256, stock.shards[1].size], word);
+    }
+    const q8 = FILES.find(f => f.id === "Qwen4-35B-A3B-Q8_0"), swift8 = startOf("qwen4-35b-swift-exact").file;
+    sparse(folder, { [`${q8.folder}/${q8.shards[1].name}`]: q8.shards[1].size, [`${swift8.folder}/${swift8.shards[0].name}`]: swift8.shards[0].size });
+    [code, out, err] = await whole(["pull", "qwen4-35b-swift-exact", "--json"]);
+    events = lines(out);
+    assert.deepEqual([code, err, events[0].mode, events[0].files.map(f => [f.item, f.how]), events.filter(e => e.event === "file_done").map(e => e.how), ino(second(swift8)) === ino(second(q8))],
+        [0, "", "qwen4-35b-swift-exact", [[swift8.id, "present"], [swift8.id, "link"], ["mtp-Qwen4-35B-A3B-Q8_0", "present"], ["mmproj-F16", "present"]], ["present", "linked", "present", "present"], true]);
+
     // The command as a person types it, in Windows' own shell.
     if (process.platform === "win32") {
         const typed = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "list", "--json", "--models", folder], { env, encoding: "utf8", windowsHide: true });
@@ -157,7 +271,7 @@ try {
         const wrong = spawnSync("cmd.exe", ["/d", "/c", path.join(KEYHOLE, "keyhole-cli.cmd"), "serve", "nothing"], { env, encoding: "utf8", windowsHide: true });
         assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr.trim()], [1, "", "there is no model nothing: keyhole-cli list names them"]);
     }
-    console.log("ok: the list, names, a start's choices, a serve stopped, its caller ended, its engine's own end, a pull");
+    console.log("ok: the list, names, a start's choices, a serve stopped, its caller ended, its engine's own end, a pull, a pull's JSON lines, a part linked both ways");
 } finally {
     await removed(top);
 }

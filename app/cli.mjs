@@ -6,8 +6,11 @@
 // that starts the engine itself", says what a program reads of it.
 //
 //   node app/cli.mjs list [--json]   the model files Keyhole runs: each one's name, its size, whether it is here
-//   node app/cli.mjs pull NAME       downloads a file with its drafting head and its vision file, and makes here what is
-//                                    made of them; stopped, the next pull goes on from there
+//   node app/cli.mjs pull NAME [--json]
+//                                    downloads a file with its drafting head and its vision file, and makes here what is
+//                                    made of them; stopped, the next pull goes on from there; with --json what it does
+//                                    now is one JSON object a line on standard output (docs/other-tools.md, "The
+//                                    progress of a pull, as JSON lines")
 //   node app/cli.mjs serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
 //                                    serves it to other programs, on http://127.0.0.1:8080/v1, until Ctrl+C; with --lan to
 //                                    the network's other devices too, with the key it says (engine/lan.mjs)
@@ -26,7 +29,7 @@ import { shared, take } from "./engine/rig.mjs";
 import { address } from "./engine/lan.mjs";
 import { launch as launchEngine } from "./engine/serve.mjs";
 import { earlierFigures, fit } from "./fit.mjs";
-import { FILES, ITEMS, STARTS, bytes } from "./models/catalog.mjs";
+import { FILES, ITEMS, STARTS, bytes, where } from "./models/catalog.mjs";
 import { downloads, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
 import { parts } from "./pc.mjs";
@@ -35,7 +38,9 @@ import { VERSION } from "./version.mjs";
 
 const USAGE = `Keyhole ${VERSION}, without its window:
   keyhole-cli list [--json]     the model files it runs: name, size, whether it is here
-  keyhole-cli pull NAME         downloads one, with its drafting head and its vision file
+  keyhole-cli pull NAME [--json]
+                                downloads one, with its drafting head and its vision file;
+                                --json: its progress as JSON lines on standard output
   keyhole-cli serve NAME [--ctx TOKENS] [--port N] [--ram-gb N] [--lan]
                                 serves it on http://127.0.0.1:8080/v1 until Ctrl+C;
                                 --lan: to your network's other devices too, with a key
@@ -90,53 +95,182 @@ export function models({ flags = {}, env = process.env, settings, pc }) {
 }
 
 /** One line of what a pull does now, over the last one on a terminal; elsewhere a line when the file or the step changes
- *  and every 10 s. */
+ *  and every 2 s. */
 function progress(out = process.stderr) {
     let last = "", at = 0;
     return (step, text) => {
         if (out.isTTY) out.write(`\r${text}\x1b[K`);
-        else if (step !== last || Date.now() - at > 10000) { out.write(`${text}\n`); at = Date.now(); }
+        else if (step !== last || Date.now() - at > 2000) { out.write(`${text}\n`); at = Date.now(); }
         last = step;
     };
 }
 
-/** Brings a file, then what a start of it would go without (its drafting head, its vision file), then what is made here to
- *  write faster (the head's 4-bit copy). A file made on this PC is made from its source, which comes first. What is here
- *  already is left as it is. `get` and `engine`: the downloads' and the makes' own, or a check's stand-ins. */
-export async function pull(name, given, { engine = [engineExe()], get } = {}) {
-    const start = startOf(name), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
-    // The app's models' folder on a drive that is not plugged in: nothing goes to another drive in its place.
-    const away = (given.absent ?? []).find(a => a.key === "models");
-    if (away && fold(path.resolve(away.path)) === fold(folder)) throw new Error(`${away.path}, the models' folder of the app's settings, is not there: plug in its drive, or name another with --models`);
-    const running = () => !process.env.KEYHOLE_RIG_HELD && fs.existsSync(lock); // an engine may read the files, or a job holds this PC
-    const show = progress(), item = id => ITEMS.find(i => i.id === id);
-    let current = "", stopped = false;
-    const tell = () => {
-        const j = item(current)?.made ? makes.view() : d.view().find(i => i.id === current)?.job, part = j && (j.file ?? j.id);
-        if (j?.state === "downloading") show(part, `${part}: ${gb(j.got)} of ${gb(j.of)}${j.rate ? `, ${(j.rate / 1e6).toFixed(0)} MB/s` : ""}`);
-        else if (["making", "checking"].includes(j?.state)) show(part + j.state, `${j.state} ${part}${j.of ? `: ${Math.floor((100 * j.got) / j.of)}%` : ""}`);
-    };
-    const d = downloads({ folder: () => folder, tell, running, sums: path.join(DATA, "sums.json"), ...(get && { get }) });
-    const makes = maker({ folder: () => folder, root: KEYHOLE, engine, tell, running, kept: d.keep, older: d.older });
-    const bring = async id => {
+/** What a pull of a start brings, item by item in order, each once: the file (after the file it is made from, where it is
+ *  made here and is not here yet), then the extras a start of it uses (its drafting head, its vision file), then what is
+ *  made here to write faster (the head's 4-bit copy), after its own source. Reckoned before anything comes, as plan()
+ *  finds them one after another: each as if what comes before it were here. `required`: false for what a pull goes on
+ *  without. `older(id)`: the file here is an earlier release, which comes again. */
+function wanted(start, vars, older = () => false) {
+    const folder = vars.KEYHOLE_MODELS, list = [], coming = new Set(), item = id => ITEMS.find(i => i.id === id);
+    const add = (id, required) => {
         const it = item(id);
-        if (here(folder, it) && !d.older(id)) return say(`${id} is here`);
-        if (it.made) await bring(it.from);
-        current = id;
-        await (it.made ? makes.start(id, { again: here(folder, it) }) : d.start(id)); // here, but an earlier release: again
-        const job = it.made ? makes.view() : d.view().find(i => i.id === id).job;
-        if (process.stderr.isTTY) process.stderr.write("\r\x1b[K");
-        if (stopped) throw new Error("stopped: the next pull goes on from what came");
-        if (job?.error) throw new Error(job.error);
-        say(`${id} ${it.made ? "was made" : "came"}`);
+        if (list.some(w => w.id === id)) return;
+        if (it.made && !(here(folder, it) && !older(id))) add(it.from, required);
+        list.push({ id, required });
+        for (const s of it.shards) coming.add(fold(path.join(where(folder, it), s.name)));
     };
-    const stop = () => { stopped = true; d.pause(current); makes.stop(); };
-    for (const sign of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sign, stop);
-    await bring(start.file.id);
-    for (const id of plan(start.word, vars).without) await bring(id);
-    for (const id of plan(start.word, vars).faster) try { await bring(id); } catch (e) { if (stopped) throw e; say(`${id} was not made, and replies come a little slower without it: ${e.message}`); }
-    say(`keyhole-cli serve ${start.file.id} starts it`);
-    return 0;
+    const exists = file => coming.has(fold(file)) || fs.existsSync(file);
+    add(start.file.id, true);
+    const uses = plan(start.word, vars, KEYHOLE, [], exists);
+    for (const x of ITEMS.filter(i => uses.used?.includes(i.id) || uses.without?.includes(i.id))) add(x.id, true);
+    for (const id of plan(start.word, vars, KEYHOLE, [], exists).faster ?? []) add(id, false);
+    return list;
+}
+
+/** Whether another file's shard with the same bytes (the catalog's SHA-256) is here at its full size: a download links to
+ *  it rather than fetch it again (models/download.mjs). */
+const twin = (folder, shard) => ITEMS.some(o => o.shards.some(s => s !== shard && s.sha256 && s.sha256 === shard.sha256
+    && fs.statSync(path.join(where(folder, o), s.name), { throwIfNoEntry: false })?.size === s.size));
+
+/** Brings a file, then what a start of it uses (its drafting head, its vision file), then what is made here to write
+ *  faster (the head's 4-bit copy). A file made on this PC is made from its source, which comes first. What is here
+ *  already is left as it is. What it does now is said on standard error; with `json`, as one JSON object a line on
+ *  standard output instead, and nothing else there (docs/other-tools.md, "The progress of a pull, as JSON lines").
+ *  `get` and `engine`: the downloads' and the makes' own, or a check's stand-ins. */
+export async function pull(name, given, { engine = [engineExe()], get, json = false } = {}) {
+    const line = json ? event => process.stdout.write(`${JSON.stringify(event)}\n`) : () => {}, told = json ? () => {} : say;
+    const files = [], failed = [], item = id => ITEMS.find(i => i.id === id);
+    let current = "", stopped = false, over = false, tick = null;
+    try {
+        const start = startOf(name), { vars } = choices(start, given), folder = vars.KEYHOLE_MODELS, lock = path.join(shared(KEYHOLE), "rig.lock");
+        // The app's models' folder on a drive that is not plugged in: nothing goes to another drive in its place.
+        const away = (given.absent ?? []).find(a => a.key === "models");
+        if (away && fold(path.resolve(away.path)) === fold(folder)) throw new Error(`${away.path}, the models' folder of the app's settings, is not there: plug in its drive, or name another with --models`);
+        const running = () => !process.env.KEYHOLE_RIG_HELD && fs.existsSync(lock); // an engine may read the files, or a job holds this PC
+        const show = json ? () => {} : progress();
+        const d = downloads({ folder: () => folder, tell: () => look(), running, sums: path.join(DATA, "sums.json"), ...(get && { get }) });
+        const makes = maker({ folder: () => folder, root: KEYHOLE, engine, tell: () => look(), running, kept: d.keep, older: d.older });
+
+        // Every file the pull covers, each shard of each item, as it is now: here already (`present`), to download (or to
+        // `update`, an earlier release here), to `link` to the same bytes here under another file's name, or to `make`.
+        // `done`: its bytes here, a download's part included, from which the download goes on.
+        const now = new Map(d.view().map(v => [v.id, v])), list = wanted(start, vars, d.older);
+        for (const { id, required } of list) {
+            const it = item(id), role = id === start.file.id ? "model" : it.extra ? it.kind : "source";
+            it.shards.forEach((s, k) => {
+                const v = now.get(id).shards[k], file = path.join(where(folder, it), s.name);
+                const how = v.here && !v.older ? "present" : it.made ? "make" : v.older ? "update" : twin(folder, s) ? "link" : "download";
+                const bytes = how === "present" ? fs.statSync(file).size : s.size;
+                files.push({ index: files.length + 1, name: s.name, item: id, role, required, how, bytes, path: file,
+                    done: how === "present" ? bytes : ["download", "update"].includes(how) ? Math.min(v.part, s.size) : 0, ended: false, seen: false, was: false });
+            });
+        }
+        // Overall: the files finished (those here from the start among them, as their bytes are) and the bytes.
+        const total = files.reduce((n, f) => n + f.bytes, 0), overall = () => ({ files_done: files.filter(f => (f.ended && !f.failed) || f.how === "present").length,
+            bytes_done: files.reduce((n, f) => n + f.done, 0), bytes_total: total });
+        const which = f => ({ index: f.index, file_count: files.length, name: f.name, item: f.item });
+        line({ event: "start", version: VERSION, model: start.file.id, mode: start.word, folder, file_count: files.length, ...overall(),
+            bytes_to_download: files.filter(f => ["download", "update"].includes(f.how)).reduce((n, f) => n + f.bytes - f.done, 0),
+            files: files.map(f => ({ index: f.index, name: f.name, item: f.item, role: f.role, required: f.required, how: f.how, bytes: f.bytes, bytes_done: f.done, path: f.path })) });
+
+        /** A file of the pull whose bytes are all here: `how` it came (present, downloaded, linked, made). */
+        const finish = (f, how) => {
+            if (f.ended) return;
+            Object.assign(f, { ended: true, done: f.bytes });
+            line({ event: "file_done", ...which(f), how, bytes: f.bytes, ...overall() });
+        };
+        /** A step's progress: its first event and its last at once, others at most every 0.4 s and only where it moved. A
+         *  download that ends in its check is told whole first, so that its bytes add up to its size. */
+        let last = null;
+        const report = (f, phase, done, of, unit, rate) => {
+            const t = Date.now(), same = last?.f === f && last.phase === phase;
+            if (!same && last?.f === f && last.phase === "downloading" && phase === "checking" && last.done < f.bytes) {
+                line({ event: "downloading", ...which(f), done: f.bytes, total: f.bytes, unit: "bytes", rate: Math.round(last.rate ?? 0), ...overall() });
+            }
+            if (same && (done === last.done || t - last.at < 400)) return;
+            last = { f, phase, done, rate, at: t };
+            line({ event: phase, ...which(f), done, total: of, unit, ...(phase === "downloading" && { rate: Math.round(rate ?? 0) }), ...overall() });
+        };
+        /** Looks at the item under way: its step's progress, and its shards that came (in their order). Called by the
+         *  downloads and the makes as they go, and every 0.5 s. */
+        const look = () => {
+            const it = item(current);
+            if (!it || over) return;
+            if (it.made) {
+                const j = makes.view(), f = files.find(x => x.item === it.id);
+                if (!j || j.id !== it.id || !f) return;
+                if (["waiting", "making"].includes(j.state)) report(f, "making", j.got, j.of, "tensors");
+                else if (j.state === "checking") report(f, "checking", j.got, j.of, "bytes");
+                if (j.state === "making") show(j.id + j.state, `making ${j.id}${j.of ? `: ${Math.floor((100 * j.got) / j.of)}%` : ""}`);
+                else if (j.state === "checking") show(j.id + j.state, `checking ${j.id}${j.of ? `: ${Math.floor((100 * j.got) / j.of)}%` : ""}`);
+                return;
+            }
+            const v = d.view().find(i => i.id === it.id), j = v.job;
+            if (j?.file && ["downloading", "checking"].includes(j.state)) {
+                const f = files.find(x => x.item === it.id && x.name === j.file);
+                if (f) {
+                    f.seen = true;
+                    f.done = j.state === "downloading" ? Math.min(j.got, f.bytes) : f.bytes;
+                    report(f, j.state, j.got, j.of, "bytes", j.rate);
+                }
+                if (j.state === "downloading") show(j.file, `${j.file}: ${gb(j.got)} of ${gb(j.of)}${j.rate ? `, ${(j.rate / 1e6).toFixed(0)} MB/s` : ""}`);
+                else show(j.file + j.state, `checking ${j.file}${j.of ? `: ${Math.floor((100 * j.got) / j.of)}%` : ""}`);
+            }
+            for (const s of v.shards) {
+                const f = files.find(x => x.item === it.id && x.name === s.name);
+                if (!(s.here && !s.older) || !f) break;
+                finish(f, f.was ? "present" : f.seen ? "downloaded" : "linked");
+            }
+        };
+        tick = setInterval(() => { try { look(); } catch {} }, 500); // a look that fails is only a line not written
+        tick.unref();
+
+        const bring = async id => {
+            const it = item(id), mine = files.filter(f => f.item === id);
+            current = id;
+            if (stopped) throw new Error("stopped: the next pull goes on from what came"); // asked between two files
+            if (here(folder, it) && !d.older(id)) {
+                told(`${id} is here`);
+                for (const f of mine) finish(f, "present");
+                return;
+            }
+            const before = d.view().find(i => i.id === id).shards;
+            mine.forEach((f, k) => (f.was = before[k].here && !before[k].older));
+            await (it.made ? makes.start(id, { again: here(folder, it) }) : d.start(id)); // here, but an earlier release: again
+            const job = it.made ? makes.view() : d.view().find(i => i.id === id).job;
+            if (process.stderr.isTTY && !json) process.stderr.write("\r\x1b[K");
+            if (stopped) throw new Error("stopped: the next pull goes on from what came");
+            if (job?.error) throw new Error(job.error);
+            look();
+            for (const f of mine) finish(f, f.was ? "present" : it.made ? "made" : f.seen ? "downloaded" : "linked");
+            told(`${id} ${it.made ? "was made" : "came"}`);
+        };
+        const stop = () => { stopped = true; d.pause(current); makes.stop(); };
+        for (const sign of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sign, stop);
+        for (const { id, required } of list) {
+            if (required) { await bring(id); continue; }
+            try { await bring(id); } catch (e) {
+                if (stopped) throw e;
+                told(`${id} was not made, and replies come a little slower without it: ${e.message}`);
+                for (const f of files.filter(x => x.item === id && !x.ended)) {
+                    Object.assign(f, { ended: true, failed: true, done: 0 });
+                    failed.push(f.name);
+                    line({ event: "file_failed", ...which(f), required: false, message: e.message, ...overall() });
+                }
+            }
+        }
+        over = true;
+        told(`keyhole-cli serve ${start.file.id} starts it`);
+        line({ event: "done", model: start.file.id, file_count: files.length, ...overall(), failed, exit_code: 0 });
+        return 0;
+    } catch (e) {
+        over = true;
+        const f = files.find(x => x.item === current && !x.ended);
+        line({ event: "error", message: e.message, stopped, ...(f && { index: f.index, file_count: files.length, name: f.name, item: f.item }), exit_code: 1 });
+        throw e;
+    } finally {
+        clearInterval(tick);
+    }
 }
 
 /** Serves a file as the app would start it, its engine's lines on this terminal, until it is asked to stop or ends by
@@ -176,12 +310,12 @@ export async function main(argv, own = {}) {
         else words.push(argv[i]);
     }
     const [command, name, more] = words, run = { pull, serve }[command];
-    if (more !== undefined || (command === "list" ? name !== undefined : !run || json) || (lan && command !== "serve")) { say(USAGE); return 2; }
+    if (more !== undefined || (command === "list" ? name !== undefined : !run || (json && command !== "pull")) || (lan && command !== "serve")) { say(USAGE); return 2; }
     const kept = store(path.join(DATA, "settings.json")), trouble = kept.trouble();
     if (trouble) say(trouble.says);
     if (lan && !kept.get().lanKey) kept.set({ lanKey: null }); // one is made, and kept for the next start
     const given = { flags, settings: { ...kept.get(), ...(lan && { lan }) }, absent: kept.absent(), pc: await parts() };
-    if (run) return run(name, given, own);
+    if (run) return run(name, given, { ...own, json });
     const list = models(given), wide = Math.max(...list.models.map(m => m.name.length));
     if (json) console.log(JSON.stringify(list, null, 2));
     else console.log([`${"NAME".padEnd(wide)}      SIZE  HERE  WHAT IT IS`,

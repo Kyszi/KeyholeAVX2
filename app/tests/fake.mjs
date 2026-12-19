@@ -254,6 +254,16 @@ if (process.argv[2] === "watch") {
     }
     process.exit(0);
 }
+// The engine's `make RECIPE IN OUT` (engine/src/make.rs): with FAKE_MAKE_MS set, three tensors' lines ("[i/3] NAME") over
+// that many ms, as the engine says them while it makes a file, then OUT written with a few bytes that are not the file's,
+// so that the check after the make fails as one from another source would. Without it, nothing is made.
+if (process.argv[2] === "make" && process.env.FAKE_MAKE_MS) {
+    const fs = await import("node:fs");
+    for (let i = 1; i <= 3; i++) { await sleep(+process.env.FAKE_MAKE_MS / 3); console.log(`[${i}/3] blk.${i}.ffn_down_exps.weight`); }
+    fs.writeFileSync(process.argv[5], "made by the scripted engine");
+    console.log("made 3 tensors, 27 bytes");
+    process.exit(0);
+}
 if (process.argv[2] === "inspect") {
     const args = process.argv.slice(3), flag = name => (args.includes(name) ? args[args.indexOf(name) + 1] : null), fs = await import("node:fs");
     await sleep(+(process.env.FAKE_INSPECT_MS ?? 0));

@@ -33,6 +33,10 @@ const HEAD_NEWS = "A newer drafting head is out (unsloth's, of 7 December): repl
 const N35 = 40 * 256, NFLASH = 48 * 512;
 /** A file of unsloth's Qwen4-35B-A3B repository in two parts, in its folder there. */
 const ud = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
+/** ukisai's Swift-Qwen4-35B-A3B at its revision of 2026-12-18 (results/swift.md), and a file of it in two parts, in its
+ *  folder there, named as unsloth's are without their "UD-". */
+const SWIFT = { repo: "ukisai/Swift-Qwen4-35B-A3B-GGUF", revision: "13978aa0c053a7fc10fd10b8e68daf6bb4627f10" };
+const sw = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Swift-Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Swift-Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
 const EXACT = word => ({ word, name: "Exact" }), NEVER = word => ({ word, name: "Never waiting" });
 /** What the extras every model has give, in the Models screen's words, and what a start lacks without them. */
 const HEAD = "Writes a few tokens ahead, which the model checks in one pass: replies come faster, and exact mode's text stays the model's own. Optional.";
@@ -103,6 +107,39 @@ export const MODELS = [
                 how: "Not downloaded: Keyhole makes it from Qwen4-35B-A3B-Uncensored-Q8_0 above, in about a minute and a half.",
                 shards: [{ name: "Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL.gguf", size: 42971934272, sha256: "2272e6c6eff61aaab005379e8b380002aa876e73b1a5b20cb8548f32aebbb602" }],
                 modes: [EXACT("qwen4-35b-unc")], fit: { experts: N35, slot: 1769472, vram: 5207 } },
+        ],
+    },
+    {
+        id: "qwen4-35b-swift", name: "Swift-Qwen4-35B-A3B",
+        about: "ukisai's fine-tune of Qwen4-35B-A3B. Its publisher's own tests, at full precision against the stock model: Terminal-Bench 2.1 77.1 for 70.1, LiveCodeBench 72.2 for 65.0, GPQA-D and MMLU-Pro about level, and 54% fewer thinking tokens on Terminal-Bench. Its drafting head and vision file are the stock model's.",
+        extras: [], uses: "qwen4-35b",
+        files: [
+            // ukisai's files are unsloth's recipes (the same tensors, of the same packings and shapes, by their headers; so
+            // the same figures and the same flags as the stock word of each: results/swift.md), and each second part, the
+            // n-gram table, is the stock file's of the same quant byte for byte: one of the two is a hard link to the other
+            // (download.mjs). In the stock card's order, without the IQ4_NL-experts file made on this PC; the 8-bit file in
+            // exact mode alone, as the uncensored copy's is.
+            { id: "Swift-Qwen4-35B-A3B-IQ4_XS", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K",
+                shards: sw("IQ4_XS", [20516282336, 11520258240], ["5789d454f5edafd01ad383212d223d30ed7c6859c1525f98f8c251adb45bb2b3", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-swift")], fit: { experts: N35, slot: 1703936, vram: 6159 } },
+            { id: "Swift-Qwen4-35B-A3B-Q8_0", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-8bit", quant: "every matrix Q8_0",
+                shards: sw("Q8_0", [38232743904, 21760487616], ["657e8f1d7e59073bb6edef638c4e0e0faf53c667aba64ffe1b3c1303037a6e30", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
+                modes: [EXACT("qwen4-35b-swift-exact")], fit: { experts: N35, slot: 3342336, vram: 2680 } },
+            { id: "Swift-Qwen4-35B-A3B-Q5_K_M", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts Q5_K and Q6_K, the rest Q8_0 and Q6_K",
+                shards: sw("Q5_K_M", [27017822688, 15360344256], ["63ea07fc18077a07c8fc7d778da0fbf7116a24659e9d4ef4b292134d707ce88d", "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e"]),
+                modes: [EXACT("qwen4-35b-swift-q5km")], fit: { experts: N35, slot: 2301952, vram: 4452 } },
+            { id: "Swift-Qwen4-35B-A3B-Q4_K_M", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts IQ4_XS, Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
+                shards: sw("Q4_K_M", [23664328672, 11520258240], ["0ff258f1acaa79f95d713c1e2b9fdb20bbe8d149ec5928cb4d30a5882916961a", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-swift-q4km")], fit: { experts: N35, slot: 2301952, vram: 4372 } },
+            { id: "Swift-Qwen4-35B-A3B-Q4_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 16, quant: "experts Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
+                shards: sw("Q4_K_XL", [24719106016, 11520258240], ["c0b1a1570b8bb9bc44d91f6b7782e509ca9dedd73da0858c1530a78b507df712", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-swift-q4kxl")], fit: { experts: N35, slot: 2314240, vram: 4411 } },
+            { id: "Swift-Qwen4-35B-A3B-Q5_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 17, quant: "experts Q5_K and Q6_K by layer, the rest Q8_0",
+                shards: sw("Q5_K_XL", [27838636512, 15360344256], ["11ca43e5dde00db9f9249f20ccf2215b2781161c6487a26d7352c0f9c01bd1f4", "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e"]),
+                modes: [EXACT("qwen4-35b-swift-q5kxl")], fit: { experts: N35, slot: 2592768, vram: 3885 } },
+            { id: "Swift-Qwen4-35B-A3B-Q6_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 17, quant: "experts Q6_K, the rest Q8_0",
+                shards: sw("Q6_K_XL", [30450999264, 21760487616], ["f9b59c41bfce41578a0b5b2fcce34d2f6cd4969afc10caabd5c78e6d92c21a30", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
+                modes: [EXACT("qwen4-35b-swift-q6kxl")], fit: { experts: N35, slot: 2592768, vram: 3885 } },
         ],
     },
     {

@@ -76,6 +76,9 @@ try {
     await d.start("n");
     const linked = path.join(models, "B-GGUF", "b-2.gguf");
     assert.deepStrictEqual([d.view()[1].here, asked.map(([name]) => name), fs.statSync(linked).nlink, fs.readFileSync(linked).equals(small)], [true, ["b.gguf"], 2, true]);
+    // The view names the part each file shares, and with whom: one file under two names, which a delete of either does
+    // not free.
+    assert.deepStrictEqual(d.view().map(v => v.shards.map(s => [s.with, s.link])), [[[[], ""], [["n"], ""]], [[[], ""], [["m"], ""]]]);
     // A check reads each shard against its SHA-256; one changed since is named, not deleted. A delete takes the file's
     // shards, and the first file's copy of the shared one stays.
     await d.check("n");
@@ -85,6 +88,28 @@ try {
     assert.deepStrictEqual([d.view()[1].job.state, d.view()[1].job.error], ["error", "b.gguf differs from the SHA-256 expected: delete the file and download it again"]);
     d.remove("n");
     assert.deepStrictEqual([fs.readdirSync(path.join(models, "B-GGUF")), fs.existsSync(path.join(dir, "mmproj-a.gguf")), d.view()[1].here], [[], true, false]);
+    // Not here, the second file's shared part names the file a download would link it to.
+    assert.deepStrictEqual(d.view().map(v => v.shards.map(s => [s.with, s.link])), [[[[], ""], [[], ""]], [[[], ""], [[], "m"]]]);
+
+    // 1b. The other way round: the second file here first, whole, and then the first, whose shared part is linked to the
+    // second's.
+    fs.rmSync(dir, { recursive: true });
+    asked.length = 0;
+    await d.start("n");
+    await d.start("m");
+    assert.deepStrictEqual([state().here, asked.map(([name]) => name), ino(path.join(dir, "mmproj-a.gguf")) === ino(linked), fs.readFileSync(path.join(dir, "mmproj-a.gguf")).equals(small)],
+        [true, ["b.gguf", "b-2.gguf", "a.gguf"], true, true]);
+    // 1c. A link that cannot be made (the other file on another drive, EXDEV): the part is fetched, a file of its own, and
+    // no longer named as shared.
+    fs.rmSync(dir, { recursive: true });
+    const linkSync = fs.linkSync;
+    fs.linkSync = () => { throw Object.assign(new Error("EXDEV: cross-device link not permitted, link"), { code: "EXDEV", syscall: "link" }); };
+    asked.length = 0;
+    try { await d.start("m"); } finally { fs.linkSync = linkSync; }
+    assert.deepStrictEqual([state().here, asked.map(([name]) => name), fs.statSync(path.join(dir, "mmproj-a.gguf")).nlink, fs.readFileSync(path.join(dir, "mmproj-a.gguf")).equals(small),
+        d.view().map(v => v.shards.map(s => s.with))], [true, ["a.gguf", "mmproj-a.gguf"], 1, true, [[[], []], [[], []]]]);
+    fs.rmSync(path.join(models, "B-GGUF"), { recursive: true }); // the folders as before 1b: the first file here alone
+    fs.mkdirSync(path.join(models, "B-GGUF"));
     let busy = true;
     assert.throws(() => downloads({ folder: () => models, tell: () => {}, get, catalog, running: () => busy }).remove("m"), /stop it first/);
     busy = false;

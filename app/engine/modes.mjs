@@ -41,13 +41,14 @@ export function wordOf(choice) {
  *  `used`: the ids of the catalog's extras this start uses (its drafting head, its vision file); `without`: those it
  *  would use and does not find, so that it starts without them; one switched off (KEYHOLE_HEAD=0, KEYHOLE_VISION=0) is
  *  not wanted, so in neither. `faster`: an extra made on this PC that this start would take in place of one it has (the
- *  drafting head's 4-bit copy, for the files with 4- and 5-bit experts). */
-export function plan(choice, env = {}, root = KEYHOLE, extra = []) {
+ *  drafting head's 4-bit copy, for the files with 4- and 5-bit experts). `exists(file)` says whether a file is there
+ *  (keyhole-cli's pull asks it as if the files it brings first were there already). */
+export function plan(choice, env = {}, root = KEYHOLE, extra = [], exists = fs.existsSync) {
     if (choice?.own) return ownPlan(choice.own, env, root, extra);
     const word = wordOf(choice), start = STARTS.find(s => s.word === word);
     if (!start) return { error: `${typeof choice === "string" ? choice : JSON.stringify(choice)} is not a start: ${WORDS.map(w => w.word).join(", ")}` };
     const { file } = start, exact = start.mode.name === "Exact";
-    const at = p => (path.isAbsolute(p) ? p : path.join(root, p)), there = p => fs.existsSync(at(p));
+    const at = p => (path.isAbsolute(p) ? p : path.join(root, p)), there = p => exists(at(p));
     const models = env.KEYHOLE_MODELS || "models";
     // chat.sh's: the GPU memory left free (the engine's own is 0.5, and why 0.6 is there), and every request drawn at the
     // model's own sampling, whatever a client asks (KEYHOLE_SAMPLING=model: VS Code's Copilot asks for nearly the most

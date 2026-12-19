@@ -85,6 +85,8 @@ From a clone, `./keyhole-cli` uses system Node.js. A Linux release includes the 
 ./keyhole-cli serve qwen4-35b-iq4xs --port 8099
 ```
 
+`pull --json` writes the download's progress as one JSON object a line on standard output, for a program that shows it ([other-tools.md](other-tools.md#the-progress-of-a-pull-as-json-lines)).
+
 `serve` stays in the foreground; Ctrl+C or SIGTERM asks it to stop the engine and release the rig. The engine API is at `http://127.0.0.1:8099` (default port 8080), not a browser UI:
 
 ```sh

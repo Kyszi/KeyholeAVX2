@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # For the user: talk to the engine from a terminal, or (serve.sh) serve it to other programs.
 #
-#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|own] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
-#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|own] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
+#   bash chat.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|own] [flags of `engine chat`: --reasoning low, --show-reasoning, --temperature 0.8 ...]
+#   bash serve.sh [qwen|qwen-lean|qwen-exact|qwen-fixed8|qwen-q8|qwen4-35b-q4|qwen4-35b-unc|qwen4-35b-exact|qwen4-35b|qwen4-35b-q5km|qwen4-35b-q4km|qwen4-35b-iq4xs|qwen4-35b-q4kxl|qwen4-35b-q5kxl|qwen4-35b-q6kxl|qwen4-35b-unc-q8|qwen4-35b-swift|qwen4-35b-swift-exact|qwen4-35b-swift-q5km|qwen4-35b-swift-q4km|qwen4-35b-swift-q4kxl|qwen4-35b-swift-q5kxl|qwen4-35b-swift-q6kxl|own] [flags of `engine serve`: --port 8080, --ctx 4096 ...]
 #
 # No word, or qwen: Qwen3.8-Flash-Next with a context of 32,768, never waiting for the SSD, with
 # its drafting head where the head's file is (its output differs from exact). qwen-lean: the same, with two
@@ -65,9 +65,16 @@ case "$word" in
             qwen4-35b-q5kxl "Qwen4-35B-A3B from unsloth's UD-Q5_K_XL file (experts Q5_K and Q6_K by layer): exact, with its drafting head" \
             qwen4-35b-q6kxl "Qwen4-35B-A3B from unsloth's UD-Q6_K_XL file (experts Q6_K): exact, with its drafting head" \
             qwen4-35b-unc-q8 "Qwen4-35B-A3B uncensored from OpenUncensored's 8-bit file: exact, with the stock model's drafting head" \
+            qwen4-35b-swift "Swift-Qwen4-35B-A3B (ukisai's fine-tune of Qwen4-35B-A3B) from its IQ4_XS file, in the packings of unsloth's UD-IQ4_XS: exact, with the stock model's drafting head" \
+            qwen4-35b-swift-exact "Swift-Qwen4-35B-A3B from its 8-bit file: exact, with the stock model's drafting head, as qwen4-35b-exact" \
+            qwen4-35b-swift-q5km "Swift-Qwen4-35B-A3B from its Q5_K_M file, UD-Q5_K_M's packings: exact, with the stock model's drafting head" \
+            qwen4-35b-swift-q4km "Swift-Qwen4-35B-A3B from its Q4_K_M file, UD-Q4_K_M's packings: exact, with the stock model's drafting head" \
+            qwen4-35b-swift-q4kxl "Swift-Qwen4-35B-A3B from its Q4_K_XL file, UD-Q4_K_XL's packings: exact, with the stock model's drafting head" \
+            qwen4-35b-swift-q5kxl "Swift-Qwen4-35B-A3B from its Q5_K_XL file, UD-Q5_K_XL's packings: exact, with the stock model's drafting head" \
+            qwen4-35b-swift-q6kxl "Swift-Qwen4-35B-A3B from its Q6_K_XL file, UD-Q6_K_XL's packings: exact, with the stock model's drafting head" \
             own "A model file of one's own of Qwen4-35B-A3B or Qwen3.8-Flash-Next (a fine-tune), named by KEYHOLE_OWN_MODEL: exact, with the drafting head the engine finds that fits"
         exit ;;
-    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8 | own) shift ;;
+    qwen | qwen-lean | qwen-exact | qwen-fixed8 | qwen-q8 | qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-exact | qwen4-35b | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8 | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl | own) shift ;;
     *) word=qwen ;; # no word (what follows is the engine's flags): the model this project is built for
 esac
 case "$word" in
@@ -159,32 +166,38 @@ case "$word" in
     # qwen4-35b-q5km, qwen4-35b-q4km, qwen4-35b-iq4xs, qwen4-35b-q4kxl, qwen4-35b-q5kxl, qwen4-35b-q6kxl: unsloth's UD files of the same model (experts in 4 to 6 bits by
     # file and layer, results/quants.md), each exact to its file, run as qwen4-35b-q4 runs its file: the head's 4-bit
     # copy, a checking run in one piece, 16 GB of RAM, which hold every expert VRAM does not. qwen4-35b-unc-q8:
-    # OpenUncensored's 8-bit file itself, run as the 8-bit word runs the stock one.
-    qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b | qwen4-35b-exact | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8)
+    # OpenUncensored's 8-bit file itself, run as the 8-bit word runs the stock one. qwen4-35b-swift and the words after
+    # it: ukisai's fine-tune Swift-Qwen4-35B-A3B from its files, which are unsloth's recipes (the same tensors in the
+    # same packings), each run as the stock word of its packing runs unsloth's file (`like`: qwen4-35b-swift as
+    # qwen4-35b-iq4xs, qwen4-35b-swift-exact as qwen4-35b-exact, qwen4-35b-swift-q5km as qwen4-35b-q5km, ...), with the
+    # stock model's drafting head and vision part (docs/qwen4-35b.md, "Swift-Qwen4-35B-A3B").
+    qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b | qwen4-35b-exact | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-unc-q8 | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl)
+        like=$word
+        case $word in qwen4-35b-swift) like=qwen4-35b-iq4xs ;; qwen4-35b-swift-*) like=qwen4-35b-${word#qwen4-35b-swift-} ;; esac
         dir=$models/Qwen4-35B-A3B-GGUF
         head=$dir/mtp-Qwen4-35B-A3B-Q8_0.gguf
         # The 4-bit words draft with the head's 4-bit copy where it has been made (docs/qwen4-35b.md, section 9): a
         # draft step 1.0 to 1.2 ms for 1.7, and 385 experts more in VRAM; the drafts are checked as any.
-        case $word in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl) [ -f "$dir/mtp-Qwen4-35B-A3B-Q4_0.gguf" ] && head=$dir/mtp-Qwen4-35B-A3B-Q4_0.gguf ;; esac
+        case $like in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl) [ -f "$dir/mtp-Qwen4-35B-A3B-Q4_0.gguf" ] && head=$dir/mtp-Qwen4-35B-A3B-Q4_0.gguf ;; esac
         eyes=$dir/mmproj-F16.gguf
         vision=()
         [ "${KEYHOLE_COMMAND:-chat}" != chat ] && [ -f "$eyes" ] && [ "${KEYHOLE_VISION:-1}" != 0 ] && vision=(--vision "$eyes")
         fast=()
-        [ "$word" = qwen4-35b ] && fast=(--no-wait 0)
+        [ "$like" = qwen4-35b ] && fast=(--no-wait 0)
         [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && fast+=(--head "$head")
         # The exact words with the head: where a reply's text is drawn, its drafts are drawn from its ten most likely tokens and kept
         # by rejection sampling (KEYHOLE_REJECT; results/qwen4-35b.md, "The head's drafts kept by rejection sampling,
         # built"): the reply is distributed as without it, a seed gives another text, and some 2.5% more is written
         # on the same passes. KEYHOLE_REJECT=0: the head's most likely token, kept where the draw takes it. Not
         # tried never waiting, so qwen4-35b stays without it.
-        [ "$word" != qwen4-35b ] && [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && export KEYHOLE_REJECT=${KEYHOLE_REJECT:-1}
+        [ "$like" != qwen4-35b ] && [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && export KEYHOLE_REJECT=${KEYHOLE_REJECT:-1}
         # The 4-bit words write up to 8 tokens a pass (7 of them drafts), past the third only while the head's confidence stays at 0.9
         # or above and never while a reply's text is drawn (results/qwen4-35b.md, "Deeper drafts with the head of 2026-12-07"): UD-IQ4_XS wrote
         # the code reply at 220.5 and 216.9 tok/s for 211.5 and 212.4 with three. Their first three drafts need a
         # confidence of 0.5 where the engine's own floors (0.7, 0.8 in drawn text) were set where a draft taken back
         # costs reads from the drive (KEYHOLE_SURE, KEYHOLE_SURE_DRAWN): a reply that thinks 4% faster, the same tokens.
         # They also send into RAM only the logits a pick needs (KEYHOLE_FEW): drawn text 2.5% faster, the same tokens.
-        case $word in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
+        case $like in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
             [ "${KEYHOLE_HEAD:-1}" != 0 ] && [ -f "$head" ] && { fast+=(--draft 8); export KEYHOLE_DEEP=${KEYHOLE_DEEP:-0.9} KEYHOLE_SURE=${KEYHOLE_SURE:-0.5} KEYHOLE_SURE_DRAWN=${KEYHOLE_SURE_DRAWN:-0.5} KEYHOLE_FEW=${KEYHOLE_FEW:-1}; } ;;
         esac
         warm=results/cache/qwen4-35b/warm-wiki-1200.bin
@@ -202,7 +215,7 @@ case "$word" in
         # and 2.4% deep in a long session, the same text (results/qwen4-35b.md, "The drafting head's list with the
         # tokens the context holds"). KEYHOLE_HEAD_SEEN=0: the list of 65,536 alone, as before.
         list=65536
-        case $word in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
+        case $like in qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl)
             [ "${KEYHOLE_HEAD_SEEN:-4096}" != 0 ] && { list=32768; [ "${KEYHOLE_HEAD_LIST:-$list}" != 0 ] && export KEYHOLE_HEAD_SEEN=${KEYHOLE_HEAD_SEEN:-4096}; } ;;
         esac
         export KEYHOLE_HEAD_LIST=${KEYHOLE_HEAD_LIST:-$list}
@@ -219,7 +232,7 @@ case "$word" in
         # same experts held in all with more of them in VRAM; a session written at 168 to 175 tok/s from 132,000 to
         # 255,000 tokens on the 4-bit-experts file and 127 to 130 on UD-Q6_K_XL (results/kv-ram.md, "Ported"). The
         # never-waiting word stays without it: its restart was not tried with the cache.
-        [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && [ "$word" != qwen4-35b ] && export KEYHOLE_KVRAM=${KEYHOLE_KVRAM:-1}
+        [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && [ "$like" != qwen4-35b ] && export KEYHOLE_KVRAM=${KEYHOLE_KVRAM:-1}
         model=$dir/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf ram=24
         if [ "$word" = qwen4-35b-unc ]; then
             # OpenUncensored's copy, made into this layout on this PC (docs/qwen4-35b.md, "An uncensored copy").
@@ -232,11 +245,11 @@ case "$word" in
             # A pass's checking run in one piece (KEYHOLE_HALVES=0): with so few experts left to the CPU, a run in
             # two halves reads the layers' weights twice for nothing (a pass of four 24.0 ms for 28.6).
             export KEYHOLE_HALVES=${KEYHOLE_HALVES:-0}
-        elif [ "${word#qwen4-35b-}" != "$word" ] && [ -n "$(case ${word#qwen4-35b-} in q5km | q4km | iq4xs | q4kxl | q5kxl | q6kxl) echo ud ;; esac)" ]; then
+        elif [ -n "$(case ${like#qwen4-35b-} in q5km | q4km | iq4xs | q4kxl | q5kxl | q6kxl) echo ud ;; esac)" ]; then
             # The XL files with experts of 2.58 MB lock 17 GB: 16 leave some 180 of UD-Q5_K_XL's and UD-Q6_K_XL's experts
             # on the drive (results/quants.md, "The XL files").
             ram=16
-            case ${word#qwen4-35b-} in q5km) ud=UD-Q5_K_M ;; q4km) ud=UD-Q4_K_M ;; iq4xs) ud=UD-IQ4_XS ;; q4kxl) ud=UD-Q4_K_XL ;; q5kxl) ud=UD-Q5_K_XL ram=17 ;; q6kxl) ud=UD-Q6_K_XL ram=17 ;; esac
+            case ${like#qwen4-35b-} in q5km) ud=UD-Q5_K_M ;; q4km) ud=UD-Q4_K_M ;; iq4xs) ud=UD-IQ4_XS ;; q4kxl) ud=UD-Q4_K_XL ;; q5kxl) ud=UD-Q5_K_XL ram=17 ;; q6kxl) ud=UD-Q6_K_XL ram=17 ;; esac
             # Past 131,072 positions a full context's keys take the VRAM of experts, and 16 GB of RAM no longer hold
             # every expert of UD-Q4_K_M and UD-Q4_K_XL that VRAM then lacks: at a full context of 262,144, 1,661 and
             # 1,685 of them were left to the drive and the moves no longer arrived late. 21 GB hold them all with the
@@ -244,9 +257,12 @@ case "$word" in
             # 16-bit keys"). The files with larger experts were not measured there and keep their amount.
             [ "${KEYHOLE_CTX:-32768}" -gt 131072 ] && case $ud in UD-Q4_K_M | UD-Q4_K_XL) ram=21 ;; esac
             model=$models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-$ud-00001-of-00002.gguf
+            # Swift's file of the same recipe, named as unsloth's is without its "UD-".
+            [ "$like" != "$word" ] && model=$models/Swift-Qwen4-35B-A3B-GGUF/Swift-Qwen4-35B-A3B-${ud#UD-}-00001-of-00002.gguf
             export KEYHOLE_HALVES=${KEYHOLE_HALVES:-0}
         else
             [ "$word" = qwen4-35b-unc-q8 ] && model=$models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-Q8_0.gguf
+            [ "$word" = qwen4-35b-swift-exact ] && model=$models/Swift-Qwen4-35B-A3B-GGUF/Swift-Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf
             # The 8-bit file: the GPU waits for the CPU's experts in every layer, and reads the next layer's weights
             # into its cache meanwhile (KEYHOLE_WARM=64, which a model with the head does not have by itself, and
             # with which a checking run goes in one piece): a pass 3 to 4 ms shorter.

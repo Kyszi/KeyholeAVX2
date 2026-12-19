@@ -2,10 +2,12 @@
 // a pause keeps: the next start goes on from its end (an HTTP range); a cancel deletes what came. A shard whole is
 // checked by its SHA-256 before it takes its name: one that differs is deleted, never used. A shard already there at its
 // right size is left alone, and one whose bytes another file of the catalog already has here (the same SHA-256: two
-// files' second parts that are one n-gram table) is made a hard link to it, not fetched again. One file downloads at a
-// time: a file asked for meanwhile waits its turn, queued, in the order asked, so that a part two files share comes
-// once. A download is refused at once where the drive lacks room for what is still to come of it and of the downloads
-// before it, with 2 GB to spare. Besides: a file's shards checked against their SHA-256 on demand, and a file deleted.
+// files' second parts that are one n-gram table) is made a hard link to it, not fetched again, whichever of the two
+// came first; where the link cannot be made (the other is on another drive), it is fetched. The view says which shards
+// here are one file under two names, and whose, so that the page does not count their bytes twice or promise that a
+// delete frees them. One file downloads at a time: a file asked for meanwhile waits its turn, queued, in the order asked,
+// so that a part two files share comes once. A download is refused at once where the drive lacks room for what is still
+// to come of it and of the downloads before it, with 2 GB to spare. Besides: a file's shards checked against their SHA-256 on demand, and a file deleted.
 // A file here whose shard has earlier releases at its size (catalog.mjs, `older`) is read once, in the background and
 // only while no engine runs, to learn which release it is; the SHA-256 read are kept in `sums` by each file's path, size
 // and time of writing, so that a file is read once, not at every start. An earlier release is updated by its download,
@@ -164,11 +166,17 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
     }
 
     /** What the page shows: each item, whether its shards are here and whether one is an earlier release, how much of
-     *  them came, and its job's state (a queued download with its place in the queue). */
+     *  them came, and its job's state (a queued download with its place in the queue). A shard here that is one file with
+     *  other items' shards (a hard link) names them (`with`); one not here whose bytes another item has here, which a
+     *  download links to, names that item (`link`). */
     function view() {
         learn();
         return catalog.map(item => {
-            const job = jobs.get(item.id), shards = item.shards.map(s => ({ name: s.name, size: s.size, here: here(item, s), older: olderShard(item, s) === true, part: size(at(item, s) + ".part") ?? 0 }));
+            const job = jobs.get(item.id), shards = item.shards.map(s => {
+                const there = here(item, s);
+                return { name: s.name, size: s.size, here: there, older: olderShard(item, s) === true, part: size(at(item, s) + ".part") ?? 0,
+                    with: there ? sharedWith(item, s) : [], link: there ? "" : twinOf(s)?.item.id ?? "" };
+            });
             const whole = s => s.here && !s.older; // an earlier release comes again, as a shard not here does
             return { id: item.id, folder: where(folder(), item), here: shards.every(s => s.here), older: shards.some(s => s.older), size: item.shards.reduce((n, s) => n + s.size, 0),
                 got: shards.reduce((n, s) => n + (whole(s) ? s.size : s.part), 0), part: shards.reduce((n, s) => n + (whole(s) ? 0 : s.part), 0), shards,
@@ -176,10 +184,22 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         });
     }
 
-    /** Another item's shard here with these bytes, by the catalog's hash, at its full size: the shard to link to. */
-    const twin = shard => {
-        for (const other of catalog) for (const s of other.shards) if (s.sha256 && s.sha256 === shard.sha256 && s !== shard && size(at(other, s)) === s.size) return at(other, s);
+    /** Another item's shard here with these bytes, by the catalog's hash, at its full size: the shard to link to, with its
+     *  item (`twinOf`), or its file (`twin`). */
+    const twinOf = shard => {
+        for (const other of catalog) for (const s of other.shards) if (s.sha256 && s.sha256 === shard.sha256 && s !== shard && size(at(other, s)) === s.size) return { item: other, shard: s };
         return null;
+    };
+    const twin = shard => { const t = twinOf(shard); return t && at(t.item, t.shard); };
+    /** A file's identity on its drive (the volume and the file's number there): two names that are one file, a hard link,
+     *  have the same. */
+    const ident = file => { const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false }); return s ? `${s.dev}:${s.ino}` : null; };
+    /** The other items whose shard of the same bytes is this shard's file itself, by their ids: a delete of either name
+     *  frees nothing of it while the other is there. A copy of the same bytes is a file of its own, and is not named. */
+    const sharedWith = (item, shard) => {
+        const others = shard.sha256 ? catalog.flatMap(o => (o === item ? [] : o.shards.filter(s => s.sha256 === shard.sha256).map(s => ({ o, s })))) : [];
+        const mine = others.length ? ident(at(item, shard)) : null;
+        return mine ? others.filter(({ o, s }) => ident(at(o, s)) === mine).map(({ o }) => o.id) : [];
     };
     /** A shard whose download is done: here, and not an earlier release. */
     const fine = (item, shard) => here(item, shard) && !olderShard(item, shard);

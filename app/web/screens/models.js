@@ -4,8 +4,10 @@
 // under them with what each gives, and what can be done to one (screens/files.js): download it (one at a time, the
 // others queued), pause, resume or cancel, check it by its SHA-256, delete it; a file made on this PC from another,
 // Make. A model with a file here or coming says which of the extras its starts use are not here, with a button that
-// downloads them (the uncensored copy's are the stock model's: it says so). Under them, what this PC has besides, as the
-// host's look found it.
+// downloads them (the uncensored copy's and Swift's are the stock model's: they say so). A file here that shares a part
+// with another file here (one file under two names, a hard link: two files' second parts that are one n-gram table) says
+// so under its row, with what a delete frees, and the folder's total counts that part once. Under them, what this PC has
+// besides, as the host's look found it.
 import { el } from "../ui/dom.js";
 import { page, post, redraw } from "../ui/page.js";
 import { coming, fileState, fitMark, gb, itemOf, madeState, making, tagsOf } from "./files.js";
@@ -19,21 +21,42 @@ const packing = words => String(words ?? "").split(/(IQ[0-9]_[A-Z]+|Q[0-9]_[0-9A
 const columns = () => el("li", { class: "file-cols", "aria-hidden": "true" }, el("span", { class: "col-what" }, "File"), el("span", { class: "col-quant" }, "Packing"),
     el("span", { class: "col-size" }, "Size"), el("span", { class: "col-fit" }, "This PC"));
 const act = async (route, body) => { const answer = await post(route, body); again(answer.status === 200 ? "" : `${answer.error}.`); };
+/** A shard by its place in its file: "first part", "second part". */
+const partName = k => `${["first", "second", "third", "fourth"][k] ?? `${k + 1}th`} part`;
+/** Names in a sentence: "A", "A and B", "A, B and 2 more". */
+const names = ids => (ids.length <= 2 ? ids.join(" and ") : `${ids.slice(0, 2).join(", ")} and ${ids.length - 2} more`);
+/** A file's shards here that are one file with other files' shards here (download.mjs, `with`), each with its place. */
+const sharedOf = item => (item?.here ? (item.shards ?? []).map((s, k) => ({ ...s, k })).filter(s => s.here && s.with?.length) : []);
+/** What a file here shares with other files here, in a sentence, and what a delete of it frees; "" where it shares nothing. */
+function sharedLine(item) {
+    const shared = sharedOf(item);
+    if (!shared.length) return "";
+    const which = shared.map(s => partName(s.k)).join(" and "), held = shared.reduce((n, s) => n + s.size, 0);
+    const others = [...new Set(shared.flatMap(s => s.with))];
+    return `Its ${which} (${gb(held)}) ${shared.length === 1 ? "is" : "are"} shared with ${names(others)}: Delete frees ${gb(item.size - held)}, and ${others.length === 1 ? "that file keeps" : "those files keep"} ${shared.length === 1 ? "it" : "them"}.`;
+}
+/** The bytes the files here take on the drive: a part shared by several of them counted once. */
+const onDrive = here => {
+    const ids = new Set(here.map(i => i.id));
+    return here.reduce((n, i) => n + i.shards.reduce((m, s) => m + (s.here ? s.size / (1 + (s.with ?? []).filter(id => ids.has(id)).length) : 0), 0), 0);
+};
 
 /** A file's or an extra's row: whether it is here, what it is, its packing, its size, its state and what can be done. */
 function row(app, entry, extra) {
     const item = itemOf(app, entry.id), job = item?.job, running = ["waiting", "starting", "loading", "ready", "stopping"].includes(app.phase);
     const busy = job && ["queued", "starting", "downloading", "checking"].includes(job.state);
     const made = app.make?.id === entry.id ? app.make : null, inMake = !!made && making(app);
+    const shares = sharedLine(item), kept = sharedOf(item).reduce((n, s) => n + s.size, 0);
     const tools = item?.here && !busy && !inMake && [
         entry.sums && el("button", { type: "button", class: "btn small quiet", title: "Read each shard and compare its SHA-256 with the catalog's", onclick: () => act("/api/app/verify", { file: entry.id }) }, "Check"),
-        el("button", { type: "button", class: "btn small quiet", disabled: running, title: running ? "Stop the engine first" : "Delete the file's shards from this PC", "data-name": "delete-" + entry.id,
+        el("button", { type: "button", class: "btn small quiet", disabled: running, title: running ? "Stop the engine first" : `Delete the file's shards from this PC${shares ? `: frees ${gb(item.size - kept)}; the part it shares stays for the other file` : ""}`, "data-name": "delete-" + entry.id,
             onclick: () => { if (sure !== entry.id) { sure = entry.id; again(said); return setTimeout(() => { if (sure === entry.id) { sure = ""; again(said); } }, 3000); } sure = ""; act("/api/app/delete", { file: entry.id }); } }, sure === entry.id ? "Delete it?" : "Delete")];
     const words = job?.state === "error" ? job.error : made?.state === "error" ? made.error : "";
     const bad = job?.state === "error" || made?.state === "error";
-    // What an extra gives, and how a file made on this PC is made while it is not here.
-    const more = (extra && entry.about) || (entry.made && !item?.here && entry.how)
-        ? el("div", { class: "file-more small" }, extra && entry.about && el("p", { class: "muted" }, entry.about), entry.made && !item?.here && entry.how && el("p", {}, entry.how)) : null;
+    // What an extra gives, how a file made on this PC is made while it is not here, and what a file here shares.
+    const more = (extra && entry.about) || (entry.made && !item?.here && entry.how) || shares
+        ? el("div", { class: "file-more small" }, extra && entry.about && el("p", { class: "muted" }, entry.about), entry.made && !item?.here && entry.how && el("p", {}, entry.how),
+            shares && el("p", { class: "muted file-shared" }, shares)) : null;
     return el("li", { class: "file" + (item?.here ? " here" : "") + (entry.checking ? " checking" : ""), "data-file": entry.id },
         el("span", { class: "check-sign " + (item?.here ? "fine" : item?.got ? "some" : "none"), title: item?.here ? "on this PC" : item?.got ? "partly downloaded" : "not on this PC" }),
         el("span", { class: "file-what" }, el("b", {}, extra ? entry.what : entry.id)),
@@ -81,11 +104,11 @@ export function drawModels(root) {
                 if (answer.folder) return act("/api/app/settings", { set: { models: answer.folder } });
                 again(answer.status === 200 ? "" : `${answer.error}.`); // a dialog closed without a choice says nothing
             } }, "Change folder…")),
-        el("p", { class: "models-folder" }, el("span", {}, "In"), el("code", { class: "path", title: folder }, folder), el("span", {}, `· ${here.length} ${here.length === 1 ? "file" : "files"} here, ${gb(here.reduce((n, i) => n + i.size, 0))}`)),
+        el("p", { class: "models-folder" }, el("span", {}, "In"), el("code", { class: "path", title: folder }, folder), el("span", {}, `· ${here.length} ${here.length === 1 ? "file" : "files"} here, ${gb(onDrive(here))}`)),
         away && el("p", { class: "notice warm", "data-name": "models-away", role: "status" }, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder."),
         said && el("p", { class: "notice bad", role: "alert" }, said),
         (app.catalog ?? []).map(m => el("section", { class: "card model", "aria-label": m.name },
-            el("div", { class: "card-head" }, el("h2", {}, m.name), el("span", { class: "card-note" }, `${m.files.length} files`)),
+            el("div", { class: "card-head" }, el("h2", {}, m.name), el("span", { class: "card-note" }, `${m.files.length} ${m.files.length === 1 ? "file" : "files"}`)),
             el("p", { class: "model-about" }, m.about),
             extrasLine(app, m),
             el("ul", { class: "files" }, columns(), m.files.map(f => row(app, f, false)), m.extras.map(x => row(app, x, true))))),
