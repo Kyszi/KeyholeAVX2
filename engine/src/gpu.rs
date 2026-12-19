@@ -248,6 +248,17 @@ fn linux_evicted(pci: &str) -> u64 {
     sum
 }
 
+/// How long `wait_for_gpu` waits for one event before it takes the GPU's work as lost: KEYHOLE_GPU_WAIT_S, 30 s
+/// unless set (0: forever, as before). A written pass takes milliseconds, and a long read's piece seconds.
+fn gpu_wait_limit() -> Duration {
+    static LIMIT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| match std::env::var("KEYHOLE_GPU_WAIT_S").ok().and_then(|v| v.parse::<f64>().ok()) {
+        Some(s) if s == 0.0 => Duration::MAX,
+        Some(s) if s.is_finite() && s > 0.0 => Duration::from_secs_f64(s),
+        _ => Duration::from_secs(30),
+    })
+}
+
 /// What Windows keeps of a card's VRAM for itself, in bytes: programs together never held more than the heap less this
 /// (25.01 of an RTX 3090's 25.51 GB; on an RX 7900 GRE the driver's budget, what others hold and this make the heap).
 const WINDOWS_KEEPS: u64 = 500_000_000;
@@ -1371,11 +1382,24 @@ impl Gpu {
     /// stop in the middle of a reply ended in a panic that way (`Store::arrived` on an expert
     /// never asked for). The thread then waits for the watcher instead, which ends the process
     /// once the GPU is idle, or after 2 s.
+    ///
+    /// A GPU that has not set it after `gpu_wait_limit` (30 s) has had the submission ended under it: amdgpu resets a
+    /// queue whose work runs 10 s ("ring gfx_0.0.0 timeout") without always losing the device, and the event is then never
+    /// set. The process ends with a line that says so (`stop::fatal`), where before it spun on this event until it was killed.
     pub fn wait_for_gpu(&self, event: vk::Event) {
         // A lost device (the driver reset the GPU) ends the process with a line that says so (`stop::fatal`), off the
-        // loop's own path.
+        // loop's own path; so does an event not set for `gpu_wait_limit`, where amdgpu reset the ring without losing the device.
+        let mut spins = 0u32;
+        let mut since: Option<Instant> = None;
         while !unsafe { self.raw.get_event_status(event) }.unwrap_or_else(|e| stop::fatal("reading an event", e)) {
             std::hint::spin_loop();
+            spins = spins.wrapping_add(1);
+            if spins % (1 << 16) == 0 {
+                let began = *since.get_or_insert_with(Instant::now);
+                if began.elapsed() > gpu_wait_limit() && !stop::stopping() {
+                    stop::fatal(&format!("waiting {:.0} s for an event, most likely after a reset of the GPU (`journalctl -k` says \"ring ... timeout\"; KEYHOLE_GPU_WAIT_S sets the wait)", began.elapsed().as_secs_f64()), vk::Result::TIMEOUT);
+                }
+            }
         }
         if stop::stopping() {
             loop {
