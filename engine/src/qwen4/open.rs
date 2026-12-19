@@ -531,8 +531,13 @@ impl Qwen4 {
         // read holding as much (`Gpu::vram_holding`), and what that took is said (`lending`).
         // The load keeps the same spare beside the rows as beside the experts (`spare`). NVIDIA's driver takes some 0.3 GB
         // more in a session's first seconds of work (0.27 to 0.30 GB after three loads on an RTX 3090), which `made_ahead`
-        // does not bring forward there: room for it is kept beside the spare.
-        let margin = spare() + if gpu.vendor == 0x10DE { 3e8 } else { 0.0 };
+        // does not bring forward there: room for it is kept beside the spare. RADV on Linux grows as much in a reply's first
+        // passes: the command memory of each new length of checking run, 0.12 GB with runs made ahead up to 3 positions
+        // and 0.28 GB up to 8 (KEYHOLE_VRAM_WATCH, the RX 9070 XT). Where that growth found the card full, amdgpu evicted
+        // the engine's own buffers inside the submission that asked for it, while the GPU waited for the CPU, and reset
+        // the GPU after 10 s (results/linux-gpu-reset.md): 0.4 GB is kept for it beside the spare (KEYHOLE_GROWTH_GB).
+        let growth = std::env::var("KEYHOLE_GROWTH_GB").ok().and_then(|v| v.parse::<f64>().ok()).filter(|gb| gb.is_finite() && *gb >= 0.0).map(|gb| gb * 1e9);
+        let margin = spare() + growth.unwrap_or(if gpu.vendor == 0x10DE { 3e8 } else if cfg!(target_os = "linux") { 4e8 } else { 0.0 });
         let probe = (asked > LEND_FROM).then(|| {
             let (need, t0) = (reckon(asked) + keys_least, Instant::now());
             (gpu.vram_holding(need, margin as u64), t0.elapsed().as_secs_f64())
