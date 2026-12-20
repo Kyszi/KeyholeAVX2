@@ -1388,6 +1388,19 @@ build's reply went at 344.03 tok/s from the Q8_0 build and 339.24 from the other
 other build's reply at 321.21 and 314.47 (5.78 and 5.75). On the same text the fixed weights in their packings cost
 1.4 and 2.1%, about what the joined kernels give back; the rest of the 10% is the reply each build writes.
 
+Drawn as the app's chat draws (`--temperature 1 --top-p 0.95 --top-k 20 --seed S` on the same command, seeds 1, 2 and
+3, each seed on both builds), the replies went the other way twice:
+
+| seed | fixed weights in Q8_0: tok/s; tokens a pass | in their packings: tok/s; tokens a pass |
+|---|---|---|
+| 1 | 262.33; 3.52 | 293.85; 4.20 |
+| 2 | 226.06; 2.80 | 328.86; 4.85 |
+| 3 | 257.33; 3.36 | 239.51; 3.19 |
+
+Of the four replies, the most likely tokens' and three drawn, each build drafted two better: the head does not draft
+worse with the weights in their packings. The text alone moved GSQ-RCO Q3_K's writing from 226 to 394 tok/s on one
+prompt, so Measure's writing tells two builds apart only where their bits are the same.
+
 Not checked: another card than the RX 7900 GRE (the joined kernel calls each part's code as a function, and a
 compiler that gave a function other bits than an entry point would show at the gate); Linux; which lengths of run do
 not join and why (one of UD-Q5_K_M's, one of GSQ-RCO IQ3_S's); the other files at the short runs' lengths; the reads,

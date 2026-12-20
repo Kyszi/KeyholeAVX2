@@ -43,20 +43,16 @@
   same bits as whole slots of the same count. It is asked for, not the default: the first read after a load is 15
   to 23% slower with it (each expert's pages are made as it comes from the drive), a load takes 3 s longer, and the
   GPU cannot take such RAM as its own.
-- **The fixed weights of the files under 4 bits in their own packings.** GSQ-RCO's BF16 attn_k, attn_v,
-  ssm_beta_alpha and output_hc_up, its IQ builds' attention and ssm_out in K-quants by layer, UD-Q2_K_XL's shared
-  expert in Q5_K and UD-IQ2_XXS's attention in Q6_K were computed in Q8_0 from the load on: 102 to 365 of 1,840 picks
-  and a KL of 2.3e-4 to 2.6e-3 from the file as stored. Each now has a product in its packing, a projection in two
-  packings a product of each part into its one row, and all eleven files are exact to themselves. Written 1.0 to 2.0%
-  slower on the four files measured (GSQ-RCO Q3_K 211.5 tok/s for 215.8; one more small product a layer), the reads
-  the same but UD-Q2_K_XL's (1.4% slower). `KEYHOLE_FIT_Q8=1` repacks them as before, and the files the engine ran
-  before keep their hashes. OpenUncensored's 8-bit file computes its BF16 ssm_beta_alpha in BF16 too.
+- **The fixed weights of the files under 4 bits in their own packings, so each file is exact to itself.** GSQ-RCO's
+  BF16 attn_k, attn_v, ssm_beta_alpha and output_hc_up, its IQ builds' attention and ssm_out in K-quants by layer,
+  UD-Q2_K_XL's shared expert in Q5_K and UD-IQ2_XXS's attention in Q6_K each have a product in their packing: every
+  pick the lab's reference of the file and a KL of about 1e-9, a step and a batch the same bits. OpenUncensored's
+  8-bit file computes its BF16 ssm_beta_alpha in BF16 too.
 - **A projection in two packings as one kernel for a written token.** UD-IQ4_XS and UD-Q5_K_M hold attn_qkv_gate in
-  a K-quant beside a Q8_0 ssm_beta_alpha, and the files under 4 bits their BF16 or K-quant tensors beside others: two
-  products of every such layer, with a barrier between two dispatches that write one row. One kernel now runs both
-  parts' code for a step and a short run, the same bits (`KEYHOLE_JOINED=0`: a kernel each, as before). The code reply
-  of 3,000 tokens: UD-IQ4_XS 267.5 tok/s for 264.3, GSQ-RCO Q3_K 355.9 for 350.2, which takes back what its fixed
-  weights in their packings cost.
+  a K-quant beside a Q8_0 ssm_beta_alpha: two products in each of their 30 linear layers, with a barrier between two
+  dispatches that write one row. One kernel now runs both parts' code for a step and a short run, the same bits
+  (`KEYHOLE_JOINED=0`: a kernel each, as before). The code reply of 3,000 tokens: UD-IQ4_XS 267.5 tok/s for 264.3.
+  The files under 4 bits take the same kernels where their layers hold such pairs.
 - **`engine tune` on a file whose attention holds BF16 tensors.** The search read the file's header as stored and
   stopped ("not a whole number of blocks"); it reads it as the load fits it, and searches a projection in two
   packings by part.
