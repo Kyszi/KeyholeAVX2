@@ -745,6 +745,8 @@ enum Per {
     /// In y, for runs of some lengths alone: of n positions where bit n is set, of more than SHORT where bit 0 is
     /// (`Job::but`).
     Of(u16),
+    /// As Of, but for no run of more positions than the first number and up to the second (`Job::not_for`).
+    OfBut(u16, usize, usize),
     /// In y, for runs of more than the first so many positions alone: the run's positions over the
     /// second, rounded up, and the third more (k::delta_chunk_prep's chunks, k::delta_chunk_norm's
     /// positions).
@@ -1010,6 +1012,7 @@ impl Job {
             Per::Past(most) => g[1] = if count > most { g[1] } else { 0 },
             Per::Between(least, most) => g[1] = if count > least && count <= most { g[1] } else { 0 },
             Per::Of(lengths) => g[1] = if lengths >> if count > SHORT { 0 } else { count } & 1 == 1 { count as u32 } else { 0 },
+            Per::OfBut(lengths, from, to) => g[1] = if lengths >> if count > SHORT { 0 } else { count } & 1 == 1 && !(count > from && count <= to) { count as u32 } else { 0 },
             Per::PastBy(most, by, more) => g[1] = if count > most { (count.div_ceil(by) + more) as u32 } else { 0 },
         }
         g
@@ -1052,6 +1055,37 @@ impl Job {
             None => {
                 assert!(matches!(self.per, Per::Y), "a job for a batch's pieces alone takes its positions in y");
                 self.per = Per::Long;
+            }
+        }
+        self
+    }
+
+    /// The job without the runs of more than `least` positions (SHORT or more) and up to `most`: a batch's pieces of those
+    /// lengths have a kernel of their own in its place (a mixer's up product and output in one, kquant_reads::mixer_up
+    /// and mma::placed::mixer). A product's kernels for those runs get no workgroups (each serves the runs up to its own
+    /// most: the one that serves the runs past `least` is there twice, first for those up to `least`); another job
+    /// keeps its other lengths (`Per::OfBut`), and where it is left without runs twice, they are one stretch of lengths.
+    fn not_for(mut self, least: usize, most: usize) -> Job {
+        assert!(least >= SHORT && most > least, "runs past the short ones");
+        self.alt = self.alt.map(|a| Box::new(a.not_for(least, most)));
+        match &mut self.batch {
+            Some(many) => {
+                if !many.iter().any(|m| m.0 == least) {
+                    let at = many.iter().position(|m| m.0 > least).expect("a product's kernel for every length of run");
+                    let upto = (least, many[at].1, many[at].2.clone(), many[at].3);
+                    many.insert(at, upto);
+                }
+                assert!(many.iter().any(|m| m.0 == most), "the runs a product's kernels serve end elsewhere");
+                many.iter_mut().filter(|m| m.0 > least && m.0 <= most).for_each(|m| m.3[1] = 0);
+            }
+            None => {
+                self.per = match self.per {
+                    Per::Y => Per::OfBut(!0, least, most),
+                    Per::Of(lengths) => Per::OfBut(lengths, least, most),
+                    Per::OfBut(lengths, from, to) if to == least => Per::OfBut(lengths, from, most),
+                    Per::OfBut(lengths, from, to) if from == most => Per::OfBut(lengths, least, to),
+                    _ => panic!("a job left without some long runs takes its positions in y, and is left without one stretch of lengths"),
+                }
             }
         }
         self

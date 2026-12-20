@@ -287,6 +287,16 @@ impl Store {
         self.prefetch_from(&ids)
     }
 
+    /// Waits until every expert on its way into RAM has arrived: the reads started and not waited for (`prefetch`),
+    /// and the copies (`prefetch_from`).
+    pub fn settled(&mut self) -> io::Result<()> {
+        self.copy_all();
+        while self.pending.iter().any(|&reads| reads > 0) {
+            self.finish(true)?;
+        }
+        Ok(())
+    }
+
     /// `prefetch`, where an expert given with a place has its bytes there, as VRAM holds them
     /// (kernels::pack_expert: its three matrices split, one after another; the place stays
     /// valid until the expert has arrived, `copy_all` at the latest), and is copied from there
@@ -355,6 +365,71 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// `tokens` positions at once: each position's experts `touch`ed, then, with `outside` (the read rule's count of
+    /// every use), those of them it names counted where RAM does not hold them (`count_unheld`), then `token`. Position
+    /// t's k-th expert of layer l is `routed[(t * layers + l) * per_token + k]`. What a slot and an expert's numbers take
+    /// follows from the expert's own uses alone, in the positions' order, so each layer's experts are counted by a task
+    /// of the pool's and every number is the one those calls leave, one position after another. With KEYHOLE_SSD_LOG,
+    /// which records each position's end, the calls themselves.
+    pub fn touch_run(&mut self, tokens: usize, routed: &[u32], outside: Option<&(dyn Fn(u32) -> bool + Sync)>) {
+        let (layers, experts, per) = (self.layers, self.experts, self.per_token);
+        assert!(routed.len() >= tokens * layers * per, "the routing of {tokens} positions");
+        if self.log.is_some() {
+            for t in 0..tokens {
+                let ids: Vec<u32> = (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect();
+                self.touch(&ids);
+                if let Some(outside) = outside {
+                    self.count_unheld(&ids.iter().copied().filter(|&id| outside(id)).collect::<Vec<u32>>());
+                }
+                self.token();
+            }
+            return;
+        }
+        let (slot_of, used, slots, now) = (&self.slot_of, self.used.as_mut_ptr() as usize, self.used.len(), self.now);
+        let worth = self.worth.as_mut().map(|w| w.run());
+        crate::cpu::run(layers, &|l: usize| {
+            for t in 0..tokens {
+                for &e in &routed[(t * layers + l) * per..][..per] {
+                    assert!((e as usize) < experts, "expert {e} of a layer of {experts}");
+                    let id = (l * experts) as u32 + e;
+                    let slot = slot_of[id as usize];
+                    if slot != NONE {
+                        assert!((slot as usize) < slots, "slot {slot} of {slots}");
+                        // Safety: a slot holds one expert, here one of layer l, whose numbers and slot are this task's alone.
+                        unsafe {
+                            *(used as *mut u64).add(slot as usize) = now + t as u64 + 1;
+                            if let Some(w) = &worth {
+                                w.used(t as u32, id, Some(slot as usize));
+                            }
+                        }
+                    } else if let (Some(w), true) = (&worth, outside.is_some_and(|outside| outside(id))) {
+                        // Safety: an expert of layer l, whose numbers are this task's alone.
+                        unsafe { w.used(t as u32, id, None) };
+                    }
+                }
+                if let Some(w) = &worth {
+                    // Safety: layer l's experts' counts are this task's alone.
+                    unsafe { w.faded(l * experts, (l + 1) * experts) };
+                }
+            }
+        });
+        self.now += tokens as u64;
+        if let Some(w) = &mut self.worth {
+            w.ran(tokens as u32);
+        }
+    }
+
+    /// What `touch`, `count_unheld` and `token` change: each slot's last use, the store's clock, and the numbers kept
+    /// by worth (to hold `touch_run` against those calls: qwen4/batch.rs `pieces_touch`, KEYHOLE_TOUCH=check).
+    pub fn touched(&self) -> (Vec<u64>, u64, Option<Worth>) {
+        (self.used.clone(), self.now, self.worth.clone())
+    }
+
+    /// Puts back what `touched` gave.
+    pub fn touched_back(&mut self, (used, now, worth): (Vec<u64>, u64, Option<Worth>)) {
+        (self.used, self.now, self.worth) = (used, now, worth);
     }
 
     /// Counts the experts of `ids` that RAM holds as the least recently used of all: they make

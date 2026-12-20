@@ -115,6 +115,11 @@ pub fn open_qwen(model: &Path, warm: &Trace, vram_gb: f64, ram_gb: f64, ctx: usi
     if m.draft > 0 {
         println!("  writing with the head: {}", m.drafting());
     }
+    // RAM's other experts, read behind the load and not waited for (qwen4/room.rs `ram_fill`).
+    let filling = m.ram_fill()?;
+    if filling > 0 {
+        println!("  RAM's other {filling} experts are on their way from the drive, behind the load (KEYHOLE_RAM_FILL)");
+    }
     Ok(m)
 }
 

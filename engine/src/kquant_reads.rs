@@ -435,9 +435,19 @@ const DENSE: &str = r#"    let n = pp.count;
 /// The kernel's text over a K-quant's rows of `cols`: `bindings`, the workgroup's `place` (n, zero, m, first, tile),
 /// `xb(t)` where position t's input begins in x, `write` as `totals` takes it.
 fn over(kq: Kq, cols: usize, s: &Reads, bindings: &str, place: &str, xb: impl Fn(&str) -> String, write: impl Fn(&str, &str) -> [String; 2]) -> String {
+    let groups = s.group / s.threads;
+    let rows: String = (0..s.rows).map(|r| format!("    let row{r} = min(r0 + {}u, ROWS - 1u); // a row past the end is computed again, not written\n", r * groups)).collect();
+    laid(kq, cols, s, bindings, place, xb, &format!("    let r0 = tile * {}u + g;\n", s.rows_a_group()), &rows, &totals(s, places(s).1, write))
+}
+
+/// `over`'s text with a thread's rows where the caller has them and their totals left to it: `r0` is the line that
+/// names what the rows are counted from, `rows` the lines of `row0`, `row1`, ..., and `end` what is made of the totals
+/// `p{r}_{t}` (row r of the thread's, position t of the workgroup's), in the place of `totals`.
+#[allow(clippy::too_many_arguments)]
+fn laid(kq: Kq, cols: usize, s: &Reads, bindings: &str, place: &str, xb: impl Fn(&str) -> String, r0: &str, rows: &str, end: &str) -> String {
     assert!(s.fits(cols), "{s} does not serve rows of {cols}");
     let units = cols / 32;
-    let (own, reps, groups, p) = (units.min(32) / s.threads, units.div_ceil(32), s.group / s.threads, s.threads);
+    let (own, reps, p) = (units.min(32) / s.threads, units.div_ceil(32), s.threads);
     let staged = s.share == Share::Staged;
     // Vec4 v of a unit's input from its first one's, as the packings' `place` has it.
     let from = |v: usize| match kq {
@@ -447,7 +457,7 @@ fn over(kq: Kq, cols: usize, s: &Reads, bindings: &str, place: &str, xb: impl Fn
     };
     let unit = |r: usize, u: &str| format!("unit(m, ROWS, BLOCKS, row{r}, {u})");
     let (mut before, mut sum) = (String::new(), String::new());
-    (0..s.rows).for_each(|r| before += &format!("    let row{r} = min(r0 + {}u, ROWS - 1u); // a row past the end is computed again, not written\n", r * groups));
+    before += rows;
     if !staged {
         (0..s.positions).for_each(|t| before += &format!("    let xb{t} = {};\n", xb(&format!("{t}u"))));
     }
@@ -493,7 +503,7 @@ fn over(kq: Kq, cols: usize, s: &Reads, bindings: &str, place: &str, xb: impl Fn
         }
         sum += "        }\n";
     }
-    let (thread, step) = places(s);
+    let (thread, _) = places(s);
     let memory = if s.held() > 0 { format!("var<workgroup> held: array<vec4<f32>, {}>;\n", s.held()) } else { String::new() };
     let text = format!(
         r#"
@@ -507,13 +517,10 @@ const SPACING = 1u;            // from a row of a workgroup's to its next
 fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) lane: u32) {{
 {place}    let none = bitcast<f32>(zero);
     // the levels
-{thread}    let r0 = tile * {}u + g;
-{}{}}}
+{thread}{r0}{}{end}}}
 "#,
         s.group,
-        s.rows_a_group(),
-        walk(s, own, &before, &sum),
-        totals(s, step, write)
+        walk(s, own, &before, &sum)
     );
     let mut text = kk::with_decode(kq, &[ADD, &text].concat());
     let converted = "vec4<f32>(unpack4xU8(";
@@ -541,6 +548,82 @@ pub fn product(kq: Kq, cols: usize, s: Reads, row: usize, at: usize) -> String {
 pub fn grid(s: Reads, rows: usize, count: usize) -> (u32, u32, u32) {
     let tiles = rows.div_ceil(s.rows_a_group());
     (count.div_ceil(s.positions) as u32, tiles.min(256) as u32, tiles.div_ceil(256) as u32)
+}
+
+/// Whether `s` is a shape of `mixer_up` for an up product with rows of `low` weights: a thread a row, every thread of
+/// the workgroup fetching the same input, and one, two or all four of an element's rows to a thread.
+pub fn serves_mixer(s: &Reads, low: usize) -> bool {
+    s.threads == 1 && s.share == Share::Near && s.from == 0 && matches!(s.rows, 1 | 2 | 4) && s.group * s.rows % 4 == 0 && s.fits(low)
+}
+
+/// Bytes of workgroup memory `mixer_up` takes in shape `s`: the gates that an element's first thread did not compute
+/// (none where a thread takes all four of an element's rows), and IQ4_XS's levels.
+pub fn mixer_memory(s: &Reads) -> usize {
+    (4 / s.rows).saturating_sub(1) * s.rows * s.positions * (s.group * s.rows / 4) * 4 + 64
+}
+
+/// A long piece's up product of a mixer in `kq` (4 D rows of `low` weights) and the mixer's output in one kernel: what
+/// `product` and then qwen4_kernels' `combine` compute, h = (1/4) Σ_s n_s σ(g_s) with g = W_u a, so that g is neither
+/// written nor read again (67 MB of it each way for a piece of 2,048 positions). A thread takes `Reads::rows` of the four
+/// rows of the product that make an element (D apart, one a stream) and `Reads::positions` positions, as `product`'s
+/// threads take their rows: every thread the same input, a row's sums in the halving's order in its registers, so the
+/// product's bits. An element's first thread then adds its four streams in `combine`'s order, each gate times its n;
+/// the gates of the rows that another thread took reach it through workgroup memory. The low-rank step before it
+/// stays a kernel of its own (qwen4_kernels::lowrank). Bindings: Pos, the matrix as kquant_kernels::pack lays it out,
+/// a [position][low], h [position][D], n [position][4][D]; constants ROWS (4 D), BLOCKS and D. Dispatch `mixer_grid`.
+pub fn mixer_up(kq: Kq, low: usize, s: Reads) -> String {
+    assert!(serves_mixer(&s, low), "{s} is no shape of a mixer's up product and output in one, for rows of {low}");
+    let (r, p, e) = (s.rows, s.positions, s.group * s.rows / 4); // an element's rows to a thread, positions, elements a workgroup
+    let held = (4 / r - 1) * r * p * e;
+    let memory = if held > 0 { format!("\nvar<workgroup> gates: array<f32, {held}>; // [thread of an element after its first][row][position][element]\n") } else { String::new() };
+    let bindings = format!(
+        r#"override D: u32;               // a stream's width: ROWS / 4
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> w: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> x: array<vec4<f32>>;   // [position][BLOCKS * 64]: a, the low-rank step's
+@group(0) @binding(3) var<storage, read_write> h: array<f32>;   // [position][D]: the mixer's output
+@group(0) @binding(4) var<storage, read> normed: array<f32>;    // [position][4][D]: the normed streams
+{memory}"#
+    );
+    let place = format!("{DENSE}    let m = 0u;\n    let tiles = (ROWS + {}u) / {}u;\n{}", s.rows_a_group() - 1, s.rows_a_group(), blocks(&s));
+    let xb = |t: &str| format!("min(first + {t}, n - 1u) * (BLOCKS * 64u)"); // a position past the run is computed again, not written
+    let r0 = format!("    let r0 = tile * {e}u + g % {e}u; // the thread's element\n");
+    let rows: String = (0..r).map(|i| format!("    let row{i} = min(r0, D - 1u) + (g / {e}u * {r}u + {i}u) * D; // an element past the end is computed again, not written\n")).collect();
+    // COMBINE's sum of the element's four streams, the gate of stream s that of row s's total: a thread's own rows'
+    // from its registers, the others' as their threads put them into workgroup memory.
+    let mut end = format!("    let part = g / {e}u; // which of its element's threads this one is: its rows are those of the streams from {r} part on\n    let slot = g % {e}u;\n");
+    if held > 0 {
+        end += "    if (part > 0u) {\n";
+        for (i, t) in (0..r).flat_map(|i| (0..p).map(move |t| (i, t))) {
+            end += &format!("        gates[((part - 1u) * {}u + {}u) * {e}u + slot] = 1.0 / (1.0 + exp(-p{i}_{t}));\n", r * p, i * p + t);
+        }
+        end += "    }\n    workgroupBarrier();\n";
+    }
+    end += "    if (part == 0u && r0 < D) {\n";
+    for (t, st) in (0..p).flat_map(|t| (0..4).map(move |st| (t, st))) {
+        end += &format!("        let v{st}_{t} = normed[(min(first + {t}u, n - 1u) * 4u + {st}u) * D + r0];\n");
+    }
+    for t in 0..p {
+        end += &format!("        if (first + {t}u < n) {{\n            var sum = 0.0;\n");
+        for st in 0..4 {
+            let gate = match st < r {
+                true => format!("1.0 / (1.0 + exp(-p{st}_{t}))"),
+                false => format!("gates[{}u * {e}u + slot]", (st / r - 1) * r * p + st % r * p + t),
+            };
+            end += &format!("            sum = fma({gate}, v{st}_{t}, sum);\n");
+        }
+        end += &format!("            h[(first + {t}u) * D + r0] = sum / 4.0;\n        }}\n");
+    }
+    end += "    }\n";
+    laid(kq, low, &s, &bindings, &place, xb, &r0, &rows, &end)
+}
+
+/// Workgroups of `mixer_up` for streams of `d`, as a product's kernels for more than one position give theirs: the
+/// positions a workgroup takes, then y and z.
+pub fn mixer_grid(s: Reads, d: usize) -> [u32; 3] {
+    let (_, y, z) = grid(s, 4 * d, 1);
+    [s.positions as u32, y, z]
 }
 
 /// A matrix of every expert in `kq`, rows of `cols`, by expert: kquant_rows::experts_rows_for's bindings,
@@ -625,6 +708,60 @@ pub fn grid_q8(s: Reads, rows: usize, period: usize, count: usize) -> (u32, u32,
 /// Its workgroups for all the rows.
 pub fn tiles_q8(s: Reads, rows: usize, period: usize) -> usize {
     period * rows.div_ceil(period).div_ceil(s.rows_a_group())
+}
+
+/// The product of a dense matrix in bf16 (two weights a word, the first in the word's low half; the routers and the
+/// indexer's projections), rows of `cols`, for a batch's positions: qwen4_kernels::bf16s's bindings, constants and bits,
+/// in `product_q8`'s shapes. A row is 64 sums, sum j of the vec4 of weights j, j + 64, ... in order, each by DOT4's four
+/// fused multiply-adds on the sum before, then added by halves (j and j + 32 first): a thread makes its sums in the
+/// halving's order, as `product_q8`'s does. With a thread a row every thread fetches the same input. Dispatch `grid_q8`
+/// with a period of 1.
+pub fn product_bf16(cols: usize, s: Reads) -> String {
+    assert!(s.fits_q8(cols) && !s.exponent, "{s} does not serve bf16 rows of {cols}");
+    let (words, own, groups, n) = (cols / 4, 64 / s.threads, s.group / s.threads, s.rows_a_group());
+    let mut before = String::new();
+    (0..s.rows).for_each(|r| before += &format!("    let row{r} = min(r0 + {}u, ROWS - 1u); // a row past the end is computed again, not written\n", r * groups));
+    (0..s.positions).for_each(|t| before += &format!("    let xb{t} = min(first + {t}u, n - 1u) * {words}u; // a position past the run likewise\n"));
+    let mut sum = format!("        for (var a = 0u; a < {words}u; a += 64u) {{\n            let c = j + a;\n");
+    for r in 0..s.rows {
+        sum += &format!("            let at{r} = row{r} * BLOCKS * 16u + 2u * c;\n            let two{r} = vec2<u32>(w[at{r}], w[at{r} + 1u]);\n            let w{r} = vec4<f32>(bitcast<f32>(two{r}.x << 16u), bitcast<f32>(two{r}.x & 0xffff0000u), bitcast<f32>(two{r}.y << 16u), bitcast<f32>(two{r}.y & 0xffff0000u));\n");
+    }
+    for t in 0..s.positions {
+        sum += &format!("            let x{t} = x[xb{t} + c];\n");
+        (0..s.rows).for_each(|r| sum += &format!("            p{r}_{t} = dot4(w{r}, x{t}, p{r}_{t});\n"));
+    }
+    sum += "        }\n";
+    let apart = Reads { share: Share::Apart, ..s };
+    let write = |r: &str, t: &str| [format!("(first + {t}) * ROWS + {r}"), format!("{r} < ROWS && first + {t} < n")];
+    let memory = if s.held() > 0 { format!("var<workgroup> held: array<vec4<f32>, {}>;\n", s.held()) } else { String::new() };
+    let text = format!(
+        r#"
+override ROWS: u32;
+override BLOCKS: u32;        // blocks of 32 weights in a row
+override PERIOD: u32 = 1u;   // 1: every row's walk begins at its first word
+const SPACING = 1u;          // from a row of a workgroup's to its next
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> w: array<u32>;
+@group(0) @binding(2) var<storage, read> x: array<vec4<f32>>;   // [position][BLOCKS * 8]
+@group(0) @binding(3) var<storage, read_write> y: array<f32>;   // [position][ROWS]
+
+{memory}
+@compute @workgroup_size({})
+fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) lane: u32) {{
+{DENSE}    let tiles = (ROWS + {}u) / {n}u;
+{}    let none = bitcast<f32>(zero);
+{}    let r0 = tile * {n}u + g;
+{}{}}}
+"#,
+        s.group,
+        n - 1,
+        blocks(&s),
+        places(&apart).0,
+        walk(&s, own, &before, &sum),
+        totals(&s, 1, write)
+    );
+    [UNCLEARED, k::POS, DOT4, ADD, &text].concat()
 }
 
 #[cfg(test)]
@@ -776,6 +913,36 @@ mod tests {
         assert!(other.is_empty(), "not the bits of a step's product:\n{}", other.join("\n"));
     }
 
+    /// The same of bf16, the router's rows and the indexer's: every word of qwen4_kernels::bf16s's step kernel.
+    #[test]
+    fn the_bf16_products_of_a_batch_as_a_steps() {
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        let count = 21usize;
+        let mut other: Vec<String> = vec![];
+        for (which, (rows, cols)) in [(257usize, 2048usize), (640, 2048), (133, 512)].into_iter().enumerate() {
+            // Two weights a word, each the top half of a float of either sign, zeros and tiny ones among them.
+            let halves: Vec<u16> = crate::search::bench::extreme(rows * cols, 55).into_iter().zip(input(rows * cols, 56)).map(|(e, v)| ((if e.abs() > 100.0 { v } else { e + v }).to_bits() >> 16) as u16).collect();
+            let packed: Vec<u8> = halves.iter().flat_map(|h| h.to_le_bytes()).collect();
+            let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 57 + t)).collect();
+            let pos = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&pos, 0, &k::pos(0, count));
+            let (w_b, x_b) = (gpu.weights(&packed), gpu.weights(bytes(&x)));
+            let constants = [("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", 1.0)];
+            let y = gpu.storage((count * rows * 4) as u64);
+            let want = run(&gpu, &gpu.kernel(&k::bf16s(1, 1), &constants[..2]), &[&pos, &w_b, &x_b, &y], (count as u32, 256, rows.div_ceil(256) as u32), &y, count * rows);
+            assert!(want.iter().any(|&word| word != 0), "the product is all zeros");
+            let more = ["1x1x16g128", "1x2x8g128", "1x4x4", "1x1x32g256", "64x4x8"].map(|s| s.parse::<Reads>().unwrap());
+            for s in shapes(&gpu, which, |s| s.fits_q8(cols) && !s.exponent).into_iter().chain(more) {
+                let y = gpu.storage((count * rows * 4) as u64);
+                let got = run(&gpu, &gpu.kernel_as(&product_bf16(cols, s), &constants, false), &[&pos, &w_b, &x_b, &y], grid_q8(s, rows, 1, count), &y, count * rows);
+                if got != want {
+                    other.push(format!("{rows} x {cols} at {s}: {} of {} words", differing(&got, &want), got.len()));
+                }
+            }
+        }
+        assert!(other.is_empty(), "not the bits of a step's product:\n{}", other.join("\n"));
+    }
+
     /// The experts by expert at Qwen4-35B-A3B's shapes, experts of 1 to 19 pairs: experts_many's bits.
     #[test]
     fn the_experts_by_expert_as_kquant_kernels_have_them() {
@@ -822,5 +989,44 @@ mod tests {
             }
         }
         assert!(other.is_empty(), "not the bits of experts_many:\n{}", other.join("\n"));
+    }
+
+    /// A mixer's up product and output in one, for a run that ends inside a workgroup's positions and streams that end
+    /// inside its elements: every word that the product's step kernel and then qwen4_kernels' `combine` write, in each
+    /// packing, with one, two and four of an element's rows to a thread.
+    #[test]
+    fn a_mixers_up_product_and_output_in_one_as_the_two_kernels() {
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        let (d, low, count) = (200usize, 256usize, 21usize);
+        let rows = 4 * d;
+        let limits = gpu.device.limits();
+        let mut other: Vec<String> = vec![];
+        for (which, kq) in [Q6k, Q4k, Q5k, Iq4xs].into_iter().enumerate() {
+            let mut packed = vec![0; kk::vram_bytes(kq, rows, low)];
+            kk::pack(kq, &random_blocks(kq, rows * low / 256, 90), &mut packed);
+            let a: Vec<f32> = (0..count as u64).flat_map(|t| input(low, 91 + t)).collect();
+            let n: Vec<f32> = (0..count as u64).flat_map(|t| input(rows, 130 + t)).collect();
+            let pos = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&pos, 0, &k::pos(0, count));
+            let (w_b, a_b, n_b) = (gpu.weights(&packed), gpu.weights(bytes(&a)), gpu.weights(bytes(&n)));
+            let constants = [("ROWS", rows as f64), ("BLOCKS", (low / 256) as f64), ("D", d as f64)];
+            let (g, h) = (gpu.storage((count * rows * 4) as u64), gpu.storage((count * d * 4) as u64));
+            run(&gpu, &gpu.kernel(&kk::product(kq, 1, 1), &constants[..2]), &[&pos, &w_b, &a_b, &g], kk::product_groups(rows, count, 1, 1), &g, count * rows);
+            let want = run(&gpu, &gpu.kernel(&k::combine(), &constants[2..]), &[&n_b, &g, &h], (d.div_ceil(64) as u32, count as u32, 1), &h, count * d);
+            assert!(want.iter().any(|&w| w != 0), "{kq:?}: the mixer's output is all zeros");
+            let all = ["1x2x16g128", "1x4x4", "1x1x16g128", "1x4x8g128", "1x2x8", "1x1x8g256/ahead", "1x2x8g128/exp", "1x4x2g32"];
+            for s in all.iter().enumerate().filter(|(i, _)| which == 0 || (i + which) % 3 == 0).map(|(_, s)| s.parse::<Reads>().unwrap()) {
+                if !serves_mixer(&s, low) || mixer_memory(&s) > limits.max_compute_workgroup_storage_size as usize || s.group > limits.max_compute_invocations_per_workgroup.min(limits.max_compute_workgroup_size_x) as usize {
+                    continue;
+                }
+                let h = gpu.storage((count * d * 4) as u64);
+                let [t, y, z] = mixer_grid(s, d);
+                let got = run(&gpu, &gpu.kernel_as(&mixer_up(kq, low, s), &constants, false), &[&pos, &w_b, &a_b, &h, &n_b], (count.div_ceil(t as usize) as u32, y, z), &h, count * d);
+                if got != want {
+                    other.push(format!("{kq:?} at {s}: {} of {} words", differing(&got, &want), got.len()));
+                }
+            }
+        }
+        assert!(other.is_empty(), "not the bits of the product and of combine:\n{}", other.join("\n"));
     }
 }

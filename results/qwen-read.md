@@ -4243,3 +4243,345 @@ long pieces' bits are then others than today's: off.
 (the convolution of a long piece and the delta rule's walk and prep run there too, in the same order of their sums;
 their speed there is not measured); the kernels' shapes in the card's tune (the placed kernels and the experts' are this
 card's measured choices).
+
+## What a read waits for beside its kernels: a pair's uses, a first piece's moves and rows, and what RAM holds after a load (2026-12-20)
+
+UD-IQ4_XS, the variables of "The four sections of 2026-12-19 together" (`KEYHOLE_TUNED=0`), main's engine of 2026-12-20
+(release 0.1.21's kernels) against the builds of this section, back to back in one rig job a pair; every speed one run.
+Besides the long read (100,000 tokens at 131,072) and the app's configuration (50,000 session-shaped tokens at 262,144),
+three shorter reads, each a process's first: the first 16,384 tokens of the long prompt at 32,768 (`engine/fixtures/qwen-long-16k.bin`,
+what Measure this PC reads), the code prompt's 1,354 tokens as one piece, and a tool's result in pieces of 300.
+
+```
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin $C/lead/p100k.bin --tokens 2 --ctx 131072 --ram-gb 16 --head $HEAD4Q --draft 8          # the long read
+env $ENV KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 $E run $MUX $C4/warm-wiki-1200.bin chat5.bin --tokens 2 --ctx 262144 --ram-gb 14 --head $HEAD4Q --draft 8   # the app's configuration
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin $F/qwen-long-16k.bin --tokens 2 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8          # 16,384 tokens
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 32 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8      # the code prompt
+env $ENV $E run $MUX $C4/warm-wiki-1200.bin $C4/wiki-1200.bin --tokens 32 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8 --batch 300  # pieces of 300
+```
+
+**In short:**
+- **Where the time goes now.** The long read at 1,870.07 tok/s (0.535 ms a token; 5,525 experts in VRAM). Of the GPU's
+  queue (timed, 53.63 s of 54.7): the layers up to their picks 0.366 ms a token (the fixed products 0.244 with the
+  shared expert's, the attention 0.046, the norms and write-backs 0.029, the delta rule 0.022, the indexer 0.014, the
+  router 0.007), the experts by expert 0.101, the picks and h′ copied back 0.013, idle for a submission 0.017, idle for
+  the CPU's sum 0.008. Between two pairs the GPU did nothing for 18 to 20 ms of a pair's 2.16 s, while the main thread
+  counted the pair's uses.
+- **A process's first read waits for the drive, not for its kernels.** The load puts in RAM the experts the warm-up used
+  lately (some 830 of the 4,047 that VRAM lacks at a context of 32,768) and the copies of VRAM's that it read on their
+  way; the others come from the drive when the prompt first picks them. The code prompt's 1,354 tokens took 1.30 s, of
+  which the GPU computed 0.58: a layer of 32.3 ms held 14.5 of kernels, 7.7 waiting for one thread to pack the 34
+  experts the piece moved into VRAM, 2.3 for their copies, 2.4 for the drive to read them, and its CPU's experts waited
+  6.0 ms for the drive; the n-gram layer's rows kept the GPU idle 103 ms more. The first pair of the long read took 76.6
+  ms a layer where the pairs after it took 54.2.
+- **Three changes, each with the same numbers as before** (the pinned read below): a pair's uses counted a layer's
+  experts a task of the pool's (18 to 20 ms a pair become 2.6 to 2.8; `KEYHOLE_TOUCH=alone`: as before); a chunk of
+  four moved experts or more packed by four threads (`KEYHOLE_MOVES_PACKERS=1`: as before); a run's n-gram rows read in
+  the file's order (`KEYHOLE_ROWS_SORT=0`: as before).
+- **A switch, off: `KEYHOLE_RAM_FILL=1`** reads every expert VRAM lacks into RAM behind the load (a server does not
+  wait for them; `run` does, before its prompt's time begins: 3,214 experts in 1.21 s). With it and `KEYHOLE_VRAM_CPU=0`
+  the code prompt read at 1,395, 1,386 and 1,231 tok/s for 1,010, 879 and 893, the 16,384 tokens at 1,864.67 and 1,851.99
+  for 1,772.15 and 1,794.48, the long read at 1,878.94 and 1,864.66 for 1,846.25 and 1,844.41.
+- **Why it is off.** In a long piece the CPU takes some of VRAM's experts where it would otherwise idle, those RAM holds
+  copies of (`scratch_choice`; AVX-512 only), and the CPU and the GPU round an expert's sums differently. So a long
+  read's numbers follow from what RAM holds: with RAM filled alone, the pinned read's logits are others than before (the
+  same 16 tokens written, each one's most likely token the same, the worst KL divergence 4.3e-3). With `KEYHOLE_VRAM_CPU=0`
+  they are others too, by as much (3.2e-3), and then the same with RAM filled or not, bit for bit: what RAM holds no
+  longer reaches them. The loan itself no longer pays here since release 0.1.21's experts' kernel: without it the long
+  read went at 1,866.99 and 1,860.04 tok/s for 1,846.66 and 1,855.06 with it.
+
+- **A second switch, off: `KEYHOLE_MMA_UP=0`** keeps a long piece's up products of the mixers (8,192 rows of 256
+  weights, Q6_K) on the batch's kernel, off the matrix units: 21.0 us a position of the 16,384 tokens for the units'
+  26.3, and the read at 1,893.21 and 1,798.61 tok/s for 1,862.48 and 1,774.69 (one job, alternating, the first pair of
+  runs then the second). A product of so few weights a row is better off the units. Off because a long piece's bits are
+  then a step's for that product, not the units' (the pinned read below: the same tokens, the worst KL 4.3e-3).
+
+### Where the time goes
+
+`KEYHOLE_TIMES=2 KEYHOLE_TIMELINE=20`, the GPU's queue in its order summed over a read's pairs, ms a token (the long
+read timed at 1,826.80 tok/s, the app's configuration at 1,821.69, the 16,384 tokens at 1,850.58):
+
+| part | the long read | the app's configuration | 16,384 tokens |
+|---|---|---|---|
+| a piece's layer up to its picks | 0.3655 | 0.3502 | 0.3483 |
+| the experts by expert | 0.1010 | 0.1003 | 0.1047 |
+| the shared expert and VRAM's by position | 0.0194 | 0.0192 | 0.0193 |
+| the picks and h′ copied back | 0.0128 | 0.0128 | 0.0128 |
+| idle for a submission | 0.0169 | 0.0157 | 0.0262 |
+| idle for the CPU's sum | 0.0083 | 0.0157 | 0.0155 |
+| the scratch | 0.0077 | 0.0208 | 0 |
+| the experts' tables, the CPU's sums copied in | 0.0047 | 0.0048 | 0.0041 |
+
+Kernel by kernel (`KEYHOLE_TIMES=3`, the long read, us a position of the layers up to their picks and the shared
+expert, 386.55 in all): Q8_0 products 128.82 (five kernels: 44.63, 39.40, 24.31, 13.21, 5.71), Q5_K products 105.28 (one
+kernel), the attention 46.21, the norms and write-backs 29.21 (`combine` 13.16, `after_moe` 8.16, `after_mixer` 6.66),
+Q6_K products 26.50, the delta rule 21.66 (11.62, 7.04, 3.00), the indexer 14.22 (its long scores 10.01), the router
+7.35, the convolution 3.44, BF16 products 3.21, the picks 0.64. On the 16,384 tokens 368.60 in all, the attention 39.23
+and the indexer 5.13.
+
+The queue's order in a pair is X's layer up to its picks, Y's experts of the layer before, Y's layer, X's experts, X's
+next layer: a piece's experts follow the other piece's layer. In the middle of the long read the CPU is ahead of the
+GPU: it waits some 9.8 ms of a piece's layer for the picks, and its sum is there some 14 ms before the GPU reaches it.
+Outside its layers a pair of 4,096 positions spent (the long read, mean of the pairs after the first) 19.7 ms counting
+its uses and 3.1 ms waiting for its n-gram rows. The 17.9 ms that `KEYHOLE_TIMES` prints for making room where the
+context's keys reach (some 100 experts leave VRAM and 99 move to the slots they free) are the queue's work before it,
+which that line waits for; the moves themselves take a millisecond or two (below).
+
+`KEYHOLE_SUBMITS=1` (new): `run` says how often each place submitted work to the GPU. The 16,384 tokens: 1,941
+submissions, six a piece's layer (the layer up to its picks, the shared and VRAM experts, two rounds by expert, the
+card kept busy, the mark the moves' copies wait for).
+
+### The three changes
+
+- **A pair's uses a layer's experts a task** (`qwen4/batch.rs` `pieces_touch`, `store/slots.rs` `touch_run`, `tiers.rs`
+  `Recent::tokens`, `WorthRun`). After each piece or pair the main thread counted every position's experts as used, in
+  the store and in the counts the moves go by, a position at a time, fading 10,240 counts a position. An expert's
+  numbers follow from its own uses alone, so each layer's experts are counted by a task of the pool's in the positions'
+  order. `KEYHOLE_TOUCH=check` counts both ways in a read and holds every number of the one against the other's (a
+  read of 16,384 tokens: the same); two tests do so on made-up routing. 18.4 to 21.8 ms a pair became 2.6 to 2.8. The
+  long read, this build first then main's, and the other order: 1,857.34 then 1,845.71, and 1,839.54 then 1,849.08.
+- **A chunk of moved experts packed over threads** (`qwen4/moves.rs`). The thread that gives a long piece's moves to
+  the copy engine packed them one after another, some 0.23 ms an expert. A chunk of four or more is packed by four
+  threads started for it (eight packed no faster): the code prompt's 308 ms of packing became 120 to 123, and it read at
+  1,052.19, 1,053.40 and 1,050.92 tok/s for 991.92 and 1,033.37 (one job, alternating). With RAM filled (below), where the
+  packing is more of what is left: 1,296.10 and 1,310.53 for 1,187.20 and 1,120.84, the 16,384 tokens 1,921.08 for 1,873.45.
+- **The n-gram rows in the file's order** (`qwen4/rows.rs` `publish`). A run's 16 rows a token are scattered over the
+  table by their hashes and were read in the tokens' order. Taken in the file's order, the code prompt's 15,942 reads
+  were done 96.6, 99.4 and 104.3 ms after they were asked for, for 124.3, 124.7 and 200.2 (one job, alternating; with RAM
+  filled), and the prompt read at 1,415.78, 1,425.39 and 1,432.16 tok/s for 1,288.24, 1,388.30 and 1,390.05. With the
+  drive idle beside them they still took 97 ms and more: some 165,000 reads a second, where the same drive gives 250,000
+  and more to reads of one small region. By reader threads, in the file's order (two runs each but the first and
+  last): 16, 231 ms; 32, 238 and 249; 64, 102 and 165; 128, 96 and 122; 256, 146. The 64 stay.
+
+### RAM after a load, and the CPU's loan of VRAM's experts
+
+`KEYHOLE_RAM_FILL=1` (`qwen4/room.rs` `ram_fill`): where RAM has room for every expert VRAM does not hold and the mode
+waits for the drive, the end of the load asks the store for those RAM lacks; they take its empty slots and then those
+of the copies of VRAM's experts read first. `chat` and `serve` do not wait for them; `run` does, before it starts its
+prompt's clock. One job each, the switch with `KEYHOLE_VRAM_CPU=0` first, then neither, alternating:
+
+| read | with both | with neither |
+|---|---|---|
+| the code prompt | 1,395.00, 1,385.99, 1,231.28 | 1,010.48, 879.27, 892.69 |
+| 16,384 tokens | 1,864.67, 1,851.99 | 1,772.15, 1,794.48 |
+| the long read (both orders) | 1,878.94, 1,864.66 | 1,846.25, 1,844.41 |
+| pieces of 300 | 1,068.54 | 1,059.92 |
+
+The code prompt's layer then took 23.7 ms for 32.4: the moves' reads 0.1 ms in all for 94 to 224, the CPU's experts
+waiting for the drive 0.4 ms a layer for 6.0 to 9.1, and the next layer's guesses left out at every layer (RAM holds
+every expert they could ask for).
+
+**The pinned read** (the first 8,830 tokens of the long prompt at `--ctx 32768 --vram-gb 9 --ram-gb 16`, 16 tokens
+written, every logit kept with `--save`; 15,927,876 bytes, the first 16 hex digits of the file's SHA-256):
+
+| engine | hash |
+|---|---|
+| main's of 2026-12-20, and this section's build | `528bd5ccac503d7e` |
+| this build with `KEYHOLE_VRAM_CPU=0` | `0ed29de3f3e99132` |
+| with `KEYHOLE_VRAM_CPU=0 KEYHOLE_RAM_FILL=1` | `0ed29de3f3e99132` |
+| with `KEYHOLE_RAM_FILL=1` alone | `d196565750c0250c` |
+| with `KEYHOLE_MMA_UP=0` alone | `8a6ed4b3c681ccc6` |
+| with `KEYHOLE_MMA_UP=0 KEYHOLE_VRAM_CPU=0 KEYHOLE_RAM_FILL=1` | `bef2f694b021c883` |
+
+All six wrote the same 16 tokens, and each token's most likely one is the same in all. Against the first, over the 16
+tokens: without the loan the worst KL divergence is 3.2e-3 and a token's probability moves by 0.024 at most; with RAM
+filled alone 4.3e-3 and 0.017; with the mixers' up products off the units 4.3e-3 and 0.017; with all three switches
+6.0e-3 and 0.022. A long piece's routers pick eight of 256 experts, and a sum rounded otherwise changes a
+pick where two are nearly equal: that is what carries a rounding to the logits.
+
+### Measured, not kept
+
+- **The short runs' fused kernel for a long piece's mixers.** A step and a run of up to eight positions make a mixer's
+  low-rank step, up product and output in one kernel (`kquant_wide::mixer_up_for`), which saves the output's own kernel
+  (`combine`, 13.2 us a position). Given to the long pieces in the shape of the runs of eight, with the three kernels
+  it stands in for left out: the up products 147.30 us a position for the units' 26.25 and the batch kernel's 21.0, and
+  the 16,384 tokens at 1,618.46, 1,624.43 and 1,549.49 tok/s for 1,800.66 in the same job; the norms and write-backs
+  15.91 us a position for 29.27, as `combine` no longer ran. That shape holds the positions' inputs in workgroup memory;
+  a long piece would need a kernel of its own for it, not built.
+- **The mark in the next layer's submission.** The word the queue writes after a piece's layer's experts, which the
+  moves' copies wait for, went into the next layer's submission: 1,629 submissions for 1,941 on the 16,384 tokens, and
+  the pairs after the first took 52.03 and 52.07 ms a layer for 52.10 and 52.17. A submission's boundary costs under
+  0.05 ms; the 0.1 to 0.15 ms between two parts in `KEYHOLE_TIMELINE`'s lines are its own clocks' submissions.
+- **The experts that stay where the keys' room grows, moved by one copy.** Each goes from its slot to a free one by two
+  of wgpu's copies through a second buffer. Written as one raw copy command within the buffer for all of a buffer's
+  moves, the line "the context's keys reach slot ..." said 19.3, 17.4 and 16.7 ms for 19.2, 18.5 and 16.3 (the 16,384
+  tokens' three pairs after the first): its time is the wait for what the queue was given before. The first pair's 40
+  moves, with nothing before them in the queue: 1.4 ms and 1.5.
+- **The large Q5_K product's limbs made once**, priced again on release 0.1.21's kernels (`KBENCH_PLACED="own;128,32,2,2/1+m"
+  kbench mma placed $MUX 5`): 6.490 ms a layer at 2,048 positions for 6.629, 0.4% of a read. The fixed products of a
+  layer: 5.715 us a position as the engine takes them.
+- **The attention's scores by a thread a key** (`kbench attnscores DIR 5 each key1x256 ... key64x256`, new, on the long
+  read's last piece as `kbench attn` takes it; into a buffer of 222.6 MB): a thread one key and its key head's eight
+  query heads' sums, the queries at addresses the same in every thread (the driver reads them into scalar registers:
+  44 registers a thread for the kernel's 217). With 1, 2, 4, 8, 16, 32 and 64 dimensions asked for at a time: 46 to 49,
+  18 to 20, 13 to 14, 7.2 to 7.4, 7.0 to 7.4, 7.1 and 6.6 to 6.7 ms (the last with 122,661 of 55,655,936 words others than
+  the kernel's), every other form with every word; the short runs' kernel, a thread a score: 11.3. The scores take 4.33
+  ms inside the long piece's kernel. A position's two key heads read 4 MB of keys, 7 GB a layer of this piece: with more
+  workgroups at work at once, fewer of those bytes are still in the card's caches when the next position asks for them.
+
+### The bits
+
+The gates of CONTRIBUTING.md on this section's build: UD-IQ4_XS `ccedd55e2892fec9` a token at a time and with `--batch
+46`, UD-Q5_K_M `bca5f6ec7b18dfa3` with `--batch 46`. `cargo test`: 312 and 13 passed, 0 failed, 1 ignored. The pinned read
+as above.
+
+### Not done, not checked
+
+- The other files, NVIDIA, Linux and reads past 100,000 positions with this build; the app's own first request after a
+  start (it reads as `run`'s first, by the same code; not timed in the app).
+- `KEYHOLE_RAM_FILL` where RAM has no room for every expert VRAM lacks (the larger files at a long context): it reads
+  nothing there. Never waiting it reads nothing either, as a pick's stand-in follows from what RAM holds.
+- The 0.65 ms a piece's layer of h′ copied to RAM at the link's rate; the n-gram rows' wait of a request's first piece
+  (55 to 65 ms of the code prompt with all of the above).
+
+## A mixer's up product and its output in one kernel, on the matrix units and off them (2026-12-20)
+
+UD-IQ4_XS, the variables and the reads of the section before (`KEYHOLE_TUNED=0`). Each read is this section's build
+against itself with `KEYHOLE_UP_FUSED=0`, which keeps the kernels as they were, in alternation in one rig job; every
+speed is one run. The kernels alone:
+
+```
+$K uplong $MUX 5                                  # a piece of 2,048 positions: the two kernels and the two in one, 18 shapes
+$K uplong $MUX 5 1x2x16g128 1x2x16g256            # the shapes named alone; KBENCH_UP_WHERE=1 says where words differ
+KBENCH_COUNT=150 $K uplong $MUX 7 1x2x16g128      # a shorter piece (also 300 and 46)
+```
+
+**In short:**
+- **What changed.** A layer has two mixers, and for a piece of a prompt each ends in three kernels: the low-rank step,
+  the up product g = W_u a (8,192 rows of 256 weights, Q6_K in this file: a row for each of the four streams of each of
+  2,048 elements), and `combine`, which makes the mixer's output of each element, h = (1/4) Σ_s n_s σ(g_s). For a piece
+  of 2,048 positions g is 67 MB that one kernel writes and the next reads again. The product's kernel now makes the
+  output itself: the threads that hold an element's four rows add its four streams as `combine` does, and g never
+  leaves their registers. There are two such kernels. One is on the matrix units (`mma::placed::mixer`), for the pieces
+  the units take, of 512 positions or more. The other is in the shader language (`kquant_reads::mixer_up`), for shorter
+  pieces of 128 positions or more, and for every long piece where the units do not take the product.
+- **The numbers are the same.** Each kernel writes every word that the product's kernel and `combine` write (4,194,304
+  words of a piece, each of the two), the pinned read has the hash it had, and the gates print what they printed.
+- **The reads.** The 16,384 tokens at 1,914.26 and 1,907.77 tok/s for 1,876.09 and 1,873.83; the long read at 1,898.55 and
+  1,891.75 for 1,875.91 and 1,870.02; the app's configuration at 1,882.22, 1,875.88 and 1,858.55 for 1,844.13, 1,810.46
+  and 1,810.72. Pieces of 150 and 300, the code prompt and writing as they were.
+- **`KEYHOLE_UP_FUSED=0`**: the product's kernel and `combine`, as before.
+
+### The two kernels
+
+`kbench uplong` on `blk.20.hc_attn_up` (Q6_K, 8,192 x 256), a piece of 2,048 positions, the median of 5 rounds in
+alternation; a read's 80 such products a position are the last column.
+
+| | ms a piece | us a position of a read |
+|---|---|---|
+| off the units: the product (`q6k@256=1x2x16g128`), then `combine` | 0.803 | 31.36 |
+| the product alone | 0.500 | 19.54 |
+| `combine` alone | 0.308 | 12.03 |
+| the two in one, `1x2x16g128` | 0.480 | 18.75 |
+| on the units: the product (64 rows by 32 positions), then `combine` | 0.955 | 37.29 |
+| the product alone | 0.617 | 24.09 |
+| the two in one | 0.636 | 24.85 |
+
+The shader's kernel is the read's product kernel of a thread a row (`kquant_reads::product`), with a thread's rows a
+stream apart, so that a thread holds rows of one element. In `1x2x16g128` a thread takes two of an element's four rows
+and 16 positions, as the product's does; the element's second thread puts its two gates of each position into workgroup
+memory, and the first adds the four streams. The units' kernel is the placed kernel (`mma::placed::product`) with each
+tile of 16 rows made of four elements' rows of the four streams: a thread of a subgroup holds the sums of rows 4 j + g
+of a tile, which are then the four streams of its element, and it adds them where the product's kernel wrote them out.
+A row's sums do not depend on the rows beside it in a tile, so they are the product's. The low-rank step keeps its own
+kernel: its input would have to be made again by every thread.
+
+The other shapes of the shader's kernel, ms a piece of 2,048 positions and the registers a thread takes: `1x2x16g256`
+0.482 (183), `1x2x16` 0.533 (184), `1x2x16g128/exp` 0.507 (184), `1x2x16g128/ahead` 0.529 (203), `1x1x16g256` 0.508 (102),
+`1x1x16g128` 0.535 (102), `1x1x32g128` 0.568 (162), `1x1x32g256` 0.586 (162), `1x4x8g128` 0.824 (230), `1x2x8g128` 0.854
+(119), `1x4x8` 0.881 (230), `1x4x16g128` 0.881 (256), `1x2x8` 0.902 (119), `1x4x4` 1.253 (143), `1x4x4g128` 1.338 (144).
+With all four rows of an element to a thread no workgroup memory is needed, but each weight then serves 8 positions
+where it served 16, and the kernel takes longer than the two it stands in for.
+
+Shorter pieces, ms (the median of 7 rounds):
+
+| positions | off the units: the two | in one | on the units: the two | in one |
+|---|---|---|---|---|
+| 46 | 0.027 | 0.031 | 0.030 | 0.029 |
+| 150 | 0.058 | 0.049 | 0.066 | 0.057 |
+| 300 | 0.097 | 0.087 | 0.119 | 0.103 |
+
+So the shader's kernel takes pieces of 128 positions or more (`qwen4/quants.rs` `MIXED_FROM`), and shorter ones keep
+the two kernels.
+
+A load takes the shader's kernel where its read shape for the product's rows is of a thread a row (AMD's cards' set;
+NVIDIA's has four threads a row there, and keeps the two kernels), and the units' where the placed kernels take the
+product. At the load each is run for 16 positions on the model's own matrix beside the product's kernel and `combine`
+(`qwen4/open.rs` `fused_same`): a kernel that writes another word on a card or with a driver is left out, with a line
+that says so.
+
+### The bits
+
+- `kbench uplong`: every word of the piece's output, 4,194,304, the two kernels', for each of the two kernels in one.
+  The units' and the batch's products differ in 1,735,405 of those words, which is why `KEYHOLE_MMA_UP=0` is a switch.
+- The sum of the four streams is written as four fused multiply-adds from zero, which is what the driver makes of
+  `combine`'s `sum += gate * n`. Written as `combine` has it, the shader's kernel gave other words at the first
+  position of every workgroup's positions, and only there, where a thread computes two or four of the gates itself:
+  51,573 words in `1x2x16g128`, 271,644 in `1x4x8g128`, 543,998 in `1x4x4`, each a last bit; none where a thread
+  computes one gate.
+- The pinned read (the section before): `528bd5ccac503d7e` with this build, with `KEYHOLE_UP_FUSED=0`, and with main's
+  engine; `8a6ed4b3c681ccc6` with `KEYHOLE_MMA_UP=0`, as before. The same read in pieces of 300 (`--batch 300`, where
+  every piece takes the shader's kernel): `b7e12352d579a7dc` with this build, twice, and with `KEYHOLE_UP_FUSED=0`.
+- The words of the 864 placed kernels a product can take (Qwen4-35B-A3B's nine products, six packings, four shapes,
+  one and two stages of workgroup memory) are those of the code before: one hash of them all, pinned by a test
+  (`mma::tests::placed_words_as_before`). A tune's entries are hashed from those words.
+- The gates of CONTRIBUTING.md: UD-IQ4_XS `ccedd55e2892fec9` a token at a time and with `--batch 46`, UD-Q5_K_M
+  `bca5f6ec7b18dfa3` with `--batch 46`. `cargo test`: 314 and 13 passed, 0 failed, 1 ignored; the new tests hold the
+  shader's kernel to the two kernels' words in Q4_K, Q5_K, Q6_K and IQ4_XS, in eight shapes, for a run that ends inside
+  a workgroup's positions and streams that end inside its elements.
+
+### The reads
+
+Kernel by kernel (`KEYHOLE_TIMES=3`), us a position of the layers up to their picks:
+
+| | this build | `KEYHOLE_UP_FUSED=0` |
+|---|---|---|
+| the 16,384 tokens, all | 357.17 | 368.25 |
+| its Q6_K products | 26.99 | 26.27 |
+| its `combine` | none | 13.13 |
+| the long read, all | 374.07 | 386.69 |
+| its Q6_K products | 27.12 | 26.55 |
+| its `combine` | none | 13.10 |
+
+The reads, tok/s, in the order they ran:
+
+| read | this build | `KEYHOLE_UP_FUSED=0` |
+|---|---|---|
+| 16,384 tokens (one job) | 1,914.26, 1,907.77 | 1,876.09, 1,873.83 |
+| the long read (four jobs, a pair each) | 1,888.11, 1,876.81, 1,898.55, 1,891.75 | 1,871.44, 1,866.70, 1,875.91, 1,870.02 |
+| the app's configuration (two jobs) | 1,882.22, 1,875.88, 1,858.55 | 1,844.13, 1,810.46, 1,810.72 |
+| pieces of 300 | 1,077.48, 1,080.22 | 1,071.20, 1,080.02 |
+| pieces of 150 | 939.35, 948.99, 948.07, 944.40 | 943.62, 946.25, 942.23, 939.27 |
+| the code prompt | 949.69, 962.20 | 942.43, 1,016.41 |
+| 3,000 tokens written after it | 268.28, 267.14 | 271.17, 267.17 |
+
+The long read's last two pairs and the pieces of 150 are of the build as it is; the others of a build whose shader's
+kernel took every piece past the short runs, which is the same for pieces of 128 positions and more. The long read
+gains less than its kernels' 12.6 us a position would give (0.535 ms a token: 2.3%): 1.0% over the four pairs. With the
+queue's parts timed (`KEYHOLE_TIMES=2 KEYHOLE_TIMELINE=20`) it has the whole of it: 1,899.47 tok/s for 1,852.06, the
+layers up to their picks 0.3525 ms a token for 0.3656 and every other part of the queue the same to 0.2 us. What holds
+the rest without the clocks was not found. It is not the price the balance of a piece's experts gives the GPU's layers
+(`scratch_choice`), which is now 1.1 us a position above what they take: with `KEYHOLE_BALANCE_UP=0.0077` the long read
+went at 1,906.69 and 1,898.80 tok/s for 1,909.00 and 1,895.95.
+
+With `KEYHOLE_MMA_UP=0` (the bits then others, as the section before has it) the shader's kernel takes the long pieces
+too: the 16,384 tokens at 1,928.30 tok/s for 1,906.81 with the units (a job's first two runs; its later three were
+slower whatever they ran, 1,828.88, 1,780.02 and 1,780.91), the long read at 1,912.09 for 1,887.96.
+
+### Not done, not checked
+
+- NVIDIA's cards and Linux: no such kernel runs there yet. NVIDIA's read shape for these rows has four threads a row,
+  and its matrix units take other kernels than the placed ones.
+- The files whose mixers' up products are Q8_0 (UD-Q5_K_M, the 8-bit file): their long pieces keep the product's
+  kernel on the units and `combine`. The placed kernel has Q8_0 too; a mixer's kernel of it was not built.
+- The load's check on another card or driver: here both kernels pass it, so the line it prints where one fails has
+  not been seen.
+- A load with two sets of shapes (`engine tune`'s verdict) with these kernels.
+- Reads past 100,000 positions, and the other files, with this build.
+- The attention by tiles of positions that share their blocks' reads ("Where the attention's time goes", 2026-12-19) was
+  priced again from that section's numbers and not built. With every position on the same 512 blocks the kernel took
+  5.93 to 6.11 ms a layer of the piece for 7.15 to 7.33: 1.2 ms where no block is read twice. A tile of 8 neighbours
+  reads 181 distinct blocks a position for 512, a tile of 4 251, so such a kernel leaves out a half to two thirds of the
+  reads and could gain 0.6 to 0.8 ms of the 7.2 at most, before what the tile's own work costs; each position's
+  queries are read as often as now, and those reads alone hold the scores at 3.75 to 3.97 ms of their 4.33 to 4.41.
+  That is 3.5 to 4.7 us a token of 527 over the ten attention layers, for the largest rewrite left.

@@ -15,6 +15,26 @@
 
 ### The engine (`engine/`)
 
+- **A prompt's read waits less beside its kernels.** After each pair of pieces the engine counted the experts every
+  position used, a position at a time on one thread, the card idle: 18 to 20 ms of a pair's 2.16 s. Each layer's
+  experts are now counted by a task of the pool's (2.6 to 2.8 ms, every number the same). A read's first pieces move
+  some 30 experts a layer into VRAM, and one thread packed them: four do now. A run's n-gram rows are read in the
+  file's order, whatever order its tokens ask for them in (the code prompt's 15,942 reads in 97 to 104 ms for 124 to
+  200). The long read as it was within a percent (1,857 and 1,849 tok/s for 1,846 and 1,840 with the first change);
+  the code prompt 1,052 tok/s for 992 and 1,033 with the second
+  ([results/qwen-read.md](results/qwen-read.md#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)).
+- **A prompt's pieces make a mixer's output in the kernel of its up product.** Each of a layer's two mixers ended, for
+  a piece of a prompt, in a product of 8,192 rows and a kernel that read those rows again to make the mixer's output:
+  67 MB written and read again for a piece of 2,048 positions. Where the up product is a K-quant's (UD-IQ4_XS), the
+  product's kernel now makes the output itself, on the card's matrix units for the long pieces and in a kernel of the
+  shader language for shorter ones of 128 positions or more, every word the same (the load checks that on the card, and
+  keeps the two kernels where one differs). On an RX 7900 GRE: a read of 16,384 tokens at 1,914 and 1,908 tok/s for
+  1,876 and 1,874, the read of 100,000 at 1,899 and 1,892 for 1,876 and 1,870, 50,000 tokens at a context of 262,144 at
+  1,882, 1,876 and 1,859 for 1,844, 1,810 and 1,811. `KEYHOLE_UP_FUSED=0`: as before
+  ([results/qwen-read.md](results/qwen-read.md#a-mixers-up-product-and-its-output-in-one-kernel-on-the-matrix-units-and-off-them-2026-12-20)).
+- **`KEYHOLE_RAM_FILL=1`, off by default: every expert VRAM lacks is read into RAM behind the load.** A process's
+  first read otherwise waits for the drive at each expert the warm-up did not use. It is off because a long read's
+  numbers then follow other copies in RAM than before (the record says how, and what `KEYHOLE_VRAM_CPU=0` changes).
 - **Tune's check of the bits compares the model alone.** The check's reply is written a token at a step with no drafts,
   and its runs compare the model's numbers and the tokens written, which are all of the output. The drafting head's
   guesses only choose what a pass checks: on an RX 9070 XT with a fine-tune's file, the guesses at one place differed

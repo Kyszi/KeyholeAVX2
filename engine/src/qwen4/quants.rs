@@ -136,6 +136,46 @@ pub(super) fn kmixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'stat
     set.step.fused(&crate::step_shapes::name_of(kind, 4 * d, low, true), |shape: kw::Dense| (make(products_of(kind), (kw::mixer_up_for(kind, low, shape), constants.clone())), shape.elements(d)))
 }
 
+/// The fewest positions of a piece that the shader's kernel of a mixer's up product and output in one takes (`KMixed`):
+/// shorter pieces keep the two kernels. On an RX 7900 GRE with UD-IQ4_XS's hc_attn_up (`kbench uplong`, KBENCH_COUNT)
+/// a piece of 46 positions took it 0.031 ms for the two kernels' 0.027, one of 150 0.049 for 0.058, one of 300 0.087 for
+/// 0.097.
+pub(super) const MIXED_FROM: usize = 128;
+
+/// The kernels that compute a mixer's up product and its output in one for a batch's pieces (`kmixer_long`), each with
+/// its grid as a product's runs give theirs: the shader's (kquant_reads::mixer_up), for the pieces of MIXED_FROM
+/// positions or more that the matrix units do not take, and the units' (mma::placed::mixer), for those they do.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) struct KMixed {
+    pub(super) batch: Option<(usize, [u32; 3])>,
+    pub(super) units: Option<(usize, [u32; 3])>,
+}
+
+/// A batch's pieces' kernels of a mixer's up product in `kind` and its output in one, which stand in for the product's
+/// kernel and `combine` (the low-rank step keeps its own kernel): the shader's where the set's read shape for the
+/// product's rows is of a thread a row (kquant_reads::serves_mixer; AMD's cards' `q6k@256=1x2x16g128`), in that shape;
+/// and with `units` (the product's long pieces are on the matrix units) the units' where the placed kernels have one
+/// (mma::mixer_in). Each writes the words the two kernels write, which the load checks on the card (open.rs
+/// `fused_same`). On an RX 7900 GRE with UD-IQ4_XS's hc_attn_up, a piece of 2,048 positions (`kbench uplong`): 0.480 ms
+/// for the product's 0.500 and combine's 0.308 off the units, 0.636 for 0.617 and 0.308 on them.
+/// KEYHOLE_UP_FUSED=0: neither, the two kernels as before (to compare).
+pub(super) fn kmixer_long(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, d: usize, low: usize, units: bool, limits: &wgpu::Limits) -> KMixed {
+    if std::env::var_os("KEYHOLE_UP_FUSED").is_some_and(|v| v == "0") {
+        return KMixed::default();
+    }
+    let name = products_of(kind);
+    let runs = |s: &reads::Reads| reads::serves_mixer(s, low) && reads::mixer_memory(s) <= limits.max_compute_workgroup_storage_size as usize && s.group <= limits.max_compute_invocations_per_workgroup.min(limits.max_compute_workgroup_size_x) as usize;
+    let batch = reads::product_shape(set.read.as_ref(), reads::name_of(kind), low).filter(runs).map(|shape| {
+        let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 256) as f64), ("D", d as f64)];
+        (make(name, (reads::mixer_up(kind, low, shape), constants)), reads::mixer_grid(shape, d))
+    });
+    let units = units.then(|| crate::mma::mixer_in(&set.placed, crate::mma::Codes::of(kind), 4 * d, low)).flatten().map(|(marker, shape)| {
+        let tiles = (4 * d).div_ceil(shape.rt as usize);
+        (make(name, (marker, vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
+    });
+    KMixed { batch, units }
+}
+
 /// The packing of a tensor of the model's file, if it is one of these. Such a tensor loads as
 /// kquant_kernels::pack lays it out (open.rs `load`).
 pub(super) fn kind_of(g: &Gguf, name: &str) -> Option<Kq> {

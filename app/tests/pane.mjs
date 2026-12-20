@@ -605,8 +605,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
             fs.writeFileSync("site/dist/index.html", `<!doctype html><link rel="stylesheet" href="/_astro/site.css"><h1>Built</h1>`);
             fake.script.push({ blocks: [{ name: "Show", input: { path: "site/dist/index.html" } }] }, { blocks: [{ text: "There." }] });
             await say("Show the built page");
-            await page.until(`/^The page names \\/_astro\\/site\\.css from its site's root/.test(document.querySelector(".preview-servers:not([hidden]) p")?.textContent ?? "") && document.querySelector(".preview-servers [data-name=server-start]")`,
-                "the bar of servers for a built page, with the offer to start its dev script");
+            await page.until(`/^The page names \\/_astro\\/site\\.css from its site's root/.test(document.querySelector(".preview-servers:not([hidden]) p")?.textContent ?? "") && document.querySelector(".preview-servers [data-name=server-start]") && document.querySelector(".console-count .num")?.textContent === "1 error"`,
+                "the bar of servers for a built page, with the offer to start its dev script, the file it could not load counted");
             assert.deepStrictEqual(await page.run(`[document.querySelector("[data-name=server-start]").textContent, document.querySelector("[data-name=servers]").getAttribute("aria-pressed"), document.querySelector(".console-count .num").textContent]`),
                 ["Start npm run dev", "true", "1 error"]);
             await page.shot("preview-built-dark-1240");

@@ -81,6 +81,9 @@
 //!   kbench xpeak | xtile                the card's pace of fused multiply-adds in the experts' form (xmany.rs)
 //!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
 //!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
+//!   kbench attnscores DIR [ROUNDS] [FORMS...]   that attention's scores alone, into a buffer, by form: each, keyUxW (attn.rs)
+//!   kbench uplong MODEL [ROUNDS] [SHAPE ...]   a long piece's up product of a mixer and its output in one kernel against the two it stands for (uplong.rs)
+//!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
 //!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs)
 //!   kbench stats                        what the driver counts of the K-quants' and Q8_0's kernels as it compiled them (isa.rs)
@@ -230,6 +233,10 @@ mod step;
 #[cfg(windows)]
 mod warm;
 #[cfg(windows)]
+mod bfrows;
+#[cfg(windows)]
+mod uplong;
+#[cfg(windows)]
 mod xmany;
 #[cfg(windows)]
 mod watch;
@@ -335,6 +342,9 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "placed") => units::placed(std::path::Path::new(&args[2]), num(3, 5)),
         Some("walk") => walk::walk(num(1, 2048), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("attn") => attn::attn(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("attnscores") => attn::scores(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("uplong") => uplong::uplong(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("bfrows") => bfrows::bfrows(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("isa") => isa::isa(&args[1..]),
         Some("stats") => isa::stats(),
         Some("isascan") => isa::scan(std::path::Path::new(&args[1])),

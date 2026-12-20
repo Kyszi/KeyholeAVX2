@@ -13,6 +13,7 @@ pub const LEAD: f32 = 2.0;
 
 /// How much each expert has been used lately: each use counts 1 when it happens and half as
 /// much every HALF tokens after. Follows from the tokens alone.
+#[derive(Clone)]
 pub struct Recent {
     score: Vec<f32>, // as of token `seen`
     seen: Vec<u32>,
@@ -36,6 +37,36 @@ impl Recent {
 
     pub fn of(&self, id: u32) -> f32 {
         self.score[id as usize] * (-((self.now - self.seen[id as usize]) as f32) / HALF).exp2()
+    }
+
+    /// `tokens` tokens at once, each with `per` experts of each of `layers` layers of `experts`, token t's k-th of layer
+    /// l being `routed[(t * layers + l) * per + k]`: what `token` for each in turn leaves. An expert's score and the
+    /// token it was last seen in follow from its own uses alone, so each layer's experts are counted by a task of the
+    /// pool's, their uses in the tokens' order: the same numbers.
+    pub fn tokens(&mut self, tokens: usize, layers: usize, per: usize, experts: usize, routed: &[u32]) {
+        assert!(routed.len() >= tokens * layers * per && self.score.len() >= layers * experts, "a run's routing and the experts it names");
+        let (score, seen, now) = (self.score.as_mut_ptr() as usize, self.seen.as_mut_ptr() as usize, self.now);
+        crate::cpu::run(layers, &|l: usize| {
+            for t in 0..tokens {
+                let at = now + t as u32 + 1;
+                for &e in &routed[(t * layers + l) * per..][..per] {
+                    assert!((e as usize) < experts, "expert {e} of a layer of {experts}");
+                    let i = l * experts + e as usize;
+                    // Safety: layer l's experts are this task's alone, and i is one of them.
+                    unsafe {
+                        let (s, n) = ((score as *mut f32).add(i), (seen as *mut u32).add(i));
+                        *s = *s * (-((at - *n) as f32) / HALF).exp2() + 1.0;
+                        *n = at;
+                    }
+                }
+            }
+        });
+        self.now += tokens as u32;
+    }
+
+    /// Whether every number is `other`'s, bit for bit.
+    pub fn same(&self, other: &Recent) -> bool {
+        self.now == other.now && self.seen == other.seen && self.score.len() == other.score.len() && self.score.iter().zip(&other.score).all(|(a, b)| a.to_bits() == b.to_bits())
     }
 }
 
@@ -80,6 +111,23 @@ impl Worth {
     pub fn used(&mut self, id: u32, slot: usize) {
         self.counted(id);
         self.key[slot] = self.of(id);
+    }
+
+    /// The numbers a run of tokens is counted with, a layer's experts a thread (`WorthRun`, `Store::touch_run`); `ran`
+    /// then says how many tokens that was.
+    pub(crate) fn run(&mut self) -> WorthRun {
+        WorthRun { count: self.count.as_mut_ptr() as usize, last: self.last.as_mut_ptr() as usize, fresh: self.fresh.as_mut_ptr() as usize, key: self.key.as_mut_ptr() as usize, pool: self.count.len(), slots: self.key.len(), now: self.now, fade: self.fade }
+    }
+
+    /// `tokens` tokens are over, counted through `run`.
+    pub(crate) fn ran(&mut self, tokens: u32) {
+        self.now += tokens;
+    }
+
+    /// Whether every number is `other`'s, bit for bit.
+    pub(crate) fn same(&self, other: &Worth) -> bool {
+        let bits = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits());
+        bits(&self.count, &other.count) && self.last == other.last && self.fresh == other.fresh && bits(&self.key, &other.key) && self.scored == other.scored && self.now == other.now && self.fade.to_bits() == other.fade.to_bits()
     }
 
     /// `id` is used, held in no slot: its count goes on, for when it is read again.
@@ -192,6 +240,50 @@ pub fn bulk(uses: &[usize], vram: &[bool], lead: f32) -> Vec<(usize, usize)> {
     up.into_iter().zip(down).take_while(|&(u, d)| uses[u] as f32 - uses[d] as f32 > lead).collect()
 }
 
+/// A `Worth`'s numbers for the threads that count a run of tokens, each the experts of layers of its own
+/// (`Worth::run`): where the counts, the last uses, their kinds and the slots' keys are, the token the run begins in,
+/// and the fade. A thread writes only its own experts' numbers and their slots' keys.
+pub(crate) struct WorthRun {
+    count: usize,
+    last: usize,
+    fresh: usize,
+    key: usize,
+    pool: usize,
+    slots: usize,
+    now: u32,
+    fade: f64,
+}
+
+impl WorthRun {
+    /// Expert `id` is used in the run's token `t`, held in `slot` or in none: `Worth::used`, `Worth::counted`.
+    ///
+    /// # Safety
+    /// No other thread reads or writes this expert's numbers or its slot's key meanwhile.
+    pub(crate) unsafe fn used(&self, t: u32, id: u32, slot: Option<usize>) {
+        let (i, now) = (id as usize, self.now + t);
+        assert!(i < self.pool, "expert {id} of {}", self.pool);
+        let (count, last, fresh) = ((self.count as *mut f64).add(i), (self.last as *mut u32).add(i), (self.fresh as *mut bool).add(i));
+        if !(*fresh && *last == now) {
+            (*count, *last, *fresh) = (*count + 1.0, now, true);
+        }
+        if let Some(slot) = slot {
+            assert!(slot < self.slots, "slot {slot} of {}", self.slots);
+            let more = 1.0 + *count;
+            *(self.key as *mut f64).add(slot) = more * more / (1 + now - *last) as f64;
+        }
+    }
+
+    /// The run's token is over for the experts `from..to`: `Worth::token`'s fade of their counts.
+    ///
+    /// # Safety
+    /// No other thread reads or writes these experts' counts meanwhile.
+    pub(crate) unsafe fn faded(&self, from: usize, to: usize) {
+        assert!(from <= to && to <= self.pool, "experts {from}..{to} of {}", self.pool);
+        let fade = self.fade;
+        std::slice::from_raw_parts_mut((self.count as *mut f64).add(from), to - from).iter_mut().for_each(|c| *c *= fade);
+    }
+}
+
 /// Recorded routing (`engine run --learn`, `python lab/qwen4.py warm`): for every token and layer, the experts used.
 /// In the file: four u32 (layers, tokens, used, experts per layer), then the picks, one byte
 /// each, or two (u16) when a layer has more than 256 experts (qwen4exp has 512).
@@ -281,6 +373,101 @@ pub fn plan(warm: &Trace, vram: usize) -> (Vec<bool>, Vec<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fixed sequence of pseudo-random words (xorshift).
+    fn words(seed: u64) -> impl FnMut() -> u64 {
+        let mut s = seed | 1;
+        move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        }
+    }
+
+    /// `tokens` tokens' routing: `per` different experts of each of `layers` layers of `experts`.
+    fn routing(tokens: usize, layers: usize, per: usize, experts: usize, seed: u64) -> Vec<u32> {
+        let mut next = words(seed);
+        let mut routed = vec![];
+        for _ in 0..tokens * layers {
+            let mut picked: Vec<u32> = vec![];
+            while picked.len() < per {
+                let e = (next() % experts as u64) as u32;
+                if !picked.contains(&e) {
+                    picked.push(e);
+                }
+            }
+            routed.extend(picked);
+        }
+        routed
+    }
+
+    /// `Recent::tokens` leaves every number `token` for each token leaves, after tokens counted before it too.
+    #[test]
+    fn a_run_of_tokens_counts_as_each_in_turn() {
+        let (tokens, layers, per, experts) = (700, 5, 3, 16);
+        let routed = routing(tokens, layers, per, experts, 7);
+        let ids = |t: usize| (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect::<Vec<u32>>();
+        let (mut one, mut run) = (Recent::new(layers * experts), Recent::new(layers * experts));
+        for t in 0..100 {
+            one.token(ids(t).into_iter());
+            run.token(ids(t).into_iter());
+        }
+        for t in 100..tokens {
+            one.token(ids(t).into_iter());
+        }
+        run.tokens(tokens - 100, layers, per, experts, &routed[100 * layers * per..]);
+        assert!(one.same(&run), "the scores after a run of tokens");
+        assert!((0..(layers * experts) as u32).all(|id| one.of(id).to_bits() == run.of(id).to_bits()));
+    }
+
+    /// `WorthRun`'s counting of a run, a layer at a time, leaves every number `used`, `counted` and `token` leave a token
+    /// at a time: experts held in slots, experts outside them that count, and experts that do not.
+    #[test]
+    fn worth_counts_a_run_by_layer_as_by_token() {
+        let (tokens, layers, per, experts) = (900, 4, 3, 16);
+        let pool = layers * experts;
+        let routed = routing(tokens, layers, per, experts, 11);
+        // Two experts in three are held, each in a slot of its own; of the others, the odd ones count where they are.
+        let slot_of: Vec<Option<usize>> = (0..pool).map(|id| (id % 3 != 0).then_some(id - id / 3 - 1)).collect();
+        let slots = slot_of.iter().flatten().count();
+        let counts = |id: usize| id % 2 == 1;
+        let (mut one, mut run) = (Worth::new(pool, slots, 40), Worth::new(pool, slots, 40));
+        let by_token = |w: &mut Worth, from: usize, to: usize| {
+            for t in from..to {
+                for i in 0..layers * per {
+                    let id = (i / per * experts) + routed[t * layers * per + i] as usize;
+                    match slot_of[id] {
+                        Some(slot) => w.used(id as u32, slot),
+                        None if counts(id) => w.counted(id as u32),
+                        None => {}
+                    }
+                }
+                w.token();
+            }
+        };
+        by_token(&mut one, 0, tokens);
+        by_token(&mut run, 0, 150);
+        let parts = run.run();
+        crate::cpu::run(layers, &|l: usize| {
+            for t in 150..tokens {
+                for &e in &routed[(t * layers + l) * per..][..per] {
+                    let id = l * experts + e as usize;
+                    // Safety: layer l's experts and their slots are this task's alone.
+                    unsafe {
+                        match slot_of[id] {
+                            Some(slot) => parts.used((t - 150) as u32, id as u32, Some(slot)),
+                            None if counts(id) => parts.used((t - 150) as u32, id as u32, None),
+                            None => {}
+                        }
+                    }
+                }
+                unsafe { parts.faded(l * experts, (l + 1) * experts) };
+            }
+        });
+        run.ran((tokens - 150) as u32);
+        assert!(one.same(&run), "the counts, last uses and keys after a run of tokens");
+    }
 
     /// A file too short for its counts, counts its picks do not agree with, and a pick past its layer's experts are
     /// refused with the file named, where the first panicked on a slice and the last indexed past a layer later.

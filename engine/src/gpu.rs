@@ -1816,12 +1816,16 @@ impl Gpu {
         self.device.poll(wgpu::Maintain::Poll);
     }
 
-    /// `queue.submit`, and with KEYHOLE_VRAM_WATCH the change of VRAM's use it made (`watch`).
+    /// `queue.submit`, and with KEYHOLE_VRAM_WATCH the change of VRAM's use it made (`watch`); with KEYHOLE_SUBMITS=1
+    /// counted by the place that called it (`submits_said`).
     #[track_caller]
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, commands: I) -> wgpu::SubmissionIndex {
         let at = std::panic::Location::caller();
         if self.watch_mb > 0.0 {
             self.watch(&format!("{at}, before it submits"));
+        }
+        if let Some(tally) = submits() {
+            *tally.lock().unwrap().entry((at.file(), at.line())).or_insert(0) += 1;
         }
         let index = self.queue.submit(commands);
         if self.watch_mb > 0.0 {
@@ -1900,4 +1904,23 @@ pub fn wrote_host() {
     };
     #[cfg(not(target_arch = "x86_64"))]
     std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+type Submits = std::sync::Mutex<std::collections::HashMap<(&'static str, u32), u64>>;
+
+/// With KEYHOLE_SUBMITS=1, how often each place has called `Gpu::submit`.
+fn submits() -> Option<&'static Submits> {
+    static TALLY: std::sync::OnceLock<Option<Submits>> = std::sync::OnceLock::new();
+    TALLY.get_or_init(|| std::env::var_os("KEYHOLE_SUBMITS").is_some_and(|v| v == "1").then(Default::default)).as_ref()
+}
+
+/// With KEYHOLE_SUBMITS=1: prints the submissions since the last call by the place that made them, the most first,
+/// after `what`, and starts the count again.
+pub fn submits_said(what: &str) {
+    let Some(tally) = submits() else { return };
+    let mut counts: Vec<((&str, u32), u64)> = std::mem::take(&mut *tally.lock().unwrap()).into_iter().collect();
+    counts.sort_by_key(|&(place, n)| (std::cmp::Reverse(n), place));
+    let all: u64 = counts.iter().map(|c| c.1).sum();
+    let places: Vec<String> = counts.iter().map(|((file, line), n)| format!("{}:{line} {n}", file.rsplit(['/', '\\']).next().unwrap_or(file))).collect();
+    println!("submissions {what} (KEYHOLE_SUBMITS): {all}; {}", places.join(", "));
 }

@@ -14,6 +14,25 @@ const CHUNK: usize = 16;
 const GUESSES: usize = 1;
 const LONG_GUESSES: usize = 10;
 
+/// How a piece's positions' uses are counted (`Qwen4::pieces_touch`): each layer's experts by a task of the pool's, a
+/// position at a time on the main thread (KEYHOLE_TOUCH=alone, as before), or both with every number compared
+/// (KEYHOLE_TOUCH=check).
+#[derive(Clone, Copy, PartialEq)]
+enum Touch {
+    Tasks,
+    Alone,
+    Check,
+}
+
+fn touch_way() -> Touch {
+    static WAY: std::sync::OnceLock<Touch> = std::sync::OnceLock::new();
+    *WAY.get_or_init(|| match std::env::var("KEYHOLE_TOUCH").as_deref() {
+        Ok("alone") => Touch::Alone,
+        Ok("check") => Touch::Check,
+        _ => Touch::Tasks,
+    })
+}
+
 /// With KEYHOLE_TIMELINE=L (and KEYHOLE_TIMES), the moments of layer L and of the next layer's
 /// first submission of every piece or pair on the CPU's clock (`moment`), which `piece_times`
 /// prints beside the GPU's stamps of that layer: who waits for whom inside a layer.
@@ -963,9 +982,38 @@ impl Qwen4 {
     /// token at a time leaves them: what follows needs those of the last positions most. And
     /// as used lately, for the moves of the steps that follow (`trade`).
     pub(super) fn pieces_touch(&mut self, count: usize) {
-        let (layers, used, experts) = (self.layers, self.used, self.experts);
         let t0 = Instant::now();
         self.store.quiet(false);
+        // A pair of 4,096 positions took the main thread some 18 to 20 ms a position at a time (the store's touches and
+        // the fading of its counts the most of it), the GPU idle until the next piece: each layer's experts are counted
+        // by a task of the pool's instead, with the same numbers (`Store::touch_run`, `Recent::tokens`).
+        // KEYHOLE_TOUCH=alone: a position at a time; KEYHOLE_TOUCH=check: both, and every number held against the other's.
+        let way = touch_way();
+        let before = (way == Touch::Check).then(|| (self.store.touched(), self.recent.clone()));
+        match way {
+            Touch::Alone => self.pieces_touch_alone(count),
+            _ => self.pieces_touch_tasks(count),
+        }
+        if let Some((store, recent)) = before {
+            let (tasks_store, tasks_recent) = (self.store.touched(), std::mem::replace(&mut self.recent, recent));
+            self.store.touched_back(store);
+            self.pieces_touch_alone(count);
+            let alone = self.store.touched();
+            let worth = match (&alone.2, &tasks_store.2) {
+                (Some(a), Some(b)) => a.same(b),
+                (None, None) => true,
+                _ => false,
+            };
+            assert!(alone.0 == tasks_store.0 && alone.1 == tasks_store.1 && worth && self.recent.same(&tasks_recent), "KEYHOLE_TOUCH=check: {count} positions' uses counted by layer are not those counted a position at a time");
+        }
+        if self.times.is_some() {
+            println!("  the {count} positions' uses counted in RAM in {:.1} ms", 1e3 * t0.elapsed().as_secs_f64());
+        }
+    }
+
+    /// `pieces_touch` a position at a time.
+    fn pieces_touch_alone(&mut self, count: usize) {
+        let (layers, used, experts) = (self.layers, self.used, self.experts);
         for t in 0..count {
             let ids: Vec<u32> = (0..layers * used).map(|i| (i / used * experts) as u32 + self.routed[t * layers * used + i]).collect();
             self.store.touch(&ids);
@@ -977,11 +1025,17 @@ impl Qwen4 {
             self.store.token();
             self.recent.token(ids.iter().copied());
         }
-        // With KEYHOLE_TIMES: a pair of 4,096 positions took the main thread some 18 ms here, the store's touches and the
-        // fading of its counts the most of it, the GPU idle until the next piece.
-        if self.times.is_some() {
-            println!("  the {count} positions' uses counted in RAM in {:.1} ms", 1e3 * t0.elapsed().as_secs_f64());
-        }
+    }
+
+    /// `pieces_touch` a layer's experts a task.
+    fn pieces_touch_tasks(&mut self, count: usize) {
+        let (layers, used, experts) = (self.layers, self.used, self.experts);
+        assert!((self.store.layers, self.store.per_token, self.store.experts) == (layers, used, experts), "the store's layers are the model's");
+        let slot = &self.slot;
+        let outside = |id: u32| slot[id as usize] == NONE;
+        let outside: Option<&(dyn Fn(u32) -> bool + Sync)> = if self.read_rule.is_some() { Some(&outside) } else { None };
+        self.store.touch_run(count, &self.routed[..count * layers * used], outside);
+        self.recent.tokens(count, layers, used, experts, &self.routed[..count * layers * used]);
     }
 
     /// Layer `l` of a run up to its picks, submitted: its mixer, the rest, the next layer's

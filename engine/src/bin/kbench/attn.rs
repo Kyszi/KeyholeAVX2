@@ -301,3 +301,124 @@ fn values_by(group: &str, g: usize, n: usize) -> String {
     }
     out + rest
 }
+
+/// The scores of a long piece's attention by a thread a key: a workgroup of `wide` threads takes `wide` of the positions
+/// a query reads, for one position and the G query heads of one key head, each thread one key and the G heads' sums over
+/// it, ATT_SCORE's `acc += dot(q, key)` a dimension after another, `unroll` of them asked for at a time. The queries'
+/// addresses are the same in every thread. A position past the last a query reads is computed as the last, not written.
+/// Dispatch (ceil(MOST / wide), count, KV).
+pub fn scores_by_key(g: usize, unroll: usize, wide: usize) -> String {
+    let heads = |f: &dyn Fn(usize) -> String| (0..g).map(f).collect::<String>();
+    let parts = |f: &dyn Fn(usize) -> String| (0..unroll).map(f).collect::<String>();
+    let mut body = heads(&|h| format!("    var acc{h} = 0.0;\n"));
+    body += &format!("    for (var k = 0u; k < D4; k += {unroll}u) {{\n");
+    body += &parts(&|e| format!("        let key{e} = keys[kb + k + {e}u];\n"));
+    // A dimension's queries asked for right before the sums that take them: asked for all at once, they are more
+    // than the scalar registers hold, and the driver keeps them in the lanes of vector registers meanwhile.
+    body += &parts(&|e| heads(&|h| format!("        let q{h}_{e} = q[qb + {h}u * D4 + k + {e}u];\n")) + &heads(&|h| format!("        acc{h} += dot(q{h}_{e}, key{e});\n")));
+    body += "    }\n    if (idx < n) {\n";
+    body += &heads(&|h| format!("        scores[(at * HEADS + g * G + {h}u) * MOST + idx] = acc{h} / 16.0;\n"));
+    body += "    }\n";
+    format!(
+        "{}
+override HEADS: u32;
+override KV: u32;
+override BUDGET: u32;   // complete blocks of 4 the indexer keeps
+const D4 = 64u;   // a head's 256 dims, four at a time
+const G = {g}u;         // query heads a key head serves
+const WIDE = {wide}u;
+override MOST: u32 = 4u * BUDGET + 3u;   // positions a query reads at most
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> q: array<vec4<f32>>;          // [position][HEADS][DIM]
+@group(0) @binding(2) var<storage, read> keys: array<vec4<f32>>;       // [position in the context][KV][DIM]
+@group(0) @binding(3) var<storage, read> chosen: array<u32>;           // [position][BUDGET]
+@group(0) @binding(4) var<storage, read_write> scores: array<f32>;     // [position][HEADS][MOST]
+
+fn place(at: u32, i: u32, sparse: bool, blocks: u32) -> u32 {{
+    if (!sparse) {{
+        return i;
+    }}
+    if (i < 4u * BUDGET) {{
+        return 4u * chosen[at * BUDGET + i / 4u] + i % 4u;
+    }}
+    return 4u * blocks + i - 4u * BUDGET;
+}}
+
+@compute @workgroup_size(WIDE)
+fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {{
+    let g = group.z; // the key head
+    let at = group.y;
+    let p = pp.pos + at;
+    let blocks = (p + 1u) / 4u; // complete blocks the position sees
+    let sparse = blocks > BUDGET;
+    let n = select(p + 1u, 4u * BUDGET + (p + 1u) % 4u, sparse);
+    let idx = group.x * WIDE + lane;
+    let i = place(at, min(idx, n - 1u), sparse, blocks);
+    let kb = g * D4 + i * KV * D4;
+    let qb = (at * HEADS + g * G) * D4;
+{body}}}
+",
+        k::POS
+    )
+}
+
+/// kbench attnscores DIR [ROUNDS] [FORMS...]: the scores alone of a long piece's attention, on the rows of `attn`'s
+/// dump, into a buffer of [position][head][MOST]: `each` (ATT_SCORES, a thread a score, the short runs' kernel), and
+/// `keyUxW` (`scores_by_key`, a thread a key, U dimensions asked for at a time, workgroups of W threads). Each form's
+/// time on the GPU's clock, and its words against the first form's.
+pub fn scores(dir: &Path, rounds: usize, forms: &[String]) {
+    let gpu = Gpu::new().expect("a GPU");
+    let pool = gpu.stamps(2);
+    let meta = std::fs::read_to_string(dir.join("meta.txt")).expect("the dump's meta.txt");
+    let field = |name: &str| meta.lines().find_map(|l| l.strip_prefix(name)?.trim().parse::<usize>().ok()).unwrap_or_else(|| panic!("meta.txt: no {name}"));
+    let (pos, count) = (field("pos "), field("count "));
+    let (heads, kv, budget) = (16usize, 2usize, 512usize);
+    let most = 4 * budget + 3;
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+    gpu.queue.write_buffer(&params, 0, &k::pos(pos, count));
+    let (q, keys, chosen) = (gpu.weights(&read("q.bin")), gpu.weights(&read("keys.bin")), gpu.weights(&read("chosen.bin")));
+    let words_n = count * heads * most;
+    let scores = gpu.storage((words_n * 4) as u64);
+    let constants = [("HEADS", heads as f64), ("KV", kv as f64), ("BUDGET", budget as f64)];
+    let names: Vec<String> = if forms.is_empty() { vec!["each".into(), "key2x256".into()] } else { forms.to_vec() };
+    println!("a piece of {count} positions from {pos}: the scores of {heads} heads over {most} positions at most, {:.1} MB", words_n as f64 * 4.0 / 1e6);
+    let mut first: Option<Vec<u32>> = None;
+    for name in &names {
+        let (source, grid) = match name.as_str() {
+            "each" => (k::attend_scores(), [k::attend_groups(heads, kv, budget) as u32, count as u32, kv as u32]),
+            _ => {
+                let Some((u, w)) = name.strip_prefix("key").and_then(|v| v.split_once('x')) else {
+                    println!("  {name}: no such form");
+                    continue;
+                };
+                let (u, w): (usize, usize) = (u.parse().expect("dimensions at a time"), w.parse().expect("a workgroup's threads"));
+                (scores_by_key(heads / kv, u, w), [most.div_ceil(w) as u32, count as u32, kv as u32])
+            }
+        };
+        if let Some(dir) = std::env::var_os("KBENCH_SOURCE") {
+            std::fs::write(Path::new(&dir).join(format!("scores-{name}.wgsl")), &source).expect("writing the source");
+        }
+        let pipe = gpu.kernel(&source, &constants);
+        let bind = gpu.bind(&pipe, &[&params, &q, &keys, &chosen, &scores]);
+        let run = |runs: usize| {
+            timed(&gpu, pool, runs, |enc| {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &bind, &[]);
+                pass.dispatch_workgroups(grid[0], grid[1], grid[2]);
+            })
+        };
+        gpu.queue.write_buffer(&scores, 0, &vec![0u8; words_n * 4]);
+        run(1);
+        let got = words(&gpu, &scores, words_n);
+        let differ = match &first {
+            Some(first) => got.iter().zip(first).filter(|(a, b)| a != b).count(),
+            None => 0,
+        };
+        let (best, median) = run(rounds);
+        println!("  {name:<12} {:>8.3} ms best, {:>8.3} median of {rounds}; {:.2} us a position; {differ} of {} words differ from the first form's", best * 1e3, median * 1e3, median * 1e6 / count as f64, got.len());
+        first.get_or_insert(got);
+    }
+}

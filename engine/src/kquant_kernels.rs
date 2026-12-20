@@ -2110,7 +2110,6 @@ mod tests {
             // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape and in
             // the shapes measured by packing (`kquant_many::amd`).
             for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many by packing", 3)] {
-                let by_rows = which == 0;
                 let many_shape = |kind: Kq, part: usize| if which == 2 { crate::kquant_many::AMD } else { crate::kquant_many::amd(kind, part) };
                 let column = match which {
                     0 => crate::kquant_rows::ROW_PAIRS,

@@ -749,6 +749,13 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         let floor = if m.draft > 0 { format!("; the head drafts while its confidence stays at {} or above", m.floor(0)) } else { String::new() };
         println!("  each written token drawn: {}{floor}", ["--temperature", "--top-p", "--top-k", "--seed"].map(|f| format!("{f} {}", number(f).map_or("-".into(), |v| v.to_string()))).join(" "));
     }
+    // RAM's other experts (`ram_fill`), waited for: a server reads them behind its load while nobody asks, and the
+    // prompt's time here is then a read's with them there, not a process's first seconds.
+    let (filling, filled) = (Instant::now(), m.ram_fill()?);
+    if filled > 0 {
+        m.ram_settled()?;
+        println!("  RAM's other {filled} experts read in {:.2} s, before the prompt (KEYHOLE_RAM_FILL)", filling.elapsed().as_secs_f64());
+    }
     let t0 = Instant::now();
     // KEYHOLE_READS=N,N,...: the prompt's last tokens as reads of their own after the rest, N tokens each in the
     // order given, each timed: a session's reads of those sizes at the depth the rest leaves. KEYHOLE_READS=@KINDS.bin
@@ -784,6 +791,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     };
     let writes = std::env::var_os("KEYHOLE_READS_WRITE").is_some_and(|v| v != "0");
     let (mut logits, mut at) = (vec![], 0);
+    crate::gpu::submits_said("before the prompt");
     for &(n, read) in &calls {
         let t = Instant::now();
         let written = !read && writes && at > 0 && !kinds.is_empty();
@@ -809,6 +817,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
         }
         at += n;
     }
+    crate::gpu::submits_said("of the prompt");
     // KEYHOLE_DUMP_ATTN=DIR: the last sparse-attention layer's rows of the read's last piece, for `kbench attn`.
     if let Some(dir) = std::env::var_os("KEYHOLE_DUMP_ATTN") {
         let last = calls.last().map_or(0, |c| c.0);

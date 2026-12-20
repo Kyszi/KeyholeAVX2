@@ -475,4 +475,28 @@ impl Qwen4 {
     pub fn ram(&self) -> (usize, bool) {
         (self.store.slots, self.store.locked)
     }
+
+    /// With KEYHOLE_RAM_FILL=1, after the load, once the mode is set: where RAM has room for every expert VRAM does not
+    /// hold (`held_whole`) and the mode waits for the drive, starts reading those RAM lacks, in the experts' order, and
+    /// returns how many; they are not waited for (`ram_settled`). The load puts in RAM the experts the warm-up used
+    /// lately, a part of them, and the copies of VRAM's that it read on their way there: a process's first read then
+    /// waits for the drive at the others (the code prompt's 1,354 tokens, read as a process's first: the CPU's experts 6
+    /// to 9 ms of a layer waiting for the drive and its moves 2 to 6 ms more, of 32 to 38 a layer). Off unless asked
+    /// for: they take empty slots and then those of the copies of VRAM's experts read first, and which of VRAM's
+    /// experts a long piece lends the CPU follows from the copies RAM holds (`scratch_choice`), so a long read's numbers
+    /// are then others where the CPU takes such (`vram_to_cpu`). Never waiting, a pick's stand-in follows from what RAM
+    /// holds: nothing is read there.
+    pub fn ram_fill(&mut self) -> io::Result<usize> {
+        if self.no_wait || !self.held_whole() || !std::env::var_os("KEYHOLE_RAM_FILL").is_some_and(|v| v == "1") {
+            return Ok(0);
+        }
+        let ids: Vec<u32> = (0..(self.layers * self.experts) as u32).filter(|&id| self.slot[id as usize] == NONE && !self.store.holds(id)).collect();
+        self.store.prefetch(&ids)?;
+        Ok(ids.len())
+    }
+
+    /// Waits until RAM holds the experts `ram_fill` started reading.
+    pub fn ram_settled(&mut self) -> io::Result<()> {
+        self.store.settled()
+    }
 }

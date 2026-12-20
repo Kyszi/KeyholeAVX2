@@ -111,6 +111,32 @@ fn amd_words_as_before() {
     assert!(got.len() == BEFORE.len() && differ.is_empty(), "kernels whose words moved: {differ:?}");
 }
 
+/// The words of every kernel placed for AMD's threads (mma/placed.rs `product`) are those the module wrote before it
+/// wrote a mixer's up product with its output in one (`placed::mixer`): one hash of the code at 67d397e7, over
+/// Qwen4-35B-A3B's products in the shapes the rule and kbench take, with one and two stages of workgroup memory. A tune's
+/// entries are hashed from these words (crate::tune::sources), so a word that moves makes every such tune stale.
+#[test]
+fn placed_words_as_before() {
+    let shapes = [placed::SHAPE, placed::FEW_ROWS, placed::WIDE_ROWS, Shape { rt: 64, pt: 64, tr: 2, tp: 2 }];
+    let mut hashes: Vec<u32> = vec![];
+    for codes in CODES {
+        for &(rows, cols) in &SIZES {
+            for sh in shapes {
+                for two in [false, true] {
+                    if placed::fits(sh, cols / 32, codes, two).is_err() || (two && (cols / 32) % 2 == 1) {
+                        continue;
+                    }
+                    for (row, at) in [(rows, 0), (2 * rows + 64, rows)] {
+                        let h = fnv(&placed::product(rows, cols / 32, sh, codes, row, at, two));
+                        hashes.extend([h as u32, (h >> 32) as u32]);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(format!("0x{:016x} of {} kernels", fnv(&hashes), hashes.len() / 2), "0xe503ddd69cd2a214 of 864 kernels");
+}
+
 /// Every kind of kernel for `WIDE` units is written, in the shapes kbench tries for them and the engine's own: each a
 /// module of SPIR-V whose workgroup has a subgroup for each place of tiles, with the cooperative matrices of an inner
 /// size of 32 (no card here runs them: kbench mma exact checks them where one does).

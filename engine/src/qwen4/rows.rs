@@ -223,6 +223,14 @@ impl RowReads {
                 }
             }
         }
+        // The reads in the file's order, whatever order they were asked for in: each puts its bytes in its own place. The
+        // code prompt's 15,942 reads, a process's first, were done 97 to 104 ms after they were asked for so, for 124 to
+        // 200 in the tokens' order (three runs each; the drive is one that keeps part of its map in the PC's RAM).
+        // KEYHOLE_ROWS_SORT=0: in the order asked for.
+        static SORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SORTED.get_or_init(|| std::env::var_os("KEYHOLE_ROWS_SORT").is_none_or(|v| v != "0")) {
+            waiting.sort_by_key(|r: &(u64, usize, usize)| r.0);
+        }
         let left = std::sync::atomic::AtomicUsize::new(waiting.len());
         let mut got = vec![0; reads.iter().map(|r| r.1).sum()];
         let at = got.as_mut_ptr(); // the heap memory stays where it is when the vector moves

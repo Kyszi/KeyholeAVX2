@@ -154,6 +154,14 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | A long piece's h′ brought into RAM by the copy engine | measured | no gain; not kept | the long read 1,563.88 tok/s for 1,560.43; the queue's next work 0.64 ms after each layer up to its picks, 0.17 with a copy of 4 bytes | 2026-12-19 |
 | A piece's next layer's commands made before its CPU experts | measured | no gain; not kept | the long read 1,566.56 tok/s for 1,557.82 run second, 1,566.34 for 1,573.24 run first | 2026-12-19 |
 | A long piece's attention reading its queries from the run's buffer, not workgroup memory | measured | lost | 300 positions at 8,000 in 4.62 ms for 3.39 | 2026-12-19 |
+| A piece's layer's mark written by the next layer's submission, not one of its own | measured | too small | 52.03 and 52.07 ms a pair's layer for 52.10 and 52.17 | 2026-12-20 |
+| The large Q5_K product's limbs made once, on release 0.1.21's kernels | measured | too small | 6.490 ms a layer for 6.629 | 2026-12-20 |
+| A long piece's attention's scores by a thread a key, into a buffer | measured | lost | 6.6 to 49 ms for the 4.33 inside the kernel | 2026-12-20 |
+| The short runs' fused kernel (low-rank step, up product, output) for a long piece's mixers, in the shape of runs of eight | measured | lost | the up products 147.30 us a position for the units' 26.25 | 2026-12-20 |
+| The experts that stay where the keys' room grows, moved by one copy within their buffer | measured | no gain | 19.3, 17.4 and 16.7 ms for 19.2, 18.5 and 16.3: the line's time is the queue's earlier work | 2026-12-20 |
+| A mixer's up product and output in one kernel with all four rows of an element to a thread | measured | lost | 0.824 to 1.338 ms a piece for the two kernels' 0.803, and for 0.480 with two rows a thread | 2026-12-20 |
+| That kernel for pieces shorter than 128 positions | measured | lost | a piece of 46 positions 0.031 ms for the two kernels' 0.027 | 2026-12-20 |
+| A batch's bf16 products (the routers, the indexer's projections) in the read's shapes | measured | too small | the router 0.176 ms a piece for 0.197, the indexer's 0.335 for 0.407: 0.4 us a position of a read each; a thread a row 2.3 to 6.9 times as long | 2026-12-20 |
 
 ### Small things on the GPU
 
@@ -1664,6 +1672,62 @@ kept"):
   same: the driver made the same code (1,084 lines, 134 VGPRs, 98 SGPRs) and the same times, 0.302 to 0.303, 2.750 to
   2.754, 5.00 to 5.05 and 5.94 to 6.20 ms a layer at 4,096, 65,536, 131,072 and 196,608 positions for 0.298, 2.757,
   4.955 and 6.038.
+- **A long piece's attention's scores by a thread a key** (measured, 2026-12-20, `kbench attnscores DIR 5 each key1x256
+  key2x256 key4x256 key8x256 key16x256 key32x256 key64x256`; `results/qwen-read.md`, "What a read waits for beside its
+  kernels"). The long piece's kernel holds 217 registers a thread and 29.7 KB of workgroup memory, one workgroup a
+  compute unit, and its scores take 4.33 ms of its 7.2 on the long read's last piece. A kernel of the scores alone,
+  into a buffer of [position][head][2,051] (222.6 MB), a thread one key and its key head's eight query heads' sums, the
+  queries at addresses the same in every thread (scalar loads, 44 registers a thread): 46 to 49 ms with a dimension
+  asked for at a time, 18 to 20 with two, 13 to 14 with four, 7.2 to 7.4 with eight, 7.0 to 7.4 with sixteen, 7.1 with
+  thirty-two, and 6.6 to 6.7 with all sixty-four, where 122,661 of the 55,655,936 words were no longer the kernel's;
+  the short runs' kernel (a thread a score) 11.3. Asked for all at once before the sums that take them, the queries
+  were more than the scalar registers hold and the driver kept them in the lanes of a vector register (135 writes and
+  135 reads of a lane for 256 multiply-adds); asked for where they are used, the code was as wanted (four waits for
+  64 loads) and no faster. A position's two key heads read 4 MB of keys, 7 GB a layer of the piece: what holds the
+  scores is how many of those bytes the card's caches still have, and more workgroups at once leave them fewer.
+- **A piece's layer's mark in the next layer's submission** (measured, 2026-12-20; the same section). A read of 16,384
+  tokens makes 1,941 submissions, six a piece's layer (`KEYHOLE_SUBMITS=1`); one of them is the word the queue writes
+  after a layer's experts, which the copy engine's moves wait for. Written at the start of the next layer's
+  submission (and in one of its own before any move that waits for it): 1,629 submissions, and the pairs after the
+  first took 52.03 and 52.07 ms a layer for 52.10 and 52.17. A submission's boundary costs under 0.05 ms here; the
+  0.1 to 0.15 ms between two parts of `KEYHOLE_TIMELINE`'s lines are its own clocks' submissions.
+- **The short runs' fused kernel for a long piece's mixers** (measured, 2026-12-20; the same section). A step and a
+  run of up to eight positions make a mixer's low-rank step, its up product and its output in one kernel; a long piece
+  makes them in three, the product on the matrix units. With the fused kernel of the runs of eight given to the long
+  pieces too (and the three left out), a read of 16,384 tokens went at 1,618.46, 1,624.43 and 1,549.49 tok/s for 1,800.66:
+  the up products took 147.30 us a position for 26.25, though the output's kernel (13.2 us) no longer ran. That shape
+  keeps a workgroup's positions' inputs in its memory and is made for a few positions. What did pay is the up product
+  alone off the units, on the batch's kernel (`KEYHOLE_MMA_UP=0`: 21.0 us a position for 26.3), which a switch keeps
+  off, as it gives a long piece a step's bits there.
+- **The experts that stay where the keys' room grows, moved by one copy** (measured, 2026-12-20; the same section).
+  `KEYHOLE_TIMES` says a pair of 4,096 positions' room (some 100 experts leaving VRAM, 99 moving to the slots they
+  free) takes 17 to 18.5 ms "with the GPU's part". The moves are two of wgpu's copies each, through a second buffer;
+  as one raw copy command within the buffer for all of them, that line said 19.3, 17.4 and 16.7 ms for 19.2, 18.5 and
+  16.3. The line waits for all the queue was given before, a pair's last experts among it, and that wait is its time:
+  the first pair's 40 moves, with nothing before them, took 1.4 ms and 1.5. Nothing is waited for without
+  `KEYHOLE_TIMES`.
+- **The large Q5_K product's limbs made once, again** (measured, 2026-12-20, `KBENCH_PLACED="own;128,32,2,2/1+m" kbench
+  mma placed $MUX 5`). On 2026-12-19, before the kernel took Σx by halves and its shape of 128 by 32, the limbs made
+  by a kernel of their own took the product from 7.150 ms a layer at 2,048 positions to 6.414; on release 0.1.21's
+  kernel 6.629 to 6.490, 0.4% of a read for 19 MB of VRAM and a pass more.
+- **A mixer's up product and output in one kernel, in the shapes that lost** (measured, 2026-12-20, `kbench uplong $MUX
+  5`; [results/qwen-read.md](../results/qwen-read.md#a-mixers-up-product-and-its-output-in-one-kernel-on-the-matrix-units-and-off-them-2026-12-20)).
+  The kernel that is kept takes two of an element's four rows a thread and 16 positions (0.480 ms a piece of 2,048
+  positions for the product's kernel and `combine`'s 0.803). With all four rows to a thread it needs no workgroup
+  memory, but a decoded weight then serves 8 positions or 4 for 16: 0.824 and 0.881 ms at 8 positions (230 registers a
+  thread), 1.253 and 1.338 at 4, 0.881 at 16 (256 registers). With one row a thread and 16 or 32 positions: 0.508 to
+  0.586. For a piece of 46 positions the kept shape took 0.031 ms for the two kernels' 0.027, so pieces shorter than
+  128 positions keep the two kernels.
+- **A batch's bf16 products in the read's shapes** (measured, 2026-12-20, `kbench bfrows $MUX 5`, a piece of 2,048
+  positions, every shape the words of the kernel as built). The routers (257 rows of 2,048 weights, a layer each) and
+  the indexer's projections (640 rows) keep the batch's kernel of 4 rows and 8 positions a workgroup, 64 threads a
+  row. `kquant_reads::product_bf16` writes the same sums in Q8_0's shapes. A thread a row, which made the K-quants'
+  rows of 256 weights seven times as fast, is slower here: 0.458 to 0.656 ms for the router's 0.197 with 16 positions
+  a thread, 0.487 and 0.547 with 32 sums a thread (one row and 32 positions, two and 16; 237 registers), 0.909 with
+  two rows and 8 positions, 1.358 with four and 4, and the indexer's 0.966 to 4.601 for 0.407. Why a thread a row
+  loses on rows of 2,048 weights was not looked into. With several threads a row: `16x4x8g128` 0.176 ms for the
+  router and 0.335 for the indexer's, `8x4x8` 0.183 and 0.369, `4x2x8g128` 0.206 and 0.643. The best is 0.4 us a
+  position of a read for the routers and as much for the indexer's: not taken.
 - **The delta rule's walk in other forms** (measured, 2026-12-19, `kbench walk 2048 7 FORMS`, a piece of 2,048, ms a
   layer; kept: rows two vec4s at a time, keys four, 0.77 to 0.79). Rows and keys asked for R vec4s and K keys at a time
   (`rRkK`): r1k4 0.81, r2k2 0.91, r8k4 0.96, r2k8 0.97, r1k8 1.00, r2k16 1.03, r4k4 1.01 to 1.02, r8k2 1.22, r4k2

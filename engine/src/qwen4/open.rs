@@ -344,7 +344,7 @@ impl Qwen4 {
             // A kernel the engine writes as SPIR-V for the card's matrix units comes as its marker (mma::marker).
             let pipe = match crate::mma::from_marker(&source) {
                 Some((words, Some(like))) => gpu.spirv_kernel_on(&words, &pipes[like].get_bind_group_layout(0)),
-                Some((words, None)) => gpu.spirv_kernel(&words, &[true, false, false, false]),
+                Some((words, None)) => gpu.spirv_kernel(&words, crate::mma::uniforms(&source)),
                 None if crate::kquant_reads::uncleared(&source) => gpu.kernel_as(&source, &constants, false),
                 None => gpu.kernel(&source, &constants),
             };
@@ -397,7 +397,19 @@ impl Qwen4 {
             Some(kind) => both(two, |i| super::quants::kmixer_up(&mut make, sets[i], kind, d, low, inject)),
             None => [None, None],
         });
-        let [attn_up_k, ffn_up_k] = [("blk.0.hc_attn_up.weight", &attn_mixed), ("blk.0.hc_ffn_up.weight", &ffn_mixed)].map(|(name, mixed)| kq_of(name).map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, dd, low, dd, 0, matrix_units, mixed[i].as_deref())))));
+        // KEYHOLE_MMA_UP=0: a long piece's up products of the mixers (8,192 rows of 256 weights) stay off the matrix units,
+        // on the batch's kernel or on the shader's kernel of the product and the mixer's output in one (`kmixer_long`), with
+        // a step's bits: on an RX 7900 GRE a read of 16,384 tokens then went at 1,928.30 tok/s for 1,906.81 and the read of
+        // 100,000 at 1,912.09 for 1,887.96. Not the default: the bits of a long piece are then others than with the units
+        // (results/qwen-read.md, 2026-12-20).
+        let up_on_units = !std::env::var_os("KEYHOLE_MMA_UP").is_some_and(|v| v == "0");
+        let [attn_up_k, ffn_up_k] = [("blk.0.hc_attn_up.weight", &attn_mixed), ("blk.0.hc_ffn_up.weight", &ffn_mixed)].map(|(name, mixed)| kq_of(name).map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, dd, low, dd, 0, matrix_units && up_on_units, mixed[i].as_deref())))));
+        // A batch's pieces compute a mixer's up product in a K-quant and the mixer's output in one kernel where the load has
+        // one (quants.rs `kmixer_long`), in the place of the product's kernel and `combine`.
+        let [attn_long, ffn_long]: [Two<super::quants::KMixed>; 2] = ["blk.0.hc_attn_up.weight", "blk.0.hc_ffn_up.weight"].map(|name| match kq_of(name) {
+            Some(kind) => both(two, |i| super::quants::kmixer_long(&mut make, sets[i], kind, d, low, matrix_units && up_on_units, &gpu.device.limits())),
+            None => [Default::default(); 2],
+        });
         let logits_k = kq_of("output.weight").map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, vocab, d, vocab, 0, false, None))));
         let out_up_t = typ("output_hc_up.weight");
         assert!(out_up_t == ffn_up_t || ffn_up_k.is_some(), "output_hc_up is of another type than hc_ffn_up, and one product serves both");
@@ -928,6 +940,66 @@ impl Qwen4 {
         };
         // The same of an up product in a K-quant, in the shapes chosen for the card (quants.rs `kmixer_up`).
         let mixed_k = |pp: &Buffer, runs: &[(usize, usize, [u32; 3])], w: &Buffer, inject_w: &Buffer, out: &Buffer| fused_job(runs, w, &|kernel: usize| bind(kernel, &[pp, w, &c, out, &n, inject_w]));
+        // A batch's pieces' job of a mixer's up product (weights `w`) and its output into `out` in one kernel (quants.rs
+        // `kmixer_long`), for the runs of more than `least` positions and up to `most`: no workgroups for any other.
+        let long_up = |(kernel, grid): (usize, [u32; 3]), least: usize, most: usize, w: &Buffer, out: &Buffer| {
+            let bind = bind(kernel, &[&params, w, &a, out, &n]);
+            let none = |most: usize| (most, kernel, bind.clone(), [1, 0, 0]);
+            let mut batch = vec![none(least), (most, kernel, bind.clone(), grid)];
+            if most < usize::MAX {
+                batch.push(none(usize::MAX));
+            }
+            Job { kernel, bind: bind.clone(), grid: [1, 0, 0], per: Per::X, bytes: w.size(), batch: Some(batch), alt: None }
+        };
+        // A mixer's jobs (its low-rank step, up product and output, then the short runs' kernel of the three in one if it
+        // has one) with those jobs behind them for the pieces `mixed`'s kernels take: the matrix units' the runs that the
+        // units take of the product (`on_units`: of mma::from() positions or more), the shader's the shorter ones of
+        // quants::MIXED_FROM positions or more. The product's and the output's own jobs are left the rest (`Job::not_for`).
+        let with_long = |mut jobs: Vec<Job>, mixed: super::quants::KMixed, on_units: bool, w: &Buffer, out: &Buffer| -> Vec<Job> {
+            let off_units = if on_units { crate::mma::from() - 1 } else { usize::MAX }; // the longest run off the units
+            let least = (super::quants::MIXED_FROM - 1).max(SHORT);
+            let taken = [mixed.batch.filter(|_| off_units > least).map(|kernel| (kernel, least, off_units)), mixed.units.filter(|_| on_units).map(|kernel| (kernel, off_units, usize::MAX))];
+            for (kernel, least, most) in taken.into_iter().flatten() {
+                jobs = jobs.into_iter().enumerate().map(|(at, j)| if at == 1 || at == 2 { j.not_for(least, most) } else { j }).collect();
+                jobs.push(long_up(kernel, least, most, w, out));
+            }
+            jobs
+        };
+        // Each of a mixer's kernels of the up product and the output in one (`mixed`) where it writes, on this card with
+        // this driver, every word that the product's kernel `p` has for such a run and then `combine` write: for 16
+        // positions of numbers made here, on the model's own matrix `w`. One that writes another word is left out (its
+        // runs keep the two kernels), and the load says so.
+        let fused_same = |p: &super::quants::KProduct, mixed: super::quants::KMixed, w: &Buffer| -> super::quants::KMixed {
+            if mixed == Default::default() {
+                return mixed;
+            }
+            let count = 16usize;
+            let numbers = |n: usize, seed: u64| gpu.weights(bytes(&crate::search::bench::numbers(n, 1.0, seed)));
+            let (a, n, g) = (numbers(count * low, 81), numbers(count * dd, 82), gpu.storage((count * dd * 4) as u64));
+            let pos = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&pos, 0, &k::pos(0, count));
+            // What `steps` (each a kernel, its buffers and its grid for one position a workgroup in x) write into `out`.
+            let written = |steps: &[(usize, Vec<&Buffer>, [u32; 3])], out: &Buffer| -> Vec<u32> {
+                let binds: Vec<BindGroup> = steps.iter().map(|(kernel, buffers, _)| gpu.bind(&pipes[*kernel], buffers)).collect();
+                let steps: Vec<crate::search::bench::Step> = steps.iter().zip(&binds).map(|((kernel, _, g), bind)| (&pipes[*kernel], bind, (g[0], g[1], g[2]))).collect();
+                crate::search::bench::read_back(&gpu, &steps, out, count * d)
+            };
+            let over = |[t, y, z]: [u32; 3]| [count.div_ceil(t as usize) as u32, y, z];
+            let same = |product: (usize, [u32; 3]), fused: (usize, [u32; 3])| {
+                let (h, h_fused) = (gpu.storage((count * d * 4) as u64), gpu.storage((count * d * 4) as u64));
+                let want = written(&[(product.0, vec![&pos, w, &a, &g], over(product.1)), (combine, vec![&n, &g, &h], [d.div_ceil(64) as u32, count as u32, 1])], &h);
+                let got = written(&[(fused.0, vec![&pos, w, &a, &h_fused, &n], over(fused.1))], &h_fused);
+                want == got && want.iter().any(|&word| word != 0)
+            };
+            // The product's kernel off the units for a run of so many positions, as its job takes one (`kjob_one`).
+            let batch = p.runs.iter().find(|run| run.0 > 0 && count <= run.0).map(|&(_, kernel, grid)| (kernel, grid));
+            let checked = super::quants::KMixed { batch: mixed.batch.filter(|&fused| batch.is_some_and(|product| same(product, fused))), units: mixed.units.filter(|&fused| p.mma.is_some_and(|product| same(product, fused))) };
+            if checked != mixed {
+                println!("  a mixer's up product and its output in one kernel write other words on this card than the two kernels ({}): those stay", [("off", mixed.batch != checked.batch), ("on", mixed.units != checked.units)].iter().filter(|w| w.1).map(|w| format!("{} the matrix units", w.0)).collect::<Vec<_>>().join(", "));
+            }
+            checked
+        };
+        let (mut attn_checked, mut ffn_checked): (Option<Two<super::quants::KMixed>>, Option<Two<super::quants::KMixed>>) = (None, None);
         let (p, u, o) = (rows_of(row), rows_of(channels), rows_of(values * dk));
         let (qkv, q, att) = (rows_of(qkv_row), rows_of(heads * dim), rows_of(heads * dim));
         let (iqk, iq, chosen) = (rows_of(5 * 128), rows_of(4 * 128), rows_of(blocks)); // the indexer's
@@ -1003,13 +1075,17 @@ impl Qwen4 {
                     mixer.extend([job(lowrank, &[&c, &a, &w_attn], threads(low + inject), Per::Y).long(), prod(attn_up, &up, &a, &g_up).long(), job(combine, &[&n, &g_up, &h], threads(d), Per::Y).long()]);
                     mixer.push(mixed(&params, fused_attn, &up, &w_attn, &h));
                 }
-                Some((_, p)) => mixer.extend(twice(&|i| {
-                    let three = [job(lowrank, &[&c, &a, &w_attn], threads(low + inject), Per::Y), kjob_one(p[i], &up, &a, &g_up), job(combine, &[&n, &g_up, &h], threads(d), Per::Y)];
-                    match &attn_mixed[i] {
-                        None => three.into(),
-                        Some(runs) => three.into_iter().map(|j| j.but(runs)).chain([mixed_k(&params, runs, &up, &w_attn, &h)]).collect(),
-                    }
-                })),
+                Some((_, p)) => {
+                    let long = *attn_checked.get_or_insert_with(|| both(two, |i| fused_same(&p[i], attn_long[i], &up)));
+                    mixer.extend(twice(&|i| {
+                        let three = [job(lowrank, &[&c, &a, &w_attn], threads(low + inject), Per::Y), kjob_one(p[i], &up, &a, &g_up), job(combine, &[&n, &g_up, &h], threads(d), Per::Y)];
+                        let jobs = match &attn_mixed[i] {
+                            None => three.into(),
+                            Some(runs) => three.into_iter().map(|j| j.but(runs)).chain([mixed_k(&params, runs, &up, &w_attn, &h)]).collect(),
+                        };
+                        with_long(jobs, long[i], p[i].mma.is_some(), &up, &h)
+                    }))
+                }
             }
             read.extend([down, up]);
 
@@ -1140,13 +1216,17 @@ impl Qwen4 {
                     rest.extend([job(lowrank, &[&c, &a, &w_ffn], threads(low + inject), Per::Y).long(), prod(up_iq4, &up, &a, &g_up).long(), job(combine, &[&n, &g_up, &hm], threads(d), Per::Y).long()]);
                     rest.push(mixed(&params, fused_ffn, &up, &w_ffn, &hm));
                 }
-                Some((_, p)) => rest.extend(twice(&|i| {
-                    let three = [job(lowrank, &[&c, &a, &w_ffn], threads(low + inject), Per::Y), kjob_one(p[i], &up, &a, &g_up), job(combine, &[&n, &g_up, &hm], threads(d), Per::Y)];
-                    match &ffn_mixed[i] {
-                        None => three.into(),
-                        Some(runs) => three.into_iter().map(|j| j.but(runs)).chain([mixed_k(&params, runs, &up, &w_ffn, &hm)]).collect(),
-                    }
-                })),
+                Some((_, p)) => {
+                    let long = *ffn_checked.get_or_insert_with(|| both(two, |i| fused_same(&p[i], ffn_long[i], &up)));
+                    rest.extend(twice(&|i| {
+                        let three = [job(lowrank, &[&c, &a, &w_ffn], threads(low + inject), Per::Y), kjob_one(p[i], &up, &a, &g_up), job(combine, &[&n, &g_up, &hm], threads(d), Per::Y)];
+                        let jobs = match &ffn_mixed[i] {
+                            None => three.into(),
+                            Some(runs) => three.into_iter().map(|j| j.but(runs)).chain([mixed_k(&params, runs, &up, &w_ffn, &hm)]).collect(),
+                        };
+                        with_long(jobs, long[i], p[i].mma.is_some(), &up, &hm)
+                    }))
+                }
             }
             rest.push(prod(route, &router, &hm, &route_out));
             // The shared expert runs behind the picks, with the VRAM experts: the picks are all

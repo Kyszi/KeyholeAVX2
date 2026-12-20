@@ -173,6 +173,7 @@ pub mod op {
     pub const S_CONVERT: u32 = 114;
     pub const F_CONVERT: u32 = 115;
     pub const BITCAST: u32 = 124;
+    pub const F_NEGATE: u32 = 127;
     pub const I_ADD: u32 = 128;
     pub const F_ADD: u32 = 129;
     pub const I_SUB: u32 = 130;
@@ -180,6 +181,7 @@ pub mod op {
     pub const I_MUL: u32 = 132;
     pub const F_MUL: u32 = 133;
     pub const U_DIV: u32 = 134;
+    pub const F_DIV: u32 = 136;
     pub const U_MOD: u32 = 137;
     pub const MATRIX_TIMES_SCALAR: u32 = 143;
     pub const LOGICAL_AND: u32 = 167;
@@ -220,6 +222,7 @@ pub mod op {
 
     // GLSL.std.450's instructions.
     pub const GLSL_FMA: u32 = 50;
+    pub const GLSL_EXP: u32 = 27;
     pub const GLSL_U_MIN: u32 = 38;
     pub const GLSL_U_MAX: u32 = 41;
     pub const GLSL_S_MIN: u32 = 39;
@@ -578,6 +581,14 @@ impl Spv {
         let t = self.f32t();
         self.op(op::F_MUL, t, &[a, b])
     }
+    pub fn fdiv(&mut self, a: u32, b: u32) -> u32 {
+        let t = self.f32t();
+        self.op(op::F_DIV, t, &[a, b])
+    }
+    pub fn fneg(&mut self, a: u32) -> u32 {
+        let t = self.f32t();
+        self.op(op::F_NEGATE, t, &[a])
+    }
     pub fn bitcast(&mut self, ty: u32, v: u32) -> u32 {
         self.op(op::BITCAST, ty, &[v])
     }
@@ -601,6 +612,12 @@ impl Spv {
     pub fn fma(&mut self, a: u32, b: u32, c: u32) -> u32 {
         let t = self.f32t();
         self.glsl(op::GLSL_FMA, t, &[a, b, c])
+    }
+
+    /// e to the power a in f32, as the device computes it for a kernel in the shader language (GLSL.std.450's Exp).
+    pub fn exp(&mut self, a: u32) -> u32 {
+        let t = self.f32t();
+        self.glsl(op::GLSL_EXP, t, &[a])
     }
 
     pub fn umin(&mut self, a: u32, b: u32) -> u32 {
@@ -1253,6 +1270,28 @@ pub fn marker_many(codes: Codes, at: usize, rows: usize, cols: usize, like: usiz
     format!("mma many {codes:?} {at} {rows} {} {like}", cols / 32)
 }
 
+/// The source the engine's kernel maker takes for a mixer's up product over `rows` rows (four streams' of a width) of
+/// `cols` in `codes` with the mixer's output in one kernel, on AMD's units in the placed kernels' shape `sh`
+/// (`placed::mixer`); `mixer_in` gives it where there is such a kernel.
+fn marker_mixer(codes: Codes, rows: usize, cols: usize, sh: Shape) -> String {
+    format!("mma mixer {codes:?} {rows} {} {sh}", cols / 32)
+}
+
+/// A mixer's up product with its output in one on the units (`marker_mixer`) and the shape of its kernel, as a load with
+/// the placed kernels' shapes `asked` takes them: where AMD's placed kernels take a run's products (`way`) and the
+/// shape of this product (`placed::shape_in`) has whole elements a workgroup; else None, and the product keeps its own
+/// kernel with `combine` behind it.
+pub fn mixer_in(asked: &placed::Asked, codes: Codes, rows: usize, cols: usize) -> Option<(String, Shape)> {
+    let sh = placed::shape_in(asked, codes, rows as u32, (cols / 32) as u32);
+    (way().placed && placed::mixes(sh, rows as u32)).then(|| (marker_mixer(codes, rows, cols, sh), sh))
+}
+
+/// Which bindings of a marker's kernel that names no other kernel's are uniform buffers (`Gpu::spirv_kernel`): the run's
+/// uniform, then the weights, the input and the output, and for a mixer's kernel (`marker_mixer`) the normed streams.
+pub fn uniforms(source: &str) -> &'static [bool] {
+    if source.starts_with("mma mixer ") { &[true, false, false, false, false] } else { &[true, false, false, false] }
+}
+
 /// The SPIR-V words of a `marker`'s or `marker_many`'s kernel, and the kernel whose bindings it
 /// takes if it names one; None for any other source. For this process's units, in their shapes (`way`).
 pub fn from_marker(source: &str) -> Option<(Vec<u32>, Option<usize>)> {
@@ -1268,6 +1307,13 @@ pub fn from_marker_on(source: &str, way: Way) -> Option<(Vec<u32>, Option<usize>
         let (at, rows, blocks, like) = (n(1)?, n(2)?, n(3)?, n(4)?);
         let vec4 = matches!(codes, Codes::Iq4xs | Codes::Q4k | Codes::Q5k | Codes::Q6k);
         return Some((product_on(way.units, rows, blocks, way.many, codes, Rows::Expert { at, vec4 }, false), Some(like as usize)));
+    }
+    if let Some(rest) = source.strip_prefix("mma mixer ") {
+        let v: Vec<&str> = rest.split(' ').collect();
+        let codes = codes_named(v[0])?;
+        let n = |i: usize| v.get(i).and_then(|t| t.parse::<u32>().ok());
+        let (rows, blocks) = (n(1)?, n(2)?);
+        return Some((placed::mixer(rows, blocks, v.get(3)?.parse::<Shape>().ok()?, codes), None));
     }
     let v: Vec<&str> = source.strip_prefix("mma run ")?.split(' ').collect();
     let codes = codes_named(v[0])?;

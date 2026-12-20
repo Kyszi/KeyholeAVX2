@@ -386,6 +386,31 @@ pub fn product(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, at: u3
 /// and Σx), which the workgroup copies in, in place of x.
 #[allow(clippy::too_many_arguments)]
 pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, at: u32, two: bool, made: bool) -> Vec<u32> {
+    kernel(rows, blocks, sh, codes, row, at, two, made, false)
+}
+
+/// Whether `mixer` writes a kernel of shape `sh` for an up product of `rows` rows: a workgroup's rows are whole
+/// elements, four rows each, and the streams' width a whole number of them.
+pub fn mixes(sh: Shape, rows: u32) -> bool {
+    rows.is_multiple_of(4) && sh.rt.is_multiple_of(16) && (rows / 4).is_multiple_of(sh.rt / 4)
+}
+
+/// A mixer's up product and its output in one kernel: `product`'s kernel for the up product's `rows` rows (the four
+/// streams' rows of each of rows / 4 elements, a stream's a width D = rows / 4 after the one before), which then, in the
+/// place of the product's writes, makes the mixer's output of each element and position as qwen4_kernels' `combine` does
+/// from the product it reads, h = (1/4) Σ_s n_s σ(g_s): the same operations in the same order on the same numbers, so that
+/// g is neither written nor read again. A tile of 16 rows is four elements' rows of the four streams, row 4 s + e of
+/// the tile that of stream s of the tile's element e: a thread holds the four rows 4 j + g of a tile, which are then
+/// its element's four streams. Each row's sums are `product`'s (a row's sums do not depend on the rows beside it).
+/// Bindings: the run's uniform, w, a [position][blocks * 32], h [position][D], and n [position][4][D] at binding 4.
+pub fn mixer(rows: u32, blocks: u32, sh: Shape, codes: Codes) -> Vec<u32> {
+    assert!(mixes(sh, rows), "{sh} for a mixer's up product of {rows} rows: whole elements a workgroup");
+    kernel(rows, blocks, sh, codes, rows / 4, 0, false, false, true)
+}
+
+/// `product_from`'s kernel, or with `mixed` `mixer`'s.
+#[allow(clippy::too_many_arguments)]
+fn kernel(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, at: u32, two: bool, made: bool, mixed: bool) -> Vec<u32> {
     if let Err(why) = fits(sh, blocks, codes, two) {
         panic!("{sh} for {rows} x {} in {codes:?}: {why}", blocks * 32);
     }
@@ -418,6 +443,7 @@ pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, a
     let u4 = s.ty(op::TYPE_VECTOR, &[u, 4]);
     let x = if made { s.storage(2, u4, 16) } else { s.storage(2, v4, 16) };
     let y = s.storage(3, f, 4);
+    let normed = if mixed { s.storage(4, f, 4) } else { 0 };
     let group = s.builtin(u3, op::WORKGROUP_ID);
     let tid = s.builtin(u, op::LOCAL_INVOCATION_INDEX);
     let wave = s.builtin(u, op::SUBGROUP_ID);
@@ -507,6 +533,33 @@ pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, a
         let len = s.op(op::COOPERATIVE_MATRIX_LENGTH, u, &[mc]);
         let ok = s.ieq(len, c4);
         let last_row = s.cu(rows - 1);
+        // The matrix's row that is row `r` of the workgroup's: the one after the workgroup's first by as much, clamped to the
+        // last; or with `mixed`, where a tile of 16 is four elements' rows of the four streams, that of stream r % 16 / 4 of
+        // element r / 16 * 4 + r % 4 of the workgroup's rt / 4. (A product's kernel gets no word from this that it did not
+        // have: a tune's entries are hashed from its words, crate::tune::sources.)
+        let (width, ebase) = match mixed {
+            true => {
+                let quarter = s.cu(sh.rt / 4);
+                (s.cu(rows / 4), s.imul(tile, quarter))
+            }
+            false => (0, 0),
+        };
+        let row_of = |s: &mut Spv, r: u32| -> u32 {
+            if !mixed {
+                let r = s.iadd(rbase, r);
+                return s.umin(r, last_row);
+            }
+            let (c4, c16) = (s.cu(4), s.cu(16));
+            let t16 = s.udiv(r, c16);
+            let e = s.imul(t16, c4);
+            let within = s.umod(r, c4);
+            let e = s.iadd(e, within);
+            let e = s.iadd(ebase, e);
+            let in16 = s.umod(r, c16);
+            let stream = s.udiv(in16, c4);
+            let over = s.imul(stream, width);
+            s.iadd(e, over)
+        };
         let last_pos = s.op(op::I_SUB, u, &[count, c1]);
         let per_c = s.cu(per);
         let pl = s.udiv(tid, per_c); // the position whose limbs this thread makes
@@ -522,8 +575,7 @@ pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, a
         let row_words = s.cu(blocks * bw);
         let bw_c = s.cu(bw);
         let small = s.ult(tid, rt_c);
-        let drow = s.iadd(rbase, tid);
-        let drow = s.umin(drow, last_row);
+        let drow = row_of(s, tid);
         let blocks_n = s.cu(blocks);
         let dhalf0 = s.imul(drow, blocks_n);
         let scales = s.cu(rows * blocks * bw);
@@ -551,8 +603,7 @@ pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, a
                 let wi = s.iadd(tid, off);
                 let row = s.udiv(wi, bw_c);
                 let kw = s.umod(wi, bw_c);
-                let r = s.iadd(rbase, row);
-                let r = s.umin(r, last_row);
+                let r = row_of(s, row);
                 let at = match codes {
                     Codes::Q4k | Codes::Q5k => {
                         let blk = block_of(s, r, b);
@@ -1373,7 +1424,51 @@ pub fn product_from(rows: u32, blocks: u32, sh: Shape, codes: Codes, row: u32, a
         let (tr_c, tp_c) = (s.cu(sh.tr), s.cu(sh.tp));
         let rowt0 = s.imul(wrow, tr_c);
         let post0 = s.imul(wpos, tp_c);
-        for t in 0..sh.tr {
+        if mixed {
+            // The mixer's output of the thread's element of each tile of rows, at its position of each tile of positions:
+            // `combine`'s sum of the four streams, the gate of stream c that of the total the thread holds as component c.
+            let (one, quarter_f) = (s.cf(1.0), s.cf(4.0));
+            for t in 0..sh.tr {
+                let tc = s.cu(t);
+                let rowt = s.iadd(rowt0, tc);
+                let e4 = s.imul(rowt, c4);
+                let e = s.iadd(ebase, e4);
+                let e = s.iadd(e, g);
+                for q in 0..sh.tp {
+                    let qc = s.cu(q);
+                    let post = s.iadd(post0, qc);
+                    let p16 = s.imul(post, c16);
+                    let pos = s.iadd(p16, n);
+                    let p = s.iadd(first, pos);
+                    let inp = s.ult(p, count);
+                    s.when(inp, |s| {
+                        let p4 = s.imul(p, c4);
+                        let mut sum = zero_f;
+                        for c in 0..4u32 {
+                            let v = s.load(f, tot[t as usize][q as usize][c as usize]);
+                            let v = s.select(f, ok, v, nan);
+                            let cc = s.cu(c);
+                            let at = s.iadd(p4, cc);
+                            let at = s.imul(at, width);
+                            let at = s.iadd(at, e);
+                            let pn = s.at(op::STORAGE_BUFFER, f, normed, at);
+                            let stream = s.load(f, pn);
+                            let minus = s.fneg(v);
+                            let grown = s.exp(minus);
+                            let under = s.fadd(one, grown);
+                            let gate = s.fdiv(one, under);
+                            sum = s.fma(gate, stream, sum);
+                        }
+                        let out = s.fdiv(sum, quarter_f);
+                        let at = s.imul(p, width);
+                        let at = s.iadd(at, e);
+                        let py = s.at(op::STORAGE_BUFFER, f, y, at);
+                        s.store(py, out);
+                    });
+                }
+            }
+        }
+        for t in 0..if mixed { 0 } else { sh.tr } {
             let tc = s.cu(t);
             let rowt = s.iadd(rowt0, tc);
             let r16 = s.imul(rowt, c16);
