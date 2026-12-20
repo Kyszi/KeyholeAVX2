@@ -58,7 +58,7 @@ export async function scratch(prefix) {
     for (const name of ["code.sh", "chat.sh"]) fs.copyFileSync(path.join(checkout, name), path.join(repo, name));
     // The prompts "Measure this PC" has the engine read (app/bench.mjs), as a release carries them.
     fs.mkdirSync(path.join(repo, "engine", "fixtures"), { recursive: true });
-    for (const name of ["qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin"]) fs.copyFileSync(path.join(checkout, "engine", "fixtures", name), path.join(repo, "engine", "fixtures", name));
+    for (const name of ["qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin", "qwen-long-16k.bin"]) fs.copyFileSync(path.join(checkout, "engine", "fixtures", name), path.join(repo, "engine", "fixtures", name));
     // Git's bash runs a file by its first line, whatever its name.
     fs.writeFileSync(path.join(repo, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
     const seen = path.join(home, "seen.jsonl");

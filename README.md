@@ -49,7 +49,7 @@ Tokens a second:
 | Reading the prompt | **196 to 198** | 17.6 | **11x** |
 
 Every Keyhole number is exact output except Flash-Next's default mode ([Models](#models)). Commands, and other PCs such
-as an RX 9070 XT with a Ryzen 7 9800X3D at 328.3 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
+as an RX 9070 XT with a Ryzen 7 9800X3D at 336.7 tok/s: [docs/benchmarks.md](docs/benchmarks.md). llama.cpp's runs:
 [results/vs-llamacpp.md](results/vs-llamacpp.md).
 
 ## The app

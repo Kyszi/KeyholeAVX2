@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ISSUES, PIECE, PROMPT, REFERENCE, TOOL, WRITTEN, bencher, measurable, othersNow, parse, report, runArgs } from "../bench.mjs";
+import { ISSUES, LONG, LONG_TOKENS, PIECE, PROMPT, REFERENCE, TOOL, WRITTEN, bencher, measurable, othersNow, parse, report, runArgs } from "../bench.mjs";
 import { MOST, history, since } from "../bench/history.mjs";
 import { detail, unitsOf } from "../bench/lines.mjs";
 import { EXPERTS, verdict } from "../bench/verdict.mjs";
@@ -186,9 +186,11 @@ try {
     await b.start("qwen4-35b-iq4xs");
     const job = b.view().job;
     assert.equal(job.state, "done", job.error);
-    // The scripted engine writes 3,000 tokens in 12 s and reads a prompt in 1.4 s: the code prompt's 1,354 tokens and the
-    // tool's 1,200, its load of the second run with more experts in VRAM, as a run with pieces of 300 has.
-    assert.deepEqual(job.got, { writing: 250, pass: 4.2, prompt: 967.14, vram: 6305, tool: 857.14 });
+    // The scripted engine writes 3,000 tokens in 12 s and reads a prompt in 1.4 s: the code prompt's 1,354 tokens, the
+    // tool's 1,200, its load of the second run with more experts in VRAM, as a run with pieces of 300 has, and the long
+    // prompt's 16,384.
+    assert.deepEqual(job.got, { writing: 250, pass: 4.2, prompt: 967.14, vram: 6305, tool: 857.14, long: 11702.86 });
+    assert.ok(job.report.text.includes(`| A long read, 16,384 tokens, tok/s | **11,702.9** | ${REFERENCE.words["qwen4-35b-iq4xs"].long?.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? "–"} |`), job.report.text);
     assert.deepEqual(job.ref, REFERENCE.words["qwen4-35b-iq4xs"]);
     assert.ok(job.report.text.includes("| **250.0** | 274.4 |"));
     assert.ok(job.report.text.includes("\n- Kernel shapes: built in (the card family's set, or the engine's own where a tune does not cover the file)\n"), job.report.text);
@@ -205,8 +207,9 @@ try {
     assert.ok(!fs.readFileSync(keptFile, "utf8").includes(os.homedir()));
     assert.match(b.view().last["qwen4-35b-iq4xs"].line, /^Last measured \d+ \w+: writing 250\.0 tok\/s \(Keyhole [\d.]+, driver 32\.0\.32029\.2010\)\.$/);
     // What the page was told as the runs went: each run's load until its line "loaded in", then the run itself.
-    assert.deepEqual(steps, ["waiting", "writing loading", "writing running", "reading loading", "reading running", "done"]);
+    assert.deepEqual(steps, ["waiting", "writing loading", "writing running", "reading loading", "reading running", "long loading", "long running", "done"]);
     for (const f of [PROMPT, TOOL]) assert.ok(fs.statSync(path.join(KEYHOLE, f)).size > 0, f);
+    assert.equal(fs.statSync(path.join(KEYHOLE, LONG)).size, 4 * LONG_TOKENS, "the long prompt's tokens, four bytes each");
     // Save: the report as a file in the Downloads folder of the user's (here a scratch one), its title a heading.
     Object.assign(process.env, { USERPROFILE: top, HOME: top });
     fs.mkdirSync(path.join(top, "Downloads"));
@@ -245,6 +248,32 @@ try {
     delete process.env.FAKE_RUN_MS;
     delete process.env.FAKE_STOPPED;
 
+    // A file of one's own (the settings' `own`): measurable where it is Qwen4-35B-A3B's by its last check and its file is
+    // here; measured as a start of it runs (its own flags; `--name`, which only `serve` takes, left out of a run); its
+    // report says that it does not compare, stands beside no reference, and holds no path of it.
+    const mine = path.join(top, "my models", "Swift-Qwen4-35B-A3B-IQ4_XS.gguf");
+    fs.mkdirSync(path.dirname(mine), { recursive: true });
+    fs.writeFileSync(mine, "GGUF a fine-tune of the model");
+    const owns = [{ id: "a1", name: "Swift-Qwen4-35B-A3B-IQ4_XS", model: mine, ple: "", mtp: "default", mtpFile: "", vision: "", family: "Qwen4-35B-A3B" },
+        { id: "b2", name: "Flash-mine", model: mine, ple: "", mtp: "default", mtpFile: "", vision: "", family: "Qwen3.8-Flash-Next" },
+        { id: "c3", name: "Gone", model: path.join(top, "no such file.gguf"), ple: "", mtp: "default", mtpFile: "", vision: "", family: "Qwen4-35B-A3B" }];
+    assert.deepEqual(measurable(models, owns).filter(f => f.own), [{ word: "own:a1", file: "Swift-Qwen4-35B-A3B-IQ4_XS", reference: false, own: true }]);
+    assert.deepEqual(runArgs(["M", "W", "--mtp", "default", "--name", "Swift"], "P.bin", 2), ["run", "M", "W", "P.bin", "--tokens", "2", "--mtp", "default"]);
+    const ob = bencher({ root: KEYHOLE, engine: [process.execPath, path.join(import.meta.dirname, "fake.mjs")], folder: () => models, owns: () => owns, pc: () => pc, others: () => 0.9e9,
+        vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: "32768" }, flags: [], extra: [] }) });
+    assert.ok(ob.view().files.some(f => f.word === "own:a1" && f.own));
+    assert.throws(() => ob.start("own:zz"), e => e.status === 400);
+    assert.throws(() => ob.start("own:b2"), e => e.status === 409 && /not Qwen4-35B-A3B's/.test(e.message));
+    assert.throws(() => ob.start("own:c3"), e => e.status === 409);
+    await ob.start("own:a1");
+    const ownJob = ob.view().job;
+    assert.equal(ownJob.state, "done", ownJob.error);
+    assert.deepEqual([ownJob.file, ownJob.own, ownJob.ref], ["Swift-Qwen4-35B-A3B-IQ4_XS", true, null]);
+    assert.equal(ownJob.report.title.replace(/Keyhole [\d.]+$/, "Keyhole V"), "Benchmark: AMD Radeon RX 7900 GRE, Swift-Qwen4-35B-A3B-IQ4_XS (own file), Keyhole V");
+    assert.ok(ownJob.report.text.includes("\n- A file of one's own, not one of the app's catalog: its numbers do not compare with the reference PC's"), ownJob.report.text);
+    assert.ok(ownJob.report.text.includes("| A long read, 16,384 tokens, tok/s | **11,702.9** | – |"), ownJob.report.text);
+    for (const part of [mine, "my models"]) assert.ok(!ownJob.report.text.includes(part) && !ownJob.report.url.includes(encodeURIComponent(part)), part);
+
     // The app's host gone in the middle of a measurement (ended hard, as by the Task Manager): the engine does not run on,
     // and the rig the measurement held is freed at once by the engine's watcher (engine/watch.mjs). On Windows the engine
     // ends with the host's process (Node's job); elsewhere the watcher asks it to stop through its file. The host here is a
@@ -274,7 +303,7 @@ setInterval(() => {}, 1000);
         host.kill();
         if (engine && alive(engine)) process.kill(engine);
     }
-    console.log("ok: a run read, a start's arguments as a run's, the report and its link, real runs' lines read and judged (the reference PC, an RTX 3090, one overfull, an RTX 3070 Laptop GPU), where the time goes, results kept, others' VRAM read, measured, refused, failed, stopped (asked through its file), saved, measured again with a new driver; the host gone, its engine stopped and the rig freed");
+    console.log("ok: a run read, a start's arguments as a run's, the report and its link, real runs' lines read and judged (the reference PC, an RTX 3090, one overfull, an RTX 3070 Laptop GPU), where the time goes, results kept, others' VRAM read, measured, refused, failed, stopped (asked through its file), saved, measured again with a new driver, a file of one's own measured and marked; the host gone, its engine stopped and the rig freed");
 } finally {
     for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fs.rmSync(top, { recursive: true, force: true });

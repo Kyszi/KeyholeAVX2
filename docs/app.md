@@ -212,15 +212,21 @@ or have text selected there; what is newest is drawn once you let go (`app/web/u
 scroll of its own keeps it across the drawings (`app/web/screens/parts.js`).
 
 **Measure this PC** (on the Engine page, folded, where a file of Qwen4-35B-A3B's is here; `app/bench.mjs`): the
-README's own measurement of that file on this PC in one click, UD-IQ4_XS first where it is here. Two runs of the
+README's own measurement of that file on this PC in one click, UD-IQ4_XS first where it is here. Three runs of the
 engine's `run`, the file as the app starts it at a context of 32,768 with this PC's settings (its RAM, its folder, its
 switches; no LoRA adapter): the code prompt's reply of 3,000 tokens after its 1,354 tokens are read, then 1,200 tokens of
-an article read 300 at a time. An engine that serves is stopped first (the button says so), and the rig is held, as for a
+an article read 300 at a time, then a long read: the first 16,384 tokens of the README's long prompt
+(`engine/fixtures/qwen-long-16k.bin`), in the engine's own pieces as the app reads a long prompt, which the card's matrix
+units take where they are on. A file of one's own (**Use own model**) that is Qwen4-35B-A3B's by its last check is offered
+too, by its name and marked so: it runs as a start of it does, and its report says that its numbers do not compare with
+the reference PC's or with the table of other PCs ([benchmarks.md](benchmarks.md)), which holds the catalog's files only.
+An engine that serves is stopped first (the button says so), and the rig is held, as for a
 start. A measurement stopped (its Stop, the window closed, a restart) asks its engine to stop through its stop file, as the
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.19's, the README's),
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.19's, the README's; the
+long read's, the engine's of 2026-12-20, [benchmarks.md](benchmarks.md), "Other PCs"),
 with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this

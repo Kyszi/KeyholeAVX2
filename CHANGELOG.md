@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### The app (`app/`)
+
+- **Measure this PC reads a long prompt too.** A third run reads the first 16,384 tokens of the README's long prompt as
+  the app reads a long prompt, where the card's matrix units take the pieces, so the report shows a long read beside
+  the reference PC's (1,880.87 tok/s on UD-IQ4_XS, the engine of 2026-12-20). The card's numbers have a comma at each
+  thousand, as the report's.
+- **Measure this PC takes a file of one's own too.** A Qwen4-35B-A3B file added with Use own model (a fine-tune, as
+  [#17](https://github.com/iTroy0/Keyhole/issues/17)'s) is offered by its name and marked "own file": it runs as a start of
+  it does, its numbers stand beside no reference, and its report says that they do not compare with the reference PC's
+  or with the table of other PCs.
+
+### The engine (`engine/`)
+
+- **Tune's check of the bits compares the model alone.** The check's reply is written a token at a step with no drafts,
+  and its runs compare the model's numbers and the tokens written, which are all of the output. The drafting head's
+  guesses only choose what a pass checks: on an RX 9070 XT with a fine-tune's file, the guesses at one place differed
+  between two runs of the same settings while the model gave the same numbers, and the tune stopped with nothing changed
+  ([#17](https://github.com/iTroy0/Keyhole/issues/17)). The reply now also checks a step's shapes at one position, which
+  only the head's draft steps ran before; where runs differ, the message names both differences.
+
 ## 0.1.21 (2026-12-19)
 
 ### The app (`app/`)

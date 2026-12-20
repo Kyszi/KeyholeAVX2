@@ -228,14 +228,17 @@ try {
     process.env.FAKE_RUN_MS = "3000"; // each run's load 1.5 s, and as long again for the run itself
     await page.run(`${BENCH}.querySelector('[data-name="bench-go"]').click()`);
     const benchSays = `${BENCH}.querySelector('[role="status"]')?.textContent ?? ""`;
-    await page.until(`/^Run 1 of 2: loading the model… \\d+ s$/.test(${benchSays})`, "the first run's load");
-    await page.until(`/^Run 1 of 2: reading the code prompt and writing its reply of 3,000 tokens… \\d+ s$/.test(${benchSays})`, "the first run");
-    await page.until(`/^Run 2 of 2: loading the model again… \\d+ s$/.test(${benchSays})`, "the second run's load");
-    await page.until(`/^Run 2 of 2: reading a tool's result, 300 tokens at a time… \\d+ s$/.test(${benchSays})`, "the second run");
+    await page.until(`/^Run 1 of 3: loading the model… \\d+ s$/.test(${benchSays})`, "the first run's load");
+    await page.until(`/^Run 1 of 3: reading the code prompt and writing its reply of 3,000 tokens… \\d+ s$/.test(${benchSays})`, "the first run");
+    await page.until(`/^Run 2 of 3: loading the model again… \\d+ s$/.test(${benchSays})`, "the second run's load");
+    await page.until(`/^Run 2 of 3: reading a tool's result, 300 tokens at a time… \\d+ s$/.test(${benchSays})`, "the second run");
+    await page.until(`/^Run 3 of 3: loading the model again… \\d+ s$/.test(${benchSays})`, "the third run's load");
+    await page.until(`/^Run 3 of 3: reading a long prompt of 16,384 tokens… \\d+ s$/.test(${benchSays})`, "the third run");
     delete process.env.FAKE_RUN_MS;
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
-        [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"], ["Experts in VRAM", "6,305", "6,471"]]);
+        [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"],
+            ["A long read, tok/s", "11,702.9", "1,880.9"], ["Experts in VRAM", "6,305", "6,471"]]);
     // The verdict's main limit depends on this PC's GPU and on what other programs hold of it: its headline does not.
     assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 91% of the reference PC\. /);
     assert.deepStrictEqual(await page.run(`[${BENCH}.querySelector('[data-name="bench-where"]').open, ${BENCH}.querySelectorAll('[data-name="bench-where"] li').length >= 5, !!${BENCH}.querySelector('[data-name="bench-last"]')]`), [false, true, false]);

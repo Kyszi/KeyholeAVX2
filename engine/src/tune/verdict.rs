@@ -461,14 +461,20 @@ pub fn judge(runs: &[Timed]) -> Judged {
 /// (moves.rs `Late`) are VRAM's by its end, so that VRAM holds the same experts in the runs compared, as the hashes need.
 /// Then the defaults and the candidate; where those differ, the defaults again, to tell the candidate's other numbers
 /// from a VRAM that still changed. The lines compared, or what differs where.
+///
+/// The reply is written a token a step, with no drafts (`draft` 0, the head only keeping up): the head's guesses are not
+/// the output, which is the model's alone, and a head whose guess at a place differed from one run to the next stopped
+/// tunes whose model gave the same numbers in every run (issue #17: a fine-tune's file on an RX 9070 XT, the guesses at the
+/// reply's first place other in the defaults' second run). Written so, the reply also judges a step's shapes at one
+/// position, which before only the head's draft steps ran here.
 pub fn bits(m: &mut Qwen4, prompt: &[u32], pieces: &[usize], reply: usize, dir: &Path) -> io::Result<Result<usize, String>> {
-    let still = m.still;
-    m.still = true;
+    let (still, draft) = (m.still, m.draft);
+    (m.still, m.draft) = (true, 0);
     let settled = one(m, 0, prompt, pieces, reply, dir).map(|_| ());
     let (a, b) = match settled.and_then(|_| Ok((one(m, 0, prompt, pieces, reply, dir)?, one(m, 1, prompt, pieces, reply, dir)?))) {
         Ok(two) => two,
         Err(e) => {
-            m.still = still;
+            (m.still, m.draft) = (still, draft);
             return Err(e);
         }
     };
@@ -476,11 +482,11 @@ pub fn bits(m: &mut Qwen4, prompt: &[u32], pieces: &[usize], reply: usize, dir: 
         None => Ok(a.1.len()),
         Some(why) => match one(m, 0, prompt, pieces, reply, dir).map(|again| differ(&a, &again)) {
             Ok(None) => Err(why),
-            Ok(Some(again)) => Err(format!("could not compare them: the defaults themselves gave other numbers in a second run ({again})")),
+            Ok(Some(again)) => Err(format!("could not compare them: the defaults themselves gave other numbers in a second run ({again}; the proposed shapes' run: {why})")),
             Err(e) => Err(e.to_string()),
         },
     };
-    m.still = still;
+    (m.still, m.draft) = (still, draft);
     m.use_shapes(0);
     m.reset();
     Ok(found)

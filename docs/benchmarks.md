@@ -89,25 +89,41 @@ for 63.69 (`results/avx2.md`).
 
 Measured on each PC by the person who runs it, with the app's **Measure this PC** ([app.md](app.md), "The Engine
 screen"), and posted as an issue under the benchmark template: the code reply above with its prompt read, then a tool's
-result in pieces of 300, the app's own settings, one run. The reference row is the one the app compares with
-(`app/bench.mjs`), its prompt's read from the faster writing run above. Other PCs that have run the
-engine: [limits.md](limits.md).
+result in pieces of 300, then (since the release after 0.1.21) a long read of 16,384 tokens, the app's own settings, one
+run. The reference row is the one the app compares with (`app/bench.mjs`), its prompt's read from the faster writing run
+above. The rows are of the catalog's files only: Measure also takes a file of one's own, and its report says that it does
+not compare. Other PCs that have run the engine: [limits.md](limits.md).
 
-| PC | Release, file | Writing, tok/s | Tokens a pass | The code prompt, tok/s | Pieces of 300, tok/s | Experts in VRAM | Record |
-|---|---|---:|---:|---:|---:|---:|---|
-| The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.19, UD-IQ4_XS | 274.42 | 4.22 | 926.7 | 973.54 | 6,471 | above |
-| RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.19, UD-IQ4_XS | **328.3** | 4.21 | **1,166.6** | **1,201.1** | 5,432 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7825975093) |
-| Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600 (32 GB of it set aside for the GPU), Linux | 0.1.18, UD-IQ4_XS | **46.8** | 4.21 | **187.1** | **110.7** | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7823217281) |
-| RX 9070 XT 16 GB (Mesa 26.3.2), Ryzen 9 5900X, 31 GB of DDR4, Linux | 0.1.20, UD-IQ4_XS | **274.1** | 4.22 | **899.1** | **1,162.5** | 6,652 | [issue #24](https://github.com/iTroy0/Keyhole/issues/24) |
+| PC | Release, file | Writing, tok/s | Tokens a pass | The code prompt, tok/s | Pieces of 300, tok/s | A long read of 16,384, tok/s | Experts in VRAM | Record |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| The reference PC: RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5 | 0.1.19, UD-IQ4_XS | 274.42 | 4.22 | 926.7 | 973.54 | 1,880.87 (below) | 6,471 | above |
+| RX 9070 XT 16 GB (driver 32.0.32031.5009), Ryzen 7 9800X3D, 63 GB of RAM | 0.1.19, UD-IQ4_XS | **328.3** | 4.21 | **1,166.6** | **1,201.1** | – | 5,432 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7825975093) |
+| The same PC | 0.1.21, UD-IQ4_XS, the card's own tune | **336.7** | 4.21 | **1,481.7** | **1,342.8** | – | 5,830 | [issue #14](https://github.com/iTroy0/Keyhole/issues/14#issuecomment-7876504961) |
+| Radeon 890M, integrated in a Ryzen AI 9 HX PRO 370, 96 GB of DDR5-5600 (32 GB of it set aside for the GPU), Linux | 0.1.18, UD-IQ4_XS | **46.8** | 4.21 | **187.1** | **110.7** | – | 10,240 | [issue #17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7823217281) |
+| RX 9070 XT 16 GB (Mesa 26.3.2), Ryzen 9 5900X, 31 GB of DDR4, Linux | 0.1.20, UD-IQ4_XS | **274.1** | 4.22 | **899.1** | **1,162.5** | – | 6,652 | [issue #24](https://github.com/iTroy0/Keyhole/issues/24) |
 
-The same release and nearly the same tokens a pass (4.21 for 4.22), so the RX 9070 XT's passes took about 17% less time; it
-read the code prompt 26% faster and the pieces of 300 23% faster, with 1,039 fewer experts in VRAM. With 0.1.16 (driver
+The long read is the first 16,384 tokens of the README's long prompt (`engine/fixtures/qwen-long-16k.bin`: `p100k.bin`'s
+first 16,384, [results/rtx4070.md](../results/rtx4070.md) says how that is made), read in the engine's own pieces of up to
+2,048 as the app reads a long prompt, at the context of 32,768. The reference PC's, which the app compares with, are the
+engine's of 2026-12-20 (after release 0.1.21, driver 32.0.32031.5009), the long read alone as Measure runs it, the faster
+of two runs of each file: UD-IQ4_XS 1,880.87 (and 1,875.89) with 5,859 experts in VRAM, UD-Q4_K_XL 1,618.07 (1,613.15)
+with 4,640, UD-Q5_K_M 1,504.91 (1,498.24) with 4,225, UD-Q6_K_XL 1,459.30 (1,457.15) with 3,694. Those loads held fewer
+experts in VRAM than 0.1.19's (6,471 of UD-IQ4_XS's): other programs held some of the card that day.
+
+With the reference PC's release, 0.1.19, and nearly the same tokens a pass (4.21 for 4.22), the RX 9070 XT's passes took
+about 17% less time; it read the code prompt 26% faster and the pieces of 300 23% faster, with 1,039 fewer experts in VRAM. With 0.1.16 (driver
 32.0.32029.2010) the same PC wrote 309.3 tokens a second and read 1,312.0 and 1,026.9 with 5,795 experts in VRAM ([issue #14](https://github.com/iTroy0/Keyhole/issues/14)): 0.1.19 wrote 6.1% faster and read the
 pieces of 300 17% faster with 363 fewer experts in VRAM, while the code prompt's read was 11% slower. That drop is not
 explained: fewer experts in VRAM (other programs were open during the run), the newer driver and read kernels chosen on
 an RDNA3 card are each possible, none measured. Where the 17% comes from is not measured either: by the makers'
 ratings it moves 640 GB/s to the RX 7900 GRE's 576 at a higher clock, and the Ryzen 7 9800X3D (Zen 5) runs AVX-512 at
 full width where the 7800X3D (Zen 4) takes it in two halves.
+
+With 0.1.21 and the card's own tune (2026-12-19: reading +2.9% of the GPU's time kept, writing left at the defaults; the
+matrix units on), the same PC wrote 2.6% faster than with 0.1.19, read the code prompt 27.0% faster and the pieces of 300
+11.8% faster, with 398 more experts in VRAM. On the reference PC the release's prompt kernels gave 11.8% and 4.5% on those
+two reads, without a tune ([results/qwen-read.md](../results/qwen-read.md), "The four sections of 2026-12-19 together").
+How much of the RX 9070 XT's gain is the kernels', the tune's and the extra experts' is not measured apart.
 
 The Radeon 890M has no memory of its own: it holds all 10,240 experts, but in the PC's RAM, which moves at most 89.6 GB/s by its
 rating to the RX 7900 GRE's 576. So its passes take 5.8 times as long (on 0.1.18, without 0.1.19's kernel shapes for AMD's cards). Before 32 GB were set aside for it in the BIOS and the

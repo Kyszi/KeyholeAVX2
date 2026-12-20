@@ -674,7 +674,8 @@ fn verdict_part(model: &Path, args: &[String]) -> io::Result<()> {
         println!("{name}: the candidate {:+.2}% of the GPU's time saved, the noise {:.2}% (the interval's half width {:.2}%, the defaults' second arm {:+.2}%), of {} runs", 1e2 * j.gain, 1e2 * j.noise, 1e2 * j.half, 1e2 * j.again, j.runs);
     }
     // The bits in pieces of 9 to 150 positions, and of 2 to 8, which run as short runs do (a step's shapes at those
-    // lengths, as the head's drafts take them); with long rounds also in a piece of 600, which the matrix units take.
+    // lengths, as the head's drafts take them); with long rounds also in a piece of 600, which the matrix units take;
+    // then a reply of 24 tokens a step each, with no drafts (a step's shapes at one position; verdict::bits).
     let bits = match session.long > 0 {
         false => verdict::bits(&mut m, &session.texts[0][..300], &[9, 2, 21, 3, 4, 5, 6, 7, 8, 70, 150], 24, &file::dir())?,
         true => verdict::bits(&mut m, &session.texts[0][..900], &[9, 2, 21, 3, 4, 5, 6, 7, 8, 70, 150, 600], 24, &file::dir())?,

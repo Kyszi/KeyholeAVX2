@@ -19,7 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CTX as BENCH_CTX, bencher } from "./bench.mjs";
+import { CTX as BENCH_CTX, OWN_PREFIX, bencher } from "./bench.mjs";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
 import { earlierFigures, fit, fits, fitsAt } from "./fit.mjs";
@@ -427,15 +427,16 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     const env = more => shellEnv(bash, more);
     // "Measure this PC" (bench.mjs): each run as a start of the file would be at the README's context, this PC's settings
     // and all (its RAM, its models' folder, its switches), but no LoRA adapter (the model as it is released); the switches
-    // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json).
+    // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json). A file of
+    // one's own ("own:ID") takes the settings a start of one takes (OWN), and its family's RAM where none is set, as a start.
     const measured = word => {
-        const given = launch(settings.get(), word), auto = fit(STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
+        const own = String(word).startsWith(OWN_PREFIX), given = launch(settings.get(), own ? OWN : word), auto = fit(own ? null : STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
         delete given.env.KEYHOLE_LORA;
         const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
         return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra,
             ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
     };
-    const bench = bencher({ root: repo, engine, folder: modelsFolder, env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
+    const bench = bencher({ root: repo, engine, folder: modelsFolder, owns: () => settings.get().own ?? [], env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
         running: () => !!child || starting() || phase === "stopping" || makes.busy() || tunes.busy(), vars: measured });
     // "Tune for this card" (tune.mjs): the engine's tune of a start's file with its files, flags and switches as "Measure
     // this PC" runs it (a context of 32,768, no LoRA adapter), with the engine stopped; and each file's tune as a load
