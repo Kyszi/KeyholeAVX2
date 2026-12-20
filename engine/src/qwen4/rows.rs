@@ -27,8 +27,26 @@ fn checking_rows() -> bool {
     *ON.get_or_init(|| std::env::var_os("KEYHOLE_ROWS_EXTEND").is_some_and(|v| v == "check"))
 }
 
-/// Threads that decode a run's n-gram rows where they are many (`rows_take`).
-const ROW_DECODERS: usize = 8;
+/// Tasks of the pool a piece's embedding rows from the table in RAM and its n-gram rows are decoded over (`rows_ask`,
+/// `rows_take`), from TABLE_TASKS_FROM tokens on.
+const TABLE_TASKS: usize = 16;
+const TABLE_TASKS_FROM: usize = 256;
+
+/// A row of the embedding table of type `typ`, `d` weights stored as the file has them, to its weights: each ggml's f32
+/// value (kquants.rs, cpu.rs).
+fn embed_row_of(typ: u32, d: usize, row: &[u8]) -> Vec<f32> {
+    match crate::kquants::Kq::of(typ) {
+        Some(kq) => {
+            let mut weights = vec![0f32; d];
+            kq.dequantize(row, &mut weights);
+            weights
+        }
+        None if typ == gguf::IQ4_NL => cpu::iq4nl_row(row),
+        // A bf16 is the high half of its f32 (ggml's GGML_BF16_TO_FP32).
+        None if typ == gguf::BF16 => row.chunks_exact(2).map(|h| f32::from_bits((u16::from_le_bytes([h[0], h[1]]) as u32) << 16)).collect(),
+        None => cpu::q8_row(row),
+    }
+}
 
 /// A page of the file, aligned as unbuffered reads need.
 #[repr(C, align(4096))]
@@ -206,6 +224,14 @@ impl RowReads {
                     waiting.push((at, n, to));
                 }
             }
+        }
+        // The reads in the file's order, whatever order they were asked for in: each puts its bytes in its own place. The
+        // code prompt's 15,942 reads, a process's first, were done 97 to 104 ms after they were asked for so, for 124 to
+        // 200 in the tokens' order (three runs each; the drive is one that keeps part of its map in the PC's RAM).
+        // KEYHOLE_ROWS_SORT=0: in the order asked for.
+        static SORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SORTED.get_or_init(|| std::env::var_os("KEYHOLE_ROWS_SORT").is_none_or(|v| v != "0")) {
+            waiting.sort_by_key(|r: &(u64, usize, usize)| r.0);
         }
         let left = std::sync::atomic::AtomicUsize::new(waiting.len());
         let mut got = vec![0; reads.iter().map(|r| r.1).sum()];
@@ -410,6 +436,21 @@ impl Qwen4 {
         if self.table.is_empty() {
             self.row_reads.start(&tokens.iter().map(|&t| (self.embedding + t as u64 * len as u64, len)).collect::<Vec<_>>());
             self.row_reads.finish()?.chunks_exact(len).for_each(|row| embeddings.extend(self.embed_row(row)));
+        } else if tokens.len() >= TABLE_TASKS_FROM {
+            // A piece's rows over the pool's threads, each row as alone, in its place: a pair of 4,096 positions took the
+            // main thread some 6 to 10 ms, the GPU idle, before its first layer.
+            embeddings.reserve_exact(tokens.len() * d);
+            let (table, typ, to) = (&self.table, self.embed_typ, embeddings.as_mut_ptr() as usize);
+            let per = tokens.len().div_ceil(TABLE_TASKS);
+            cpu::run(TABLE_TASKS, &|task: usize| {
+                for (i, &t) in tokens.iter().enumerate().skip(task * per).take(per) {
+                    let row = embed_row_of(typ, d, &table[t as usize * len..][..len]);
+                    // Safety: row i of the embeddings is this task's alone, and they hold `tokens.len()` rows of d.
+                    unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), (to as *mut f32).add(i * d), d) };
+                }
+            });
+            // Safety: every row of the `tokens.len()` reserved was written above.
+            unsafe { embeddings.set_len(tokens.len() * d) };
         } else {
             tokens.iter().for_each(|&t| embeddings.extend(self.embed_row(&self.table[t as usize * len..][..len])));
         }
@@ -521,10 +562,11 @@ impl Qwen4 {
     }
 
     /// Bytes of a row of the embedding table as the file stores it: Q8_0, or in unsloth's files a
-    /// K-quant or IQ4_NL (docs/quants.md).
+    /// K-quant or IQ4_NL (docs/quants.md), or BF16 (ISTA-DASLab's files).
     pub(super) fn embed_len(&self) -> usize {
         match crate::kquants::Kq::of(self.embed_typ) {
             Some(kq) => kq.row_bytes(self.d),
+            None if self.embed_typ == gguf::BF16 => 2 * self.d,
             None => self.d / 32 * if self.embed_typ == gguf::IQ4_NL { 18 } else { 34 },
         }
     }
@@ -532,15 +574,7 @@ impl Qwen4 {
     /// A row of the embedding table, `embed_len` bytes as stored, to its weights: each ggml's f32
     /// value (kquants.rs, cpu.rs).
     pub(super) fn embed_row(&self, row: &[u8]) -> Vec<f32> {
-        match crate::kquants::Kq::of(self.embed_typ) {
-            Some(kq) => {
-                let mut weights = vec![0f32; self.d];
-                kq.dequantize(row, &mut weights);
-                weights
-            }
-            None if self.embed_typ == gguf::IQ4_NL => cpu::iq4nl_row(row),
-            None => cpu::q8_row(row),
-        }
+        embed_row_of(self.embed_typ, self.d, row)
     }
 
     /// The n-gram rows E that `rows_ask` asked for, [token][d], once they are all read.
@@ -549,19 +583,53 @@ impl Qwen4 {
         let (ng, bytes) = (&self.ngram, self.ngram.row_bytes());
         let rows = got.len() / bytes;
         let mut weights = vec![0f32; rows * ng.width];
-        // Many rows are decoded over threads, each row as alone: a pair's 32,768 rows took the
-        // main thread some 17 ms where they were read ahead (`rows_ahead`), the GPU idle.
+        // Many rows are decoded over the pool's threads, each row as alone: a pair's 32,768 rows took the main thread some
+        // 17 ms where they were read ahead (`rows_ahead`), the GPU idle, and a pair's 65,536 some 11 to 17 ms over threads
+        // started for them.
         let decode = |from: &[u8], to: &mut [f32]| from.chunks_exact(bytes).zip(to.chunks_exact_mut(ng.width)).for_each(|(row, to)| to.copy_from_slice(&ng.decode(row)));
         match rows >= 4096 {
-            true => std::thread::scope(|s| {
-                let per = rows.div_ceil(ROW_DECODERS);
-                for (from, to) in got.chunks(per * bytes).zip(weights.chunks_mut(per * ng.width)) {
-                    s.spawn(move || decode(from, to));
-                }
-            }),
+            true => {
+                let (per, to) = (rows.div_ceil(TABLE_TASKS), weights.as_mut_ptr() as usize);
+                cpu::run(TABLE_TASKS, &|task: usize| {
+                    let rows_of = (task * per).min(rows)..(task * per + per).min(rows);
+                    // Safety: these rows of `weights` are this task's alone.
+                    let to = unsafe { std::slice::from_raw_parts_mut((to as *mut f32).add(rows_of.start * ng.width), rows_of.len() * ng.width) };
+                    decode(&got[rows_of.start * bytes..rows_of.end * bytes], to);
+                });
+            }
             false => decode(&got, &mut weights), // a step's: no thread to start
         }
         Ok(weights)
+    }
+
+    /// `rows_take` for the runs of a piece or pair, each (its first token among the rows asked for, its tokens): each run's
+    /// rows decoded straight into a list of its own over the pool's threads, where `rows_take` filled one list with zeros,
+    /// decoded into it and the caller copied each run's part out (a pair of 4,096 positions waited some 10 to 17 ms for its
+    /// rows so, the GPU idle). The same words.
+    pub(super) fn rows_take_parts(&self, parts: &[(usize, usize)]) -> io::Result<Vec<Vec<f32>>> {
+        let got = self.ngram_reader().finish()?;
+        let (ng, bytes, d) = (&self.ngram, self.ngram.row_bytes(), self.d);
+        if got.is_empty() {
+            return Ok(parts.iter().map(|_| vec![]).collect());
+        }
+        let per_token = d / ng.width; // a token's rows
+        let mut outs = vec![];
+        for &(first, count) in parts {
+            let rows = count * per_token;
+            let mut out: Vec<f32> = Vec::with_capacity(rows * ng.width);
+            let (from, to, per) = (&got[first * per_token * bytes..][..rows * bytes], out.as_mut_ptr() as usize, rows.div_ceil(TABLE_TASKS));
+            cpu::run(TABLE_TASKS, &|task: usize| {
+                for r in (task * per).min(rows)..(task * per + per).min(rows) {
+                    let row = ng.decode(&from[r * bytes..][..bytes]);
+                    // Safety: row r of `out` is this task's alone, and `out` holds `rows` rows of the width.
+                    unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), (to as *mut f32).add(r * ng.width), ng.width) };
+                }
+            });
+            // Safety: every row was written above.
+            unsafe { out.set_len(rows * ng.width) };
+            outs.push(out);
+        }
+        Ok(outs)
     }
 
     /// The readers of the n-gram rows: those of the embedding, where the table is in its file.

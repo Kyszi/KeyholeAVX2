@@ -68,7 +68,11 @@
 //! A file whose experts are ggml's K-quants or IQ4_XS (kquants.rs: gate and up of one packing, down of another, by
 //! layer) has experts of more than one size. The store then keeps each layer's packings (`kinds`)
 //! and each matrix's bytes (`sizes`), and a slot sets aside room for the largest gate, up and down
-//! of any layer (`regions`); everything else is as for the other packings. RAM holds them as
+//! of any layer (`regions`); everything else is as for the other packings. A file with a packing
+//! under 4 bits has layers whose experts differ by half their bytes, so where KEYHOLE_RAM_ROOMS=1
+//! asks for it (a PC whose RAM does not hold what VRAM lacks in whole slots) a slot keeps only the
+//! pages its own expert takes (`rooms`, `settle`), and RAM of some bytes holds as many experts as
+//! fit it whichever they are (`held`). RAM holds them as
 //! stored, and no other file's experts (KEYHOLE_MIX). An expert that leaves VRAM comes back from
 //! VRAM's copy of it (`prefetch_from`) in its layout there (kquant_kernels::pack_expert), put back
 //! as the file has it (`copy_kq`).
@@ -133,13 +137,20 @@ mod linux_shim {
     use std::sync::Mutex;
     // munmap needs the length mmap was given; it is kept by address, as several allocations live at once.
     static ALLOC_SIZES: Mutex<Option<HashMap<usize, usize>>> = Mutex::new(None);
-    pub unsafe fn VirtualAlloc(_a: *mut u8, size: usize, _k: u32, _p: u32) -> *mut u8 {
-        let r = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0) as *mut u8;
+    /// With an address (Windows commits pages of a reservation), nothing: the mapping holds its pages from the
+    /// first, each backed when it is first written. A reservation alone (0x2000, no commit) is mapped without
+    /// counting against the system's memory, as its slots' unused ends are never written.
+    pub unsafe fn VirtualAlloc(a: *mut u8, size: usize, k: u32, _p: u32) -> *mut u8 {
+        if !a.is_null() { return a; }
+        let reserve = if k & 0x1000 == 0 { libc::MAP_NORESERVE } else { 0 };
+        let r = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | reserve, -1, 0) as *mut u8;
         if r as *mut libc::c_void == libc::MAP_FAILED { return std::ptr::null_mut(); }
         ALLOC_SIZES.lock().unwrap().get_or_insert_with(HashMap::new).insert(r as usize, size);
         r
     }
-    pub unsafe fn VirtualFree(addr: *mut u8, _size: usize, _k: u32) -> i32 {
+    /// Pages given back inside an allocation (0x4000, Windows' decommit): their memory goes and the mapping stays.
+    pub unsafe fn VirtualFree(addr: *mut u8, bytes: usize, k: u32) -> i32 {
+        if k == 0x4000 { return if libc::madvise(addr as *mut libc::c_void, bytes, libc::MADV_DONTNEED) == 0 { 1 } else { 0 }; }
         let size = ALLOC_SIZES.lock().unwrap().as_mut().and_then(|m| m.remove(&(addr as usize)));
         match size { None => 1, Some(size) => if libc::munmap(addr as *mut libc::c_void, size) == 0 { 1 } else { 0 } }
     }
@@ -253,6 +264,9 @@ pub struct Store {
     /// Bytes a slot sets aside for its gate, up and down: whole pages, with room for where a
     /// stored one starts in its first page; of K-quants as many as the largest of any layer needs.
     regions: [usize; 3],
+    /// slot -> the bytes it keeps of its three regions, from each one's first: what its expert takes, none while
+    /// it holds no expert. Empty where every slot keeps its regions whole (every file but those of `own_rooms`).
+    rooms: Vec<[usize; 3]>,
     levels: Vec<Levels>, // small RAM: [layer * 3 + part], for the 3-bit form; otherwise none
     mix: Option<Mix>,   // KEYHOLE_MIX with `experts`: the experts read from another file
     ram: *mut u8,
@@ -301,6 +315,61 @@ pub struct Store {
     file_bytes: u64,
 }
 
+/// Bytes a matrix of `bytes` takes of RAM: whole pages, with room for where it starts in the first as the file has it.
+fn room_of(bytes: usize) -> usize {
+    (bytes + PAGE - 1).div_ceil(PAGE) * PAGE
+}
+
+/// Set by a reader thread whose lock of a read's pages failed (`carry_out`): `Store::settle` then says so once, and
+/// the store stops asking for locks.
+static LOCK_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the tests: `bytes` of memory that end with their last page, with nothing after it (the page that follows
+/// is reserved and never taken; on Linux, not to be read), as a matrix in a slot that keeps only its expert's
+/// pages may end (`rooms`). A read past the last byte ends the process. The memory is never given back.
+#[cfg(test)]
+pub(crate) fn ending_its_page(bytes: usize) -> &'static mut [u8] {
+    let pages = bytes.div_ceil(PAGE) * PAGE;
+    // Safety: a fresh reservation of the pages and one more, of which the pages are taken.
+    unsafe {
+        let all = VirtualAlloc(std::ptr::null_mut(), pages + PAGE, 0x2000, 4);
+        assert!(!all.is_null() && !VirtualAlloc(all, pages, 0x1000, 4).is_null());
+        #[cfg(target_os = "linux")]
+        assert_eq!(libc::mprotect(all.add(pages) as *mut libc::c_void, PAGE, libc::PROT_NONE), 0);
+        std::slice::from_raw_parts_mut(all.add(pages - bytes), bytes)
+    }
+}
+
+/// Whether RAM keeps each expert at its own size: asked for (KEYHOLE_RAM_ROOMS=1, `asked`), of a file of K-quants
+/// with a packing under 4 bits (one the fixed weights have no product in, kquants::Kq::DENSE) whose layers' experts
+/// take `each` bytes, not all the same. Such a file's layers differ by half their bytes (ISTA-DASLab's GSQ-RCO
+/// Q3_K: 0.95 to 1.80 MB an expert), and slots of the largest's size take 1.53 times its experts' bytes. It is for a
+/// PC whose RAM does not hold in whole slots the experts VRAM lacks, which is the launcher's to know (app/fit.mjs
+/// sets the variable there): whole slots are locked once at the load and the GPU can take them as memory of its
+/// own (`ram_pieces`), and a slot that keeps only its expert's pages takes and locks them as each expert enters.
+/// The files of 4 bits and more keep their slots whole whatever is asked.
+fn own_rooms(kinds: &[[Kq; 3]], each: &[usize], asked: bool) -> bool {
+    asked && kinds.iter().flatten().any(|kq| !Kq::DENSE.contains(kq)) && each.iter().any(|&bytes| bytes != each[0])
+}
+
+/// How many experts RAM of `bytes` holds whichever they are, each at its own size: `experts` of each layer, a
+/// layer's taking `each` bytes, the largest counted first. Past every expert of the model (RAM then holds them
+/// all), slots of the largest's size `slot`, as a store of whole slots counts them: those hold nothing, and
+/// what the model reckons with RAM's count stays as it was.
+fn held(each: &[usize], experts: usize, slot: usize, bytes: usize) -> usize {
+    let mut sizes = each.to_vec();
+    sizes.sort_unstable_by(|a, b| b.cmp(a));
+    let (mut left, mut count) = (bytes, 0);
+    for size in sizes {
+        let fit = (left / size).min(experts);
+        (left, count) = (left - fit * size, count + fit);
+        if fit < experts {
+            return count;
+        }
+    }
+    count + left / slot
+}
+
 /// The refusal of a model whose expert matrix `name` is of ggml type `typ`, which the store does not compute.
 fn other_experts(path: &Path, name: &str, typ: u32, why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{}: {name} is {}: {why}", path.display(), gguf::type_name(typ)))
@@ -312,45 +381,59 @@ impl Store {
     /// table`) in the 3-bit form.
     pub fn open(path: &Path, ram_bytes: usize, small: Option<&Path>) -> io::Result<Store> {
         let g = crate::sources::read_model(path)?; // a split's file that holds only the n-gram table may be missing, with --ple
-        let (layers, used, width) = (g.int(".block_count") as usize, g.int(".expert_used_count") as usize, g.int(".embedding_length") as usize);
+        // What the file holds of its experts is checked here, before any RAM is taken: a file that falls short is an error
+        // that names it and what it lacks.
+        let bad = |what: String| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}: it is not a complete Qwen4-35B-A3B or Qwen3.8-Flash-Next file", path.display()));
+        let int = |suffix: &str| g.ints.iter().find(|(key, _)| key.ends_with(suffix)).map(|(_, &n)| n as usize).ok_or_else(|| bad(format!("the model file has no {} setting", &suffix[1..])));
+        let (layers, used, width) = (int(".block_count")?, int(".expert_used_count")?, int(".embedding_length")?);
         // A qwen4exp file that holds its head (Qwen4-35B-A3B's, docs/qwen4-35b.md) counts its drafting block among
         // its blocks: not a layer of the model.
-        let layers = layers - g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let drafting = g.ints.get("qwen4exp.nextn_predict_layers").map_or(0, |&n| n as usize);
+        let layers = layers.checked_sub(drafting).filter(|&l| l > 0).ok_or_else(|| bad(format!("{layers} blocks, of which {drafting} drafting layers")))?;
         let tensor = |l: usize, part: &str, what: &str| {
             let name = format!("blk.{l}.ffn_{part}_exps.{what}");
-            g.tensors.get(&name).unwrap_or_else(|| panic!("the model file has no tensor {name}"))
+            g.tensors.get(&name).ok_or_else(|| bad(format!("the model file has no tensor {name}")))
         };
         // Layer 0's gate says what every expert matrix is; the others must agree. Of K-quants, each
         // layer's gate and up are of one packing and its down of its own.
-        let first = tensor(0, "gate", "weight");
+        let first = tensor(0, "gate", "weight")?;
         let kinds: Vec<[Kq; 3]> = match Kq::of(first.typ) {
             None => vec![],
             Some(_) => (0..layers).flat_map(|l| PARTS.map(|part| (l, part))).map(|(l, part)| {
-                let t = tensor(l, part, "weight");
-                Kq::of(t.typ).ok_or_else(|| other_experts(path, &format!("blk.{l}.ffn_{part}_exps.weight"), t.typ, "layer 0's gate is a K-quant or IQ4_XS, and the engine reads every expert matrix so"))
+                let t = tensor(l, part, "weight")?;
+                Kq::of(t.typ).ok_or_else(|| other_experts(path, &format!("blk.{l}.ffn_{part}_exps.weight"), t.typ, "layer 0's gate is a K-quant, an IQ packing or Q2_0, and the engine reads every expert matrix in one of them then"))
             }).collect::<io::Result<Vec<Kq>>>()?.chunks_exact(3).map(|k| [k[0], k[1], k[2]]).collect(),
         };
         let format = match kinds.is_empty() {
-            true => Format::of(first.typ).ok_or_else(|| other_experts(path, "blk.0.ffn_gate_exps.weight", first.typ, "the engine computes experts in IQ4_NL, Q8_0, Q4_K, Q5_K, Q6_K and IQ4_XS"))?,
+            true => Format::of(first.typ).ok_or_else(|| other_experts(path, "blk.0.ffn_gate_exps.weight", first.typ, "the engine computes experts in Q8_0, IQ4_NL, Q2_0, the K-quants Q2_K to Q6_K and the IQ packings IQ1_S to IQ4_XS"))?,
             false => Format::Iq4nl, // not used: `kinds` says what each matrix is
         };
-        assert!(small.is_none() || (format != Format::Q8 && kinds.is_empty()), "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants");
-        let (cols, ff, experts) = (first.dims[0] as usize, first.dims[1] as usize, first.dims[2] as usize);
+        if small.is_some() && (format == Format::Q8 || !kinds.is_empty()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "--small-ram keeps 4-bit experts in 3 bits; this file's experts are Q8_0 or K-quants"));
+        }
+        let [cols, ff, experts] = first.dims[..] else { return Err(bad(format!("blk.0.ffn_gate_exps.weight is {:?}, where the experts' tensors are a width by a hidden size by the experts", first.dims))) };
+        let (cols, ff, experts) = (cols as usize, ff as usize, experts as usize);
         let block = if kinds.is_empty() { 32 } else { 256 };
-        assert!(cols == width && cols % block == 0 && ff % block == 0 && used <= experts, "the experts' gate is {:?}, the model {width} wide", first.dims);
-        assert!(kinds.iter().all(|k| k[0] == k[1]), "a layer's gate and up of two packings");
-        let offsets = PARTS.map(|part| {
-            let dims = if part == "down" { [ff, cols, experts] } else { [cols, ff, experts] };
-            let each = |l: usize| {
-                let t = tensor(l, part, "weight");
-                assert!((t.typ == first.typ || !kinds.is_empty()) && t.dims == dims.map(|d| d as u64) && t.file == first.file, "blk.{l}.ffn_{part}_exps.weight is not of the shape and file of layer 0's gate");
-                t.offset
-            };
-            (0..layers).map(each).collect::<Vec<_>>()
-        });
+        if !(cols == width && cols % block == 0 && ff % block == 0 && used <= experts) {
+            return Err(bad(format!("the experts' gate is {:?}, the model {width} wide, {used} experts a token", first.dims)));
+        }
+        if let Some(l) = kinds.iter().position(|k| k[0] != k[1]) {
+            return Err(bad(format!("layer {l}'s experts' gate is {} and its up {}, where the engine reads both in one packing", kinds[l][0].name(), kinds[l][1].name())));
+        }
+        let mut offsets = [vec![], vec![], vec![]];
+        for (p, part) in PARTS.iter().enumerate() {
+            let dims = if *part == "down" { [ff, cols, experts] } else { [cols, ff, experts] };
+            for l in 0..layers {
+                let t = tensor(l, part, "weight")?;
+                if !((t.typ == first.typ || !kinds.is_empty()) && t.dims == dims.map(|d| d as u64) && t.file == first.file) {
+                    return Err(bad(format!("blk.{l}.ffn_{part}_exps.weight is {} {:?} in {}, where layer 0's gate is {} {:?} in {}", gguf::type_name(t.typ), t.dims, t.file.display(), gguf::type_name(first.typ), first.dims, first.file.display())));
+                }
+                offsets[p].push(t.offset);
+            }
+        }
         let act = match g.strings.get("general.architecture").map(String::as_str) {
             Some("qwen4exp") => Act::Silu,
-            other => panic!("the engine does not know how the experts of architecture {other:?} combine gate and up"),
+            other => return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {}", path.display(), crate::server::not_served(other)))),
         };
         // The table: u32 layers, then per layer and matrix (gate, up, down) the level of each of the 16 codes, f32.
         let levels: Vec<Levels> = match small {
@@ -359,14 +442,15 @@ impl Store {
                 let bytes = std::fs::read(table)?;
                 let floats = gguf::f32s(&bytes[4.min(bytes.len())..]);
                 let count = bytes.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
-                assert!(count == Some(layers) && floats.len() == layers * 3 * 16, "{} is not a table of levels for this model (python lab/qwen4_lossy.py table)", table.display());
+                if !(count == Some(layers) && floats.len() == layers * 3 * 16) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} is not a table of levels for this model (python lab/qwen4_lossy.py table)", table.display())));
+                }
                 floats.chunks_exact(16).map(Levels::new).collect()
             }
         };
         // ff rows of cols, or cols rows of ff: the same bytes. Of K-quants each layer's own.
         let sizes: Vec<[usize; 3]> = kinds.iter().map(|k| [ff * k[0].row_bytes(cols), ff * k[1].row_bytes(cols), cols * k[2].row_bytes(ff)]).collect();
         let stored = sizes.first().map_or_else(|| ff * format.row_bytes(cols), |s| s[0]);
-        let room_of = |bytes: usize| (bytes + PAGE - 1).div_ceil(PAGE) * PAGE;
         let (matrix, region) = match levels.is_empty() {
             true => (stored, room_of(stored)),
             false => (ff * format.row3_bytes(cols), (ff * format.row3_bytes(cols)).div_ceil(PAGE) * PAGE), // written here, from the first byte
@@ -376,6 +460,11 @@ impl Store {
             false => [0, 1, 2].map(|part| sizes.iter().map(|s| room_of(s[part])).max().unwrap_or(0)),
         };
         let slot_bytes = regions.iter().sum::<usize>();
+        // A file with a packing under 4 bits whose layers' experts differ in size: RAM keeps each expert at its own
+        // size (`own_rooms`), and holds as many as fit it whichever they are (`held`).
+        let each: Vec<usize> = sizes.iter().map(|s| s.iter().map(|&bytes| room_of(bytes)).sum()).collect();
+        let own = own_rooms(&kinds, &each, std::env::var("KEYHOLE_RAM_ROOMS").as_deref() == Ok("1"));
+        let holds = |bytes: usize| if own { held(&each, experts, slot_bytes, bytes) } else { bytes / slot_bytes };
         // The room: `ram_bytes`, locked. Locking needs the working set raised first, and Windows refuses while the
         // memory is not there. That was seen in 2 of 6 loads of a release check and in 3 of 36 real
         // sessions (results/qwen-check.md): right after another engine ended, its room is not free yet for some
@@ -384,11 +473,12 @@ impl Store {
         // less room is taken, a GB at a time (`smaller`); only if nothing can be locked does the store go on with
         // all of its room unlocked, as it always did (the cache still works, it can just be paged out).
         let room = |bytes: usize| -> io::Result<(*mut u8, usize, usize)> {
-            let slots = bytes / slot_bytes;
+            let slots = holds(bytes);
             if slots <= used {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{:.2} GB of RAM for experts hold {slots}, and a token uses {used} a layer: --ram-gb takes more", bytes as f64 / 1e9)));
             }
-            let size = slots * slot_bytes;
+            // Each expert at its own size: the bytes asked for, which is what the experts will take at most.
+            let size = if own { bytes / PAGE * PAGE } else { slots * slot_bytes };
             // Safety: a fresh, page-aligned, zeroed allocation that this Store owns until it is dropped or `release`d below.
             let ram = unsafe { VirtualAlloc(std::ptr::null_mut(), size, 0x3000, 4) }; // commit + reserve, read/write
             if ram.is_null() { Err(io::Error::last_os_error()) } else { Ok((ram, slots, size)) }
@@ -416,8 +506,12 @@ impl Store {
             std::thread::sleep(std::time::Duration::from_millis(500));
             locked = lock(ram, size);
         }
+        // Less room only while it still holds two layers' experts, which a model's load needs (qwen4/open.rs, a batch's
+        // layer and the next one's read ahead): below that the load would be refused for room it had, unlocked. A store
+        // asked for little (some GB of Flash-Next's, as on a PC whose VRAM holds every expert) goes on unlocked instead.
         let mut bytes = ram_bytes;
-        while let (true, false, Some(less)) = (worth_asking, locked, smaller(ram_bytes, bytes)) {
+        let enough = |less: &usize| holds(*less) >= 2 * experts;
+        while let (true, false, Some(less)) = (worth_asking, locked, smaller(ram_bytes, bytes).filter(enough)) {
             release(ram);
             bytes = less;
             (ram, slots, size) = room(bytes)?;
@@ -429,6 +523,18 @@ impl Store {
         } else if locked && (bytes != ram_bytes || asked.elapsed().as_secs_f64() > 1.0) {
             // Said only when the load was not the usual one: counts and seconds, as everything this engine prints.
             println!("  RAM: {:.1} GB locked of the {:.1} asked for, after {:.1} s of asking: the PC had no more free at first", size as f64 / 1e9, ram_bytes as f64 / 1e9, asked.elapsed().as_secs_f64());
+        }
+        // Each expert at its own size: what was taken and locked above was the trial of that much RAM, as for any
+        // store. It goes back, and the store takes the addresses of its slots alone (Windows: reserved, nothing
+        // committed); a slot's pages are taken as an expert enters it (`settle`), and locked, where the trial was,
+        // by the thread that reads it (`carry_out`) or before its copy from VRAM (`copy_kq`).
+        if own {
+            release(ram);
+            // Safety: a fresh reservation that this Store owns until it is dropped.
+            ram = unsafe { VirtualAlloc(std::ptr::null_mut(), slots * slot_bytes, 0x2000, 4) };
+            if ram.is_null() {
+                return Err(io::Error::last_os_error());
+            }
         }
         let mix = match mix() {
             Some((other, _, true)) if kinds.is_empty() => Some(Mix::open(&other, format, layers, experts, cols, ff)?),
@@ -453,6 +559,7 @@ impl Store {
             matrix,
             sizes,
             regions,
+            rooms: if own { vec![[0; 3]; slots] } else { vec![] },
             levels,
             mix,
             ram,
@@ -501,12 +608,14 @@ impl Store {
         println!("  the drive: {gb:.2} GB read from the model's file of {:.2} GB in {busy:.2} s of reading: {rate:.2} GB/s", self.file_bytes as f64 / 1e9);
     }
 
-    /// Bytes an expert takes in the file, and in VRAM: three matrices. Of K-quants the largest
-    /// expert of any layer's, which a slot of VRAM holds.
+    /// Bytes an expert takes in VRAM: three matrices, the bytes they take in the file. Of K-quants
+    /// the largest expert of any layer's as VRAM lays it out (kquant_kernels::Layout), which a slot
+    /// of VRAM holds: the file's bytes too, but for a matrix in Q3_K or IQ3_S, which takes 112 bytes
+    /// a block there for the file's 110.
     pub fn expert_bytes(&self) -> usize {
         match self.kinds.is_empty() {
             true => 3 * self.stored,
-            false => self.sizes.iter().map(|s| s.iter().sum::<usize>()).max().unwrap_or(0),
+            false => self.kinds.iter().map(|&kinds| crate::kquant_kernels::Layout::new(self.cols, self.ff, kinds).bytes()).max().unwrap_or(0),
         }
     }
 
@@ -529,7 +638,8 @@ impl Store {
     /// which of them a kernel lays out, qwen4/direct.rs); not the 3-bit form, Q8_0, or experts from
     /// another file.
     pub fn ram_pieces(&self, most: usize) -> Option<Vec<(*mut u8, usize)>> {
-        let plain = !self.small() && self.mix.is_none() && (!self.kinds.is_empty() || (self.format == Format::Iq4nl && self.matrix % 36 == 0));
+        // Not where a slot keeps only its expert's pages (`rooms`): the driver takes whole pieces of RAM.
+        let plain = self.rooms.is_empty() && !self.small() && self.mix.is_none() && (!self.kinds.is_empty() || (self.format == Format::Iq4nl && self.matrix % 36 == 0));
         let per = most / self.slot_bytes();
         if !plain || per == 0 {
             return None;
@@ -588,7 +698,7 @@ impl Store {
             let skew = (at % PAGE as u64) as usize;
             (at - skew as u64, (skew + m.stored).div_ceil(PAGE) * PAGE, skew, skew + m.stored)
         });
-        Read { offset: at - skew as u64, len: (skew + stored).div_ceil(PAGE) * PAGE, skew, need: skew + stored, to, slot, form, queued: ns(self.t0), kind: 0, other }
+        Read { offset: at - skew as u64, len: (skew + stored).div_ceil(PAGE) * PAGE, skew, need: skew + stored, to, slot, form, queued: ns(self.t0), kind: 0, other, hold: !self.rooms.is_empty() && self.locked }
     }
 
     /// `out.len()` bytes of the model file that holds the experts at `offset`, read unbuffered

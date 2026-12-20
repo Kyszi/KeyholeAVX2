@@ -20,7 +20,7 @@ decodes a token's row of its embedding from the head's file in RAM. Both models 
 
 | | Qwen3.8-Flash-Next | Qwen4-35B-A3B |
 |---|---|---|
-| the head's file | `mtp-Qwen3.8-Flash-Next-Q4_0.gguf` ([section 2](#2-the-file)) | `mtp-Qwen4-35B-A3B-Q8_0.gguf`, unsloth's release of 2026-12-07; the words of the files in 4 to 6 bits take its 4-bit copy made on this PC, where it is there ([qwen4-35b.md](qwen4-35b.md) sections 7 and 9) |
+| the head's file | `mtp-Qwen3.8-Flash-Next-Q4_0.gguf` ([section 2](#2-the-file)) | `mtp-Qwen4-35B-A3B-Q8_0.gguf`, unsloth's release of 2026-12-07 (a file of its size or its 4-bit copy's with other bytes, the release before, drafts fewer tokens a pass and is said at the load and by `engine inspect`); the words of the files in 4 to 6 bits take its 4-bit copy made on this PC, where it is there ([qwen4-35b.md](qwen4-35b.md) sections 7 and 9) |
 | where it is on | `qwen` (never waiting, the default) and `qwen-exact`, where its file is (`KEYHOLE_HEAD=0`: off) | every word, where its file is |
 | drafts a pass | 3 at most (`DRAFT`, `engine/src/qwen4.rs`) | 3 on the 8-bit files; up to 7 on the files in 4 to 6 bits (`--draft 8`, cut to a run of 8 positions less the pass's own token) |
 | the confidence a pass drafts on at (the product of its drafts' probabilities among the head's ten best) | 0.3 never waiting; exact 0.7, and 0.8 where the reply is drawn and no call is being written (`SURE`, `SAMPLED`) | the 8-bit files as Flash-Next; the files in 4 to 6 bits the first three drafts from 0.5 (`KEYHOLE_SURE`, `KEYHOLE_SURE_DRAWN`), the later ones at 0.9 (`KEYHOLE_DEEP`), and none past the third where the reply is drawn and no call is being written |

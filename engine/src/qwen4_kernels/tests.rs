@@ -38,7 +38,7 @@ fn uniform(gpu: &Gpu, at: usize, count: usize) -> Buffer {
 
 #[test]
 fn every_kernel_compiles() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let sources: [(String, &[(&str, f64)]); 50] = [
         (batch(q8(RB, TB), 16480, 2560), &[("ROWS", 16480.0), ("BLOCKS", 80.0), ("PERIOD", 10.0)]),
         (batch(iq4(RB, TB), 10240, 320), &[("ROWS", 10240.0), ("BLOCKS", 10.0), ("PERIOD", 5.0)]),
@@ -106,7 +106,7 @@ fn every_kernel_compiles() {
 #[test]
 fn vram_experts_compute_what_the_cpu_computes() {
     use crate::mxfp4::Format;
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (count, used) = (2usize, 3usize);
     let weights = [0.5f32, 0.3, 0.2];
     // Small matrices of both packings, and Qwen4-35B-A3B's experts' shape in its packing (2,048 by 512, Q8_0).
@@ -157,7 +157,7 @@ fn vram_experts_compute_what_the_cpu_computes() {
 /// must be the lowest such blocks (its other way, by runs of blocks).
 #[test]
 fn indexer_keeps_the_best_blocks() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     for (count, nb, budget, zeros) in [(2, 37, 5, 0), (2, 37, 5, 34), (2, 1000, 300, 0), (2, 1000, 300, 997)] {
         let iq = numbers(count * 4 * 128, 5);
         let mut pooled = numbers(nb * 128, 6);
@@ -184,7 +184,7 @@ fn indexer_keeps_the_best_blocks() {
 /// the run (SPREAD as built, 1,024 blocks) or up to four (SPREAD 0).
 #[test]
 fn indexer_scores_the_same_in_any_run() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (nb, budget, count) = (1000usize, 300usize, 9usize);
     let iq = numbers(count * 4 * 128, 7);
     let pooled = gpu.weights(bytes(&numbers((nb + 3) * 128, 8)));
@@ -216,7 +216,7 @@ fn indexer_scores_the_same_in_any_run() {
 /// the bit.
 #[test]
 fn raw_keys_in_a_ring_pool_the_same() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let positions = 40;
     let (qnorm, knorm, rope) = (gpu.weights(bytes(&numbers(128, 21))), gpu.weights(bytes(&numbers(128, 22))), gpu.weights(bytes(&numbers(positions * 128, 23))));
     let keys = numbers(positions * 5 * 128, 24); // [position][4 query heads, the key][DIM]
@@ -245,7 +245,7 @@ fn raw_keys_in_a_ring_pool_the_same() {
 #[test]
 fn keys_and_values_in_16_bits() {
     use crate::mxfp4::half;
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (heads, kv, budget, count, at) = (24usize, 2usize, 512usize, 2usize, 37usize);
     let constants = [("HEADS", heads as f64), ("KV", kv as f64), ("BUDGET", budget as f64)];
     let short = [constants[0], constants[1], constants[2], ("SHORT", 8.0)];
@@ -301,7 +301,7 @@ fn keys_and_values_in_16_bits() {
 /// one as the CPU computes it (mxfp4.rs), the Q4_0 one as the rows cpu::q4_row decodes give it.
 #[test]
 fn products_give_each_position_the_same() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (rows, cols, count) = (301, 640, 11);
     let blocks = rows * cols / 32;
     let (codes, scales) = (numbers(blocks * 32, 1), numbers(blocks, 2));
@@ -412,7 +412,7 @@ fn products_give_each_position_the_same() {
 /// steps on the CPU in f64.
 #[test]
 fn delta_rule_as_written_down() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (keys, values, dk, eps) = (16, 48, 128, 1e-6);
     let (channels, row) = ((2 * keys + values) * dk, (2 * keys + 2 * values) * dk + 2 * values);
     let scale = 1.0 / (dk as f64).sqrt();
@@ -494,7 +494,7 @@ fn delta_rule_as_written_down() {
 /// and the same bits run again.
 #[test]
 fn delta_rule_by_chunks_as_written_down() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (keys, values, dk, eps, count, copies, slot) = (16usize, 32usize, 128usize, 1e-6, 75usize, 3usize, 1usize);
     let (channels, row) = ((2 * keys + values) * dk, (2 * keys + 2 * values) * dk + 2 * values);
     let scale = 1.0 / (dk as f64).sqrt();
@@ -590,7 +590,7 @@ fn delta_rule_by_chunks_as_written_down() {
 /// Each at the second position of a run of two.
 #[test]
 fn picks_the_ten_best() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let mut logits: Vec<f32> = (0..513).map(|e| ((e * 37) % 512) as f32 / 64.0).collect(); // every value once
     logits[100] = logits[(0..512).max_by(|&a, &b| logits[a].total_cmp(&logits[b])).unwrap()]; // a tie for the best
     let mut order: Vec<usize> = (0..512).collect();
@@ -647,7 +647,7 @@ fn picks_the_ten_best() {
 /// greatest is its last logit.
 #[test]
 fn best_is_the_most_likely() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (n, rows) = (248_320usize, 4usize);
     let (source, parts) = best();
     let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -684,7 +684,7 @@ fn best_is_the_most_likely() {
 /// and where it then falls below, no workgroups and the embedding left as it was.
 #[test]
 fn head_next_decodes_rows_as_the_cpu() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (d, places, place) = (2048usize, 5usize, 3usize);
     let words = |got: &[f32]| got.iter().map(|v| v.to_bits()).collect::<Vec<u32>>();
     let read = |buffer: &Buffer, len: usize| {
@@ -744,7 +744,7 @@ fn head_next_decodes_rows_as_the_cpu() {
 /// (many ties), zeros of both signs, infinities.
 #[test]
 fn top10_is_the_cpus() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (source, parts) = top10();
     for (round, n) in [65_569usize, 248_320, 20_011].into_iter().enumerate() {
         let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -783,7 +783,7 @@ fn top10_is_the_cpus() {
 /// the rows past its length (here the largest values of all), at two lengths of one kernel.
 #[test]
 fn top10_live_is_the_cpus_over_the_list() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (source, parts) = top10_live();
     let n = 24_609usize;
     let kernels = [1.0, 0.0].map(|first| gpu.kernel(&source, &[("N", n as f64), ("FIRST", first)]));
@@ -824,7 +824,7 @@ fn top10_live_is_the_cpus_over_the_list() {
 /// 12 experts at 6 positions, IQ4_NL and Q8_0: every activation the same bits.
 #[test]
 fn experts_in_by_expert_gives_a_steps_activations() {
-    let gpu = Gpu::new().unwrap();
+    let Some(gpu) = Gpu::of_a_test() else { return };
     let (d, ff, count, used, n_experts) = (2048usize, 512usize, 6usize, 8usize, 12usize);
     let x: Vec<f32> = numbers(count * d, 31);
     let picks: Vec<Vec<u32>> = (0..count as u32).map(|t| (0..used as u32).map(|j| (t * 5 + j * 7) % n_experts as u32).collect()).collect();
@@ -876,6 +876,135 @@ fn experts_in_by_expert_gives_a_steps_activations() {
             assert!(by_position[at.clone()].iter().any(|&v| v != 0.0 && v.is_finite()), "{eight}: position {t}'s activations");
             let differ = by_position[at.clone()].iter().zip(&by_expert[at]).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
             assert_eq!(differ, 0, "{}: position {t}, {differ} of {} activations differ by expert", if eight { "Q8_0" } else { "IQ4_NL" }, used * ff);
+        }
+    }
+}
+
+/// The kernels with their shape as a parameter (shaped.rs) give the words of the kernels they stand in for: the products
+/// over Q8_0 and Q4_0 and the shared expert's activation with its down product, for runs of 1, 3 and 8 positions.
+#[test]
+fn shaped_products_give_the_same() {
+    let Some(gpu) = Gpu::of_a_test() else { return };
+    let (rows, cols) = (301usize, 640usize);
+    let blocks = rows * cols / 32;
+    let mut packed = [vec![], vec![]]; // Q8_0, Q4_0
+    for (stored, body) in packed.iter_mut().zip([32usize, 16]) {
+        let mut raw = vec![];
+        for (b, codes) in numbers(blocks * body, 5).chunks_exact(body).enumerate() {
+            raw.extend((0x2C00u16 + (b % 1000) as u16).to_le_bytes());
+            raw.extend(codes.iter().map(|&v| (v * 127.0) as i8 as u8));
+        }
+        *stored = vec![0; raw.len()];
+        crate::kernels::split(&raw, stored, 2, body);
+    }
+    for count in [1usize, 3, 8] {
+        let (pos, x, gu) = (uniform(&gpu, 0, count), gpu.weights(bytes(&numbers(cols * count, 6))), gpu.weights(bytes(&numbers(2 * cols * count, 7))));
+        for (is_q8, weights) in [(true, &packed[0]), (false, &packed[1])] {
+            let period = period(cols / if is_q8 { 4 } else { 8 });
+            let constants = [("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)];
+            let (w, y, act) = (gpu.weights(weights), gpu.storage((count * rows * 4) as u64), gpu.storage((count * cols * 4) as u64));
+            let step = gpu.kernel(&if is_q8 { q8(1, 1) } else { q4(1, 1) }, &constants[..2]);
+            let run = |kernel: &wgpu::ComputePipeline, x: &Buffer, grid: (u32, u32, u32)| once(&gpu, kernel, &[&pos, &w, x, &y], grid, &y, count * rows);
+            let all = (count as u32, 256, rows.div_ceil(256) as u32);
+            let want = run(&step, &x, all);
+            once(&gpu, &gpu.kernel(&swiglu(), &[("N", cols as f64)]), &[&gu, &act], (cols.div_ceil(64) as u32, count as u32, 1), &act, count * cols);
+            let want_glu = run(&step, &act, all);
+            assert!(want.iter().chain(&want_glu).all(|v| v.is_finite()) && want.iter().any(|&v| v != 0.0));
+            for shape in ["1x1a2", "2x1a4", "1x4a1", "4x4a2", "2x8a3", "1x1a1/16", "2x4a2/16g128", "4x2a1/16g256"] {
+                let tile: Tile = shape.parse().unwrap();
+                assert_eq!(tile.to_string(), shape);
+                let [t, y_, z] = tile.grid(rows, period);
+                let grid = ((count as u32).div_ceil(t), y_, z);
+                let product = gpu.kernel(&if is_q8 { q8_as(tile) } else { q4_as(tile) }, &constants);
+                assert!(run(&product, &x, grid) == want, "{shape}, Q8_0 {is_q8}, {count} positions");
+                assert!(run(&gpu.kernel(&glu_as(is_q8, tile), &constants), &gu, grid) == want_glu, "with the activation, {shape}, Q8_0 {is_q8}, {count} positions");
+            }
+        }
+    }
+    // bf16 rows: every row's walk starts at its first word.
+    let weights = gpu.weights(&numbers(rows * cols, 8).iter().flat_map(|v| ((v.to_bits() >> 16) as u16).to_le_bytes()).collect::<Vec<u8>>());
+    let constants = [("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)];
+    for count in [1usize, 3, 8] {
+        let (pos, x, y) = (uniform(&gpu, 0, count), gpu.weights(bytes(&numbers(cols * count, 9))), gpu.storage((count * rows * 4) as u64));
+        let run = |source: String, grid: (u32, u32, u32)| once(&gpu, &gpu.kernel(&source, &constants), &[&pos, &weights, &x, &y], grid, &y, count * rows);
+        let want = run(bf16s(1, 1), (count as u32, 256, rows.div_ceil(256) as u32));
+        for shape in ["1x1a2", "4x1a2", "2x4a1", "4x8a2", "1x1a2/16", "2x4a1/16g128"] {
+            let tile: Tile = shape.parse().unwrap();
+            let [t, y_, z] = tile.grid(rows, 1);
+            assert!(run(bf16_as(tile), ((count as u32).div_ceil(t), y_, z)) == want, "{shape}, bf16, {count} positions");
+        }
+    }
+    assert!("4x2".parse::<Tile>().is_err() && "0x1a1".parse::<Tile>().is_err() && "16x8a1".parse::<Tile>().is_err() && "8x4a1/16".parse::<Tile>().is_err());
+}
+
+/// The same of the write-backs, and of the attention's scores and sums, dense, sparse and across the edge of the indexer's
+/// budget, with keys and values in 32 and in 16 bits.
+#[test]
+fn shaped_write_backs_and_attention_give_the_same() {
+    let Some(gpu) = Gpu::of_a_test() else { return };
+    let f = |v: usize| v as f64;
+    for (d, experts, count) in [(2048usize, 256usize, 3usize), (2560, 512, 8)] {
+        let rows = |width: usize, seed: u64| gpu.weights(bytes(&numbers(count * width, seed)));
+        let (x0, n) = (numbers(count * 4 * d, 20), gpu.storage((count * 4 * d * 4) as u64));
+        let (fsh, logits, vram, cpu, w, gamma) = (rows(d, 21), rows(experts + 1, 22), rows(d, 23), rows(d, 24), rows(4, 25), gpu.weights(bytes(&numbers(4 * d, 26))));
+        for first in [0.0, 1.0, 2.0] {
+            // 2: the write-back after the token mixer.
+            let (was, four, mut constants) = match first == 2.0 {
+                true => (after_mixer_at(d), after_mixer_four(d), vec![("D", f(d)), ("EPS", 1e-6)]),
+                false => (after_moe_at(d), after_moe_four(d), vec![("D", f(d)), ("EPS", 1e-6)]),
+            };
+            if first < 2.0 {
+                constants.extend([("FIRST", first), ("GATE", f(experts))]);
+            }
+            let left = |source: Option<String>| {
+                let x = gpu.weights(bytes(&x0));
+                let buffers: Vec<&Buffer> = if first == 2.0 { vec![&x, &cpu, &w, &gamma, &n] } else { vec![&x, &fsh, &logits, &vram, &cpu, &w, &gamma, &n] };
+                let normed = once(&gpu, &gpu.kernel(&source.expect("its width"), &constants), &buffers, (4, count as u32, 1), &n, count * 4 * d);
+                let mut written = vec![0f32; x0.len()];
+                gpu.finish(gpu.device.create_command_encoder(&Default::default()), &x, &gpu.staging(x0.len() as u64 * 4), &mut written);
+                (normed, written)
+            };
+            assert!(left(was) == left(four), "the write-back {first} at width {d}");
+        }
+    }
+    let (heads, kv, blocks, count) = (16usize, 2usize, 8usize, 5usize);
+    let most = 4 * blocks + 3;
+    let constants = [("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))];
+    for half in [false, true] {
+        let form = |source: String| if half { kv16(source) } else { source };
+        let width = if half { 2 } else { 4 };
+        // (16-bit floats: any bits of an ordinary one.)
+        let cached = |seed: u64| gpu.weights(&match half {
+            false => bytes(&numbers(80 * kv * 256, seed)).to_vec(),
+            true => numbers(80 * kv * 256, seed).iter().flat_map(|v| (((*v * 1000.0) as i16 as u16 & 0x83ff) | 0x3800).to_le_bytes()).collect(),
+        });
+        let (keys, values, q) = (cached(30), cached(31), gpu.weights(bytes(&numbers(count * heads * 256, 32))));
+        assert_eq!(keys.size() as usize, 80 * kv * 256 * width);
+        let chosen: Vec<u8> = (0..count).flat_map(|at| (0..blocks).map(move |b| (b + (b + at) % 3) as u32)).flat_map(|b| b.to_le_bytes()).collect();
+        let chosen = gpu.weights(&chosen);
+        for at in [3usize, 30, 60] {
+            let pos = uniform(&gpu, at, count);
+            let scored = |source: String, groups: usize| {
+                let scores = gpu.storage((8 * heads * most * 4) as u64);
+                let got = once(&gpu, &gpu.kernel(&form(source), &constants), &[&pos, &q, &keys, &chosen, &scores], (groups as u32, count as u32, kv as u32), &scores, count * heads * most);
+                (scores, got)
+            };
+            let (scores, want) = scored(attend_scores(), attend_groups(heads, kv, blocks));
+            for own in [1usize, 2, 4, 8] {
+                assert!(scored(attend_scores_by(heads / kv, own), attend_scores_groups(heads / kv, blocks, own)).1 == want, "{own} heads a thread at {at}");
+            }
+            let summed = |source: String, groups: usize| {
+                let (parts, sums) = (gpu.storage((8 * heads * 1024 * 4) as u64), gpu.storage((8 * heads * 4) as u64));
+                let got = once(&gpu, &gpu.kernel(&form(source), &constants), &[&pos, &values, &chosen, &scores, &parts, &sums], (groups as u32, count as u32, 1), &parts, count * heads * 1024);
+                let mut totals = vec![0f32; count * heads];
+                gpu.finish(gpu.device.create_command_encoder(&Default::default()), &sums, &gpu.staging((count * heads * 4) as u64), &mut totals);
+                (got, totals)
+            };
+            let want = summed(attend_class(blocks, 32), 4 * heads);
+            assert!(want.0.iter().all(|v| v.is_finite()) && want.1.iter().all(|&v| v > 0.0));
+            for (own, ahead) in [(1usize, 4usize), (2, 2), (4, 8)] {
+                assert!(summed(attend_class_by(blocks, ahead, own), 4 * heads / own) == want, "{own} heads a workgroup, {ahead} values ahead, at {at}");
+            }
         }
     }
 }

@@ -5,6 +5,7 @@
 //!                        16 x 16 f16 matrices into f32 and one of int8 into int32, a component-wise
 //!                        product with matrices loaded with a stride of 0, and which components a
 //!                        thread holds, each against the CPU
+//!   kbench mma wide      the units' rate of int8 products at an inner size of 32, where they offer it
 
 use crate::kq::read_back;
 use keyhole_engine::gpu::Gpu;
@@ -17,7 +18,17 @@ pub fn probe() {
         println!("  offered: {s}");
     }
     if !gpu.mma {
-        return;
+        println!("the units are not taken: {}", mma::refused().unwrap_or_else(|| "the device was opened without them".into()));
+    }
+    // The units the driver offers, as `mma::as_written` probes them: run here even where that probe turned them off.
+    let Some(inner) = mma::offered_inner() else { return };
+    let units = if inner == 32 { mma::WIDE } else { mma::AMD };
+    if gpu.mma {
+        let way = mma::way();
+        println!("units {:?}; a run's products in shape {} ({} threads a workgroup), the experts by expert in {} ({})", way.units, way.dense, way.dense.threads(way.units), way.many, way.many.threads(way.units));
+    } else {
+        let limits = gpu.device.limits();
+        println!("units {units:?} offered, not taken (subgroups of {} to {} threads): the probe as it ran", limits.min_subgroup_size, limits.max_subgroup_size);
     }
     // A and B in quarters and halves, exact in f16, and their products' sums exact in f32.
     let a = |m: usize, k: usize| ((m * 7 + k * 3) % 9) as f32 / 4.0 - 1.0;
@@ -26,18 +37,22 @@ pub fn probe() {
     let bi = |k: usize, n: usize| ((n * 11 + k * 5) % 256) as i32 - 128;
     let d = |m: usize| 1.0 + m as f32 / 8.0;
     let e = |n: usize| 2.0 - n as f32 / 16.0;
-    let mut inp = vec![0u32; 1056];
+    let k8 = inner as usize; // the int8 product's inner size
+    let mut inp = vec![0u32; mma::probe_inputs(units)];
+    let (bi_at, d_at) = (512 + 16 * k8, 512 + 32 * k8);
     for i in 0..16 {
         for j in 0..16 {
             inp[i * 16 + j] = a(i, j).to_bits(); // A row by row
             inp[256 + i * 16 + j] = b(j, i).to_bits(); // B column by column: column i, row j
-            inp[512 + i * 16 + j] = ai(i, j) as u32;
-            inp[768 + i * 16 + j] = bi(j, i) as u32;
         }
-        inp[1024 + i] = d(i).to_bits();
-        inp[1040 + i] = e(i).to_bits();
+        for j in 0..k8 {
+            inp[512 + i * k8 + j] = ai(i, j) as u32;
+            inp[bi_at + i * k8 + j] = bi(j, i) as u32;
+        }
+        inp[d_at + i] = d(i).to_bits();
+        inp[d_at + 16 + i] = e(i).to_bits();
     }
-    let words = mma::probe();
+    let words = mma::probe_on(units);
     println!("the probe: {} words of SPIR-V", words.len());
     let kernel = gpu.spirv_kernel(&words, &[false, false]);
     let out = gpu.storage(1028 * 4);
@@ -48,7 +63,7 @@ pub fn probe() {
     for m in 0..16 {
         for n in 0..16 {
             let want: f32 = (0..16).map(|k| a(m, k) * b(k, n)).sum();
-            let wanti: i64 = (0..16).map(|k| ai(m, k) as i64 * bi(k, n) as i64).sum();
+            let wanti: i64 = (0..k8).map(|k| ai(m, k) as i64 * bi(k, n) as i64).sum();
             let wantg = want * d(m) * e(n) + want * 0.5;
             bad_h += (got[m * 16 + n] != want) as usize;
             bad_i += (got[256 + m * 16 + n] != wanti as f32) as usize;
@@ -56,11 +71,12 @@ pub fn probe() {
         }
     }
     println!("f16 x f16 -> f32: {} of 256 components as the CPU's{}", 256 - bad_h, if bad_h > 0 { format!(" (first: got {} for {})", got[0], (0..16).map(|k| a(0, k) * b(k, 0)).sum::<f32>()) } else { String::new() });
-    println!("int8 x int8 -> int32: {} of 256 as the CPU's{}", 256 - bad_i, if bad_i > 0 { format!(" (first: got {} for {})", got[256], (0..16).map(|k| ai(0, k) as i64 * bi(k, 0) as i64).sum::<i64>()) } else { String::new() });
+    println!("int8 x int8 -> int32 of 16 x 16 x {k8}: {} of 256 as the CPU's{}", 256 - bad_i, if bad_i > 0 { format!(" (first: got {} for {})", got[256], (0..k8).map(|k| ai(0, k) as i64 * bi(k, 0) as i64).sum::<i64>()) } else { String::new() });
     println!("(A B) d e + (A B) / 2, d and e loaded with a stride of 0: {} of 256 as the CPU's", 256 - bad_g);
     println!("components a thread holds: {}, the subgroup's size {}, subgroups a workgroup {}", got[1024], got[1025], got[1026]);
-    let held: Vec<String> = (0..64).map(|t| (0..4).map(|j| format!("{}", got[768 + 4 * t + j] as u32)).collect::<Vec<_>>().join(",")).collect();
-    println!("thread t's first four components (16 r + c): {}", held.join(" "));
+    let (threads, each) = (units.wave as usize, units.held as usize);
+    let held: Vec<String> = (0..threads).map(|t| (0..each).map(|j| format!("{}", got[768 + each * t + j] as u32)).collect::<Vec<_>>().join(",")).collect();
+    println!("thread t's {each} components (16 r + c): {}", held.join(" "));
 }
 
 /// Qwen4-35B-A3B's dense Q8_0 products of a piece (as qread.rs lists them): name, rows, columns,
@@ -92,7 +108,7 @@ pub fn q8(count: usize, rounds: usize, all: bool) {
     use keyhole_engine::qwen4_kernels as k;
     use wgpu::BufferUsages;
     let gpu = Gpu::new().expect("a GPU");
-    assert!(gpu.mma, "the matrix units are not enabled on this device");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device (kbench mma exact, read and shapes take other units)");
     let stamps = gpu.stamps(2);
     let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
     gpu.queue.write_buffer(&params, 0, &k::pos(0, count));
@@ -231,7 +247,7 @@ pub fn kq(kind: &str, count: usize, rounds: usize, all: bool) {
     let codes = mma::Codes::of(kq);
     let mins = matches!(kq, Kq::Q4k | Kq::Q5k);
     let gpu = Gpu::new().expect("a GPU");
-    assert!(gpu.mma, "the matrix units are not enabled on this device");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device (kbench mma exact, read and shapes take other units)");
     let stamps = gpu.stamps(2);
     let params = gpu.buffer(16, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
     gpu.queue.write_buffer(&params, 0, &k::pos(0, count));
@@ -253,6 +269,7 @@ pub fn kq(kind: &str, count: usize, rounds: usize, all: bool) {
                 }
                 Kq::Q6k => block[208..210].copy_from_slice(&sane()),
                 Kq::Iq4xs => block[..2].copy_from_slice(&sane()),
+                _ => unreachable!("the matrix units have codes for the four packings above"),
             }
         }
         let mut packed = vec![0u8; kk::vram_bytes(kq, rows, cols)];
@@ -322,7 +339,7 @@ pub fn short(rows: usize, cols: usize, rounds: usize) {
     use keyhole_engine::qwen4_kernels as k;
     use wgpu::BufferUsages;
     let gpu = Gpu::new().expect("a GPU");
-    assert!(gpu.mma, "the matrix units are not enabled on this device");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device (kbench mma exact, read and shapes take other units)");
     let stamps = gpu.stamps(2);
     let blocks = cols / 32;
     let mut r = Rng::new(7);
@@ -383,7 +400,7 @@ fn f16_to_f32(h: u16) -> f32 {
 pub fn rate(rounds: usize, chains: usize) {
     use crate::kq::{alternation, pass};
     let gpu = Gpu::new().expect("a GPU");
-    assert!(gpu.mma, "the matrix units are not enabled on this device");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device (kbench mma exact, read and shapes take other units)");
     let stamps = gpu.stamps(2);
     let out = gpu.storage(2048 * 256 * 4);
     let kernels: Vec<wgpu::ComputePipeline> = [false, true].iter().map(|&half| gpu.spirv_kernel(&mma::rate(rounds as u32, chains as u32, half), &[false])).collect();
@@ -394,6 +411,40 @@ pub fn rate(rounds: usize, chains: usize) {
         let macs = products * 4096.0;
         let clocks = t[i].0 * 2.245e9 * 160.0 / products;
         println!("{name}: {:.3} ms, {:.1} T multiply-adds a second, {:.1} clocks a product a SIMD", t[i].0 * 1e3, macs / t[i].0 / 1e12, clocks);
+    }
+}
+
+/// kbench mma mix [ROUNDS]: whether the vector unit's other instructions add to the matrix units' time on this card
+/// (`mma::rate_mix`): 8 chains of int8 products of 16 x 16 x 16 a subgroup, 100 rounds, in 2,048 workgroups of 256
+/// threads, with 0 to 8 other instructions of each kind a product: in every subgroup in turn, split between the
+/// workgroups (even ones the products, odd ones the rest), and the rest alone. Clocks a product on a SIMD at 2,245 MHz.
+pub fn mix(rounds: usize) {
+    use crate::kq::{alternation, pass};
+    let gpu = Gpu::new().expect("a GPU");
+    assert!(gpu.mma && mma::way().units == mma::AMD, "AMD's matrix units are not enabled on this device");
+    let stamps = gpu.stamps(2);
+    let out = gpu.storage(2048 * 256 * 4);
+    let (r, chains) = (100u32, 8u32);
+    let mut configs = vec![(0u32, 0u32, 0u32)];
+    let extras: Vec<u32> = std::env::var("KBENCH_MIX").ok().map_or(vec![1, 2, 4, 8], |v| v.split(',').map(|n| n.parse().expect("numbers by commas")).collect());
+    let kinds_asked: Vec<u32> = std::env::var("KBENCH_MIX_KINDS").ok().map_or(vec![0, 1, 2, 3], |v| v.split(',').map(|n| n.parse().expect("numbers by commas")).collect());
+    for &kind in &kinds_asked {
+        for &extra in &extras {
+            for mode in 0..3u32 {
+                configs.push((kind, extra, mode));
+            }
+        }
+    }
+    let kernels: Vec<wgpu::ComputePipeline> = configs.iter().map(|&(k, e, m)| gpu.spirv_kernel(&mma::rate_mix(r, chains, e, k, m), &[false])).collect();
+    let binds: Vec<wgpu::BindGroup> = kernels.iter().map(|kn| gpu.bind(kn, &[&out])).collect();
+    let t = alternation(&gpu, stamps, rounds, kernels.len(), |enc, i| pass(enc, &[(&kernels[i], &binds[i], (2048, 1, 1))]), |enc, i| pass(enc, &[(&kernels[i], &binds[i], (2048, 1, 1))]));
+    let products = 2048.0 * 4.0 * r as f64 * chains as f64;
+    let kinds = ["fma f32", "shift-add u32", "cvt i32 to f32", "mul f32", "shl, shr, xor u32 (3)", "add u32"];
+    let modes = ["both in each subgroup", "split by workgroup", "the rest alone"];
+    for (c, &(kind, extra, mode)) in configs.iter().enumerate() {
+        let clocks = t[c].0 * 2.245e9 * 160.0 / products;
+        let what = if extra == 0 { "the products alone".to_string() } else { format!("{} a product of {}, {}", extra, kinds[kind as usize], modes[mode as usize]) };
+        println!("{what:<60} {:>8.3} ms {:>7.1} clocks a product slot a SIMD", t[c].0 * 1e3, clocks);
     }
 }
 
@@ -418,8 +469,12 @@ pub fn isa(shape: Option<&str>, way: Option<&str>, codes: Option<&str>) {
         _ => mma::Codes::Q8,
     };
     let mins = matches!(codes, mma::Codes::Q4k | mma::Codes::Q5k);
+    // KBENCH_ROWS: the product's rows for the placed kernels (12,352 unless given).
+    let rows: u32 = std::env::var("KBENCH_ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(12352);
     let words = match way {
         Some("limbs") => mma::limbs(64, mins),
+        Some("placed") => mma::placed::product(rows, 64, sh, codes, rows, 0, true),
+        Some("placed1") => mma::placed::product(rows, 64, sh, codes, rows, 0, false),
         _ => mma::product(12352, 64, sh, codes, mma::Rows::Run { row: 12352, at: 0 }, way == Some("made")),
     };
     let limbs = way == Some("limbs");
@@ -450,5 +505,156 @@ pub fn isa(shape: Option<&str>, way: Option<&str>, codes: Option<&str>) {
         let s = amd.get_shader_info_statistics(pipeline, vk::ShaderStageFlags::COMPUTE).expect("the statistics");
         let r = s.resource_usage;
         eprintln!("{sh:?}: {} VGPRs, {} SGPRs, {} bytes of workgroup memory, {} of scratch a thread", r.num_used_vgprs, r.num_used_sgprs, r.lds_usage_size_in_bytes, r.scratch_mem_usage_in_bytes);
+    }
+}
+
+/// kbench mma wide: how fast the card's matrix units multiply int8 into int32 at the size they offer, an inner
+/// size of 32 (or of 16), which the engine's own kernels do not use: T multiply-adds a second. In a process of its
+/// own, so that a driver that cannot take the kernel ends that one and not this, which says so.
+pub fn wide() {
+    let child = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(["mma", "wide-alone"]).output());
+    match child {
+        Err(e) => println!("int8 on the matrix units: not measured, the probe did not start: {e}"),
+        Ok(out) => {
+            print!("{}", String::from_utf8_lossy(&out.stdout));
+            if !out.status.success() {
+                let said = String::from_utf8_lossy(&out.stderr);
+                println!("int8 on the matrix units: not measured, the probe ended with {}{}", out.status, said.lines().next().map_or(String::new(), |l| format!(": {l}")));
+            }
+        }
+    }
+}
+
+/// `wide`'s probe, in this process.
+pub fn wide_alone() {
+    if let Err(why) = int8_rate() {
+        println!("int8 on the matrix units: not measured: {why}");
+    }
+}
+
+fn int8_rate() -> Result<(), String> {
+    use ash::vk;
+    const GROUPS: u32 = 1024;
+    const CHAINS: u32 = 8;
+    let failed = |what: &'static str| move |e: vk::Result| format!("{what}: {e}");
+    // Safety: plain Vulkan calls on objects made here and used in order; nothing is freed while in use, and the
+    // process ends after them.
+    unsafe {
+        let entry = ash::Entry::load().map_err(|e| e.to_string())?;
+        let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
+        let instance = entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None).map_err(failed("an instance"))?;
+        let physical = instance.enumerate_physical_devices().map_err(failed("the devices"))?.into_iter().find(|&p| instance.get_physical_device_properties(p).device_type == vk::PhysicalDeviceType::DISCRETE_GPU).ok_or("no discrete GPU")?;
+        let names = instance.enumerate_device_extension_properties(physical).map_err(failed("the extensions"))?;
+        if !names.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::cooperative_matrix::NAME)) {
+            return Err("the driver has no VK_KHR_cooperative_matrix".into());
+        }
+        let units = ash::khr::cooperative_matrix::Instance::new(&entry, &instance);
+        let offered = units.get_physical_device_cooperative_matrix_properties(physical).map_err(failed("the units' sizes"))?;
+        let takes = |inner: u32| {
+            offered.iter().any(|p| {
+                (p.m_size, p.n_size, p.k_size) == (16, 16, inner)
+                    && (p.a_type, p.b_type) == (vk::ComponentTypeKHR::SINT8, vk::ComponentTypeKHR::SINT8)
+                    && (p.c_type, p.result_type) == (vk::ComponentTypeKHR::SINT32, vk::ComponentTypeKHR::SINT32)
+                    && p.scope == vk::ScopeKHR::SUBGROUP
+            })
+        };
+        let inner = [32, 16].into_iter().find(|&k| takes(k)).ok_or("the units offer no int8 product of 16 x 16 x 32 or 16 x 16 x 16 into int32")?;
+        let (mut matrices, mut v12) = (vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default(), vk::PhysicalDeviceVulkan12Features::default());
+        instance.get_physical_device_features2(physical, &mut vk::PhysicalDeviceFeatures2::default().push_next(&mut matrices).push_next(&mut v12));
+        if matrices.cooperative_matrix == 0 || v12.shader_int8 == 0 || v12.vulkan_memory_model == 0 {
+            return Err("the driver leaves out cooperative matrices, 8-bit integers in kernels or Vulkan's memory model".into());
+        }
+        let mut threads = vk::PhysicalDeviceSubgroupProperties::default();
+        instance.get_physical_device_properties2(physical, &mut vk::PhysicalDeviceProperties2::default().push_next(&mut threads));
+        let subgroups = 256 / threads.subgroup_size;
+        let family = instance.get_physical_device_queue_family_properties(physical).iter().position(|f| f.queue_flags.contains(vk::QueueFlags::COMPUTE) && f.timestamp_valid_bits > 0).ok_or("no queue that computes and tells the time")? as u32;
+        let priorities = [1.0f32];
+        let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+        let extensions = [ash::khr::cooperative_matrix::NAME.as_ptr()];
+        let mut matrices = vk::PhysicalDeviceCooperativeMatrixFeaturesKHR::default().cooperative_matrix(true);
+        let mut v12 = vk::PhysicalDeviceVulkan12Features::default().shader_int8(true).vulkan_memory_model(true);
+        let device = instance.create_device(physical, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_extension_names(&extensions).push_next(&mut matrices).push_next(&mut v12), None).map_err(failed("a device with the units"))?;
+        let queue = device.get_device_queue(family, 0);
+        // A buffer in RAM for the words it writes: 256, or 256 a subgroup of a workgroup (`mma::rate_int8_whole`).
+        let buffer = device.create_buffer(&vk::BufferCreateInfo::default().size(65536).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None).map_err(failed("a buffer"))?;
+        let needs = device.get_buffer_memory_requirements(buffer);
+        let kinds = instance.get_physical_device_memory_properties(physical);
+        let wanted = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let kind = (0..kinds.memory_type_count).find(|&t| needs.memory_type_bits & (1 << t) != 0 && kinds.memory_types[t as usize].property_flags.contains(wanted)).ok_or("no memory both sides see")?;
+        let memory = device.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(needs.size).memory_type_index(kind), None).map_err(failed("its memory"))?;
+        device.bind_buffer_memory(buffer, memory, 0).map_err(failed("its memory"))?;
+        let words = device.map_memory(memory, 0, 65536, vk::MemoryMapFlags::empty()).map_err(failed("its memory"))? as *const u32;
+        let binding = [vk::DescriptorSetLayoutBinding::default().binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE)];
+        let sets = [device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binding), None).map_err(failed("a set's layout"))?];
+        let layout = device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sets), None).map_err(failed("a pipeline's layout"))?;
+        let sizes = [vk::DescriptorPoolSize::default().ty(vk::DescriptorType::STORAGE_BUFFER).descriptor_count(1)];
+        let pool = device.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes), None).map_err(failed("a set"))?;
+        let set = device.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&sets)).map_err(failed("a set"))?[0];
+        let whole = [vk::DescriptorBufferInfo::default().buffer(buffer).range(vk::WHOLE_SIZE)];
+        device.update_descriptor_sets(&[vk::WriteDescriptorSet::default().dst_set(set).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&whole)], &[]);
+        let commands = device.create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(family), None).map_err(failed("commands"))?;
+        let stamps = device.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2), None).map_err(failed("the clock"))?;
+        let period = instance.get_physical_device_properties(physical).limits.timestamp_period as f64;
+        // The kernels side by side (`Way`): as before, every chain the same product and a component of each kept; chains of a
+        // B each, a component kept (mma::rate_int8_apart); chains of a B each, every component kept, and A and B loaded anew
+        // each round from places that vary with it, every component kept (mma::rate_int8_whole).
+        #[derive(Clone, Copy, PartialEq)]
+        enum Way {
+            Alike,
+            Apart,
+            Whole,
+            Fresh,
+        }
+        let run = |rounds: u32, way: Way| -> Result<f64, String> {
+            let code = match way {
+                Way::Alike => mma::rate_int8(rounds, CHAINS, inner),
+                Way::Apart => mma::rate_int8_apart(rounds, CHAINS, inner),
+                Way::Whole => mma::rate_int8_whole(rounds, CHAINS, inner, false),
+                Way::Fresh => mma::rate_int8_whole(rounds, CHAINS, inner, true),
+            };
+            let module = device.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None).map_err(failed("the kernel's module"))?;
+            let stage = vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::COMPUTE).module(module).name(c"main");
+            let pipeline = device.create_compute_pipelines(vk::PipelineCache::null(), &[vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout)], None).map_err(|e| format!("the kernel: {}", e.1))?[0];
+            let one = device.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(commands).command_buffer_count(1)).map_err(failed("commands"))?[0];
+            device.begin_command_buffer(one, &vk::CommandBufferBeginInfo::default()).map_err(failed("commands"))?;
+            device.cmd_reset_query_pool(one, stamps, 0, 2);
+            device.cmd_bind_pipeline(one, vk::PipelineBindPoint::COMPUTE, pipeline);
+            device.cmd_bind_descriptor_sets(one, vk::PipelineBindPoint::COMPUTE, layout, 0, &[set], &[]);
+            device.cmd_write_timestamp(one, vk::PipelineStageFlags::BOTTOM_OF_PIPE, stamps, 0);
+            device.cmd_dispatch(one, GROUPS, 1, 1);
+            device.cmd_write_timestamp(one, vk::PipelineStageFlags::BOTTOM_OF_PIPE, stamps, 1);
+            device.end_command_buffer(one).map_err(failed("commands"))?;
+            let done = device.create_fence(&vk::FenceCreateInfo::default(), None).map_err(failed("a fence"))?;
+            device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[one])], done).map_err(failed("the run"))?;
+            device.wait_for_fences(&[done], true, 10_000_000_000).map_err(failed("the run's end"))?;
+            let mut at = [0u64; 2];
+            device.get_query_pool_results(stamps, 0, &mut at, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT).map_err(failed("the clock"))?;
+            // Every word: what each kernel's sums must be (`FRESH`'s regions hold (v % 4) + 1).
+            let value = |v: u32| (v % 4 + 1) as u64;
+            let fresh: u64 = (0..rounds as u64).map(|r| (0..CHAINS as u64).map(|k| value((r % mma::FRESH as u64) as u32) * value(((r + k + 1) % mma::FRESH as u64) as u32)).sum::<u64>()).sum::<u64>() * inner as u64;
+            let (want, count) = match way {
+                Way::Alike => (rounds * CHAINS * inner, 256),
+                Way::Apart => (rounds * inner * CHAINS * (CHAINS + 1) / 2, 256),
+                Way::Whole => (rounds * inner * CHAINS * (CHAINS + 1) / 2, 256 * subgroups as usize),
+                Way::Fresh => (fresh as u32, 256 * subgroups as usize),
+            };
+            let wrong = (0..count).filter(|&i| words.add(i).read_volatile() != want).count();
+            if wrong > 0 {
+                return Err(format!("{wrong} of {count} sums are wrong: {} for {want}", (0..count).map(|i| words.add(i).read_volatile()).find(|&w| w != want).expect("one")));
+            }
+            Ok((at[1] - at[0]) as f64 * period / 1e9)
+        };
+        // As many rounds as some 50 ms take, found by a short run, then the best of five, for each kernel.
+        for (way, how) in [(Way::Alike, "8 chains alike, a component of each kept (as before)"), (Way::Apart, "8 chains of a B each, a component of each kept"), (Way::Whole, "8 chains of a B each, every component kept"), (Way::Fresh, "A and B loaded anew each round, every component kept")] {
+            let short = run(100, way)?;
+            let rounds = (100.0 * 0.05 / short.max(1e-6)).clamp(100.0, 50_000.0) as u32;
+            let mut best = f64::MAX;
+            for _ in 0..5 {
+                best = best.min(run(rounds, way)?);
+            }
+            let products = GROUPS as f64 * subgroups as f64 * rounds as f64 * CHAINS as f64;
+            println!("int8 x int8 into int32 on the matrix units, 16 x 16 x {inner}, subgroups of {}, {how}: {:.1} T multiply-adds a second ({:.1} ms, every sum right)", threads.subgroup_size, products * (256 * inner) as f64 / best / 1e12, best * 1e3);
+        }
+        Ok(())
     }
 }

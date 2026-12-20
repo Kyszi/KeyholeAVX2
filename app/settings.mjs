@@ -1,9 +1,10 @@
-// The Keyhole app's settings: one file in the per-user data folder, written whole under another name and
+// The Keyhole app's settings: one file in the per-user data folder, written whole under another name, flushed and
 // then renamed, as conversations are, so that none is left half. A value is data: each setting has a check that
 // takes it or refuses it (it is never mended into something else), and what reaches the engine reaches it as one
 // argument or one variable of a process the app starts, never as text in a command line.
 import fs from "node:fs";
 import path from "node:path";
+import { newKey } from "./engine/lan.mjs";
 import { FAMILIES } from "./engine/modes.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { ramMost } from "./fit.mjs";
@@ -88,10 +89,14 @@ function profiles(v, kept = []) {
     return list;
 }
 
+/** The names of the changes made once to an earlier version's settings (the setting `fixed`). */
+export const FIXES = ["figures"];
 /** The plain settings: what the start screen asks for, and the look. `mode` is also checked against the words
  *  chat.sh knows, where it is used. */
 export const PLAIN = {
-    mode: { default: "qwen", check: v => { if (typeof v !== "string" || !/^[a-z0-9-]{1,32}$/.test(v)) throw refuse("a mode is one of the launch script's words"); return v; } },
+    // Qwen4-35B-A3B in unsloth's UD-IQ4_XS, exact: the fastest file, whose experts fit 32 GB of RAM and a 16 GB card.
+    // A mode kept in the settings stays theirs; a mode whose file is not on this PC gives way on the Start page.
+    mode: { default: "qwen4-35b-iq4xs", check: v => { if (typeof v !== "string" || !/^[a-z0-9-]{1,32}$/.test(v)) throw refuse("a mode is one of the launch script's words"); return v; } },
     effort: { default: "medium", check: one(["low", "medium", "high", "xhigh", "max"], "the effort") },
     context: { default: AUTO, check: one([AUTO, ...CONTEXTS], "the context") },
     folder: { default: "", check: v => (v === "" ? v : folder(v)) },
@@ -99,12 +104,32 @@ export const PLAIN = {
     asks: { default: true, check: yes("whether the model asks first") },
     // Whether the app asks GitHub for Keyhole's latest release, once at each launch (host/updates.mjs).
     updates: { default: true, check: yes("whether the app looks for a newer release") },
-    // The MCP server whose tools the model may call (app/mcp.mjs), by its name in Claude Code's configuration; "" for
-    // none. Only the name's form is checked here: whether the entry is there and on stdio is said where it is chosen.
-    mcp: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{1,64}$/.test(v))) throw refuse("an MCP server is named as in Claude Code's configuration: letters, digits, _ and - only"); return v; } },
+    // The key that other devices' programs send (the setting `lan`): made the first time it is needed, and anew at a patch of
+    // null (`store`). Kept while `lan` is off, so that the devices set up with it work again once it is on.
+    lanKey: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[A-Za-z0-9_-]{16,200}$/.test(v))) throw refuse("the key for other devices is 16 to 200 letters, digits, - and _"); return v; } },
+    // The MCP servers switched on, whose tools the model may call (app/mcp/config.mjs), by their names in the app's own
+    // list or Claude Code's configuration. Only the names' form is checked here: whether each is there and can start is
+    // said where it is switched on.
+    mcp: { default: [], check: v => {
+        if (!Array.isArray(v) || v.length > 64 || v.some(n => typeof n !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(n)) || new Set(v).size !== v.length)
+            throw refuse("the MCP servers switched on are a list of 64 names at most, each once, of letters, digits, _ and - only");
+        return v;
+    } },
+    // The MCP servers' tools that are never asked about, by "SERVER/TOOL": the person's answer "always" to a call of one.
+    mcpAlways: { default: [], check: v => {
+        if (!Array.isArray(v) || v.length > 1024 || v.some(k => typeof k !== "string" || !/^[A-Za-z0-9_-]{1,64}\/[^\n]{1,256}$/.test(k)) || new Set(v).size !== v.length)
+            throw refuse("the MCP tools always allowed are a list of SERVER/TOOL, each once");
+        return v;
+    } },
     // The models of one's own (`profile`), and the one a start of the mode `own` runs, by its id ("": none chosen).
     own: { default: [], check: profiles },
     ownId: { default: "", check: v => { if (typeof v !== "string" || !(v === "" || /^[a-z0-9][a-z0-9-]{0,31}$/.test(v))) throw refuse("a model of one's own is chosen by its id"); return v; } },
+    // The changes made once to the settings an earlier version left, by name (`FIXES`), so that each is made once only:
+    // "figures", the context and the RAM that the first open settled from Flash-Next's file (app/fit.mjs, `earlierFigures`).
+    fixed: { default: [], check: v => {
+        if (!Array.isArray(v) || v.some(n => !FIXES.includes(n)) || new Set(v).size !== v.length) throw refuse(`the changes made once are a list of ${FIXES.join(", ")}, each once`);
+        return v;
+    } },
 };
 /** The launch scripts' words that a setting reaches, where not every word's engine takes it (chat.sh's words, `bash chat.sh
  *  models`): the note the screens show beside the setting, and the rule `launch` follows. A setting or a further switch
@@ -140,20 +165,20 @@ export const SWITCHES = [
     { name: "KEYHOLE_KVRAM", only: ONLY.q35, says: "0: every position's keys and values in VRAM; 1: past a cache of 81,920 positions the old ones in RAM, exact (Qwen4-35B-A3B's exact modes have it past a context of 131,072)" },
     { name: "KEYHOLE_HEAD_ROOM", only: ONLY.q35, says: "1: the drafting head's keys and values share their buffers with a few layers' experts, which leave as the context fills them: some 180 more experts in VRAM early in a context, none at a full one; exact" },
     { name: "KEYHOLE_HEAD_SEEN", only: ONLY.q35, says: "0: the drafting head's list as before, the vocabulary's first 65,536 tokens alone; N: its first 32,768 and up to N tokens the context holds (the exact starts of the files in 4 to 6 bits have 4096 unless set); the same text" },
-    { name: "KEYHOLE_KQ_SHAPE", only: ONLY.q35, says: "0: the VRAM experts' kernels of unsloth's files as built, on every card; 1: with fewer threads a row, on every card (NVIDIA's cards have them unless 0): to compare the two" },
+    { name: "KEYHOLE_KQ_SHAPE", only: ONLY.q35, says: "the VRAM experts' kernels of unsloth's files, to compare them: 0: as built; 1: with fewer threads a row; two shapes, as 32x4/gather+16x2: with each input read once for several rows; unless this is set the engine chooses by card and file; the same text" },
     { name: "KEYHOLE_WRITTEN", only: ONLY.served, says: "0: a prompt's batch trades experts between RAM and VRAM by its own counts alone, as the engine did before" },
     { name: "KEYHOLE_SHED_PIN", only: ONLY.served, says: "0: a shed keeps no checkpoint at its edge (for measuring what the checkpoint saves)" },
     { name: "KEYHOLE_PARK", only: ONLY.served, says: "0: no conversation parked; N: up to N other conversations kept in RAM while one is served (the exact modes have 2 where they can park), each put back when it comes again, so that a program that sends requests of its own between a conversation's turns (VS Code's, Claude Code's) does not make the engine read the conversation again; the same bits. Not with pictures, never waiting, or with a shed (results/park.md)" },
     { name: "KEYHOLE_SAMPLING", only: ONLY.served, says: "model (set by the app): every request is drawn at the model's own temperature, top_p and top_k, whatever the program that sends it asks; request: as it asks. VS Code's Copilot asks for nearly the most likely token at every step, which makes the model repeat itself without end (docs/other-tools.md)" },
     { name: "KEYHOLE_SSD_LOG", says: "a file: every expert read from the SSD is written to it, for ssdprobe/ssdlog.py" },
 ];
-const PLAINLY = /^[A-Za-z0-9._:\\/-]{1,200}$/;
+const PLAINLY = /^[A-Za-z0-9._:+\\/-]{1,200}$/;
 function switches(v) {
     if (!Array.isArray(v) || v.length > SWITCHES.length) throw refuse("further switches are a list of names and values");
     return v.map(sw => {
         const name = String(sw?.name ?? ""), value = String(sw?.value ?? "");
         if (!SWITCHES.some(known => known.name === name)) throw refuse(`${name.slice(0, 40) || "a switch"} is not one the scripts or the engine know: ${SWITCHES.map(known => known.name).join(", ")}`);
-        if (!PLAINLY.test(value)) throw refuse(`the value of ${name} is letters, digits and . _ : / \\ - only, up to 200`);
+        if (!PLAINLY.test(value)) throw refuse(`the value of ${name} is letters, digits and . _ : + / \\ - only, up to 200`);
         return { name, value };
     }).filter((sw, i, all) => all.findIndex(other => other.name === sw.name) === i);
 }
@@ -192,7 +217,9 @@ export const ADVANCED = {
     waitShare: { group: "Never waiting", label: "Least weight waited for", only: ONLY.never, min: 0, max: 1, step: 0.01, default: 0, restart: true, check: between(0, 1, 0.01, "the least weight"),
         says: "Such an expert is waited for only if its weight among the ten picked is at least this (--wait-share)." },
     port: { group: "Files and port", label: "The engine's port", min: 1024, max: 65535, default: 8080, plain: true, restart: true, check: whole(1024, 65535, "the port"),
-        says: "Where the engine answers, on 127.0.0.1 only. Another program on the port stops a start." },
+        says: "Where the engine answers, on 127.0.0.1. Another program on the port stops a start." },
+    lan: { group: "Files and port", label: "Other devices on the network", kind: "bool", default: false, check: yes("other devices on the network"),
+        says: "Programs on your network's other devices may use the model too, with a key: the Engine screen shows this PC's address there, the key and each program's settings, under \"Use it from other programs\", which has this switch too (KEYHOLE_LAN_KEY). The engine that runs takes it at once, its model and context kept. Windows may ask once whether keyhole-engine may be reached: allow it on private networks. Nothing is encrypted on the way, so use it in a network you trust. Off: this PC's programs only." },
     models: { group: "Files and port", label: "Model files", kind: "folder", by: "models beside the scripts", restart: true, check: v => (v === "" ? v : folder(v)),
         says: "The folder that holds the model folders (Qwen3.8-Flash-Next-GGUF and the others)." },
     lora: { group: "Files and port", label: "LoRA adapter", kind: "file", by: "none", only: ONLY.flash, restart: true, check: v => (v === "" ? v : file(v)),
@@ -220,6 +247,7 @@ export function launch(set, word) {
     if (s.head === false || s.headNever === false) env.KEYHOLE_HEAD = "0";
     if (s.vision === false) env.KEYHOLE_VISION = "0";
     if (s.port != null) env.KEYHOLE_PORT = String(s.port);
+    if (s.lan && s.lanKey) env.KEYHOLE_LAN_KEY = s.lanKey;
     if (s.models) env.KEYHOLE_MODELS = s.models;
     if (s.lora) env.KEYHOLE_LORA = s.lora;
     if (s.lora35) env.KEYHOLE_LORA = s.lora35; // the two never reach one start (ONLY)
@@ -233,31 +261,118 @@ export function launch(set, word) {
 /** The advanced settings as the page shows them: everything but the checks. */
 export const described = () => Object.entries(ADVANCED).map(([key, { check, ...item }]) => ({ key, ...item }));
 
-/** The settings kept in `file`. A file that cannot be read, or holds a value its check refuses, gives that
- *  setting's default (a folder that is gone, for instance); the file is written again at the next change. */
+/** The settings that name a folder or a file of this PC, by `folder`'s and `file`'s checks. */
+const PATHS = ["folder", "models", "lora", "lora35"];
+/** A whole path by its form alone, as those checks take one. */
+const formed = v => typeof v === "string" && !!v && v.length <= 1000 && path.isAbsolute(v) && !/[\0\r\n]/.test(v);
+/** The form of the settings' file this version writes (`v`); a file of a later form is a later version's. */
+const FORM = 2;
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+/** `text` written to `to`: flushed to the drive under another name first, then given the name, so that a power cut
+ *  leaves the file as it was or as it is now, never half written or read as zeros. A rename refused for a moment (on
+ *  Windows, an antivirus or a backup program that has the file open) is tried again for half a second. */
+function written(to, text) {
+    const part = to + ".part", out = fs.openSync(part, "w");
+    try {
+        fs.writeSync(out, text);
+        fs.fsyncSync(out);
+    } finally {
+        fs.closeSync(out);
+    }
+    for (let tries = 0; ; tries++) {
+        try { return fs.renameSync(part, to); } catch (e) {
+            if (tries === 10 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+            Atomics.wait(PAUSE, 0, 0, 50);
+        }
+    }
+}
+
+/** The settings kept in `file`. A value its check refuses gives that setting's default; a folder or a file that is not
+ *  there as the file is read (a drive not plugged in, a share not reached) is kept as it was written, by its form alone,
+ *  and is said to be absent (`absent`): put back to its default, the next downloads of tens of GB would go to Keyhole's
+ *  own drive. A file that cannot be read or is damaged gives every default; one of a later version gives the settings
+ *  this version knows. Such a file, and one that held a value refused, is kept as it was under another name beside it
+ *  (settings.json.bad, or settings.json.v3 for a later version's) before anything is written over it, and `trouble` says
+ *  so. Every write is flushed before it takes the file's name. */
 export function store(file) {
     const defaults = () => Object.fromEntries(Object.entries(ALL).map(([key, s]) => [key, s.default]));
-    let held = { ...defaults(), recent: [] };
-    try {
-        const was = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (was?.v === 1 || was?.v === 2) {
+    let held = { ...defaults(), recent: [] }, trouble = null, text = null;
+    try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") trouble = { why: `it could not be read (${e.code ?? e.message})`, as: "bad", all: true }; }
+    if (text !== null) {
+        let was = null;
+        try { was = JSON.parse(text); } catch {}
+        const form = was !== null && typeof was === "object" && !Array.isArray(was) && Number.isInteger(was.v) && was.v >= 1 ? was.v : 0;
+        if (!form) trouble = { why: "it was damaged", as: "bad", all: true };
+        else {
             // A file of the first form kept every default as a value, RAM's 24 GB too: that is the scripts' own choice
             // now, the same 24 for every word of then.
             if (was.v === 1 && was.ramGb === 24) delete was.ramGb;
-            for (const [key, s] of Object.entries(ALL)) try { if (key in was) held[key] = s.check(was[key]); } catch {}
+            // The MCP server was one name ("" for none) until several could be switched on.
+            if (typeof was.mcp === "string") was.mcp = was.mcp ? [was.mcp] : [];
+            const refused = [];
+            for (const [key, s] of Object.entries(ALL)) {
+                if (!(key in was) || key === "own") continue;
+                if (was[key] === s.default) { held[key] = s.default; continue; } // a setting not set is written as its default (null: the scripts' own choice)
+                try { held[key] = s.check(was[key]); } catch {
+                    if (PATHS.includes(key) && formed(was[key]) && !fs.existsSync(was[key])) held[key] = was[key]; // not there now: kept
+                    else refused.push((ADVANCED[key]?.label ?? key).replace(/^The /, "the "));
+                }
+            }
             // Each model of one's own by itself, its files by their form: one whose drive is not there now stays kept.
-            if (Array.isArray(was.own)) held.own = was.own.flatMap(p => { try { return [profile(p, false)]; } catch { return []; } }).slice(0, OWN_MOST);
+            if ("own" in was) {
+                const own = (Array.isArray(was.own) ? was.own : [null]).flatMap(p => { try { return [profile(p, false)]; } catch { return []; } });
+                held.own = own.slice(0, OWN_MOST);
+                if (held.own.length < (Array.isArray(was.own) ? was.own.length : 1)) refused.push("models of one's own");
+            }
             held.recent = (Array.isArray(was.recent) ? was.recent : []).flatMap(dir => { try { return [folder(dir)]; } catch { return []; } }).slice(0, 6);
+            if (form > FORM) trouble = { why: `it was written by a later version of Keyhole (its form ${form}), and only the settings this version knows were read`, as: `v${form}` };
+            else if (refused.length) trouble = { why: `it held values this version of Keyhole does not take (${refused.join(", ")}), which have their defaults now`, as: "bad" };
         }
-    } catch {}
+    }
+    // The file as it was, under a name of its own beside it: the first free one, or one that holds these bytes already
+    // (each start that reads the same file finds its copy). A file that could not be read is copied once it can be.
+    let aside = null;
+    if (trouble) {
+        for (let n = 1; !aside; n++) {
+            const name = `${file}.${trouble.as}${n > 1 ? `-${n}` : ""}`;
+            let had = null;
+            try { had = fs.readFileSync(name, "utf8"); } catch {}
+            if (had === null || (text !== null && had === text) || n === 20) aside = name;
+        }
+        trouble.kept = aside;
+    }
+    let owed = !!trouble; // the copy is still to be made
+    const keepAside = () => {
+        if (!owed) return;
+        let bytes = text;
+        if (bytes === null) {
+            try { bytes = fs.readFileSync(file, "utf8"); } catch (e) {
+                if (e.code === "ENOENT") return void (owed = false);
+                throw Object.assign(new Error(`the settings could not be written: ${path.basename(file)} could not be read (${e.code ?? e.message}), and it is not written over before it is kept`), { status: 500 });
+            }
+        }
+        let had = null;
+        try { had = fs.readFileSync(aside, "utf8"); } catch {}
+        if (had !== bytes) written(aside, bytes);
+        owed = false;
+    };
+    try { keepAside(); } catch {} // else before the first write
     const save = () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file + ".part", JSON.stringify({ v: 2, ...held }, null, 1));
-        fs.renameSync(file + ".part", file);
+        keepAside();
+        written(file, JSON.stringify({ v: FORM, ...held }, null, 1));
     };
+    /** Whether a setting's folder or file is there now. */
+    const there = key => { try { ALL[key].check(held[key]); return true; } catch { return false; } };
     return {
         file,
         get: () => structuredClone(held),
+        /** The settings that name a folder or a file which is not there now, each by its key and its path as kept. */
+        absent: () => PATHS.filter(key => held[key] && !there(key)).map(key => ({ key, path: held[key] })),
+        /** What was wrong with the file as it was read, and where it is kept as it was; null where nothing was. */
+        trouble: () => trouble && { why: trouble.why, kept: trouble.kept,
+            says: `The settings file could not be taken whole: ${trouble.why}${trouble.all ? ", so Keyhole started with its default settings" : ""}. `
+                + (owed ? `It is kept as ${trouble.kept} before anything is written over it.` : `The file as it was is kept as ${trouble.kept}.`) },
         /** Changes the settings `patch` names, each by its check; refuses the whole patch if one fails. `null` is the default. */
         set(patch) {
             if (typeof patch !== "object" || patch === null || Array.isArray(patch)) throw refuse("settings are given as names and values");
@@ -266,6 +381,7 @@ export function store(file) {
                 if (!ALL[key]) throw refuse(`there is no setting ${String(key).slice(0, 40)}`);
                 next[key] = value === null ? ALL[key].default : ALL[key].check(value, held[key]);
             }
+            if (!next.lanKey && (next.lan || "lanKey" in patch)) next.lanKey = newKey();
             if (next.folder) next.recent = [next.folder, ...held.recent.filter(dir => dir.toLowerCase() !== next.folder.toLowerCase())].slice(0, 6);
             held = next;
             save();

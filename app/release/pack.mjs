@@ -60,7 +60,7 @@ for (const f of listed.stdout.split("\0").filter(f => f && !/^app\/(tests|native
 copy(`${built}/keyhole-engine.exe`, "bin/keyhole-engine.exe");
 copy(`${built}/Keyhole.exe`, "Keyhole.exe");
 // The warm-ups a start reads (which experts an article used; a start fills VRAM and RAM from them).
-for (const f of ["qwen-warm-wiki-1200.bin", "qwen4-35b-warm-wiki-1200.bin", "qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin"]) copy(`engine/fixtures/${f}`); // the warm-ups; the code prompt and a tool's result for "Measure this PC" (app/bench.mjs)
+for (const f of ["qwen-warm-wiki-1200.bin", "qwen4-35b-warm-wiki-1200.bin", "qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin", "qwen-long-16k.bin"]) copy(`engine/fixtures/${f}`); // the warm-ups; the code prompt, a tool's result and the long read for "Measure this PC" (app/bench.mjs)
 // Claude Code on the engine (the app's button; it needs Git for Windows), Keyhole without its window, and the papers.
 for (const f of ["code.sh", "keyhole-cli.cmd", "code-mcp.json", "README.md", "LICENSE", "NOTICE", "CREDITS.md", "SECURITY.md", "CHANGELOG.md"]) copy(f);
 for (const f of ["app.md", "setup.md", "modes.md", "limits.md", "other-tools.md"]) copy(`docs/${f}`);

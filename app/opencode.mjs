@@ -34,12 +34,13 @@ export function opencodeFile(env = process.env) {
 }
 
 /** What Keyhole adds for the engine at `url` serving the model `id` with a context of `ctx` tokens, seeing pictures or
- *  not (`sees`): the provider, and the model OpenCode is to use. A reply is asked for up to a quarter of the context, as
- *  code.sh asks it of Claude Code, so that a conversation keeps room for its prompt. */
-export function added({ url, id, ctx, sees }) {
+ *  not (`sees`): the provider, with the `key` that another device's OpenCode needs, and the model OpenCode is to use. A
+ *  reply is asked for up to a quarter of the context, as code.sh asks it of Claude Code, so that a conversation keeps room
+ *  for its prompt. */
+export function added({ url, id, ctx, sees, key }) {
     const model = { name: `${id} (Keyhole)`, tool_call: true, limit: { context: ctx, output: Math.floor(ctx / 4) },
         modalities: { input: sees ? ["text", "image"] : ["text"], output: ["text"] } };
-    return { provider: { [NAME]: { npm: "@ai-sdk/openai-compatible", name: "Keyhole", options: { baseURL: `${url}/v1` }, models: { [id]: model } } },
+    return { provider: { [NAME]: { npm: "@ai-sdk/openai-compatible", name: "Keyhole", options: { baseURL: `${url}/v1`, ...(key && { apiKey: key }) }, models: { [id]: model } } },
         model: `${NAME}/${id}` };
 }
 

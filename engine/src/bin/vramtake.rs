@@ -20,77 +20,11 @@
 //! have them. Whatever ends it, what it holds goes back to the card with the process.
 
 #[cfg(windows)]
-use keyhole_engine::gpu::Gpu;
+use keyhole_engine::{gpu::Gpu, pdh};
 #[cfg(windows)]
 use std::io::{Read, Seek, SeekFrom};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
-
-/// Windows' performance counters (pdh.dll), as far as reading a few of them needs.
-#[cfg(windows)]
-mod pdh {
-    #[repr(C)]
-    struct Value {
-        status: u32,
-        large: i64,
-    }
-    #[repr(C)]
-    struct Item {
-        name: *const u16,
-        value: Value,
-    }
-    #[link(name = "pdh", kind = "raw-dylib")]
-    extern "system" {
-        fn PdhOpenQueryW(source: *const u16, user: usize, query: *mut isize) -> u32;
-        fn PdhAddEnglishCounterW(query: isize, path: *const u16, user: usize, counter: *mut isize) -> u32;
-        fn PdhCollectQueryData(query: isize) -> u32;
-        fn PdhGetFormattedCounterArrayW(counter: isize, format: u32, size: *mut u32, count: *mut u32, items: *mut Item) -> u32;
-    }
-    const LARGE: u32 = 0x400;
-    const MORE_DATA: u32 = 0x800007D2;
-
-    pub struct Query {
-        query: isize,
-        counters: Vec<isize>,
-    }
-
-    impl Query {
-        pub fn new(paths: &[&str]) -> Query {
-            let mut query = 0;
-            assert_eq!(unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) }, 0, "PdhOpenQueryW");
-            let counters = paths
-                .iter()
-                .map(|path| {
-                    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
-                    let mut counter = 0;
-                    let e = unsafe { PdhAddEnglishCounterW(query, wide.as_ptr(), 0, &mut counter) };
-                    assert_eq!(e, 0, "PdhAddEnglishCounterW {path}: {e:#x}");
-                    counter
-                })
-                .collect();
-            Query { query, counters }
-        }
-
-        pub fn collect(&self) {
-            unsafe { PdhCollectQueryData(self.query) };
-        }
-
-        /// Every instance of the `i`th counter as last collected, by name.
-        pub fn read(&self, i: usize) -> Vec<(String, i64)> {
-            let (mut size, mut count) = (0u32, 0u32);
-            if unsafe { PdhGetFormattedCounterArrayW(self.counters[i], LARGE, &mut size, &mut count, std::ptr::null_mut()) } != MORE_DATA {
-                return vec![];
-            }
-            let mut buffer = vec![0u64; (size as usize).div_ceil(8)]; // the items, then their names
-            if unsafe { PdhGetFormattedCounterArrayW(self.counters[i], LARGE, &mut size, &mut count, buffer.as_mut_ptr() as *mut Item) } != 0 {
-                return vec![];
-            }
-            let items = unsafe { std::slice::from_raw_parts(buffer.as_ptr() as *const Item, count as usize) };
-            let name = |at: *const u16| unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(at, (0..).take_while(|&k| *at.add(k) != 0).count())) };
-            items.iter().filter(|item| item.value.status <= 1).map(|item| (name(item.name), item.value.large)).collect()
-        }
-    }
-}
 
 /// What the engine's log says: its last line of KEYHOLE_BUDGET, and the speeds of its lines.
 #[derive(Default)]
@@ -176,7 +110,7 @@ fn main() {
         "\\GPU Adapter Memory(*)\\Shared Usage",
         "\\GPU Process Memory(*)\\Dedicated Usage",
         "\\GPU Process Memory(*)\\Shared Usage",
-    ]);
+    ]).expect("Windows' counters of GPU memory");
     let pattern = vec![0xA5u8; step as usize];
     let (me, t0) = (std::process::id(), Instant::now());
     let (mut held, mut engine) = (Vec::<wgpu::Buffer>::new(), Engine::default());

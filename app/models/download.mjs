@@ -2,10 +2,12 @@
 // a pause keeps: the next start goes on from its end (an HTTP range); a cancel deletes what came. A shard whole is
 // checked by its SHA-256 before it takes its name: one that differs is deleted, never used. A shard already there at its
 // right size is left alone, and one whose bytes another file of the catalog already has here (the same SHA-256: two
-// files' second parts that are one n-gram table) is made a hard link to it, not fetched again. One file downloads at a
-// time: a file asked for meanwhile waits its turn, queued, in the order asked, so that a part two files share comes
-// once. A download is refused at once where the drive lacks room for what is still to come of it and of the downloads
-// before it, with 2 GB to spare. Besides: a file's shards checked against their SHA-256 on demand, and a file deleted.
+// files' second parts that are one n-gram table) is made a hard link to it, not fetched again, whichever of the two
+// came first; where the link cannot be made (the other is on another drive), it is fetched. The view says which shards
+// here are one file under two names, and whose, so that the page does not count their bytes twice or promise that a
+// delete frees them. One file downloads at a time: a file asked for meanwhile waits its turn, queued, in the order asked,
+// so that a part two files share comes once. A download is refused at once where the drive lacks room for what is still
+// to come of it and of the downloads before it, with 2 GB to spare. Besides: a file's shards checked against their SHA-256 on demand, and a file deleted.
 // A file here whose shard has earlier releases at its size (catalog.mjs, `older`) is read once, in the background and
 // only while no engine runs, to learn which release it is; the SHA-256 read are kept in `sums` by each file's path, size
 // and time of writing, so that a file is read once, not at every start. An earlier release is updated by its download,
@@ -13,10 +15,12 @@
 // runs, as it may read the file). These requests are made only when the person asks for a file; the app's only other
 // requests of its own are the check for a newer release of Keyhole and its update (host/updates.mjs,
 // host/update-install.mjs).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { ITEMS, url, where } from "./catalog.mjs";
 import { sha256 } from "./hash.mjs";
 
@@ -64,6 +68,44 @@ export function httpGet(url, { headers = {}, signal, stall = STALL } = {}, hops 
         req.on("error", reject);
     });
 }
+// A shard's .part is written by one downloader at a time: the app and `keyhole-cli pull` may run at once, each with its
+// own downloads, and two that wrote one part made it larger than the shard (a start then deleted it, hours of download
+// after a message that promised to go on from there). Its lock is NAME.part.lock, made only where no file has the name
+// (`wx`), holding the process's id; the holder renews its time every BEAT ms. One whose process has ended, or that has
+// not been renewed for STALE ms (a process ended hard, its id since given to another), is no one's, and is taken over.
+const BEAT = 10_000, STALE = 60_000;
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+/** The process that holds a part's lock now, by its id; 0 where none does, -1 where its lock is being made this moment
+ *  (made, its id not yet in it). */
+export function holder(part) {
+    let text, at;
+    try { [text, at] = [fs.readFileSync(part + ".lock", "utf8"), fs.statSync(part + ".lock").mtimeMs]; } catch { return 0; }
+    const pid = parseInt(text, 10);
+    if (!(pid > 0)) return Date.now() - at < 5000 ? -1 : 0;
+    return Date.now() - at < STALE && alive(pid) ? pid : 0;
+}
+/** Words for a part that another downloader holds. */
+const held = (name, pid) => `${name} is being downloaded by another of Keyhole's programs, the app or keyhole-cli${pid > 0 ? ` (process ${pid})` : ""}: wait for it to end, or stop it there`;
+/** Takes a part's lock, or refuses with who holds it; gives what lets it go. */
+function hold(part, name) {
+    const lock = part + ".lock", mark = `${process.pid} ${crypto.randomBytes(6).toString("hex")}`;
+    for (let tries = 0; ; tries++) {
+        try { fs.writeFileSync(lock, mark, { flag: "wx" }); break; } catch (e) {
+            if (e.code !== "EEXIST") throw e;
+            const pid = holder(part);
+            if (pid) throw new Error(held(name, pid));
+            if (tries === 3) throw new Error(`${name}'s lock (${path.basename(lock)}) could not be taken: start it again`);
+            fs.rmSync(lock, { force: true }); // no one's: its process has ended
+        }
+    }
+    const beat = setInterval(() => { try { const now = new Date(); fs.utimesSync(lock, now, now); } catch {} }, BEAT);
+    beat.unref();
+    return () => {
+        clearInterval(beat);
+        try { if (fs.readFileSync(lock, "utf8") === mark) fs.rmSync(lock, { force: true }); } catch {}
+    };
+}
+
 /** The states of a job that is under way, and of a download that waits its turn. */
 const UNDER_WAY = ["starting", "downloading", "checking"];
 
@@ -115,12 +157,26 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         }
     }
 
+    /** Refuses what would write or delete an item's parts while another downloader holds one of them (`hold`). */
+    function aloof(item) {
+        for (const s of item.shards) {
+            const pid = holder(at(item, s) + ".part");
+            if (pid) throw refuse(409, held(s.name, pid));
+        }
+    }
+
     /** What the page shows: each item, whether its shards are here and whether one is an earlier release, how much of
-     *  them came, and its job's state (a queued download with its place in the queue). */
+     *  them came, and its job's state (a queued download with its place in the queue). A shard here that is one file with
+     *  other items' shards (a hard link) names them (`with`); one not here whose bytes another item has here, which a
+     *  download links to, names that item (`link`). */
     function view() {
         learn();
         return catalog.map(item => {
-            const job = jobs.get(item.id), shards = item.shards.map(s => ({ name: s.name, size: s.size, here: here(item, s), older: olderShard(item, s) === true, part: size(at(item, s) + ".part") ?? 0 }));
+            const job = jobs.get(item.id), shards = item.shards.map(s => {
+                const there = here(item, s);
+                return { name: s.name, size: s.size, here: there, older: olderShard(item, s) === true, part: size(at(item, s) + ".part") ?? 0,
+                    with: there ? sharedWith(item, s) : [], link: there ? "" : twinOf(s)?.item.id ?? "" };
+            });
             const whole = s => s.here && !s.older; // an earlier release comes again, as a shard not here does
             return { id: item.id, folder: where(folder(), item), here: shards.every(s => s.here), older: shards.some(s => s.older), size: item.shards.reduce((n, s) => n + s.size, 0),
                 got: shards.reduce((n, s) => n + (whole(s) ? s.size : s.part), 0), part: shards.reduce((n, s) => n + (whole(s) ? 0 : s.part), 0), shards,
@@ -128,10 +184,22 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         });
     }
 
-    /** Another item's shard here with these bytes, by the catalog's hash, at its full size: the shard to link to. */
-    const twin = shard => {
-        for (const other of catalog) for (const s of other.shards) if (s.sha256 && s.sha256 === shard.sha256 && s !== shard && size(at(other, s)) === s.size) return at(other, s);
+    /** Another item's shard here with these bytes, by the catalog's hash, at its full size: the shard to link to, with its
+     *  item (`twinOf`), or its file (`twin`). */
+    const twinOf = shard => {
+        for (const other of catalog) for (const s of other.shards) if (s.sha256 && s.sha256 === shard.sha256 && s !== shard && size(at(other, s)) === s.size) return { item: other, shard: s };
         return null;
+    };
+    const twin = shard => { const t = twinOf(shard); return t && at(t.item, t.shard); };
+    /** A file's identity on its drive (the volume and the file's number there): two names that are one file, a hard link,
+     *  have the same. */
+    const ident = file => { const s = fs.statSync(file, { bigint: true, throwIfNoEntry: false }); return s ? `${s.dev}:${s.ino}` : null; };
+    /** The other items whose shard of the same bytes is this shard's file itself, by their ids: a delete of either name
+     *  frees nothing of it while the other is there. A copy of the same bytes is a file of its own, and is not named. */
+    const sharedWith = (item, shard) => {
+        const others = shard.sha256 ? catalog.flatMap(o => (o === item ? [] : o.shards.filter(s => s.sha256 === shard.sha256).map(s => ({ o, s })))) : [];
+        const mine = others.length ? ident(at(item, shard)) : null;
+        return mine ? others.filter(({ o, s }) => ident(at(o, s)) === mine).map(({ o }) => o.id) : [];
     };
     /** A shard whose download is done: here, and not an earlier release. */
     const fine = (item, shard) => here(item, shard) && !olderShard(item, shard);
@@ -160,8 +228,32 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         if (same && !here(item, shard)) {
             try { fs.linkSync(same, target); say(`models: ${shard.name} linked to the same bytes already here`); return; } catch {} // another drive: fetched
         }
+        const release = hold(part, shard.name);
+        try {
+            await into(job, item, shard, part);
+            Object.assign(job, { state: "checking", file: shard.name, got: 0, of: shard.size, rate: 0 });
+            soon(true);
+            const hash = await sha256(part, { signal: job.abort.signal, progress: n => { job.got = n; soon(); } });
+            if (hash !== shard.sha256) {
+                fs.rmSync(part, { force: true });
+                throw new Error(`${shard.name} is not the file expected (its SHA-256 differs), so it was deleted: start the download again`);
+            }
+            try { fs.renameSync(part, target); } catch (e) {
+                throw new Error(`${shard.name} came whole, but could not take its name (${e.code ?? e.message}): stop whatever reads it, then start it again`);
+            }
+            keep(target, hash);
+        } finally {
+            release();
+        }
+    }
+    /** A shard's bytes into its .part, from where the part ends, until the part is the shard's size. The file's writes
+     *  and the server's bytes go through one pipeline, so that an error of either (a drive that is full, a drive gone in
+     *  the middle, a file larger than a FAT32 drive takes; a server that stops) ends the download with its words, and
+     *  what came stays for the next start. */
+    async function into(job, item, shard, part) {
         let have = size(part) ?? 0;
-        if (have > shard.size) { fs.rmSync(part, { force: true }); have = 0; }
+        if (have > shard.size) { fs.rmSync(part, { force: true }); have = 0; } // none of Keyhole's downloads writes past a shard's end: another program's
+        const dir = path.dirname(part);
         if (free(dir) < shard.size - have + MARGIN) throw new Error(`${dir} has ${(free(dir) / 1e9).toFixed(1)} GB free; ${shard.name} needs ${((shard.size - have) / 1e9).toFixed(1)} GB more and 2 GB to spare`);
         Object.assign(job, { state: "downloading", file: shard.name, got: have, of: shard.size, rate: 0 });
         soon(true);
@@ -177,35 +269,35 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
                 throw new Error(`the server sent ${shard.name} from another byte than the one asked for, so what had come was deleted: start it again`);
             }
             const out = fs.createWriteStream(part, { flags: have ? "a" : "w" });
-            const closed = new Promise((resolve, reject) => out.on("close", resolve).on("error", reject));
             let mark = { at: Date.now(), got: have };
             job.got = have;
-            try {
-                for await (const piece of res.body) {
+            const counted = async function* (body) {
+                for await (const piece of body) {
                     // A server that sends more than the shard has: nothing past its size is written.
                     if (job.got + piece.length > shard.size) throw new Error(`the server sent more than ${shard.name}'s ${shard.size} bytes: start it again`);
-                    if (!out.write(piece)) await new Promise(resolve => out.once("drain", resolve));
                     job.got += piece.length;
                     const now = Date.now();
                     if (now - mark.at >= 1000) { job.rate = ((job.got - mark.got) * 1000) / (now - mark.at); mark = { at: now, got: job.got }; soon(); }
+                    yield piece;
                 }
+            };
+            try {
+                await pipeline(res.body, counted, out);
+            } catch (e) {
+                // The drive's failure is the file's own call's (open, write); the server's and a pause's are said as they are.
+                if (job.abort.signal.aborted || !["open", "write", "writev", "close", "fsync"].includes(e?.syscall)) throw e;
+                const big = have + out.bytesWritten >= 2 ** 32 ? " A drive formatted FAT32 takes no file of 4 GB or more." : "";
+                throw new Error(`${shard.name} could not be written to the drive (${e.code ?? e.message}): what came of it is kept, and a start again goes on from there once the drive has room.${big}`);
             } finally {
-                out.end();
-                await closed;
+                if (!out.closed) await new Promise(resolve => out.once("close", resolve));
             }
         }
-        if (size(part) !== shard.size) throw new Error(`${shard.name} came to ${size(part)} bytes of ${shard.size}: start it again to go on from there`);
-        Object.assign(job, { state: "checking", file: shard.name, got: 0, of: shard.size, rate: 0 });
-        soon(true);
-        const hash = await sha256(part, { signal: job.abort.signal, progress: n => { job.got = n; soon(); } });
-        if (hash !== shard.sha256) {
+        const came = size(part) ?? 0;
+        if (came > shard.size) { // past the shard's end: written by another program while this one wrote
             fs.rmSync(part, { force: true });
-            throw new Error(`${shard.name} is not the file expected (its SHA-256 differs), so it was deleted: start the download again`);
+            throw new Error(`${shard.name} came to more bytes than it has, so what came was deleted: start it again`);
         }
-        try { fs.renameSync(part, target); } catch (e) {
-            throw new Error(`${shard.name} came whole, but could not take its name (${e.code ?? e.message}): stop whatever reads it, then start it again`);
-        }
-        keep(target, hash);
+        if (came !== shard.size) throw new Error(`${shard.name} came to ${came} bytes of ${shard.size}: start it again to go on from there`);
     }
 
     /** Runs `work` as the item's job of `kind` (a download or a check): its state told as it goes, its end said in the
@@ -226,7 +318,10 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         } catch (e) {
             if (j.abort.signal.aborted) Object.assign(j, { state: j.cancelled ? "cancelled" : "paused", rate: 0 });
             else Object.assign(j, { state: "error", error: e.cause?.message ?? e.message, rate: 0 });
-            if (j.cancelled) { jobs.delete(id); drop(item); }
+            if (j.cancelled) {
+                jobs.delete(id);
+                try { drop(item); } catch (e) { Object.assign(j, { state: "error", error: e.message }); jobs.set(id, j); }
+            }
             say(`models: ${what} of ${item.id} ${j.cancelled ? "was cancelled" : j.abort.signal.aborted ? "was paused" : "failed"}`);
         }
         soon(true);
@@ -256,6 +351,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         if (j?.state === "queued" || (j?.kind === "download" && underWay(j))) return; // asked for already
         if (underWay(j)) throw refuse(409, `${item.id} is being checked: stop the check first`);
         if (older(item) && running()) throw refuse(409, "the engine may read this file: stop it first, then update it");
+        aloof(item);
         const now = current(), before = [now, ...queue].filter(Boolean).map(find);
         room(item, before);
         if (!now) return begin(id);
@@ -286,6 +382,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
         const item = find(id), j = jobs.get(id);
         if (running()) throw refuse(409, "the engine may read this file: stop it first");
         if (underWay(j) || j?.state === "queued") throw refuse(409, "pause or cancel its download first");
+        aloof(item);
         jobs.delete(id);
         for (const s of item.shards) for (const f of [at(item, s), at(item, s) + ".part"]) fs.rmSync(f, { force: true });
         say(`models: ${item.id} deleted`);
@@ -295,6 +392,7 @@ export function downloads({ folder, tell, done = () => {}, say = () => {}, get =
      *  (a file made on this PC keeps its shards; a shard linked from another file is only this file's name for it; an
      *  earlier release whose update is cancelled stays). */
     function drop(item) {
+        aloof(item);
         const whole = item.shards.every(s => here(item, s));
         for (const s of item.shards) {
             fs.rmSync(at(item, s) + ".part", { force: true });

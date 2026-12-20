@@ -1,7 +1,7 @@
 // The tool Edit: a text replaced in a file the model may write.
 import fs from "node:fs";
 import { file } from "../common.mjs";
-import { writable } from "./files.mjs";
+import { utf8, writable } from "./files.mjs";
 
 /** Replaces `old_string` by `new_string` in a file the model may write, where the old text is there once (or
  *  everywhere, with `replace_all`). The model writes lines with \n. A file ends its lines with \r\n, with \n, or
@@ -9,11 +9,11 @@ import { writable } from "./files.mjs";
  *  what Write appends after it ends with \n. So the old text is found whichever way each of its lines ends in
  *  the file, and the new text ends its lines as the text it replaces did (as the file's first line does, where
  *  that text held no line end). Taking one ending for the whole file made every quote of several lines fail in
- *  such a file, word for word as it was (results/client.md). */
+ *  such a file, word for word as it was (results/client.md). A file that is not UTF-8 is not changed (`utf8`). */
 export function edit(a) {
     const given = file(a), { target } = writable(given);
     if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) throw new Error(`${given}: no such file (Write creates one)`);
-    const before = fs.readFileSync(target, "utf8");
+    const before = utf8(given, target, "Edit");
     const lf = s => String(s ?? "").replace(/\r\n/g, "\n");
     const [old, text] = [lf(a.old_string), lf(a.new_string)];
     if (!old) throw new Error(`old_string is empty: to write ${given} anew, call Write with its whole text and mode "replace" (mode "append" adds to its end)`);

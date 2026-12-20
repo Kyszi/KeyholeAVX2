@@ -1,8 +1,10 @@
 // The notice of a newer release of Keyhole (app/host/updates.mjs), at the top of the Start page and of the Engine screen:
-// its version; What's new, the release's notes drawn as a reply is (as text, never as HTML); Download, the release's page
-// in the default browser, as every link that leads away from the app opens; and a button that dismisses it for that
-// version. In a release's folder, Update too (app/host/update-install.mjs): the zip downloaded with its progress,
-// checked and unpacked to wait in this folder's .update; then "Restart to update" puts it in place in this same folder.
+// its version; What's new, the release's notes drawn as a reply is (as text, never as HTML); and a button that dismisses
+// it for that version. In a release's folder, Update too (app/host/update-install.mjs): its archive downloaded with its
+// progress, checked and unpacked to wait in this folder's .update; then "Restart to update" puts it in place in this
+// same folder. Under them a small line leads to the release's page, in the default browser, as every link that leads
+// away from the app opens: the one way to it in a folder that is not a release's, and another beside Update, gone while
+// the update is under way or waits for its restart.
 // The top bar has a sign of it that leads here (ui/top.js).
 import { prose } from "../ui/blocks.js";
 import { el, sign } from "../ui/dom.js";
@@ -56,9 +58,10 @@ export function updateNotice(app) {
         onclick: () => act("/api/app/update") }, p.phase === "failed" ? "Try again" : "Update");
     return el("section", { class: "notice calm update", "aria-label": `Keyhole ${u.version} is out` },
         el("div", { class: "update-row" }, sign("save", 15), el("b", {}, `Keyhole ${u.version} is out`), toggle, el("span", { class: "grow" }), update,
-            el("a", { class: "btn small", href: u.page, target: "_blank", rel: "noopener noreferrer", "data-name": "update-download", title: `${u.page}: the release's page, in your browser` }, "Download"),
             !busy && p.phase !== "ready" && el("button", { type: "button", class: "icon-btn", "data-name": "update-dismiss", "aria-label": `Dismiss: no notice of ${u.version} again`, title: `No notice of ${u.version} again; a later release is shown`,
                 onclick: () => act("/api/app/update-dismiss", { version: u.version }) }, sign("close", 14))),
         progress(u), said && el("p", { class: "update-words bad", role: "alert" }, said),
+        !busy && p.phase !== "ready" && el("p", { class: "update-get" }, u.can ? "Or download it from " : "Download it from ",
+            el("a", { href: u.page, target: "_blank", rel: "noopener noreferrer", "data-name": "update-download", title: `${u.page}: the release's page, in your browser` }, "its release page on GitHub"), "."),
         notes);
 }

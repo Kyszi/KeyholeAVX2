@@ -13,6 +13,7 @@ export function apply(state, e) {
     else if (e.type === "item") state.chat.items[e.n] = e.item;
     else if (e.type === "delta") item[e.key] += e.text;
     else if (e.type === "patch") for (const [key, value] of Object.entries(e.patch)) if (value == null) delete item[key]; else item[key] = value;
+    else if (e.type === "hw") { if (state.app) Object.assign(state.app, { hw: e.hw, usage: e.usage }); } // the engine's figures, twice a second (app.mjs)
     else state[e.type] = e[e.type]; // busy, allow, status, chats, files, changed, show, network
     return e.n;
 }
@@ -26,7 +27,8 @@ export async function call(base, token, route, body) {
     return { status: res.status, ...(await res.json().catch(() => ({}))) };
 }
 
-/** The host's events, each given to `on` as it comes, until the stream ends (the host has quit) or `signal` stops it. */
+/** The host's events, each given to `on` as it comes, until the stream ends (the host has quit) or `signal` stops it. A
+ *  blank line is no event: the host sends them on Linux (host/tell.mjs). */
 export async function listen(base, token, on, signal) {
     const res = await fetch(base + "/api/events", { headers: { authorization: "Bearer " + token }, signal });
     if (!res.ok) throw new Error("the host answered " + res.status);
@@ -36,6 +38,6 @@ export async function listen(base, token, on, signal) {
         const { done, value } = await reader.read();
         if (done) return;
         held += decoder.decode(value, { stream: true });
-        for (let end; (end = held.indexOf("\n")) >= 0; held = held.slice(end + 1)) on(JSON.parse(held.slice(0, end)));
+        for (let end; (end = held.indexOf("\n")) >= 0; held = held.slice(end + 1)) if (end) on(JSON.parse(held.slice(0, end)));
     }
 }

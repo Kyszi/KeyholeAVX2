@@ -14,11 +14,13 @@ of this page.
   (`engine/src/unroll.rs`; [results/rx9070xt.md](../results/rx9070xt.md)). UD-IQ4_XS's code reply of 600 tokens was
   written there at 140.00 to 164.21 tok/s ([results/rx9070xt-host.md](../results/rx9070xt-host.md), "The checks
   run"). The model gates' check files were not on that PC, so its gates were not run.
-- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.16 from the
-  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 309.3 tok/s where the reference PC writes 252.61
+- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.19 from the
+  app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 328.3 tok/s where the reference PC wrote 274.42 with 0.1.19
   ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
-- **Not verified:** any other card (NVIDIA and Intel were never tried), a card with less VRAM, less RAM, another
-  drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
+- **NVIDIA:** an RTX 3090 ran 0.1.19's kernels in test runs, the same text as here, and wrote a code reply of 1,500
+  tokens at 245.5 and 249.2 tok/s ([results/rtx3090.md](../results/rtx3090.md));
+  an RTX 4070 ran an earlier version ([results/rtx4070.md](../results/rtx4070.md)). No NVIDIA card ran the gates.
+- **Not verified:** any other card (Intel was never tried), a card with less VRAM, less RAM, another drive, another driver. [setup.md](setup.md) has not been followed on a fresh PC (`docs/setup.md`, "Not recorded").
 - **The speeds depend on the PC's parts.** VRAM sets how many experts are fast; the RAM's rate to the CPU (61 to 63
   GB/s here) sets the experts the CPU computes; for Qwen3.8-Flash-Next the drive sets a prompt's floor and exact
   mode's wait. With 64 GB of RAM nearly every expert a Flash-Next text uses would be held: an argument in
@@ -33,8 +35,7 @@ of this page.
   its single matrices at 3.39 to 3.82 GB/s where a fresh copy of the same bytes read 6.61 to 6.66, and its code prompt
   at 84.6 to 93.0 tok/s where the file written anew gave 136.41 to 147.21 (`results/qwen-read.md`, "A fresh copy" and
   "The file written anew"). Why is not known, nor whether other drives do it. Each load prints the rate it got; `bash
-  refresh.sh WORD` writes a word's files anew in order, with the same bytes (`docs/setup.md`, step 4), and the app's
-  look at this PC says when to.
+  refresh.sh WORD` writes a word's files anew in order, with the same bytes (`docs/setup.md`, step 4).
 - **The PC must be quiet.** Another program drawing on the GPU made the GPU's part about 20% slower (one evening, a
   browser was enough), and the VRAM the driver gives moved from 15.46 GB on one load to 15.86 on another
   (`docs/setup.md`, "What can go wrong").
@@ -47,7 +48,9 @@ of this page.
 - **End an engine through its script.** Ended in the middle of its GPU work (by bash's `kill`, for one), a writing
   engine made Windows reset the GPU's engine 2 times in 4; asked to stop first (`KEYHOLE_STOP`), as the scripts and the
   app do, 0 times in 10. Ctrl+C in a terminal asks the same way but was not measured (`results/qwen-vram.md`, "How an
-  engine ends").
+  engine ends"). On Windows an engine the app or `keyhole-cli` started ends with their process when that is ended
+  hard (in the Task Manager, for one), not asked: Windows ends what Node.js started with it. Elsewhere the engine's
+  watcher asks it.
 - **Locking RAM can fail** right after another engine or a large program ended: 2 of 6 loads in a release check, 3 of
   36 earlier session logs. The engine then takes less RAM, and a session with RAM not locked at all wrote its first
   reply at 26.3 tok/s where the records had 30.8 (`results/qwen-check.md`).
@@ -58,7 +61,7 @@ of this page.
   pictures are decoded by Windows' own decoder (`engine/src/qwen4_vision.rs`). The launchers are bash scripts for Git
   for Windows. On Linux the engine, pictures (the `image` crate: no TIFF, and a JPEG sent to the API may come out a few
   pixel values from Windows') and the app's window (WebKitGTK, `docs/linux-app.md`) run, checked on an AMD integrated
-  GPU and an RX 9070 XT only (`docs/setup.md`, "Linux"; `results/linux.md`). There, the one-click update, `kbench` and
+  GPU and an RX 9070 XT only (`docs/setup.md`, "Linux"; `results/linux.md`). There, `kbench` and
   `vramtake` do not run; the GPU's figures need the amdgpu driver; RAM is locked only where RLIMIT_MEMLOCK allows; and
   on the RX 9070 XT under RADV a step and a prompt's batch round differently (every pick the same, the hashes not:
   `results/linux.md`). macOS was never tried.
@@ -113,11 +116,21 @@ of this page.
   a write of a reply that waits 60 s for a client that does not read ends the reply as if the client had gone: it could
   otherwise hold every other one back. A request's head must come within 10 s of its connection and its body within 60 s
   after that (`engine/src/server/http.rs`, `WRITE_WAIT` and `WAITS`).
-- **No authentication.** It listens on 127.0.0.1 only, but any program on the PC can use it
+- **No authentication on the PC itself.** It listens on 127.0.0.1 unless told, but any program on the PC can use it.
+  Where other devices of the network are let in, their programs need a key, and nothing is encrypted on the way
   ([SECURITY.md](../SECURITY.md)).
 - **Programs only, no web pages.** A request with an `Origin` header gets 403, and the server sends no CORS headers,
   so a client that runs inside a browser cannot use it (`results/client.md`, "A web page cannot reach the server"). It
   was not tested with a real browser.
+- **What a request may make the server hold is bounded** (`engine/src/server/http.rs`, `HELD_MOST` and
+  `READ_AT_ONCE`; `server/request.rs`, `most_values`; `tokenizer.rs`, `bound`). A body is 512 MB at most; the bodies held
+  at once (being read, waiting in the line, with the model) 1 GiB by what their heads announce, and eight are read at
+  once: a request past either gets 503 and may be sent again. A body may hold eight JSON values for each of the
+  context's tokens, and never fewer than 1,048,576; a conversation may hold as much text as a prompt of the context
+  could (its tokens times 128 bytes); more is refused with 400 before it is held whole or tokenized. The bounds were
+  chosen to leave room for any conversation that fits the context several times over, and for a history that `--shed`
+  makes shorter; no real client's requests were measured against them ([results/client.md](../results/client.md),
+  "Requests the server should not hold whole").
 - **At most 256 pictures in a request** where the server sees pictures (`--vision`): each new one is decoded and held
   at the size the encoder takes until the prompt's pictures are encoded, so a request with more is refused with a
   message that says so (`engine/src/server/pictures.rs`, `MOST_PICTURES`). A context of 262,144 tokens holds 255
@@ -140,23 +153,34 @@ of this page.
   2,000 anywhere else end the reply with `length`. The guard was checked on token sequences and on 71,157 tokens of
   honest text, never on a real model caught in a loop; `KEYHOLE_LOOP_GUARD=0` turns it off.
 
-## An MCP server
+## MCP servers
 
-The chat window's model, and Claude Code through `code.sh` with `KEYHOLE_MCP`, can use the tools of one MCP server of
-Claude Code's configuration (`docs/app.md`, "An MCP server"). Within limits:
+The chat window's model, and Claude Code through `code.sh` with `KEYHOLE_MCP`, can use the tools of the MCP servers
+switched on (`docs/app.md`, "MCP servers"). Within limits:
 
-- **One server at a time**, chosen by its name in `~/.claude.json` (its top-level `mcpServers`; a project's own servers
-  there are not offered), and used as its entry is written: nothing in it such as `${VAR}` is expanded.
-- **stdio only.** A server of type `http` or `sse` cannot be chosen: the setting says so.
-- **Tools only.** The server's prompts and resources are not asked for, and the client offers it nothing of its own: no
-  sampling, no roots, no questions to the person. A list of tools that the server changes later is taken only when the
-  server is started again.
-- **Text results only.** Of a call's result the model gets its text, the first 16,000 characters; a picture, a sound or
-  a resource in it is named and left out. A call has 600 s.
-- **The search of a large server is plain**: it ranks by the words of the tools' names and descriptions, with no sense
-  of what they mean. A tool it does not find by the words the model chose is not offered.
-- In Claude Code, allowing `call_tool` for the session allows every tool of a large server behind it, since Claude Code
-  asks by the tool it sees.
+- **Where they come from**: the app's own list and Claude Code's `~/.claude.json` (its own servers and those it keeps
+  for the working folder). A folder's `.mcp.json`, and Claude Desktop's and VS Code's configurations, are not read; their
+  entries can be pasted into the app's own list.
+- **No sign-in.** A server on the web that asks for one (OAuth, HTTP 401) cannot be used: a key in a header can, where
+  the server takes one. Its row says so.
+- **Tools only.** The servers' prompts and resources are not asked for, and the client offers a server nothing of its
+  own: no sampling, no roots, no questions to the person. A tool that asks a question back fails in words.
+- **Pictures** reach the chat's model where it sees pictures: PNG, JPEG, GIF or BMP, four a call. Other kinds, sounds and
+  resources that are not text are named and left out; in Claude Code every picture is.
+- **The search across servers is plain**: it ranks by the words of the tools' names, their descriptions and their
+  servers' names, with no sense of what they mean. A tool it does not find by the words the model chose is not offered.
+- **A server whose start failed stays failed** until Restart, a change of its entry, or a switch off and on: it is not
+  tried again at each message. A message waits 30 s at most for a server still starting; a slower one joins a later
+  message.
+- **A server switched on or off, or a changed list,** changes the prompt's start: the engine reads the conversation
+  again whole at the next message.
+- **The revision 2026-07-28** is spoken where a server answers `server/discover` with it, for tools alone: a tool's
+  `input_required` with questions is not answered, and the revision's tasks are not used. An answer's stream broken
+  before its end is asked for again only from a server of the revision 2025-11-25, which numbers its events.
+- **In Claude Code** each server goes through its own `serve`, offered by its share of the context's room, so a search
+  there is of one server, not across them; allowing `call_tool` for the session allows every tool of a large server
+  behind it, since Claude Code asks by the tool it sees.
+- **Keys are kept as plain text** in the app's `mcp-servers.json`, as Claude Code keeps them in `~/.claude.json`.
 
 ## What a full context costs
 

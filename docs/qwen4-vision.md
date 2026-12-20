@@ -46,8 +46,9 @@ after this section gives each section's standing.
   ([section 13](#13-ornith-15s-vision-parts-the-same-encoder-in-bf16-2026-11-28)) and 9.0e-6 to 2.1e-5 on
   Qwen4-35B-A3B's (section 14), the gate 1e-4; the join on Flash-Next, all 5,088 picks the lab's, `b3f40095388f8a21`
   (section 10); in the server, 1.1 to 2.1 s to read the vision part the first time, then 0.11 s to encode 64 tokens and
-  0.90 s for 1,008 (section 10); on Qwen4-35B-A3B's file 0.77 s for 1,008, of it the attention 0.32 and the four
-  products 0.39 ([section 15](#15-where-an-encodes-time-goes-2026-12-16)). What was not run is in [section 12](#12-not-covered).
+  0.90 s for 1,008 (section 10); on Qwen4-35B-A3B's file 0.47 s for 1,008 since 2026-12-17, the attention 0.15 and
+  the four products 0.25 of it, where 0.1.16 took 0.77 ([sections 15](#15-where-an-encodes-time-goes-2026-12-16) and
+  [16](#16-the-encoders-kernels-a-second-pass-2026-12-17)). What was not run is in [section 12](#12-not-covered).
 
 ## The sections, by standing
 
@@ -69,7 +70,8 @@ after this section gives each section's standing.
 | [12. Not covered](#12-not-covered) | of 2026-11-25 and 26, with notes where something was run since |
 | [13. Ornith-1.5's vision parts: the same encoder in BF16 (2026-11-28)](#13-ornith-15s-vision-parts-the-same-encoder-in-bf16-2026-11-28) | history: a model the engine no longer runs; its BF16 products hold |
 | [14. F16 matrices as stored, and Qwen4-35B-A3B's vision part (2026-12-04)](#14-f16-matrices-as-stored-and-qwen4-35b-a3bs-vision-part-2026-12-04) | holds |
-| [15. Where an encode's time goes (2026-12-16)](#15-where-an-encodes-time-goes-2026-12-16) | holds: a measurement, nothing built on it yet |
+| [15. Where an encode's time goes (2026-12-16)](#15-where-an-encodes-time-goes-2026-12-16) | a measurement of 0.1.16's encoder and how to make one; section 16 is what was built on it |
+| [16. The encoder's kernels, a second pass (2026-12-17)](#16-the-encoders-kernels-a-second-pass-2026-12-17) | holds (`qwen4_vision.rs`) |
 
 Sections:
 
@@ -89,6 +91,8 @@ Sections:
 - [12. Not covered](#12-not-covered)
 - [13. Ornith-1.5's vision parts: the same encoder in BF16 (2026-11-28)](#13-ornith-15s-vision-parts-the-same-encoder-in-bf16-2026-11-28)
 - [14. F16 matrices as stored, and Qwen4-35B-A3B's vision part (2026-12-04)](#14-f16-matrices-as-stored-and-qwen4-35b-a3bs-vision-part-2026-12-04)
+- [15. Where an encode's time goes (2026-12-16)](#15-where-an-encodes-time-goes-2026-12-16)
+- [16. The encoder's kernels, a second pass (2026-12-17)](#16-the-encoders-kernels-a-second-pass-2026-12-17)
 
 How a picture becomes what the text model reads, written so that the engine and the server can
 be built from it without reading llama.cpp. The text model itself is `docs/qwen4exp.md`; this
@@ -923,6 +927,80 @@ Vulkan encoder was measured at 14.7 TFLOP/s on this card on a larger picture (se
 writing. A picture's tokens are then read as any prompt's (990 tokens in some 0.8 s); at the session's end its prompt
 held 28 pictures, 21,954 of its 163,985 tokens.
 
-**Not done:** nothing was built on this. A product kernel with more outputs a thread, an attention that reads fewer
-times from workgroup memory a key, and the next block's weights copied while a block runs were not tried; a rewrite
-keeps the rows' bytes only where each output's sum keeps its order.
+**Since:** [section 16](#16-the-encoders-kernels-a-second-pass-2026-12-17) is what was built on this, the same
+picture in 0.46 to 0.47 s with the same bytes; this section's table is 0.1.16's encoder.
+
+## 16. The encoder's kernels, a second pass (2026-12-17)
+
+Section 15's profile said where the time went; the machine code the driver makes of each kernel said why
+(`kbench isa FILE.wgsl CONSTANT=VALUE ...` prints it for a file of WGSL, given by a path with no colon, with the
+registers and the workgroup memory the kernel takes). Three changes to `engine/src/qwen4_vision.rs` came of it. The
+rows are the same bytes as 0.1.16's (`cmp`) in fourteen encodes: eight on Qwen4-35B-A3B's file, of 54 to 2,040
+tokens, a JPEG among them, and six on Flash-Next's, of 54 to 2,040, whose differences from the lab's rows print as
+they did.
+
+The screenshot of section 15, the same command, four runs of each engine in one sitting, milliseconds on the GPU's
+clock:
+
+| what | 0.1.16 | now |
+|---|---|---|
+| the attention, 27 blocks | 314.4 to 317.1 | 151.5 to 153.7 |
+| the MLP's two products | 254.1 to 256.9 | 160.3 to 163.8 |
+| q, k and v's product | 98.6 to 99.6 | 63.2 to 64.8 |
+| the attention's output product | 35.0 to 35.1 | 22.1 to 23.1 |
+| from a block's last kernel to the next block's first | 35.3 to 35.9 | 34.9 to 36.1 |
+| the biases, GELU, sums, norms and rotations | 17.1 to 18.4 | 16.9 to 17.8 |
+| the patch embedding and the merger | 8.6 to 9.1 | 5.5 to 5.9 |
+| all, on the GPU's clock | 765.2 to 770.1 | 456.0 to 464.0 |
+
+Without the profile the encode took 0.462 to 0.468 s for 0.767 to 0.774, and the CPU's part before it 0.009 to
+0.011 s for 0.034 to 0.036: a screenshot in 0.48 s for 0.81. Other sizes, one run each: 64 tokens (512 x 128) 0.061 s
+for 0.074, 240 tokens 0.122 for 0.158, the screenshot at a cap of 300 tokens (276) 0.137 for 0.192, at no cap
+(1920 x 1088, 2,040 tokens) 1.322 for 2.176; on Flash-Next's file 1,008 tokens 0.461 to 0.472 for 0.751 to 0.752 and
+2,040 tokens 1.332 for 2.138. Through the server (`lab/vision_proof.py` on UD-IQ4_XS) the 1,008-token picture was
+encoded in 0.47 s, where a session's were 0.76 to 0.79.
+
+**The products asked for a block's inputs one at a time** (`TILED`). Their arithmetic was already tight, 512
+multiply-adds and 64 loads of 16 bytes from workgroup memory a block. But a thread brought a block's inputs and
+weights into workgroup memory with twelve loads from the buffers, in loops whose number of turns depended on the
+thread's number, so the driver kept them as loops and waited for each load before it asked for the next. A thread
+now takes 8 of one position's 32 inputs as two loads of 16 bytes and 8 of one row's 32 weights as one, asked for
+one after another: the driver waits twice a block. The sums are untouched. The four products went from 8.5 to 13.2
+to 13.5 TFLOP/s; with the loads taken out (a variant that multiplies whatever workgroup memory holds) their
+multiply-adds alone take 189 ms, 17.6 TFLOP/s, so loads and barriers are still a quarter of them.
+
+**The attention's cost was not its arithmetic** (`ATTEND`, and `ATTEND_TILES` as it was). Its 64 threads each
+loaded the same 16 bytes of a key or a value from workgroup memory, 36 such loads a key, and held 249 of the 256
+registers a thread may have (its query's 72 values, its 72 sums, loads on their way). Taken apart by leaving parts
+out of it (in a form of 305 ms, four keys' sums side by side): bringing the tiles in 24 ms, the value sums 131, the
+scores 150. The kernel now reads a key's and a value's
+numbers straight from the buffer, at addresses that depend on the key and the head alone: for such a load this
+card's driver makes one scalar load a wave and multiplies from the scalar registers, so there is no workgroup
+memory, no barrier, and 159 registers. `KEYHOLE_VISION_TILES=1` gives the attention as it was, for a comparison:
+326 ms, the same bytes.
+
+**Keeping the bytes** meant writing out what the driver had made of the old kernel, since it adds, multiplies
+and fuses as it sees fit and another shape of code gives another order. In the old machine code a score was one
+chain of 72 multiply-adds in the order of dims 0 1 2 3, then 5 4 6 7, 9 8 10 11 and so on; the scale was a
+product for the running maximum and, fused with the subtraction, the exponent's `fma(SCALE, sum, -top)`; a
+value sum was a product by the rescale and a multiply-add; the last division a reciprocal and products. The new
+kernel names each of them (`fma`), keeps four keys' chains side by side (a chain alone waits for each of its
+additions), and where none of four scores is a new maximum leaves the rescale out, which is exp(0) = 1 there: a
+first rewrite that had `exp(s - m)` for that case moved the rows, the driver's exponent being the fused one.
+
+**The CPU's part**: the resize's rows on up to eight threads (integer sums, 25 ms on one), a pixel's value from a
+table of the 256 instead of a division a pixel, and the patches, the position rows and the rotations made beside
+one another.
+
+**Tried and not kept** (`docs/negative-results.md`, "A picture's encoder"): the old attention without the rescale
+where the maximum stays (317 to 320 ms for 316); four keys' sums side by side in it (305); 128 and 256 queries on
+one tile of keys (295 and 316); eight numbers a scalar load (150 to 153 for 152; one way of writing it ends the
+driver's compiler); the products' next block asked for before a block's multiply-adds (2 to 4% of the products).
+Section 15's first idea, more outputs a thread in the products, was not tried: the machine code showed their
+multiply-adds at more than eight in ten of a block's instructions already.
+
+**Not done.** The next block's 31 MB of weights still go in between two blocks, 35 ms of a screenshot and most of a
+small picture's time (27 blocks of them whatever the picture's size: 0.06 s for 64 tokens): the copy engine could
+bring them in while a block's attention runs, its qkv matrix being free by then. The biases and the GELU are kernels
+of their own (17 ms) where the products could add them. Nothing here was measured on another vendor's card, where
+a key's loads may be made once a thread.

@@ -42,7 +42,7 @@ const TOGETHER = new Set(["Read", "Glob", "Grep", "WebSearch", "WebFetch"]);
 const FULL = 0.9, CLEAR = 0.8;
 
 /** The turns of the host's state `h` (start.mjs), with the page's events (`tell`), the conversations' files
- *  (`chats`), the engine's calls (`link`), the MCP server (`mcp`), the conversations' logs (`keep`, where the
+ *  (`chats`), the engine's calls (`link`), the MCP servers (`mcp`), the conversations' logs (`keep`, where the
  *  engine has a log) and the record of what the calls did to files (`changes`). */
 export function turns(h, { tell, chats, link, mcp, keep, changes }) {
     // A reply may be a quarter of the context, as the Start page says; at xhigh and max effort twice the effort's
@@ -204,9 +204,10 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
      *  (`shown`: a Show of it was given to the page; one a reply). */
     async function act(call, signal, cut, reply = {}) {
         const n = h.chat.items.findIndex(item => item.id === call.id), tally = h.tally;
-        // A tool of the MCP server's, by the name the model was offered it (mcp-link.mjs): the server's own name of it. The
-        // turn's line counts calls by kind, these as "MCP find", "MCP describe", "MCP call": never a name the model wrote.
-        const own = !TOOLS[call.name] && h.mcp?.own.get(call.name), kind = TOOLS[call.name] ? call.name : own ? `MCP ${h.mcp.offered.kind(own)}` : "no such tool";
+        // A tool of an MCP server's, by the name the model was offered it (mcp-link.mjs, app/mcp/offer.mjs), or by one that
+        // find_tools gave. The turn's line counts calls by kind, these as "MCP find", "MCP describe", "MCP call": never a
+        // name the model wrote.
+        const offer = h.mcp?.offer, own = !TOOLS[call.name] && !!offer?.has(call.name), kind = TOOLS[call.name] ? call.name : own ? `MCP ${offer.kind(call.name)}` : "no such tool";
         const result = (content, bad) => ({ type: "tool_result", tool_use_id: call.id, content, ...(bad && { is_error: true }) });
         const failed = (words, state = "error") => { tally.failed[kind] = (tally.failed[kind] ?? 0) + 1; tell.patch(n, { state, result: words, ask: null }); return result(words, true); };
         tally.calls[kind] = (tally.calls[kind] ?? 0) + 1;
@@ -234,11 +235,12 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         // A background command when as many run as may (host/jobs.mjs): refused before the person is asked.
         if (call.name === "Bash" && call.input.background === true && h.jobs?.full()) return failed(`${MOST} background jobs run already: Stop one first, or run this without background`);
         try {
-            // What the server would run: a call_tool that names no tool of its fails here, before anyone is asked. Read in
-            // the conversation's own folder of background output is not asked (`output`, allow.mjs), nor a Look at a page
-            // of the working folder's own server or a Show of one (`mine`, their ports: start.mjs).
-            const goal = own && h.mcp.offered.target(own, call.input);
-            const need = own ? goal && decide("MCP", { server: h.mcp.name, tool: goal.tool, arguments: goal.args }, h.allowed)
+            // What a server would run: a call_tool that names no tool fails here, before anyone is asked. A tool allowed in
+            // this conversation or always is not asked (allow.mjs). Read in the conversation's own folder of background
+            // output is not asked (`output`), nor a Look at a page of the working folder's own server or a Show of one
+            // (`mine`, their ports: start.mjs).
+            const goal = own ? offer.target(call.name, call.input) : null;
+            const need = own ? goal && decide("MCP", { server: goal.server, tool: goal.tool, arguments: goal.args }, { ...h.allowed, tools: mcp.allowedHere(), always: mcp.always() })
                 : decide(call.name, call.input, { ...h.allowed, output: h.jobs?.place(h.chat.id), ...((call.name === "Look" || call.name === "Show") && { mine: await h.mine(call.input) }) });
             if (need) {
                 tally.asked++;
@@ -253,19 +255,22 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
                 const a = h.allowed;
                 if (answer === "session" && need.session) need.kind === "command" ? a.commands.add(need.key) : need.kind === "tool" ? a.calls.add(need.key)
                     : need.kind === "site" ? a.sites.add(need.key) : need.kind === "read" ? a.folders.push(need.key) : (a.write = true);
+                if (need.kind === "tool" && answer === "chat") mcp.allowHere(need.each); // a server's tool, with any arguments, in this conversation
+                if (need.kind === "tool" && answer === "always") mcp.allowAlways(need.each); // and in every one, until the person takes it back
             }
             // Before a write or an edit: the file as it is, for its undo and the pane's Changes; the file's path in the
             // folder goes to the row, which opens it in the pane (changes.mjs).
             const kept = own ? null : changes.before(call);
             tell.patch(n, { state: "running", ask: null, ...(kept?.file && { file: kept.file }) });
             let out;
-            if (own) {
-                const offered = await mcp.ready(); // started again if it has ended since
-                if (!offered) throw new Error(mcp.chosen() ? "the MCP server could not be started again, so the call was not made" : "the MCP server is no longer chosen in the settings, so the call was not made");
-                const done = await offered.run(own, call.input, { signal });
+            if (own && goal) {
+                // The server's tool, started again first where it has ended (mcp-link.mjs): its text, and its pictures where
+                // the model sees them.
+                const done = await mcp.call(goal, { signal, through: call.name === offer.runner ? offer.describer : "" });
                 if (done.error) return failed(done.text);
-                out = done.text;
-            } else out = await TOOLS[call.name].run(call.input, { ...h.env, signal, chat: h.chat.id, call: call.id });
+                out = { text: done.text, pictures: done.pictures };
+            } else if (own) out = offer.local(call.name, call.input); // a search or a description: nothing is called
+            else out = await TOOLS[call.name].run(call.input, { ...h.env, signal, chat: h.chat.id, call: call.id });
             const { text, pictures = [], diff, show, after } = typeof out === "string" ? { text: out } : out;
             const undo = !!kept && changes.after(call, kept);
             if (show) { reply.shown = true; tell.emit({ type: "show", show }); } // the page opens it beside the chat, without taking the focus
@@ -284,7 +289,7 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
         tell.told();
         tell.working(true);
         try {
-            await mcp.ready(); // the MCP server the settings name, if any: started now if it is not running
+            await mcp.prepare(signal); // the MCP servers switched on: started where they are not running, and what is offered of them
             h.resystem?.(); // a skill installed since the last turn, where the model is told of them (start.mjs)
             if (signal.aborted) throw new Error("stopped");
             for (let cuts = 0; ;) {
@@ -331,25 +336,30 @@ export function turns(h, { tell, chats, link, mcp, keep, changes }) {
             if (signal.aborted) tell.note("stopped", "Stopped.");
             else tell.note("error", /fetch failed|ECONNREFUSED|terminated/.test(e.message) ? `The engine does not answer. If it has stopped, ${h.app ? "start it again on the Engine screen" : "close this window and launch again"}.` : e.message);
         } finally {
-            if (h.settle) settled({});
-            // A reply stopped half-way has no usage: what the engine's log said of it last is what it wrote.
-            const live = h.status.live();
-            if (h.flying && live.id === h.flying.id) tally.written += live.written;
-            if (h.flying?.begun) tally.wrote += Date.now() - h.flying.begun;
-            h.flying = null;
-            [tally.how, tally.took] = [tally.how ?? "done", Date.now() - t0];
-            const calls = Object.entries(tally.calls).map(([name, times]) => `${name} ${times}${tally.failed[name] ? ` (${tally.failed[name]} failed)` : ""}`).join(", ") || "none";
-            const line = `turn: ${tally.requests} requests, ${tally.written} tokens written in ${(tally.wrote / 1000).toFixed(1)} s, calls: ${calls}; ${tally.asked} asked, `
-                + `${tally.denied} denied, ${tally.compactions} compactions, ${tally.sheds} sheds, ${h.used} tokens held, ${(tally.took / 1000).toFixed(1)} s`;
-            h.log(line);
-            keep?.take(line + "\n"); // and in the conversation's log, among the engine's lines (chat-log.mjs)
-            // The turn's end on its last item, which the page shows under it: when it ended, how long it took, and the tokens
-            // its replies wrote in how long, for their speed. Kept with the conversation.
-            if (h.chat.items.length > first) tell.patch(h.chat.items.length - 1, { end: { at: Date.now(), took: tally.took, written: tally.written, wrote: tally.wrote } });
-            h.abort = null;
-            chats.save();
-            tell.told(); // before the end of `busy`, so that the page's line goes from the turn's story straight to its last words
-            tell.working(false);
+            // The turn's end, whatever comes of its last save or its lines: the host is no longer busy, and the next
+            // message, Stop and New conversation work (a save that fails is the page's note: chats.mjs).
+            try {
+                if (h.settle) settled({});
+                // A reply stopped half-way has no usage: what the engine's log said of it last is what it wrote.
+                const live = h.status.live();
+                if (h.flying && live.id === h.flying.id) tally.written += live.written;
+                if (h.flying?.begun) tally.wrote += Date.now() - h.flying.begun;
+                h.flying = null;
+                [tally.how, tally.took] = [tally.how ?? "done", Date.now() - t0];
+                const calls = Object.entries(tally.calls).map(([name, times]) => `${name} ${times}${tally.failed[name] ? ` (${tally.failed[name]} failed)` : ""}`).join(", ") || "none";
+                const line = `turn: ${tally.requests} requests, ${tally.written} tokens written in ${(tally.wrote / 1000).toFixed(1)} s, calls: ${calls}; ${tally.asked} asked, `
+                    + `${tally.denied} denied, ${tally.compactions} compactions, ${tally.sheds} sheds, ${h.used} tokens held, ${(tally.took / 1000).toFixed(1)} s`;
+                h.log(line);
+                keep?.take(line + "\n"); // and in the conversation's log, among the engine's lines (chat-log.mjs)
+                // The turn's end on its last item, which the page shows under it: when it ended, how long it took, and the tokens
+                // its replies wrote in how long, for their speed. Kept with the conversation.
+                if (h.chat.items.length > first) tell.patch(h.chat.items.length - 1, { end: { at: Date.now(), took: tally.took, written: tally.written, wrote: tally.wrote } });
+                chats.save();
+            } finally {
+                h.abort = null;
+                try { tell.told(); } catch {} // before the end of `busy`, so that the page's line goes from the turn's story straight to its last words
+                tell.working(false);
+            }
         }
     }
 

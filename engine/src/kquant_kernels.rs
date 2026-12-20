@@ -1,4 +1,4 @@
-//! The GPU's kernels for the K-quants Q4_K, Q5_K and Q6_K and for IQ4_XS (kquants.rs), in WGSL: a
+//! The GPU's kernels for the K-quants Q2_K to Q6_K, for IQ4_XS and for Q2_0 (kquants.rs), in WGSL: a
 //! dense matrix's product for a step and for a batch, and the experts in VRAM for a run of
 //! positions and, for a long batch, by expert; and how a matrix is laid out in VRAM for them.
 //!
@@ -8,14 +8,18 @@
 //! blocks' fp16 d, eight to a vec4. So is an IQ4_XS one's of 136: every block's 128 bytes of codes
 //! (8 vec4), then the blocks' 8 bytes of d and scales, two to a vec4. Either way a matrix takes in
 //! VRAM the bytes it takes in the file (`vram_bytes`; the split's tail is rounded up to 16 bytes,
-//! which no matrix of the models' files needs). An expert is its gate, up and down one after
+//! which no matrix of the models' files needs). The packings of 2 and 3 bits are split likewise
+//! (`split_of`): Q2_K's d and dmin, and Q2_0's four d, go after the blocks' codes, and a Q3_K block's
+//! scales and d take a vec4 of their own, 16 bytes for the file's 14, so a Q3_K matrix takes 112
+//! bytes a block in VRAM for the file's 110; so does an IQ3_S one, whose vec4 holds the codes'
+//! ninth bits, the scales and d. An expert is its gate, up and down one after
 //! another (`Layout`, `pack_expert`): Ornith-1.5-122B's 5,308,416 bytes with a Q4_K down and
 //! 6,119,424 with a Q6_K one, Ornith-1.5-35B-A3B's 1,769,472 and 2,039,808; Qwen4-35B-A3B's
 //! files of unsloth's (docs/quants.md) 1,703,936 to 2,301,952. Every size comes from the caller:
 //! rows of any multiple of 256 weights.
 //!
-//! **One skeleton, four decode steps.** A row is cut into units of 32 weights, 8 a block. The
-//! decode step (`Q4K`, `Q5K`, `Q6K`, `IQ4XS`) is what differs by format: `unit` reads what a unit's weights need
+//! **One skeleton, a decode step a packing.** A row is cut into units of 32 weights, 8 a block. The
+//! decode step (`Q4K`, `Q5K`, `Q6K`, `IQ4XS`, `Q2K`, `Q3K`, `Q2_0` and those of the IQ packings below 4 bits) is what differs by format: `unit` reads what a unit's weights need
 //! (its codes and its sub-blocks' factors), `weights` gives its i-th vec4 of weights (i = 0 to
 //! 7), each the f32 value ggml's dequantize_row gives, and `place` the vec4 of the row's input it
 //! multiplies. The kernels (`PRODUCT`, `EXPERTS_IN`, `EXPERTS_OUT`) are written once and take
@@ -107,26 +111,78 @@ pub fn te() -> usize {
     if std::env::var_os("KEYHOLE_KQ_UNROLL").is_some_and(|v| v == "0") { 4 } else { TE }
 }
 
-/// How a block of a split packing lies in the file: its body (what goes into the matrix's first
-/// part, `body` bytes from byte `from` of the block) and the rest, its tail (`tail` bytes: the
-/// block's bytes before `from` and after the body, in their order). Q6_K's body is its first 208
-/// bytes and its tail its d; IQ4_XS's body its 128 bytes of codes from byte 8, its tail its first 8.
-/// None for a packing VRAM holds as stored.
-fn split_of(kq: Kq) -> Option<(usize, usize, usize)> {
+/// A run of pieces of a file's block, each a first byte and a count.
+type Pieces = &'static [(usize, usize)];
+
+/// How a block of a split packing lies in VRAM: its body, the pieces of the file's block that go
+/// one after another into the matrix's first part, and its tails, areas that follow every block's
+/// body one after another, each with its pieces of a block and the bytes a block takes in it: the
+/// pieces' own bytes, or more where the kernel reads a block's as a whole vec4. An area is rounded
+/// up to 16 bytes.
+struct Split {
+    body: Pieces,
+    tails: &'static [(Pieces, usize)],
+}
+
+fn bytes_of(pieces: Pieces) -> usize {
+    pieces.iter().map(|p| p.1).sum()
+}
+
+/// The split of a packing, None for one VRAM holds as stored. Q6_K's body is its first 208 bytes
+/// and its tail its d; IQ4_XS's body its 128 bytes of codes from byte 8, its tail its first 8;
+/// Q2_K's body its scales and codes and its tail its d and dmin; Q3_K's body its hmask and codes
+/// and its tail its scales and d, in 16 bytes; Q2_0's body the 16 bytes of codes of each of its
+/// four blocks of 64 weights and its tail their four d; IQ3_S's body its codes and its signs and
+/// its tail the codes' ninth bits, its scales and its d, in 16 bytes; IQ3_XXS's, IQ2_XXS's and
+/// IQ1_S's body all but their d, which is their tail; IQ2_XS's and IQ2_S's body their codes (and
+/// signs), then an area of their scales (IQ2_S's with the codes' top bits before them) and one of
+/// their d; IQ1_M's body its codes and nibbles, its tail its words of scales.
+fn split_of(kq: Kq) -> Option<Split> {
     match kq {
         Kq::Q4k | Kq::Q5k => None,
-        Kq::Q6k => Some((0, 208, 2)),
-        Kq::Iq4xs => Some((8, 128, 8)),
+        Kq::Q6k => Some(Split { body: &[(0, 208)], tails: &[(&[(208, 2)], 2)] }),
+        Kq::Iq4xs => Some(Split { body: &[(8, 128)], tails: &[(&[(0, 8)], 8)] }),
+        Kq::Q2k => Some(Split { body: &[(0, 80)], tails: &[(&[(80, 4)], 4)] }),
+        Kq::Q3k => Some(Split { body: &[(0, 96)], tails: &[(&[(96, 14)], 16)] }),
+        Kq::Q20 => Some(Split { body: &[(2, 16), (20, 16), (38, 16), (56, 16)], tails: &[(&[(0, 2), (18, 2), (36, 2), (54, 2)], 8)] }),
+        Kq::Iq3s => Some(Split { body: &[(2, 64), (74, 32)], tails: &[(&[(66, 8), (106, 4), (0, 2)], 16)] }),
+        Kq::Iq3xxs => Some(Split { body: &[(2, 96)], tails: &[(&[(0, 2)], 2)] }),
+        Kq::Iq2xxs => Some(Split { body: &[(2, 64)], tails: &[(&[(0, 2)], 2)] }),
+        Kq::Iq2xs => Some(Split { body: &[(2, 64)], tails: &[(&[(66, 8)], 8), (&[(0, 2)], 2)] }),
+        Kq::Iq2s => Some(Split { body: &[(2, 64)], tails: &[(&[(66, 16)], 16), (&[(0, 2)], 2)] }),
+        Kq::Iq1s => Some(Split { body: &[(2, 48)], tails: &[(&[(0, 2)], 2)] }),
+        Kq::Iq1m => Some(Split { body: &[(0, 48)], tails: &[(&[(48, 8)], 8)] }),
     }
 }
 
-/// Bytes a matrix of `rows` rows of `cols` weights takes in VRAM: what it takes in the file,
-/// with a split packing's tails rounded up to 16 bytes.
+/// Bytes a matrix of `rows` rows of `cols` weights takes in VRAM: what it takes in the file (Q3_K
+/// and IQ3_S: 112 bytes a block for the file's 110), with each of a split packing's tails rounded
+/// up to 16 bytes.
 pub fn vram_bytes(kq: Kq, rows: usize, cols: usize) -> usize {
     let blocks = rows * cols / 256;
     match split_of(kq) {
         None => blocks * kq.block_bytes(),
-        Some((_, body, tail)) => blocks * body + (blocks * tail).div_ceil(16) * 16,
+        Some(s) => blocks * bytes_of(s.body) + s.tails.iter().map(|&(_, stride)| (blocks * stride).div_ceil(16) * 16).sum::<usize>(),
+    }
+}
+
+/// The pieces of a file's block one after another into `to`.
+#[inline(always)]
+fn gather(block: &[u8], pieces: Pieces, to: &mut [u8]) {
+    let mut at = 0;
+    for &(from, n) in pieces {
+        to[at..at + n].copy_from_slice(&block[from..from + n]);
+        at += n;
+    }
+}
+
+/// `gather` undone: the pieces out of `from`, each into its place in the file's block.
+#[inline(always)]
+fn scatter(from: &[u8], pieces: Pieces, block: &mut [u8]) {
+    let mut at = 0;
+    for &(to, n) in pieces {
+        block[to..to + n].copy_from_slice(&from[at..at + n]);
+        at += n;
     }
 }
 
@@ -137,14 +193,22 @@ pub fn pack(kq: Kq, src: &[u8], dst: &mut [u8]) {
     assert!(src.len() == blocks * kq.block_bytes() && dst.len() == vram_bytes(kq, blocks, 256), "not whole blocks, or no room for them in VRAM's layout");
     match split_of(kq) {
         None => dst.copy_from_slice(src),
-        Some((from, body, tail)) => {
-            let (bodies, tails) = dst.split_at_mut(blocks * body);
-            for ((s, b), t) in src.chunks_exact(kq.block_bytes()).zip(bodies.chunks_exact_mut(body)).zip(tails.chunks_exact_mut(tail)) {
-                b.copy_from_slice(&s[from..from + body]);
-                t[..from].copy_from_slice(&s[..from]);
-                t[from..].copy_from_slice(&s[from + body..]);
+        Some(s) => {
+            let body = bytes_of(s.body);
+            let (bodies, mut rest) = dst.split_at_mut(blocks * body);
+            for (file, b) in src.chunks_exact(kq.block_bytes()).zip(bodies.chunks_exact_mut(body)) {
+                gather(file, s.body, b);
             }
-            tails[blocks * tail..].fill(0);
+            for &(pieces, stride) in s.tails {
+                let (area, after) = rest.split_at_mut((blocks * stride).div_ceil(16) * 16);
+                let own = bytes_of(pieces);
+                for (file, t) in src.chunks_exact(kq.block_bytes()).zip(area.chunks_exact_mut(stride)) {
+                    gather(file, pieces, t);
+                    t[own..].fill(0);
+                }
+                area[blocks * stride..].fill(0);
+                rest = after;
+            }
         }
     }
 }
@@ -162,12 +226,18 @@ pub fn unpack_blocks(kq: Kq, src: &[u8], blocks: usize, dst: &mut [u8], range: s
     let n = kq.block_bytes();
     match split_of(kq) {
         None => dst[range.start * n..range.end * n].copy_from_slice(&src[range.start * n..range.end * n]),
-        Some((from, body, tail)) => {
-            for b in range {
-                let (d, t) = (&mut dst[b * n..][..n], &src[blocks * body + b * tail..][..tail]);
-                d[from..from + body].copy_from_slice(&src[b * body..][..body]);
-                d[..from].copy_from_slice(&t[..from]);
-                d[from + body..].copy_from_slice(&t[from..]);
+        Some(s) => {
+            let body = bytes_of(s.body);
+            for b in range.clone() {
+                scatter(&src[b * body..][..body], s.body, &mut dst[b * n..][..n]);
+            }
+            let mut at = blocks * body;
+            for &(pieces, stride) in s.tails {
+                let own = bytes_of(pieces);
+                for b in range.clone() {
+                    scatter(&src[at + b * stride..][..own], pieces, &mut dst[b * n..][..n]);
+                }
+                at += (blocks * stride).div_ceil(16) * 16;
             }
         }
     }
@@ -428,6 +498,487 @@ fn place(u: u32, i: u32) -> u32 {
 }
 "#;
 
+/// Q2_K's decode step. Unit a (0 to 7) of a block is its weights 32a to 32a + 31: bits 2 (a % 4)
+/// and the next of the 32 code bytes of half a / 4, the first 16 of them sub-block 2a and the last
+/// 16 sub-block 2a + 1.
+const Q2K: &str = r#"
+// Q2_K as `pack` lays it out: every block's 16 bytes of 4-bit scales and minimums (vec4 0) and 64
+// bytes of codes (vec4 1 to 4), 5 vec4 a block; then the blocks' d and dmin (two fp16, a word),
+// four blocks to a vec4.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 5u + (rows * blocks + 3u) / 4u;
+}
+
+struct Unit {
+    qa: vec4<u32>,  // the first 16 of its half's 32 bytes of codes
+    qb: vec4<u32>,  // and the last 16
+    d: vec2<f32>,   // d * scale of the sub-blocks of its first and of its last 16 weights
+    m: vec2<f32>,   // dmin * min of the same
+    shift: u32,     // where its two bits are in a code byte
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 5u;
+    let a = u % 8u;
+    let dm = unpack2x16float(w[m + rows * blocks * 5u + b / 4u][b % 4u]);
+    let sc = extractBits(w[at][a / 2u], 16u * (a % 2u), 16u); // the bytes of sub-blocks 2a and 2a + 1
+    let scales = vec2<f32>(f32(sc & 15u), f32((sc >> 8u) & 15u));
+    let mins = vec2<f32>(f32((sc >> 4u) & 15u), f32(sc >> 12u));
+    return Unit(w[at + 1u + a / 4u * 2u], w[at + 2u + a / 4u * 2u], dm.x * scales, dm.y * mins, 2u * (a % 4u));
+}
+
+// The unit's weights 4i to 4i + 3: the two bits of bytes 4i to 4i + 3 of the 32; each
+// (d * scale) * code - dmin * min, the product exact, so one rounding as ggml's.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let high = i / 4u;
+    let word = select(n.qa[i % 4u], n.qb[i % 4u], i >= 4u);
+    let q = vec4<f32>(unpack4xU8((word >> n.shift) & 0x03030303u));
+    return fma(vec4<f32>(n.d[high]), q, vec4<f32>(-n.m[high]));
+}
+
+// The vec4 of the row's input that the unit's weights 4i to 4i + 3 multiply.
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// Q3_K's decode step: Q2_K's units, each code with its third bit, bit a of the block's 32 bytes
+/// of hmask, and a 6-bit scale a sub-block.
+const Q3K: &str = r#"
+// Q3_K as `pack` lays it out: every block's 32 bytes of the codes' third bits (vec4 0 and 1) and
+// 64 bytes of their low two bits (vec4 2 to 5), 6 vec4 a block; then a vec4 a block: its 12 bytes
+// of 6-bit scales (words x, y and z) and its d (an fp16, the low half of word w).
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 7u;
+}
+
+struct Unit {
+    qa: vec4<u32>,  // the first 16 of its half's 32 bytes of low two bits
+    qb: vec4<u32>,  // and the last 16
+    ha: vec4<u32>,  // the first 16 of the block's 32 bytes of third bits
+    hb: vec4<u32>,  // and the last 16
+    s: vec2<f32>,   // d * (scale - 32) of the sub-blocks of its first and of its last 16 weights
+    shift: u32,     // where its two bits are in a code byte
+    third: u32,     // and its third bit in a byte of hmask
+}
+
+// Scale g (0 to 15) less 32, from the 12 bytes in t.xyz (ggml-quants.c dequantize_row_q3_K): its
+// low four bits are the low nibble of byte g for g < 8 and the high nibble of byte g - 8 from
+// there, its top two bits are bits 2 (g / 4) and the next of byte 8 + g % 4.
+fn scale3(t: vec4<u32>, g: u32) -> f32 {
+    let low = extractBits(t[g % 8u / 4u], 8u * (g % 4u) + 4u * (g / 8u), 4u);
+    let top = extractBits(t.z, 8u * (g % 4u) + 2u * (g / 4u), 2u);
+    return f32(low | (top << 4u)) - 32.0;
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 6u;
+    let a = u % 8u;
+    let t = w[m + rows * blocks * 6u + b];
+    let s = unpack2x16float(t.w).x * vec2<f32>(scale3(t, 2u * a), scale3(t, 2u * a + 1u));
+    return Unit(w[at + 2u + a / 4u * 2u], w[at + 3u + a / 4u * 2u], w[at], w[at + 1u], s, 2u * (a % 4u), a);
+}
+
+// The unit's weights 4i to 4i + 3: (d * (scale - 32)) * code, a code its two bits and its third
+// at bit 2, less 4: exact.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let low = select(n.qa[i % 4u], n.qb[i % 4u], i >= 4u);
+    let high = select(n.ha[i % 4u], n.hb[i % 4u], i >= 4u);
+    let code = ((low >> n.shift) & 0x03030303u) | (((high >> n.third) & 0x01010101u) << 2u);
+    return n.s[i / 4u] * (vec4<f32>(unpack4xU8(code)) - 4.0);
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// Q2_0's decode step. Unit a (0 to 7) of a block of 256 is half a % 2 of its block a / 2 of 64
+/// weights: 8 bytes of codes, a weight every two bits from a byte's lowest.
+const Q2_0: &str = r#"
+// Q2_0 as `pack` lays it out: every block of 256's four runs of 16 bytes of codes (vec4 0 to 3),
+// then the blocks' four d (fp16, two words), two blocks to a vec4.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 4u + (rows * blocks + 1u) / 2u;
+}
+
+struct Unit {
+    q: vec2<u32>,  // its 8 bytes of codes
+    d: f32,        // its block's d
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let a = u % 8u;
+    let codes = w[m + b * 4u + a / 2u];
+    let tail = w[m + rows * blocks * 4u + b / 2u];
+    let d = unpack2x16float(tail[2u * (b % 2u) + a / 4u])[a / 2u % 2u];
+    return Unit(select(codes.xy, codes.zw, a % 2u == 1u), d);
+}
+
+// The unit's weights 4i to 4i + 3, byte i of its 8: (code - 1) * d, exact.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let byte = (n.q[i / 4u] >> (8u * (i % 4u))) & 0xffu;
+    let code = (vec4<u32>(byte) >> vec4<u32>(0u, 2u, 4u, 6u)) & vec4<u32>(3u);
+    return (vec4<f32>(code) - 1.0) * n.d;
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ3_S's decode step, but for the grid (`iq3s`). Unit a (0 to 7) of a block is its sub-block a of 32
+/// weights: eight codes of four weights each, a byte of qs and a bit of the sub-block's byte of qh, and a
+/// bit of sign a weight.
+const IQ3S: &str = r#"
+// IQ3_S as `pack` lays it out: every block's 64 bytes of codes (vec4 0 to 3) and 32 bytes of signs (vec4 4
+// and 5), 6 vec4 a block; then a vec4 a block: its 8 bytes of the codes' ninth bits (words x and y), its 4
+// bytes of 4-bit scales (word z) and its d (an fp16, the low half of word w).
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 7u;
+}
+
+struct Unit {
+    q: vec2<u32>,  // its eight codes' low eight bits
+    high: u32,     // their ninth bits, code i's at bit i
+    signs: u32,    // its 32 weights' signs, weight k's at bit k
+    d: f32,        // d * (1 + 2 scale), exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 6u;
+    let a = u % 8u;
+    let t = w[m + rows * blocks * 6u + b];
+    let codes = w[at + a / 2u];
+    let scale = extractBits(t.z, 4u * a, 4u);
+    return Unit(select(codes.xy, codes.zw, a % 2u == 1u), extractBits(t[a / 4u], 8u * (a % 4u), 8u), w[at + 4u + a / 4u][a % 4u], unpack2x16float(t.w).x * f32(1u + 2u * scale));
+}
+
+// The unit's weights 4i to 4i + 3: code i's four magnitudes of the grid, times the factor (exact), each
+// negated where its bit of the signs is set.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let code = extractBits(n.q[i / 4u], 8u * (i % 4u), 8u) | (extractBits(n.high, i, 1u) << 8u);
+    let minus = (vec4<u32>(n.signs >> (4u * i)) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u);
+    return n.d * vec4<f32>(unpack4xU8(GRID[code])) * (1.0 - 2.0 * vec4<f32>(minus));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ3_XXS's decode step, but for the grid (`iq3xxs`). Unit a (0 to 7) of a block is its sub-block a of 32
+/// weights: eight codes of four weights each, and a word of four 7-bit indices of signs, one for every two
+/// codes, and the sub-block's scale.
+const IQ3XXS: &str = r#"
+// IQ3_XXS as `pack` lays it out: every block's 64 bytes of codes (vec4 0 to 3) and its eight words of signs
+// and scales (vec4 4 and 5), 6 vec4 a block; then the blocks' fp16 d, eight to a vec4.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 6u + (rows * blocks + 7u) / 8u;
+}
+
+struct Unit {
+    q: vec2<u32>,  // its eight codes
+    signs: u32,    // four 7-bit indices of signs, a pair of codes' each (and the scale, above them)
+    d: f32,        // d * (0.5 + scale) * 0.5, exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 6u;
+    let a = u % 8u;
+    let d = unpack2x16float(w[m + rows * blocks * 6u + b / 8u][b / 2u % 4u])[b % 2u];
+    let codes = w[at + a / 2u];
+    let aux = w[at + 4u + a / 4u][a % 4u];
+    return Unit(select(codes.xy, codes.zw, a % 2u == 1u), aux, d * (0.5 + f32(aux >> 28u)) * 0.5);
+}
+
+// The unit's weights 4i to 4i + 3: code i's four magnitudes of the grid, times the factor (exact), each
+// negated where its sign is set: the signs of eight weights are their 7-bit index and, as the eighth, the
+// bit that makes the count of its bits even (ggml's ksigns_iq2xs).
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let code = extractBits(n.q[i / 4u], 8u * (i % 4u), 8u);
+    let seven = extractBits(n.signs, 7u * (i / 2u), 7u);
+    let eight = seven | ((countOneBits(seven) & 1u) << 7u);
+    let minus = (vec4<u32>(eight >> (4u * (i % 2u))) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u);
+    return n.d * vec4<f32>(unpack4xU8(GRID[code])) * (1.0 - 2.0 * vec4<f32>(minus));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ2_XXS's decode step, but for the grid (`iq2xxs`). Unit a of a block is its sub-block a: a word of four
+/// codes of eight weights each, and IQ3_XXS's word of signs and scale.
+const IQ2XXS: &str = r#"
+// IQ2_XXS as `pack` lays it out: every block's eight pairs of words (four codes; their signs and the scale),
+// 4 vec4 a block; then the blocks' fp16 d, eight to a vec4. The grid: two words an entry, its eight
+// magnitudes a byte each.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 4u + (rows * blocks + 7u) / 8u;
+}
+
+struct Unit {
+    q: u32,      // its four codes
+    signs: u32,  // four 7-bit indices of signs, a code's each (and the scale, above them)
+    d: f32,      // d * (0.5 + scale) * 0.25, exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let a = u % 8u;
+    let d = unpack2x16float(w[m + rows * blocks * 4u + b / 8u][b / 2u % 4u])[b % 2u];
+    let both = w[m + b * 4u + a / 2u];
+    let pair = select(both.xy, both.zw, a % 2u == 1u);
+    return Unit(pair.x, pair.y, d * (0.5 + f32(pair.y >> 28u)) * 0.25);
+}
+
+// The unit's weights 4i to 4i + 3: half i % 2 of code i / 2's eight magnitudes, with their signs.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let code = extractBits(n.q, 8u * (i / 2u), 8u);
+    let seven = extractBits(n.signs, 7u * (i / 2u), 7u);
+    let eight = seven | ((countOneBits(seven) & 1u) << 7u);
+    let minus = (vec4<u32>(eight >> (4u * (i % 2u))) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u);
+    return n.d * vec4<f32>(unpack4xU8(GRID[2u * code + i % 2u])) * (1.0 - 2.0 * vec4<f32>(minus));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ2_XS's decode step, but for the grid (`iq2xs`). Unit a of a block is its sub-block a: four 16-bit words,
+/// each a code of nine bits and the 7-bit index of its eight weights' signs, and a byte of two 4-bit scales.
+const IQ2XS: &str = r#"
+// IQ2_XS as `pack` lays it out: every block's 32 16-bit words (4 vec4); then the blocks' 8 bytes of scales,
+// two blocks to a vec4; then the blocks' fp16 d, eight to a vec4. The grid: two words an entry.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    let n = rows * blocks;
+    return n * 4u + (n + 1u) / 2u + (n + 7u) / 8u;
+}
+
+struct Unit {
+    q: vec2<u32>,  // its four 16-bit words: a code of nine bits, then seven bits of signs
+    d: vec2<f32>,  // d * (0.5 + scale) * 0.25 of its first and of its last 16 weights, exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let n = rows * blocks;
+    let b = r * blocks + u / 8u;
+    let a = u % 8u;
+    let scales = m + n * 4u;
+    let d = unpack2x16float(w[scales + (n + 1u) / 2u + b / 8u][b / 2u % 4u])[b % 2u];
+    let sc = extractBits(w[scales + b / 2u][2u * (b % 2u) + a / 4u], 8u * (a % 4u), 8u);
+    let both = w[m + b * 4u + a / 2u];
+    return Unit(select(both.xy, both.zw, a % 2u == 1u), d * (0.5 + vec2<f32>(f32(sc & 15u), f32(sc >> 4u))) * 0.25);
+}
+
+// The unit's weights 4i to 4i + 3: half i % 2 of the eight magnitudes of word i / 2's code, with their signs.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let l = i / 2u;
+    let q = extractBits(n.q[l / 2u], 16u * (l % 2u), 16u);
+    let seven = q >> 9u;
+    let eight = seven | ((countOneBits(seven) & 1u) << 7u);
+    let minus = (vec4<u32>(eight >> (4u * (i % 2u))) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u);
+    return n.d[l / 2u] * vec4<f32>(unpack4xU8(GRID[2u * (q & 511u) + i % 2u])) * (1.0 - 2.0 * vec4<f32>(minus));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ2_S's decode step, but for the grid (`iq2s`). Unit a of a block is its sub-block a: four codes (a byte
+/// each and two bits of the sub-block's byte of qh), four bytes of signs and a byte of two 4-bit scales.
+const IQ2S: &str = r#"
+// IQ2_S as `pack` lays it out: every block's 32 bytes of codes (vec4 0 and 1) and 32 bytes of signs (vec4 2
+// and 3); then a vec4 a block: its 8 bytes of the codes' bits 8 and 9 (words x and y) and its 8 bytes of
+// scales (words z and w); then the blocks' fp16 d, eight to a vec4. The grid: two words an entry.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    let n = rows * blocks;
+    return n * 5u + (n + 7u) / 8u;
+}
+
+struct Unit {
+    q: u32,        // its four codes' low eight bits
+    high: u32,     // their bits 8 and 9, code l's at bit 2 l
+    signs: u32,    // its 32 weights' signs, weight k's at bit k
+    d: vec2<f32>,  // d * (0.5 + scale) * 0.25 of its first and of its last 16 weights, exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let n = rows * blocks;
+    let b = r * blocks + u / 8u;
+    let at = m + b * 4u;
+    let a = u % 8u;
+    let t = w[m + n * 4u + b];
+    let d = unpack2x16float(w[m + n * 5u + b / 8u][b / 2u % 4u])[b % 2u];
+    let sc = extractBits(t[2u + a / 4u], 8u * (a % 4u), 8u);
+    return Unit(w[at + a / 4u][a % 4u], extractBits(t[a / 4u], 8u * (a % 4u), 8u), w[at + 2u + a / 4u][a % 4u], d * (0.5 + vec2<f32>(f32(sc & 15u), f32(sc >> 4u))) * 0.25);
+}
+
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let l = i / 2u;
+    let code = extractBits(n.q, 8u * l, 8u) | (extractBits(n.high, 2u * l, 2u) << 8u);
+    let minus = (vec4<u32>(n.signs >> (4u * i)) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u);
+    return n.d[l / 2u] * vec4<f32>(unpack4xU8(GRID[2u * code + i % 2u])) * (1.0 - 2.0 * vec4<f32>(minus));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ1_S's decode step, but for the grid (`iq1s`). Unit a of a block is its sub-block a: four codes (a byte
+/// each and three bits of the sub-block's 16-bit word), whose top four bits are a 3-bit scale and the sign
+/// of the sub-block's delta.
+const IQ1S: &str = r#"
+// IQ1_S as `pack` lays it out: every block's 32 bytes of codes (vec4 0 and 1) and its eight 16-bit words (vec4
+// 2), 3 vec4 a block; then the blocks' fp16 d, eight to a vec4. The grid: a word an entry, its eight values
+// (-1, 0 or 1) two bits each, the value plus 1.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 3u + (rows * blocks + 7u) / 8u;
+}
+
+struct Unit {
+    q: u32,      // its four codes' low eight bits
+    high: u32,   // their bits 8 to 10, code l's at bit 3 l
+    d: f32,      // d * (2 scale + 1), exact
+    delta: f32,  // 0.125 or -0.125
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 3u;
+    let a = u % 8u;
+    let d = unpack2x16float(w[m + rows * blocks * 3u + b / 8u][b / 2u % 4u])[b % 2u];
+    let qh = extractBits(w[at + 2u][a / 2u], 16u * (a % 2u), 16u);
+    return Unit(w[at + a / 4u][a % 4u], qh, d * f32(2u * ((qh >> 12u) & 7u) + 1u), select(0.125, -0.125, (qh & 0x8000u) != 0u));
+}
+
+// The unit's weights 4i to 4i + 3: half i % 2 of code i / 2's eight values; (d * (2 scale + 1)) * (value +
+// delta), the sum and the product exact.
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let l = i / 2u;
+    let code = extractBits(n.q, 8u * l, 8u) | (extractBits(n.high, 3u * l, 3u) << 8u);
+    let values = (vec4<u32>(GRID[code] >> (8u * (i % 2u))) >> vec4<u32>(0u, 2u, 4u, 6u)) & vec4<u32>(3u);
+    return n.d * (vec4<f32>(values) - 1.0 + n.delta);
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// IQ1_M's decode step, but for the grid (`iq1m`, IQ1_S's). Unit a of a block is its sub-block a: four codes
+/// (a byte each and a nibble: three bits of the code and the sign of its delta), and two 3-bit scales.
+const IQ1M: &str = r#"
+// IQ1_M as `pack` lays it out: every block's 32 bytes of codes (vec4 0 and 1) and 16 bytes of nibbles (vec4
+// 2), 3 vec4 a block; then the blocks' four 16-bit words of scales, two blocks to a vec4. The grid: IQ1_S's.
+fn matrix(rows: u32, blocks: u32) -> u32 {
+    return rows * blocks * 3u + (rows * blocks + 1u) / 2u;
+}
+
+struct Unit {
+    q: u32,        // its four codes' low eight bits
+    high: u32,     // their nibbles, code l's at bit 4 l: its bits 8 to 10, and the sign of its delta
+    d: vec2<f32>,  // d * (2 scale + 1) of its first and of its last 16 weights, exact
+}
+
+fn unit(m: u32, rows: u32, blocks: u32, r: u32, u: u32) -> Unit {
+    let b = r * blocks + u / 8u;
+    let at = m + b * 3u;
+    let a = u % 8u;
+    let t = w[m + rows * blocks * 3u + b / 2u];
+    let s = vec2<u32>(t[2u * (b % 2u)], t[2u * (b % 2u) + 1u]); // the block's four words of scales
+    // The block's d: the top four bits of the four words are its nibbles, the lowest first.
+    let d = unpack2x16float(((s.x >> 12u) & 0xfu) | ((s.x >> 24u) & 0xf0u) | ((s.y >> 4u) & 0xf00u) | ((s.y >> 16u) & 0xf000u)).x;
+    let sc = extractBits(s[a / 4u], 16u * (a / 2u % 2u) + 6u * (a % 2u), 6u);
+    return Unit(w[at + a / 4u][a % 4u], extractBits(w[at + 2u][a / 2u], 16u * (a % 2u), 16u), d * vec2<f32>(f32(2u * (sc & 7u) + 1u), f32(2u * (sc >> 3u) + 1u)));
+}
+
+fn weights(n: Unit, i: u32) -> vec4<f32> {
+    let l = i / 2u;
+    let nibble = extractBits(n.high, 4u * l, 4u);
+    let code = extractBits(n.q, 8u * l, 8u) | ((nibble & 7u) << 8u);
+    let values = (vec4<u32>(GRID[code] >> (8u * (i % 2u))) >> vec4<u32>(0u, 2u, 4u, 6u)) & vec4<u32>(3u);
+    return n.d[l / 2u] * (vec4<f32>(values) - 1.0 + select(0.125, -0.125, (nibble & 8u) != 0u));
+}
+
+fn place(u: u32, i: u32) -> u32 {
+    return u * 8u + i;
+}
+"#;
+
+/// A grid of ggml's (kquant_grids.rs) as a constant array of the shader language, a word an entry.
+fn grid_text(grid: &[u32]) -> String {
+    let words: Vec<String> = grid.iter().map(|w| format!("{w}u")).collect();
+    format!("\n// ggml's grid of this packing: an entry's magnitudes, a byte each.\nconst GRID = array<u32, {}>({});\n", grid.len(), words.join(", "))
+}
+
+/// A grid of eight bytes an entry as words, two an entry: its first four bytes, then its last four.
+fn halves(grid: &[u64]) -> Vec<u32> {
+    grid.iter().flat_map(|&e| [e as u32, (e >> 32) as u32]).collect()
+}
+
+/// A decode step with its grid before it, made once.
+fn with_grid(text: &'static std::sync::OnceLock<String>, grid: impl FnOnce() -> Vec<u32>, step: &str) -> &'static str {
+    text.get_or_init(|| grid_text(&grid()) + step)
+}
+
+/// IQ3_S's decode step: ggml's `iq3s_grid` as a constant array, then `IQ3S`.
+fn iq3s() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, || crate::kquant_grids::IQ3S_GRID.to_vec(), IQ3S)
+}
+
+/// IQ3_XXS's: `iq3xxs_grid`, then `IQ3XXS`.
+fn iq3xxs() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, || crate::kquant_grids::IQ3XXS_GRID.to_vec(), IQ3XXS)
+}
+
+/// IQ2_XXS's: `iq2xxs_grid`, then `IQ2XXS`.
+fn iq2xxs() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, || halves(&crate::kquant_grids::IQ2XXS_GRID), IQ2XXS)
+}
+
+/// IQ2_XS's: `iq2xs_grid`, then `IQ2XS`.
+fn iq2xs() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, || halves(&crate::kquant_grids::IQ2XS_GRID), IQ2XS)
+}
+
+/// IQ2_S's: `iq2s_grid`, then `IQ2S`.
+fn iq2s() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, || halves(&crate::kquant_grids::IQ2S_GRID), IQ2S)
+}
+
+/// `iq1s_grid` a word an entry: its eight values, each -1, 0 or 1, as the value plus 1 in two bits, the first
+/// lowest.
+fn ones() -> Vec<u32> {
+    crate::kquant_grids::IQ1S_GRID.iter().map(|e| e.to_le_bytes().iter().enumerate().fold(0, |word, (j, &v)| word | ((v as i8 + 1) as u32) << (2 * j))).collect()
+}
+
+/// IQ1_S's: `iq1s_grid` (`ones`), then `IQ1S`.
+fn iq1s() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, ones, IQ1S)
+}
+
+/// IQ1_M's: the same grid, then `IQ1M`.
+fn iq1m() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    with_grid(&TEXT, ones, IQ1M)
+}
+
 /// The products: y = W x for ROWS rows of BLOCKS blocks, for each position of the run (or, by
 /// expert, each pair of a column). A workgroup of 64 threads is two halves of 32; each half takes
 /// R rows one after another, the workgroup T positions: one and one for a step, RB and TB for a
@@ -682,6 +1233,26 @@ fn decode(kq: Kq) -> &'static str {
         Kq::Q5k => Q5K,
         Kq::Q6k => Q6K,
         Kq::Iq4xs => IQ4XS,
+        Kq::Q2k => Q2K,
+        Kq::Q3k => Q3K,
+        Kq::Q20 => Q2_0,
+        Kq::Iq3s => iq3s(),
+        Kq::Iq3xxs => iq3xxs(),
+        Kq::Iq2xxs => iq2xxs(),
+        Kq::Iq2xs => iq2xs(),
+        Kq::Iq2s => iq2s(),
+        Kq::Iq1s => iq1s(),
+        Kq::Iq1m => iq1m(),
+    }
+}
+
+/// Vec4 v (0 to 7) of a unit's input from its first one's, as the packing's `place` has it: the
+/// kernels that write a unit's fetches out (kquant_reads.rs, kquant_many.rs) place them by it.
+pub(crate) fn from_first(kq: Kq, v: usize) -> usize {
+    match kq {
+        Kq::Q4k | Kq::Q5k => v / 4 * 8 + v % 4,
+        Kq::Q6k => v / 4 * 16 + v % 4,
+        _ => v, // the others' units are 32 weights in a row
     }
 }
 
@@ -689,6 +1260,11 @@ fn decode(kq: Kq) -> &'static str {
 /// binding `w`): Pos, DOT4, the decode and `text`, IQ4_XS's levels in workgroup memory (`shared`).
 pub fn with_decode(kq: Kq, text: &str) -> String {
     shared([POS, DOT4, decode(kq), text].concat())
+}
+
+/// `with_decode` with IQ4_XS's levels in the constant array, for a kernel that finds them another way (kquant_wide.rs).
+pub(crate) fn with_constant_levels(kq: Kq, text: &str) -> String {
+    [POS, DOT4, decode(kq), text].concat()
 }
 
 fn product_of(kq: Kq, rows: usize, positions: usize, parts: [&str; 3]) -> String {
@@ -886,17 +1462,15 @@ pub fn experts_in_sized(kq: Kq, cols: usize, ff: usize, few: bool) -> (String, u
     }
 }
 
-/// Whether the VRAM experts' kernels take fewer threads a row (`experts_in_sized`,
-/// `experts_out_sized`): on NVIDIA's cards. On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
+/// Whether the VRAM experts' kernels take fewer threads a row (`experts_in_sized`, `experts_out_sized`): with
+/// KEYHOLE_KQ_SHAPE=1, to compare. NVIDIA's cards had them from release 0.1.14 to 0.1.18 and have kernels that read each
+/// input once for several rows since (`kquant_wide::chosen`). On an RTX 3070 Laptop GPU, unsloth's UD-IQ4_XS (gate
 /// and up IQ4_XS, down Q4_K), us a layer's 8 picks at the median of 21 rounds in alternation, the
 /// same bits in every shape (kbench kqstep, results/kernels-kq.md): gate and up 88.0 as built and
 /// 47.9 with 4 threads a row, down 41.4 and 30.3 with 16, both 131.9 and 79.7. On the RX 7900 GRE
-/// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4), so AMD's cards keep them as built.
-/// KEYHOLE_KQ_SHAPE=0: as built on every card; =1: fewer threads on every card (to compare).
-pub fn fewer_threads(vendor: u32) -> bool {
-    static SET: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let set = *SET.get_or_init(|| std::env::var("KEYHOLE_KQ_SHAPE").ok().map(|v| v != "0"));
-    set.unwrap_or(vendor == 0x10de)
+/// the same shapes are slower (46.2 for 27.3, 13.4 for 12.4).
+pub fn fewer_threads() -> bool {
+    std::env::var("KEYHOLE_KQ_SHAPE").is_ok_and(|v| v == "1")
 }
 
 /// Whether a row of `units` can be laid on `threads` threads (`partials`).
@@ -932,7 +1506,7 @@ pub struct Shape {
 /// sum k + threads s, whose units are k + threads s, k + threads s + 32, ..., in that order.
 /// Rows of a multiple of 32 units, or of fewer units than 32 that `threads` divides: then the
 /// sums past the units have none, and are 0.0.
-fn partials(units: usize, threads: usize) -> Vec<Vec<usize>> {
+pub(crate) fn partials(units: usize, threads: usize) -> Vec<Vec<usize>> {
     assert!(threads.is_power_of_two() && threads <= 32 && (units % 32 == 0 || (units < 32 && units % threads == 0)), "{units} units a row on {threads} threads");
     (0..32 / threads).map(|s| (0..).map(|m| threads * s + 32 * m).take_while(|&o| o < units).collect()).collect()
 }
@@ -1769,7 +2343,7 @@ mod tests {
 
     #[test]
     fn the_layout_in_vram_gives_the_file_back() {
-        for (kq, blocks) in [(Q4k, 12), (Q5k, 12), (Q6k, 12), (Q6k, 13), (Iq4xs, 12), (Iq4xs, 13)] {
+        for (kq, blocks) in [(Q4k, 12), (Q5k, 12), (Q6k, 12), (Q6k, 13), (Iq4xs, 12), (Iq4xs, 13), (Q2k, 12), (Q2k, 13), (Q3k, 12), (Q3k, 13), (Q20, 12), (Q20, 13), (Iq3s, 12), (Iq3s, 13), (Iq3xxs, 12), (Iq3xxs, 13), (Iq2xxs, 12), (Iq2xxs, 13), (Iq2xs, 12), (Iq2xs, 13), (Iq2s, 12), (Iq2s, 13), (Iq1s, 12), (Iq1s, 13), (Iq1m, 12), (Iq1m, 13)] {
             let file = random_blocks(kq, blocks, 3);
             let mut packed = vec![0xaa; vram_bytes(kq, blocks, 256)];
             pack(kq, &file, &mut packed);
@@ -1795,13 +2369,22 @@ mod tests {
             (2048, 512, Q4k, Q5k, 1_900_544),
             (2048, 512, Q5k, Q6k, 2_301_952),
             (2048, 512, Q6k, Q6k, 2_580_480),
+            (2048, 512, Q2k, Q2k, 1_032_192),
+            (2048, 512, Q20, Q2k, 933_888),
+            (2048, 512, Q20, Q20, 884_736),
+            (2048, 512, Iq3xxs, Iq2xxs, 1_073_152),
+            (2048, 512, Iq2xs, Iq2s, 942_080),
+            (2048, 512, Iq1s, Iq1m, 638_976),
         ];
         for (cols, ff, gate, down, bytes) in shapes {
             let layout = Layout::new(cols, ff, [gate, gate, down]);
             assert_eq!((layout.bytes(), 2 * gate.row_bytes(cols) * ff + down.row_bytes(ff) * cols), (bytes, bytes), "{cols} {ff} {gate:?} {down:?}");
         }
+        // Q3_K alone takes more in VRAM than in the file: a vec4 of scales and d a block, 112 bytes for 110.
+        let q3 = Layout::new(2048, 512, [Q3k, Q3k, Q3k]);
+        assert_eq!((q3.bytes(), 3 * Q3k.row_bytes(2048) * 512), (3 * 4096 * 112, 3 * 4096 * 110));
         let (cols, ff) = (512, 256);
-        for (gate, down) in [(Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k)] {
+        for (gate, down) in [(Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)] {
             let m: Vec<Vec<u8>> = [gate, gate, down].iter().zip([5, 6, 7]).map(|(&kq, s)| random_blocks(kq, cols * ff / 256, s)).collect();
             let mut expert = vec![0; Layout::new(cols, ff, [gate, gate, down]).bytes()];
             pack_expert([(&m[0], gate), (&m[1], gate), (&m[2], down)], cols, ff, &mut expert);
@@ -1814,7 +2397,7 @@ mod tests {
 
     #[test]
     fn every_kernel_compiles() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         for kq in Kq::ALL {
             let layout = Layout::new(3072, 1024, [kq, kq, kq]);
             let (rows, cols) = (3072.0, 12.0);
@@ -1886,9 +2469,9 @@ mod tests {
     /// of 2, 3, 4, 8 and 11.
     #[test]
     fn dense_products_of_a_step_and_of_a_batch() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (rows, count) = (37usize, 11usize);
-        for (kq, cols) in [(Q4k, 1024usize), (Q6k, 1024), (Q4k, 512), (Q6k, 768), (Q5k, 1024), (Q5k, 512), (Iq4xs, 1024), (Iq4xs, 768)] {
+        for (kq, cols) in [(Q4k, 1024usize), (Q6k, 1024), (Q4k, 512), (Q6k, 768), (Q5k, 1024), (Q5k, 512), (Iq4xs, 1024), (Iq4xs, 768), (Q2k, 1024), (Q2k, 512), (Q3k, 1024), (Q3k, 768), (Q20, 1024), (Q20, 512), (Iq3s, 1024), (Iq3s, 768), (Iq3xxs, 1024), (Iq3xxs, 768), (Iq2xxs, 1024), (Iq2xxs, 512), (Iq2xs, 1024), (Iq2xs, 768), (Iq2s, 1024), (Iq2s, 512), (Iq1s, 1024), (Iq1s, 768), (Iq1m, 1024), (Iq1m, 512)] {
             let file = random_blocks(kq, rows * cols / 256, 30);
             let mut packed = vec![0; vram_bytes(kq, rows, cols)];
             pack(kq, &file, &mut packed);
@@ -1924,12 +2507,12 @@ mod tests {
     /// layout takes where the slot is that of a larger expert (EXPERT, `Layout::constants`).
     #[test]
     fn experts_for_a_run_alone_and_by_expert() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (cols, ff, count) = (1024usize, 512usize, 3usize);
         let picks: [&[u32]; 3] = [&[2, 0, 1], &[1, 2], &[0]];
         let weights: [&[f32]; 3] = [&[0.5, 0.3, 0.2], &[0.7, 0.3], &[1.0]];
         let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 60 + t)).collect();
-        for (gk, down, more) in [(Q4k, Q4k, 0), (Q4k, Q6k, 0), (Iq4xs, Q5k, 0), (Q5k, Q6k, 0), (Iq4xs, Q4k, 0), (Q4k, Q5k, 37), (Q6k, Q6k, 0)] {
+        for (gk, down, more) in [(Q4k, Q4k, 0), (Q4k, Q6k, 0), (Iq4xs, Q5k, 0), (Q5k, Q6k, 0), (Iq4xs, Q4k, 0), (Q4k, Q5k, 37), (Q6k, Q6k, 0), (Q2k, Q3k, 0), (Q20, Q2k, 37), (Q3k, Q20, 0), (Iq3s, Q4k, 0), (Iq4xs, Iq3s, 0), (Iq3xxs, Iq2xxs, 0), (Iq2xxs, Iq3xxs, 37), (Iq2xs, Iq2s, 0), (Iq2s, Iq1s, 0), (Iq1s, Iq1m, 37), (Iq1m, Iq2xs, 0)] {
             let kinds = [gk, gk, down];
             let mut layout = Layout::new(cols, ff, kinds);
             layout.expert += more;
@@ -2048,12 +2631,12 @@ mod tests {
 
     /// At Qwen4-35B-A3B's shapes (2,048 by 512, 8 picks of 12 experts, 6 positions), the kernels the
     /// engine runs for a run of positions (experts_in_together, experts_out_sized) against those it
-    /// runs by expert (kquant_rows::experts_rows_for and experts_many, many_act, many_sum, every
-    /// position's pairs in one run of the sum): every activation, every pick's down and every sum the
-    /// same bits, which a short piece by expert keeps (qwen4/batch.rs `by_expert`).
+    /// runs by expert (kquant_rows::experts_rows_for, experts_many and kquant_many's, many_act, many_sum,
+    /// every position's pairs in one run of the sum): every activation, every pick's down and every sum
+    /// the same bits, which a short piece by expert keeps (qwen4/batch.rs `by_expert`).
     #[test]
     fn experts_by_expert_at_the_models_shapes() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (cols, ff, count, used, n_experts) = (2048usize, 512usize, 6usize, 8usize, 12u32);
         let x: Vec<f32> = (0..count as u64).flat_map(|t| input(cols, 80 + t)).collect();
         let mut picks: Vec<Vec<u32>> = vec![];
@@ -2063,7 +2646,7 @@ mod tests {
             let w: Vec<f32> = (0..used).map(|j| 1.0 / (2.0 + j as f32 + t as f32 * 0.37)).collect();
             weights.push(w);
         }
-        for (gk, down) in [(Iq4xs, Iq4xs), (Iq4xs, Q4k), (Iq4xs, Q5k), (Iq4xs, Q6k), (Q4k, Q6k)] {
+        for (gk, down) in [(Iq4xs, Iq4xs), (Iq4xs, Q4k), (Iq4xs, Q5k), (Iq4xs, Q6k), (Q4k, Q6k), (Q2k, Q3k), (Q3k, Q20), (Q20, Q2k), (Iq3s, Q4k), (Iq4xs, Iq3s), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)] {
             let kinds = [gk, gk, down];
             let layout = Layout::new(cols, ff, kinds);
             let mut layer = vec![0u8; n_experts as usize * layout.bytes()];
@@ -2082,7 +2665,7 @@ mod tests {
             let (act, mix) = (gpu.storage((count * 12 * ff * 4) as u64), gpu.storage((count * cols * 4) as u64));
             let mix_run = run(&gpu, &[(&k_in, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / ROWS_IN) as u32)), (&k_out, &[&routeds, &hot, &act, &mix], ((cols / rows_out) as u32, count as u32, 1))], &mix, count * cols);
             let act_run = run(&gpu, &[], &act, count * 12 * ff);
-            // The same with fewer threads a row, as the load takes them on NVIDIA's cards (`fewer_threads`): the same bits.
+            // The same with fewer threads a row, as the load takes them with KEYHOLE_KQ_SHAPE=1 (`fewer_threads`): the same bits.
             let ((gate_up, rows_in), (out_few, rows_few)) = (experts_in_sized(gk, cols, ff, true), experts_out_sized(down, ff, true));
             let (k_in_few, k_out_few) = (gpu.kernel(&together(&gate_up), &constants), gpu.kernel(&out_few, &constants));
             let mix_few = run(&gpu, &[(&k_in_few, &[&routeds, &hot, &xin, &act], (used as u32, count as u32, (ff / rows_in) as u32)), (&k_out_few, &[&routeds, &hot, &act, &mix], ((cols / rows_few) as u32, count as u32, 1))], &mix, count * cols);
@@ -2104,8 +2687,15 @@ mod tests {
             let (xrow_b, own_b, take_b, picked_b) = (gpu.weights(&words(&xrow)), gpu.weights(&words(&own)), gpu.weights(&words(&take)), gpu.weights(&words(&picked)));
             let (k_act, k_sum) = (gpu.kernel(&crate::qwen4_kernels::many_act(), &[("FF", ff as f64)]), gpu.kernel(&crate::qwen4_kernels::many_sum(), &[("D", cols as f64), ("USED", used as f64)]));
             let n = pairs.len();
-            for (name, by_rows) in [("a thread a row", true), ("experts_many", false)] {
-                let column = if by_rows { crate::kquant_rows::ROW_PAIRS } else { te() };
+            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape and in
+            // the shapes measured by packing (`kquant_many::amd`).
+            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many by packing", 3)] {
+                let many_shape = |kind: Kq, part: usize| if which == 2 { crate::kquant_many::AMD } else { crate::kquant_many::amd(kind, part) };
+                let column = match which {
+                    0 => crate::kquant_rows::ROW_PAIRS,
+                    1 => te(),
+                    _ => many_shape(gk, 0).pairs,
+                };
                 let mut columns: Vec<u32> = vec![];
                 for group in pairs.chunk_by(|a, b| a.0 == b.0) {
                     let first = pairs.iter().position(|p| p == &group[0]).unwrap();
@@ -2115,10 +2705,24 @@ mod tests {
                 }
                 let ncols = (columns.len() / 4) as u32;
                 let cols_b = gpu.weights(&words(&columns));
-                let source = |kind: Kq, inputs: usize| if by_rows { crate::kquant_rows::experts_rows_for(kind, inputs, crate::kquant_rows::ROW_PAIRS) } else { experts_many(kind) };
-                let k = |kind: Kq, rows: usize, inputs: usize, at: usize| gpu.kernel(&source(kind, inputs), &[("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", at as f64)]);
-                let (k_gate, k_up, k_down) = (k(gk, ff, cols, 0), k(gk, ff, cols, layout.gate), k(down, cols, ff, 2 * layout.gate));
-                let grid = |rows: usize| if by_rows { (ncols, crate::kquant_rows::rows_tiles(rows)[0], 1) } else { let (_, y, z) = product_groups(rows, 1, RE, 1); (ncols, y, z) };
+                let source = |kind: Kq, inputs: usize, part: usize| match which {
+                    0 => crate::kquant_rows::experts_rows_for(kind, inputs, crate::kquant_rows::ROW_PAIRS),
+                    1 => experts_many(kind),
+                    _ => crate::kquant_many::kernel(kind, inputs, many_shape(kind, part)),
+                };
+                let k = |kind: Kq, rows: usize, inputs: usize, at: usize, part: usize| {
+                    let text = source(kind, inputs, part);
+                    gpu.kernel_as(&text, &[("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", at as f64)], !crate::kquant_reads::uncleared(&text))
+                };
+                let (k_gate, k_up, k_down) = (k(gk, ff, cols, 0, 0), k(gk, ff, cols, layout.gate, 1), k(down, cols, ff, 2 * layout.gate, 2));
+                let grid = |rows: usize| match which {
+                    0 => (ncols, crate::kquant_rows::rows_tiles(rows)[0], 1),
+                    1 => {
+                        let (_, y, z) = product_groups(rows, 1, RE, 1);
+                        (ncols, y, z)
+                    }
+                    _ => (ncols, crate::kquant_many::tiles(many_shape(if rows == cols { down } else { gk }, if rows == cols { 2 } else { 0 }), rows)[0], 1),
+                };
                 let (gate, up, out, mix2) = (gpu.storage((n * ff * 4) as u64), gpu.storage((n * ff * 4) as u64), gpu.storage((n * cols * 4) as u64), gpu.storage((count * cols * 4) as u64));
                 let mix_exp = run(
                     &gpu,
@@ -2171,7 +2775,7 @@ mod tests {
             println!("real_blocks_on_the_gpu: KEYHOLE_KQ_FIXTURE is not set; nothing checked");
             return;
         };
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let data = std::fs::read(&path).expect("the fixture");
         let (fixture, mut at) = (crate::kquants::tests::Fixture(&data), 0);
         let count = fixture.word(&mut at);

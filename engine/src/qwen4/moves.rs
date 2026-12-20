@@ -236,6 +236,19 @@ const PIECE_ROOM: usize = 48;
 /// Moves packed at a time into that RAM, each such chunk's copies given to the engine at once.
 const PIECE_CHUNK: usize = 16;
 
+/// The least experts of a chunk that `Pieces`' thread packs over threads started for them (`packers`): fewer, it
+/// packs one after another, as it does a pair's few moves a layer in the middle of a read.
+const PACK_SPLIT: usize = 4;
+
+/// Threads that pack a chunk of PACK_SPLIT experts or more on `Pieces`' thread, itself among them. One thread packed
+/// an expert of UD-IQ4_XS in some 0.23 ms, and a prompt's first piece moves some 30 a layer: the code prompt's 1,354
+/// tokens, read as a process's first, had their layers' experts wait 7.7 ms a layer for the packing of the moves
+/// before them, of 32 a layer on the GPU's clock. KEYHOLE_MOVES_PACKERS=N: N threads (1: one after another, as before).
+fn packers() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("KEYHOLE_MOVES_PACKERS").ok().and_then(|v| v.parse().ok()).filter(|&n| n >= 1).unwrap_or(4))
+}
+
 /// A prompt's piece's moves (`move_up`) by the copy engine, beside the queue's work. Through wgpu's
 /// queue, each move was a copy in the queue's line, before the experts that use its slot: on the
 /// GPU's clock some 2.8 ms of a pair's layer of 40 for the 35B's UD-Q5_K_M experts read in pieces of
@@ -318,15 +331,35 @@ impl Pieces {
         let (finished, counts, device, at_word, packs) = (done.clone(), tally.clone(), gpu.raw(), word as usize, packed.clone());
         let work = move || {
             use std::sync::atomic::Ordering::{Relaxed, Release};
+            let packers = packers();
             for job in given {
                 let tp = Instant::now();
-                for p in &job.pack {
+                let pack_one = |p: &Packing| {
                     // Safety: the matrices are pinned in RAM until `packed` says this job is packed
                     // (`pieces_gives`), and the place is the job's (`place`), its `own` bytes.
                     let matrices = p.matrices.map(|(at, len, kq)| (unsafe { std::slice::from_raw_parts(at as *const u8, len) }, kq));
                     let slot = unsafe { std::slice::from_raw_parts_mut(p.at as *mut u8, p.own) };
                     crate::kquant_kernels::pack_expert(matrices, cols, ff, &mut slot[..p.bytes]);
                     slot[p.bytes..].fill(0);
+                };
+                match job.pack.len() >= PACK_SPLIT && packers > 1 {
+                    // A chunk of many (a read's first pieces move some 30 experts a layer): over threads started for
+                    // it, each taking the next expert, this thread among them. The same bytes in the same places.
+                    true => {
+                        let next = std::sync::atomic::AtomicUsize::new(0);
+                        let take = || {
+                            while let Some(p) = job.pack.get(next.fetch_add(1, Relaxed)) {
+                                pack_one(p);
+                            }
+                        };
+                        std::thread::scope(|scope| {
+                            for _ in 1..packers.min(job.pack.len()) {
+                                scope.spawn(take);
+                            }
+                            take();
+                        });
+                    }
+                    false => job.pack.iter().for_each(pack_one),
                 }
                 if !job.pack.is_empty() {
                     crate::gpu::wrote_host();

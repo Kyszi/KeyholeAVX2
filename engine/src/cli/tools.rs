@@ -4,6 +4,7 @@
 use keyhole_engine::tiers::{bulk, plan, Trace, Worth, LEAD};
 use keyhole_engine::tokenizer::Tokenizer;
 use keyhole_engine::gguf;
+use keyhole_engine::json::{object, Json};
 use std::hint::black_box;
 use std::io;
 use std::path::Path;
@@ -199,4 +200,43 @@ pub fn tokens(model: &Path, text: &str, out: Option<&Path>) -> io::Result<()> {
         std::fs::write(out, ids.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<u8>>())?;
     }
     Ok(())
+}
+
+/// The GPU the engine runs on, for the app's look at the PC, whose system says neither every card's name nor what an
+/// integrated GPU may use: one JSON object with its `name`, the `bytes` of the heap its VRAM comes from, the `budget` the
+/// driver grants of them now, whether it is `integrated`, its memory the machine's RAM, and `simd`, the path the CPU's
+/// kernels take on this processor (simd.rs: avx512, avx2 or scalar). Where no GPU can be had (no Vulkan loader, no
+/// device), `{"error": ..., "simd": ...}` with the error's words, and status 1.
+pub fn gpu() -> io::Result<()> {
+    let simd = keyhole_engine::simd::simd().word();
+    // A driver that panics while it is asked is a GPU that cannot be had, said as such.
+    let had = std::panic::catch_unwind(keyhole_engine::gpu::Gpu::new).unwrap_or_else(|panic| Err(panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "the GPU could not be opened".into())));
+    let gpu = match had {
+        Ok(gpu) => gpu,
+        Err(e) => {
+            println!("{}", gpu_error(&e, simd));
+            std::process::exit(1);
+        }
+    };
+    let budget = gpu.vram().map_or(Json::Null, |(budget, _)| (budget as usize).into());
+    println!("{}", object([("name", gpu.name.as_str().into()), ("bytes", (gpu.vram_size() as usize).into()), ("budget", budget), ("integrated", Json::Bool(gpu.integrated)), ("simd", simd.into())]).to_string());
+    Ok(())
+}
+
+/// `engine gpu`'s line where no GPU can be had.
+fn gpu_error(error: &str, simd: &str) -> String {
+    object([("error", error.into()), ("simd", simd.into())]).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    /// The line without a GPU is one JSON object with the error's words and the CPU's path, as the app parses it.
+    #[test]
+    fn no_gpu_is_said_with_the_cpu_s_path() {
+        let line = super::gpu_error("no Vulkan adapter found", keyhole_engine::simd::simd().word());
+        let parsed = keyhole_engine::json::Json::parse(&line).unwrap();
+        assert_eq!(parsed.get("error").map(|e| e.text()), Some("no Vulkan adapter found".to_string()));
+        assert!(["avx512", "avx2", "scalar"].contains(&parsed.get("simd").unwrap().text().as_str()), "{line}");
+        assert!(parsed.get("bytes").is_none());
+    }
 }

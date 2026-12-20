@@ -112,7 +112,7 @@ export function jobs({ folder, update, cap = CAP }) {
                 item.job = j && j.chat === chat.id && j.call === item.id ? view(j) : { ...item.job, state: "gone" };
             }
         },
-        /** The app's end: every job ends, as every command does. */
-        end() { for (const j of running()) { j.stopping = "app"; j.kill(); } },
+        /** The app's end: every job ends, as every command does; resolves once they are ended with all they started. */
+        end: () => Promise.all(running().map(j => { j.stopping = "app"; return j.kill(); })),
     };
 }

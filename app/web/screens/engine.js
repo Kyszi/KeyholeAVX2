@@ -13,10 +13,11 @@ import { page, post, redraw } from "../ui/page.js";
 import { speedFigures, speedGraphs, speedTable } from "../ui/speeds.js";
 import { coming, fitMark, gb, itemOf, making, tagsOf } from "./files.js";
 import { benchCard } from "./bench.js";
-import { connectCard } from "./connect.js";
+import { connectCard, nearLan } from "./connect.js";
 import { ownCard } from "./own.js";
 import { card, checkSummary, drawn, head } from "./parts.js";
 import { changed, scope, settingRow, settingsVersion, takes } from "./setting-row.js";
+import { freshen, tuneKey, tuneLine } from "./tune.js";
 import { updateNotice } from "./update.js";
 
 let draft = null, wide = { folder: "", why: "" }, said = "", begun = false, choosing = false, drawnFor = [];
@@ -24,6 +25,23 @@ let draft = null, wide = { folder: "", why: "" }, said = "", begun = false, choo
 export const chosenWord = () => draft?.mode ?? page.state.app?.settings.mode;
 /** The Start page again over a running engine, with Restart with these (the Settings screen's way back to it). */
 export const restartWith = () => { choosing = true; drawnFor = []; };
+/** The engine started again at once with the settings as they are now, and the choices the Start page would offer (the
+ *  mode, effort, context and folder of the settings): what the notice of changed settings and the card for other
+ *  programs offer, where nothing else is to be chosen. */
+export const restartNow = app => {
+    const s = app.settings ?? {};
+    return post("/api/app/restart", { mode: s.mode, effort: s.effort, context: s.context, folder: s.folder || page.state.folder });
+};
+/** A setting's value as the notice of changed settings says it. */
+const shown = (c, v) => v == null || v === "" ? "default" : typeof v === "boolean" ? (v ? "on" : "off")
+    : Array.isArray(v) ? (v.length ? v.map(x => (x && typeof x === "object" && x.name ? `${x.name}=${x.value}` : String(x))).join(", ") : "none")
+    : typeof v === "number" ? `${number(v)}${c.unit ? ` ${c.unit}` : ""}` : String(v);
+/** Settings changed since the engine that runs was started (the app's `stale`): which, from what to what (`changed`), and
+ *  Restart now, which takes them with the same model and mode. */
+export const changedNotice = app => el("p", { class: "notice calm", "data-name": "changed" },
+    app.changed?.length ? ["Changed since this engine started: ", app.changed.map((c, i) => [i ? "; " : "", el("b", {}, c.label), `: ${shown(c, c.from)} → ${shown(c, c.to)}`]), ". "]
+        : "Settings changed since this engine started. ",
+    el("button", { type: "button", class: "link", "data-name": "restart-now", onclick: () => restartNow(app) }, "Restart now"), " to take them.");
 let logOpen = false; // the log's last lines, folded until opened; kept open across the screen's drawings
 const running = app => ["waiting", "starting", "loading", "ready"].includes(app.phase);
 /** The contexts a mode takes, as the app says (app/settings.mjs, `contexts`). */
@@ -93,7 +111,11 @@ function shelf(app) {
     const filling = app.phase === "loading" && !app.load && app.ran?.mode === draft.mode && app.ran?.context === ctx;
     const part = filling ? Math.min(1, (Date.now() - app.since) / expected(app).ms) : 1;
     // Past 131,072 a 35B start's old keys and values take `pool` GB of the RAM locked before any expert (app/fit.mjs).
-    const gbRam = app.settings.ramGb ?? auto.ram, byRam = gbRam && file?.fit ? Math.max(0, Math.floor((gbRam - (auto.pool ?? 0)) * 1e9 / file.fit.slot)) : null;
+    const gbRam = app.settings.ramGb ?? auto.ram, bytesRam = gbRam ? (gbRam - (auto.pool ?? 0)) * 1e9 : 0;
+    // A file whose layers' experts differ is started with each kept in RAM at its own size where whole slots of this RAM
+    // do not hold the experts VRAM lacks (app/fit.mjs, `ramVars`).
+    const own = !!(gbRam && file?.fit?.sizes && auto.lacks != null && F.ramHolds(file.fit, bytesRam, false) < auto.lacks);
+    const byRam = gbRam && file?.fit ? F.ramHolds(file.fit, bytesRam, own) : null;
     const ram = Math.min(seen ? seen.ram : byRam ?? F.MODES[draft.mode]?.ram ?? F.ramExperts(24), total - low), ssd = total - low - ram; // RAM holds no more than VRAM leaves
     const row = (name, cls, n, count, word, more) => el("div", { class: "tier-row " + cls }, el("b", {}, name),
         el("div", { class: "track", "aria-hidden": "true" }, n != null && el("i", { class: "fill", style: `width: ${share(n * part)}` }), more),
@@ -105,7 +127,7 @@ function shelf(app) {
         row("RAM", "ram", ram, number(ram), seen && !seen.locked ? "not locked" : "locked"),
         row("SSD", "ssd", ssd > 0 ? ssd : null, vram ? number(ssd) : "the rest", "on the drive")),
         full && el("p", { class: "expect muted small" }, `A full context leaves ${number(full[0])} in VRAM.`),
-        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
+        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `${own ? `each expert at its own size, ${(file.fit.sizes.at(-1)[0] / 1e6).toFixed(2)} to ${(file.fit.sizes[0][0] / 1e6).toFixed(2)} MB` : `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB`}${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
 }
 
 async function check(dir) {
@@ -141,14 +163,33 @@ async function start(app) {
 }
 const again = () => { drawnFor = []; redraw.screens(); };
 
-/** No model file on this PC: where to get one. */
+/** No model file on this PC: where to get one; or the models' folder the settings name is not there (a drive not plugged
+ *  in), which the settings keep. */
 function none(app) {
-    const folder = app.models?.[0]?.folder?.replace(/[\\/][^\\/]+$/, "") || app.settings.models || "";
-    return card("No models detected", null,
-        el("p", { class: "muted" }, "Keyhole found no model file it can start in ", el("code", { class: "path", title: folder }, folder || "the models' folder"),
-            ". Download one on the Models screen, or name there the folder your model files are in."),
+    const folder = app.models?.[0]?.folder?.replace(/[\\/][^\\/]+$/, "") || app.settings.models || "", away = (app.absent ?? []).find(a => a.key === "models");
+    return card(away ? "The models' folder is not there" : "No models detected", null,
+        away ? el("p", {}, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder on the Models screen.")
+            : el("p", { class: "muted" }, "Keyhole found no model file it can start in ", el("code", { class: "path", title: folder }, folder || "the models' folder"),
+                ". Download one on the Models screen, or name there the folder your model files are in."),
         el("p", {}, el("button", { type: "button", class: "btn primary", "data-name": "go-models", onclick: () => redraw.go("models") }, "Go to Models")));
 }
+/** A log opened on this PC (app.mjs, "open-log": the engine's, the last run's, or their folder); a refusal is said by Start. */
+const openLog = async which => { const answer = await post("/api/app/open-log", { which }); if (answer.status !== 200) { said = `${answer.error}.`; again(); } };
+/** The app's last run, where it ended without closing (its host ended on a failure, the PC lost power): when, and its log
+ *  kept, with Open the log; Dismiss puts the notice away. */
+const crashNotice = app => app.crashed && el("p", { class: "notice warm", "data-name": "crashed", role: "status" },
+    el("b", {}, "Keyhole ended last time without closing"), app.crashed.since ? ` (it had started ${when(app.crashed.since)})` : "", ". ",
+    app.crashed.log ? ["Its log is kept as ", el("code", { class: "path", title: app.crashed.log }, app.crashed.log), ". ",
+        el("button", { type: "button", class: "link", "data-name": "open-last-log", onclick: () => openLog("last") }, "Open the log")] : "Its log was not kept.",
+    " ", el("button", { type: "button", class: "link", "data-name": "crash-seen", onclick: () => post("/api/app/crash-seen") }, "Dismiss"));
+/** The engine that ended by itself, or a start that could not begin: what to do where the app knows the cause
+ *  (app/engine/advice.mjs), the log's own words, and Open the log; and Windows' resets of the GPU since its start. */
+const endedNotice = app => el("p", { class: "notice bad", role: "alert", "data-name": "ended" }, el("b", {}, "The engine stopped by itself. "),
+    app.advice && [app.advice, " "], "Its log's last word: ", el("span", { class: "said-words" }, app.why), ". ",
+    el("button", { type: "button", class: "link", "data-name": "open-log", onclick: () => openLog("engine") }, "Open the log"),
+    app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]);
+/** What was wrong with the settings' file as the app read it, and where it is kept as it was (app/settings.mjs, `trouble`). */
+const troubleNotice = app => app.trouble && el("p", { class: "notice warm", "data-name": "settings-trouble", role: "status" }, app.trouble.says);
 
 /** The file to start, from those on this PC, and its mode: each mode the file has, with what it does. Another file
  *  chosen keeps the mode's name where it has that mode, else takes its mode for daily use. */
@@ -168,7 +209,8 @@ function picker(app, files, set) {
                 file.modes.map(m => el("label", { class: "mode-option" + (m.word === draft.mode ? " chosen" : "") },
                     el("input", { type: "radio", name: "start", value: m.word, checked: m.word === draft.mode }), el("span", {}, says(m)))))
             : el("div", { class: "mode-list", "data-name": "mode" }, el("p", { class: "mode-option chosen" }, el("span", {}, says(file.modes[0]))))),
-        file && lacks(app, draft.mode));
+        file && lacks(app, draft.mode),
+        file && tuneLine(app, draft.mode, again));
 }
 
 /** What a start of `word` lacks now, by the host's plan of it (app.starts; app/engine/modes.mjs): why it cannot start;
@@ -225,8 +267,8 @@ function choices(app) {
             el("div", { class: "field-row" }, el("span", {}, "Effort"), el("div", { class: "segments", role: "group", "aria-label": "Effort" },
                 F.EFFORTS.map(e => el("button", { type: "button", "data-name": "effort-" + e, "aria-pressed": String(draft.effort === e), onclick: () => set("effort", e) }, e)))),
             el("label", { class: "field-row" }, el("span", {}, "Context"), el("select", { "data-name": "context", onchange: e => set("context", Number(e.target.value)) },
-                // A context of 0 is this PC's own, until the app has read this PC and made it the setting (app.mjs, `settleDefaults`).
-                !draft.context && el("option", { value: "0", selected: true }, `${(auto.context ?? 32768) / 1024}k tokens (longest exact)`),
+                // A context of 0 is "auto": the chosen file's longest exact one on this PC, reckoned at each start (app/fit.mjs).
+                el("option", { value: "0", selected: !draft.context }, `Auto: ${(auto.context ?? 32768) / 1024}k tokens`),
                 contextsOf(app, draft.mode).map(n => el("option", { value: String(n), selected: draft.context === n },
                     `${n / 1024}k tokens` + (n === auto.context ? " (longest exact)" : n > 262144 ? " (16-bit keys, old ones in RAM)" : n > 131072 ? " (16-bit keys)" : ""))))),
             el("p", { class: "hint-line muted small" }, `${F.effort(draft.effort, ctx)}. ${F.context(ctx, draft.effort, draft.mode)}.`),
@@ -271,7 +313,7 @@ export function answered(app) {
 export function drawEngine(root) {
     const st = page.state, app = st.app, s = st.status, c = s.counts ?? {}, settings = app.settings;
     draft ??= { mode: settings.mode, effort: settings.effort, context: settings.context, folder: settings.folder || st.folder };
-    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // this PC's context, once the app has settled it
+    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // a context set since the page opened
     // A mode whose file is not on this PC gives way to the first file there, in its mode for daily use.
     const files = onPc(app);
     if (files?.length && !files.some(f => f.modes.some(m => m.word === draft.mode))) draft = { ...draft, mode: daily(files[0]) };
@@ -286,9 +328,10 @@ export function drawEngine(root) {
     // typed in, would be taken away by a drawing: while one of the screen's fields has the focus, only a change of the
     // first kind draws it.
     const chosen = [app.phase, JSON.stringify(draft), wide.why, said, choosing, app.why, app.holder, JSON.stringify(app.load), app.modes?.length, JSON.stringify(app.loads), JSON.stringify(app.checks),
-        JSON.stringify(settings), app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench)].join("|");
+        JSON.stringify(settings), JSON.stringify(app.absent), JSON.stringify(app.trouble), JSON.stringify(app.crashed), app.advice, app.stale, settingsVersion(), JSON.stringify(app.mcp), JSON.stringify(app.reset), JSON.stringify(app.fits), JSON.stringify(app.update), JSON.stringify(app.own), JSON.stringify(app.bench), tuneKey(app), st.status?.served?.tune, st.busy].join("|");
     const moving = [JSON.stringify(s), JSON.stringify(app.models), JSON.stringify(app.starts), JSON.stringify(app.make), JSON.stringify(app.tail), JSON.stringify(app.usage), JSON.stringify(app.hw), JSON.stringify(app.pc), st.chat.items.length, loading && Math.floor(Date.now() / 1000)].join("|");
     const typing = root.contains(document.activeElement) && document.activeElement.matches("select, textarea, input:not([type=checkbox], [type=button])");
+    freshen(app); // a tune's progress, in place (screens/tune.js)
     if (root.dataset.screen === "engine" && chosen === drawnFor[0] && (moving === drawnFor[1] || typing)) return; // drawn already, and the screen is still this one
     [drawnFor, root.dataset.screen] = [[chosen, moving], "engine"];
     if (!running(app) || choosing) {
@@ -296,11 +339,13 @@ export function drawEngine(root) {
         return drawn(root,
             head(running(app) ? "Restart with other choices" : "Start the engine", firstRun && files?.length ? lede(app) : null),
             updateNotice(app),
-            app.phase === "ended" && el("p", { class: "notice bad", role: "alert" }, el("b", {}, "The engine stopped by itself. "), "Its log's last word: ", el("span", { class: "said-words" }, app.why), ".",
-                app.reset?.when === "end" && app.reset.list.length > 0 && [el("br"), el("b", {}, "Windows reset the GPU: "), resetWords(app.reset.list), "."]),
+            crashNotice(app),
+            troubleNotice(app),
+            app.phase === "ended" && endedNotice(app),
             choices(app),
             ownCard(app, draft, again, running(app)),
             benchCard(app, running(app), again),
+            !running(app) && files?.length > 0 && connectCard({ url: `http://127.0.0.1:${app.settings?.port ?? 8080}`, id: fileOf(app, draft.mode)?.id ?? "", ctx: ctxOf(app, draft.mode, draft.context), lan: nearLan(app) }, again, app, () => restartNow(app)),
             el("div", { class: "grid start" }, files?.length > 0 && shelf(app),
                 card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files"))));
     }
@@ -314,7 +359,7 @@ export function drawEngine(root) {
         updateNotice(app),
         app.phase === "waiting" && el("p", { class: "notice warm" }, el("b", {}, "Waiting for the rig: "), el("span", { class: "said-words" }, app.holder), ". Two engines do not fit in this PC's memory."),
         app.reset?.when === "start" && app.reset.list.length > 0 && el("p", { class: "notice warm" }, el("b", {}, "Windows reset the GPU before this start: "), resetWords(app.reset.list), ". The engine's log has a line for each."),
-        app.stale && el("p", { class: "notice calm" }, "Settings changed since this engine started: they are taken at a restart. ", el("button", { type: "button", class: "link", onclick: () => { choosing = true; again(); } }, "Restart with them")),
+        app.stale && changedNotice(app),
         loading && shelf(app),
         ready && el("div", { class: "kpis" },
             el("div", { class: "kpi" }, el("span", {}, "Writing, this session"), el("b", { class: "num" }, c.session ? c.session.toFixed(1) : "–"),
@@ -334,9 +379,11 @@ export function drawEngine(root) {
             (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
             parts.length > 0 && card("This PC", null, partsList(parts))),
         ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
-        ready && connectCard(s.served, again),
+        ready && connectCard(s.served, again, app, () => restartNow(app)),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },
-            el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them")),
+            el("summary", {}, el("h2", {}, "The log, last lines"), el("span", { class: "card-note" }, "counts and seconds, as the engine writes them"),
+                el("button", { type: "button", class: "link small", "data-name": "open-logs", title: "The folder of the engine's and the app's logs, the engine's selected",
+                    onclick: e => { e.preventDefault(); e.stopPropagation(); openLog("logs"); } }, "Open the logs")),
             el("pre", { class: "log-tail" }, app.tail.slice(-10).join("\n"))));
 }

@@ -36,7 +36,7 @@
 //! cache is in use again (`KvRam::taken_back_past`): the blocks are where they were, and so are the bits.
 //! Taking back first puts the engine where its context starts again (`reset`, which takes the cache out of use).
 
-use super::keep::Checkpoint;
+use super::keep::{goes_on_from, Checkpoint};
 use super::*;
 
 /// A context parked in RAM (`Qwen4::park`).
@@ -57,9 +57,11 @@ pub struct Parked {
 }
 
 impl Parked {
-    /// Where a prompt that shares `n` of its tokens would be read from once it is taken back (`Qwen4::reach`).
-    pub fn reach(&self, n: usize) -> usize {
-        keep::reach(self.pos, self.checkpoints.iter().map(|c| c.0), n)
+    /// Where it would go on from, taken back, for a prompt that shares its first `shared` tokens (`goes_on_from`). Parked
+    /// for a prompt that kept a part of it, it left the checkpoints of that part with the context (`Qwen4::park`): a
+    /// prompt that shares no more than that part is read whole with it, however many tokens they share.
+    pub fn goes_on_from(&self, shared: usize) -> usize {
+        goes_on_from(self.checkpoints.iter().map(|c| c.0), self.pos, shared)
     }
 }
 
@@ -79,12 +81,17 @@ pub(super) fn refused(turned: bool, no_wait: bool) -> Option<&'static str> {
     }
 }
 
-/// Copies `n` bytes on the CPU pool's threads. A park copied on one thread, into memory whose every 4 KB page it touched
-/// first, at 1.7 GB/s: 0.3 s before the next conversation's first token.
+/// Copies `n` bytes, off Windows on the CPU pool's threads: on a Ryzen 9 5950X under Linux a park copied on one thread,
+/// into memory whose every 4 KB page it touched first, at 1.7 GB/s, and took 0.41 s for 0.13 on the pool. On Windows one
+/// thread copies: on the reference PC the pool took a third off the switches and the reads right after them lost as much
+/// again (results/park.md).
 ///
 /// # Safety
 /// As `std::ptr::copy_nonoverlapping`: `n` bytes to read at `from` and to write at `to`, apart.
 unsafe fn copy(from: *const u8, to: *mut u8, n: usize) {
+    if cfg!(windows) {
+        return unsafe { std::ptr::copy_nonoverlapping(from, to, n) };
+    }
     const PIECE: usize = 2 << 20;
     let (from, to) = (from as usize, to as usize);
     crate::cpu::run(n.div_ceil(PIECE), &|i| {

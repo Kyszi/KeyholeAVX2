@@ -113,6 +113,27 @@ pub fn q8() -> String {
 // thread reads one word of codes and one of scales, and VRAM holds no more bytes than the file
 // (unlike scales widened to f32, or blocks padded to 20 bytes: 11%).
 
+/// A kernel of arithmetic alone, 268 million fused multiply-adds in `CLOCK_GROUPS` workgroups: its time says at
+/// which clock the card runs at that moment (KEYHOLE_JOBS, `kbench card`). It writes next to nothing.
+pub const CLOCK: &str = r#"
+@group(0) @binding(0) var<storage, read_write> out: array<f32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let s = f32(id.x) * 1e-9;
+    var a = vec4<f32>(s, s + 0.1, s + 0.2, s + 0.3);
+    var b = vec4<f32>(s + 0.4, s + 0.5, s + 0.6, s + 0.7);
+    for (var i = 0u; i < 256u; i++) {
+        a = fma(a, vec4<f32>(0.9999), vec4<f32>(0.0001));
+        b = fma(b, vec4<f32>(0.9999), vec4<f32>(0.0001));
+    }
+    if (a.x + a.y + a.z + a.w + b.x + b.y + b.z + b.w == 1234.5) {
+        out[0] = 1.0;
+    }
+}
+"#;
+pub const CLOCK_GROUPS: u32 = 2048;
+
 /// What the IQ4_NL expert kernels are told about the token. 112 bytes (`routed`); a router
 /// kernel that writes it on the GPU declares it from here.
 pub(crate) const ROUTED: &str = r#"

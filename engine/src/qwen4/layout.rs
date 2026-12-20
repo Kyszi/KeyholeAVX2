@@ -61,22 +61,28 @@ pub(super) fn below(first: usize, one: usize, own: usize) -> usize {
 /// each layer's own size where layers differ (unsloth's K-quant files: UD-Q4_K_M's 1.84, 1.90 and
 /// 2.30 MB), so that VRAM holds more of the smaller ones in the same bytes; `one` for every layer
 /// otherwise. A shared buffer holds `layers / shared` layers, in slots of one size (`deal_by_size`),
-/// so only where each size has a whole number of buffers' layers; and not with the batch's rows
-/// lent (`lent`, KEYHOLE_LEND), whose holes are slots of `one`. KEYHOLE_SLOTS=0: `one` for every
-/// layer, as before (to compare). The kernels step from an expert to the next by its layer's slot
-/// (quants.rs `kexperts`).
+/// so each size must have a whole number of buffers' layers: where a size has layers over (the
+/// files whose packings change from layer to layer as a search placed them: ISTA-DASLab's), its
+/// last ones take the slots of the next size up, which leaves the sizes above whole too. Not with
+/// the batch's rows lent (`lent`, KEYHOLE_LEND), whose holes are slots of `one`. KEYHOLE_SLOTS=0:
+/// `one` for every layer, as before (to compare). The kernels step from an expert to the next by
+/// its layer's slot (quants.rs `kexperts`).
 pub(super) fn slot_sizes(own: &[usize], one: usize, shared: usize, lent: bool) -> Vec<usize> {
     let off = std::env::var_os("KEYHOLE_SLOTS").is_some_and(|v| v == "0");
     let layers = own.len();
     let per = if shared > 0 && layers % shared == 0 { layers / shared } else { 0 };
-    let whole = per > 0 && own.iter().all(|&size| own.iter().filter(|&&other| other == size).count() % per == 0);
-    match !off && !lent && whole && own.iter().any(|&size| size != one) {
-        true => {
-            assert!(own.iter().all(|&size| size <= one && size % 16 == 0), "a layer's expert larger than the largest, or not of whole vec4");
-            own.to_vec()
-        }
-        false => vec![one; layers],
+    if off || lent || per == 0 || own.iter().all(|&size| size == one) {
+        return vec![one; layers];
     }
+    assert!(own.iter().all(|&size| size <= one && size % 16 == 0), "a layer's expert larger than the largest, or not of whole vec4");
+    let mut ones = own.to_vec();
+    let mut sizes = own.to_vec();
+    (sizes.sort(), sizes.dedup());
+    for pair in sizes.windows(2) {
+        let class: Vec<usize> = (0..layers).filter(|&l| ones[l] == pair[0]).collect();
+        class.iter().rev().take(class.len() % per).for_each(|&l| ones[l] = pair[1]);
+    }
+    ones
 }
 
 /// The shared buffers' layers where their slots differ in size (`slot_sizes`): each buffer gets

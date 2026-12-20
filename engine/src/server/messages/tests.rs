@@ -47,20 +47,61 @@ fn where_the_start_ends() {
     assert_eq!(ends(&format!(r#"{}, "output_config": {{"effort": "medium"}}"#, ask("Read a."))).0, 0);
 }
 
-/// A refused request's message goes to the client and may quote the request (here a call's arguments, which are
-/// not a JSON object); the log's words for it are a kind and counts alone.
+/// A refused request's message goes to the client and may quote the request (here a message's role); the log's words
+/// for it are a kind and counts alone.
 #[test]
 fn the_log_holds_no_text_of_a_refused_request() {
     let (tok, _) = bytes_and_tags();
-    let body = Json::parse(r#"{"messages": [{"role": "user", "content": "Go."}, {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "Write", "input": "private file text"}]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}]}"#).unwrap();
+    let body = Json::parse(r#"{"messages": [{"role": "user", "content": "Go."}, {"role": "private role text", "content": "ok"}]}"#).unwrap();
     let Err(message) = prompt(&tok, Format::Qwen, &body, &mut |_: &[u32], _: &Message| None) else { panic!("the request is rendered") };
-    assert!(message.contains("private file text"), "{message}");
+    assert!(message.contains("private role text"), "{message}");
     assert_eq!(Refused::Conversation { messages: 3 }.line(), "its conversation of 3 messages is not one the server renders");
     assert_eq!(Refused::Body { bytes: 12 }.line(), "its body of 12 bytes is not a request");
     assert_eq!(Refused::Context { prompt: 9000, asked: Some(4000), ctx: 8192 }.line(), "its prompt of 9000 tokens and the 4000 it asks for do not fit a context of 8192");
     assert_eq!(Refused::Context { prompt: 9000, asked: None, ctx: 8192 }.line(), "its prompt of 9000 tokens does not fit a context of 8192");
     assert_eq!(Refused::Pictures { pictures: 2 }.line(), "its 2 pictures could not be seen");
+}
+
+/// A call whose arguments are no JSON object: a call the reply's limit cut (the server's own finish_reason "length"),
+/// sent back as it was written, or arguments a client keeps as the string "". Where the server no longer holds that
+/// turn (after the engine's start, or once another conversation took the context), the template renders it, as a call
+/// with no parameters: both models' templates render arguments of "" so. Every later request of such a conversation
+/// was refused with 400, since a client sends it whole each time.
+#[test]
+fn a_call_whose_arguments_are_no_object_is_rendered() {
+    let (tok, vocab) = bytes_and_tags();
+    for format in [Format::Qwen, Format::Templated(qwen::Template::Qwen4)] {
+        let rendered = |arguments: &str| {
+            let body = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "Ping it."}}, {{"role": "assistant", "content": null, "tool_calls": [{{"id": "c1", "type": "function", "function": {{"name": "ping", "arguments": {}}}}}]}},
+                {{"role": "tool", "tool_call_id": "c1", "content": "pong"}}], "tools": [{{"type": "function", "function": {{"name": "ping", "description": "ping", "parameters": {{"type": "object", "properties": {{}}}}}}}}], "max_tokens": 8}}"#, Json::from(arguments))).unwrap();
+            super::super::prompt(&tok, format, &body, &mut |_: &[u32], _: &Message| None, 0).map(|r| crate::gguf::text(&vocab, &r.0))
+        };
+        let none = rendered("{}").unwrap();
+        assert!(none.contains("<function=ping>\n</function>\n</tool_call>"), "{format:?}: {none}");
+        for arguments in ["", "  ", r#"{"path": "a.md", "content": "half a fi"#, "[1, 2]", "7", "null", r#""text""#] {
+            assert_eq!(rendered(arguments).as_deref(), Ok(none.as_str()), "{format:?}, arguments {arguments:?}");
+        }
+    }
+}
+
+/// A conversation of more text than a prompt of the context could hold (its tokens times the vocabulary's longest) is
+/// refused before that text is tokenized, in the words on which Claude Code shortens a conversation; one within the
+/// bound is rendered to the tokens it was. Tokenizing takes RAM as the text it is given: counting 10 MB of digits took
+/// 0.5 GB, and a body may hold 512 MB.
+#[test]
+fn text_past_what_the_context_holds_is_not_tokenized() {
+    let (mut tok, _) = bytes_and_tags();
+    let body = |n: usize| Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": "{}"}}]}}"#, "7".repeat(n))).unwrap();
+    let render = |tok: &Tokenizer, n: usize| prompt(tok, Format::Qwen, &body(n), &mut |_: &[u32], _: &Message| None).map(|(p, _)| p);
+    let whole = render(&tok, 5000).unwrap();
+    tok.bound(1000);
+    let (most, longest) = tok.most_text();
+    assert_eq!((most, longest), (16_000, 16), "the longest token here is <|vision_start|>");
+    assert_eq!(render(&tok, 5000), Ok(whole), "within the bound: the same tokens");
+    let refused = render(&tok, most).unwrap_err();
+    assert!(refused.starts_with("prompt is too long: its text of ") && refused.ends_with(" bytes is more than a context of 1000 tokens holds, at 16 bytes a token at most"), "{refused}");
+    assert_eq!(super::super::request::unrendered(&refused, 1, 1000).line(), "its text is more than a context of 1000 tokens holds, and was not tokenized");
+    assert_eq!(super::super::request::unrendered("System message must be at the beginning.", 2, 1000), Refused::Conversation { messages: 2 });
 }
 
 #[test]
@@ -128,9 +169,13 @@ fn a_picture_the_server_sees_is_its_tokens() {
                                                   {{"type": "text", "text": "And now?"}}]}}]}}"#)).unwrap();
     let eyes = Eyes::new(Default::default(), 1024);
     let mut body = request(DOT);
-    let looks = look(Some(&eyes), &mut body).unwrap();
-    assert_eq!(looks.iter().map(|l| (l.grid, l.pixels.as_ref().map(|p| (p.0, p.1)))).collect::<Vec<_>>(), [([3, 3], Some((96, 96))); 2]); // held at the encoder's size
+    let looks = look(Some(&eyes), &mut body, &|| false).unwrap();
+    // Held at the encoder's size, and decoded once: the second copy of the same picture takes the first's grid, and
+    // carries no pixels for the encoder (each copy was decoded, resized and encoded before).
+    assert_eq!(looks.iter().map(|l| (l.grid, l.pixels.as_ref().map(|p| (p.0, p.1)))).collect::<Vec<_>>(), [([3, 3], Some((96, 96))), ([3, 3], None)]);
     assert_eq!(looks[0].hash, looks[1].hash);
+    // A client gone before the first decode: no picture is decoded, and the request is not looked at further.
+    assert_eq!(look(Some(&eyes), &mut request(DOT), &|| true).err(), Some(super::super::pictures::Unlooked::Gone));
     let (text, picture) = (render(&body), format!("<|vision_start|>{}<|vision_end|>", "<|image_pad|>".repeat(9)));
     assert!(text.contains(&format!("<|im_start|>user\n{picture}What is this?<|im_end|>")), "{text}");
     assert!(text.contains(&format!("\n<tool_response>\n{picture}\n</tool_response><|im_end|>\n<|im_start|>user\nAnd now?<|im_end|>")), "{text}");
@@ -141,17 +186,17 @@ fn a_picture_the_server_sees_is_its_tokens() {
     assert!(places(&ids, tok.special("<|image_pad|>"), &looks[..1]).is_err(), "a prompt with a picture more than the request's is not run");
     // A picture the server has rows of is not decoded again.
     let kept = Eyes { seen: vec![(looks[0].hash, crate::qwen4::Picture { at: 0, nx: 3, ny: 3, rows: Default::default() })], ..eyes };
-    assert!(look(Some(&kept), &mut request(DOT)).unwrap().iter().all(|l| l.grid == [3, 3] && l.pixels.is_none()));
+    assert!(look(Some(&kept), &mut request(DOT), &|| false).unwrap().iter().all(|l| l.grid == [3, 3] && l.pixels.is_none()));
     // One that cannot be read is said in a line, and without the vision part every picture is, as before.
     let mut bad = request("AAAA");
-    assert!(look(Some(&kept), &mut bad).unwrap().is_empty());
+    assert!(look(Some(&kept), &mut bad, &|| false).unwrap().is_empty());
     assert_eq!(render(&bad).matches("[a picture was here; it could not be read]").count(), 2);
     let mut blind = request(DOT);
-    assert!(look(None, &mut blind).unwrap().is_empty());
+    assert!(look(None, &mut blind, &|| false).unwrap().is_empty());
     assert!(render(&blind).matches("[a picture was here; this engine cannot see pictures yet]").count() == 2 && !render(&blind).contains("<|image_pad|>"));
     // Through chat completions: a data URL.
     let mut chat = Json::parse(&format!(r#"{{"messages": [{{"role": "user", "content": [{{"type": "text", "text": "Look: "}}, {{"type": "image_url", "image_url": {{"url": "data:image/png;base64,{DOT}"}}}}, {{"type": "text", "text": " What is this?"}}]}}]}}"#)).unwrap();
-    assert_eq!(look(Some(&kept), &mut chat).unwrap().len(), 1);
+    assert_eq!(look(Some(&kept), &mut chat, &|| false).unwrap().len(), 1);
     let ids = super::super::prompt(&tok, Format::Qwen, &chat, &mut |_: &[u32], _: &Message| None, 0).unwrap().0;
     assert!(crate::gguf::text(&vocab, &ids).contains(&format!("<|im_start|>user\nLook: {picture} What is this?<|im_end|>")));
 
@@ -330,8 +375,8 @@ fn reply_as_a_stream() {
 fn reply_whole() {
     let calls = vec![Call { name: "Read".into(), arguments: r#"{"file_path":"a"}"#.into() }, Call { name: "Read".into(), arguments: "{bad".into() }];
     let answer = Answer { reasoning: "Read it.".into(), content: String::new(), calls };
-    let want = r#"[{"type":"thinking","thinking":"Read it.","signature":"keyhole"},{"type":"tool_use","id":"toolu_3_0","name":"Read","input":{"file_path":"a"}},{"type":"tool_use","id":"toolu_3_1","name":"Read","input":"{bad"}]"#;
-    assert_eq!(content(&answer, 3).to_string(), want);
+    let want = r#"[{"type":"thinking","thinking":"Read it.","signature":"keyhole"},{"type":"tool_use","id":"toolu_00c0ffee_3_0","name":"Read","input":{"file_path":"a"}},{"type":"tool_use","id":"toolu_00c0ffee_3_1","name":"Read","input":"{bad"}]"#;
+    assert_eq!(content(&answer, 0xc0ffee, 3).to_string(), want);
 }
 
 /// A tokenizer without a model: a token for every byte, and Qwen's special tokens.
@@ -985,7 +1030,7 @@ fn short_forms() {
                      {{"role": "assistant", "content": [{{"type": "tool_use", "id": "u", "name": "Read", "input": {{"file_path": "shot.png"}}}}]}},
                      {{"role": "user", "content": [{{"type": "tool_result", "tool_use_id": "u", "content": [{image}]}}]}}]}}"#)).unwrap();
     let eyes = Eyes::new(Default::default(), 1024);
-    let looks = look(Some(&eyes), &mut body).unwrap();
+    let looks = look(Some(&eyes), &mut body, &|| false).unwrap();
     let (ids, _, cut) = super::prompt(&tok, Format::Qwen, &body, &mut *none, 1).unwrap();
     assert_eq!((looks.len(), &cut.unseen[..]), (3, &[1][..]));
     let t = crate::gguf::text(&vocab, &ids);

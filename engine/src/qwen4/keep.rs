@@ -74,11 +74,6 @@ pub enum Stay {
 /// The kinds of `Stay`.
 pub(super) const STAYS: usize = 3;
 
-/// The position `Qwen4::rewind` goes back to for `to`, in a sequence at `pos` with checkpoints at `at`, in order.
-pub(super) fn reach(pos: usize, at: impl DoubleEndedIterator<Item = usize>, to: usize) -> usize {
-    if to >= pos { pos } else { at.rev().find(|&p| p <= to).unwrap_or(0) }
-}
-
 /// Whether the head's layer keeps the indexer's raw keys in a ring as the model's attention
 /// layers do (k::raw_ring: the positions of a run and a block more), where it filed every
 /// position's: 512 bytes a position of the context, 134 MB at 262,144, for a key read once, when
@@ -89,7 +84,22 @@ pub(super) fn head_ring() -> bool {
     *ON.get_or_init(|| std::env::var_os("KEYHOLE_HEAD_RING").is_none_or(|v| v != "0"))
 }
 
+/// Where a sequence of `end` positions goes on from for a prompt that shares its first `shared` tokens, as `rewind` finds
+/// it: from its end where the prompt goes on there, else from the latest of its checkpoints (`at`, in order) at or before
+/// the place where the two part; 0 with none there: the prompt is read whole.
+pub(super) fn goes_on_from(mut at: impl DoubleEndedIterator<Item = usize>, end: usize, shared: usize) -> usize {
+    if shared >= end {
+        return end;
+    }
+    at.rfind(|&pos| pos <= shared).unwrap_or(0)
+}
+
 impl Qwen4 {
+    /// Where the context would go on from for a prompt that shares its first `shared` tokens: what `rewind` would return.
+    pub fn goes_on_from(&self, shared: usize) -> usize {
+        goes_on_from(self.checkpoints.iter().map(|c| c.pos), if self.broken { usize::MAX } else { self.pos }, shared)
+    }
+
     /// Forgets the context: the next token is at position 0, and the state is zero.
     pub fn reset(&mut self) {
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
@@ -186,11 +196,6 @@ impl Qwen4 {
     pub fn pin(&mut self, stay: Stay) {
         self.keep(0);
         self.pinned[stay as usize] = self.checkpoints.last().map(|c| c.pos).filter(|&pos| pos == self.pos);
-    }
-
-    /// Where `rewind(pos)` would go back to, changing nothing.
-    pub fn reach(&self, pos: usize) -> usize {
-        reach(self.pos, self.checkpoints.iter().map(|c| c.pos), pos)
     }
 
     /// Goes back to position `pos`, or before it, and returns where the next token now is;
@@ -319,20 +324,13 @@ impl Qwen4 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_rewind_reaches_the_latest_checkpoint_at_or_before() {
-        let at = |to| reach(5000, [13, 1579, 4096].into_iter(), to);
-        assert_eq!([at(5000), at(6000), at(4999), at(4096), at(1600), at(1579), at(1578), at(12)], [5000, 5000, 4096, 4096, 1579, 1579, 13, 0]);
-        assert_eq!(reach(5000, std::iter::empty(), 1579), 0);
-    }
-
     /// `Back::reset` resets `back`'s event only once the copies of the call before have set it: the
     /// first call's copies out of VRAM still on the copy engine (a copy of 256 MiB, some
     /// milliseconds) when the next call resets the event, the event is not set once they are done.
     /// Reset at once, the copy engine's set after it would say that the next call's copies are there.
     #[test]
     fn backs_event_is_reset_after_the_copies_before_have_set_it() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let Some(dma) = gpu.dma.as_ref() else { return }; // no copy engine: the copies out run on wgpu's queue, in order
         let bytes = 256 << 20;
         let (Some((a, from, a_memory)), Some((b, to, b_memory))) = (gpu.vram_raw(bytes), gpu.vram_raw(bytes)) else { return };

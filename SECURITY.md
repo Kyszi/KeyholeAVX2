@@ -6,11 +6,23 @@ can do and how they ask.
 
 ## What listens where
 
-- **`engine serve` listens on 127.0.0.1 only**, port 8080 unless `--port` says another
-  (`engine/src/cli/serve.rs`, where the listener is bound; `engine/src/server.rs`). Nothing outside the PC
-  can reach it unless you forward the port yourself.
-- **It has no authentication.** Any API key is accepted, and any program running on the same PC can
-  send it requests. A request's body may be at most 512 MB (`engine/src/server/http.rs`, `MAX_BODY`).
+- **`engine serve` listens on 127.0.0.1 only**, port 8080 unless `--port` says another, unless you let
+  the network's other devices in (next but one; `engine/src/cli/serve.rs`, where the listener is bound;
+  `engine/src/server.rs`). Nothing outside the PC can reach it then unless you forward the port yourself.
+- **On the PC itself it has no authentication.** Any API key is accepted, and any program running on the same
+  PC can send it requests. A request's body may be at most 512 MB (`engine/src/server/http.rs`, `MAX_BODY`).
+- **Other devices need a key**, and reach it only where you turned that on: the app's setting "Other
+  devices on the network", `keyhole-cli serve --lan`, or `KEYHOLE_LAN_KEY`. The app's setting lets them
+  in on the addresses of a home or office network alone, as they change, not on a VPN's or a virtual
+  machine's (`app/engine/lan.mjs`; a connection to another address of the PC is closed unread,
+  `engine/src/server/door.rs`); `keyhole-cli serve --lan` and `KEYHOLE_LAN_KEY` alone let them in on every
+  address of the PC, unless `KEYHOLE_LAN_AT` names some. A request that does not come from the PC itself gets 401 unless it
+  carries the key (`engine/src/server/http.rs`, `refused`); its body is read and dropped, not held. The
+  app and `keyhole-cli` make the key from 24 random bytes and keep it in the app's settings file, in
+  plain text; the engine takes none shorter than 16 characters, and its log never holds it. The
+  connection is plain HTTP: whoever can read the network's traffic can read the key and the
+  conversations. A key lets a device use the model, as any program on the PC can; the server runs no
+  tools and reads no files for it.
 - **It refuses web pages.** A page open in a browser on the same PC can send to 127.0.0.1 too.
   Before this was closed, such a page could make the model write (it could not read the reply, but
   it took the model and the kept context from the program using them), and under a name made to
@@ -70,7 +82,7 @@ search and fetch" and "A tool that writes a file", their "Not tested").
   `.claude` by any of their names (Windows' short names `GIT~1` and `CLAUDE~1`, a stream such as
   `.git::$INDEX_ALLOCATION`, a junction that leads there). Creating never overwrites a file from before the session (a file that the tool itself
   wrote in this session is written anew), and a replace that would drop more than half of a file is
-  refused and asked about.
+  refused and asked about. The content of a refused call is kept for a file of its name alone.
 - **`mcp__web__search`** sends the query to DuckDuckGo's HTML page and returns 8 results.
 - **`mcp__web__fetch`** fetches a page by `http` or `https` and returns it as text, 6,000 characters
   a call, marked as untrusted. It fetches nothing on this PC or its network: not an address written
@@ -83,11 +95,11 @@ search and fetch" and "A tool that writes a file", their "Not tested").
   reads the web, or remove the `web` server from `code-mcp.json`.
 - **The status line**: `code.sh` gives Claude Code the `statusLine` of your
   `~/.claude/settings.json`, if it has one; that is your own script, run by Claude Code.
-- **An MCP server of your own** (`KEYHOLE_MCP=NAME`, which the app sets from its setting): `code.sh`
-  adds `node app/mcp.mjs serve NAME`, a client of the stdio server NAME of `~/.claude.json`,
-  started with that entry's command, arguments and env. Its tools do whatever that server does.
-  Claude Code asks by its own rules; allowing `call_tool` of a large server for the session allows
-  every tool behind it.
+- **MCP servers of your own** (`KEYHOLE_MCP=NAME,NAME`, which the app sets from its setting): `code.sh`
+  adds `node app/mcp.mjs serve NAME` for each, a client of the server NAME of `~/.claude.json` or of
+  the app's own list, started with that entry's command, arguments and variables, or reached at its
+  address with its headers. Their tools do whatever those servers do. Claude Code asks by its own
+  rules; allowing `call_tool` of a large server for the session allows every tool behind it.
 
 ## The chat window
 
@@ -108,15 +120,29 @@ folder it is started in. What follows is that file's own rules (its header, and 
   (whose pictures it also shows) and, for a project's own server, `http://localhost`.
 - **What the model may do, and what you are asked first:**
   - reading (Read, Glob, Grep) inside the working folder is free; outside it, or through a link that
-    leads out, it is asked, and an answer for the session allows that folder;
+    leads out, it is asked with the whole path and where a link on the way leads, and an answer for the
+    session allows that folder, which its button names whole; no such answer is offered where the folder,
+    by its name or where a link leads, is a wide one (below: your home folder or one that holds it, a
+    drive, Windows' and programs' folders, where programs keep their settings), so that one click cannot
+    free the home folder, `~/.ssh` with it;
+  - a skill (`.claude/skills/NAME/SKILL.md`) is sent to the model without a question: by `/NAME`, by its
+    name in a message, or by the tool Skill. One of the working folder is read only where its `SKILL.md`,
+    links followed, lies inside that folder's `.claude/skills`; one that leads elsewhere is passed over,
+    so a repository cannot have a file outside it read unasked through a skill. Your own skills
+    (`~/.claude/skills`) and your Claude Code plugins' may be links;
   - writing (Write, Edit) inside the folder is asked once a session; outside it, through a link out,
     or in `.git` or `.claude` by any of their names, never, whatever was allowed;
   - every shell command is shown and asked; an answer for the session allows that exact text; a
     project's dev server started from the preview pane is shown and asked too, with every script of
     its package that the start runs, and runs only while the package says what was shown;
-  - every call of a tool of the MCP server the settings name is shown (the server, the tool, the
-    arguments) and asked; an answer for the session allows that exact call; the search of its
-    tools and their descriptions call nothing and are free;
+  - every call of a tool of an MCP server switched on in the settings is shown (the server, the
+    tool, the arguments) and asked; an answer for the session allows that exact call, one "in this
+    chat" that tool with any arguments in that conversation, one "always" that tool until its
+    server's row in the settings asks again; none allows another tool of the server, a tool reached
+    through the search across servers being asked by its own name; the search of their tools and
+    their descriptions call nothing and are free. A key of a server (the value of a variable or a
+    header) goes to that server alone: the page, the host's log and the model never see it, and a
+    web server's redirect to another origin is not followed;
   - a fetch from the web is asked once a site; no address of this PC or its network is fetched,
     written as such or by a name that leads there, and no site on the port of the engine, the host
     or the preview; a web search is free;
@@ -134,7 +160,11 @@ folder it is started in. What follows is that file's own rules (its header, and 
     pane, and while **Network** is off the browser's requests beyond this PC go to a proxy that is
     not there; a page that has gone to another address is not shown to the model;
   - in a folder that is your home folder, holds it, is a whole drive, belongs to Windows or to
-    installed programs, or holds Keyhole itself, every read and every write is asked, one at a time;
+    installed programs, holds Keyhole itself, or is where programs keep their settings or holds such a
+    folder (`%APPDATA%`, `%LOCALAPPDATA%` but its folder of temporary files, Keyhole's own folder of
+    them; `~/.config` and `~/.local/share` on Linux), every read and every write is asked, one at a time:
+    a file there can run later, or be a setting a program obeys at its next start (Keyhole's
+    `settings.json` says whether you are asked);
   - the page has a switch that stops all asking.
 - **`git` in a work folder inside Keyhole's own folder** finds no repository unless that folder has
   one of its own: the host sets `GIT_CEILING_DIRECTORIES` to Keyhole's folder for the commands it
@@ -176,11 +206,11 @@ The app's own requests:
   Keyhole's own code, so a file changed on Hugging Face is refused (`docs/app.md`, "Models").
 - **The check for a newer release** (`app/host/updates.mjs`): while the setting **Check for updates**
   is on, which it is unless you turn it off, the host asks GitHub's API once a launch for the latest
-  release of `iTroy0/Keyhole`. The request is the address and the headers `User-Agent: Keyhole` and
+  release of `iTroy0/Keyhole`, on Linux for its ten newest. The request is the address and the headers `User-Agent: Keyhole` and
   `Accept: application/vnd.github+json`. A release's notes are shown as text, and only addresses
   under the repository's own releases are kept.
 - **The update in one click** (`app/host/update-install.mjs`), in a release's folder only, when you
-  click **Update**. What it trusts is GitHub's answer over HTTPS: the zip's address, its size and its
+  click **Update**. What it trusts is GitHub's answer over HTTPS: the zip's (on Linux the `.tar.gz`'s) address, its size and its
   SHA-256 all come from that one answer (the SHA-256 is the digest GitHub reckons for the file that
   was uploaded). The check of the size and the SHA-256 catches a download cut short or damaged, and
   bytes other than the ones GitHub recorded. It does not catch a zip replaced on GitHub by someone

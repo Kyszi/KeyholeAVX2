@@ -1,4 +1,4 @@
-# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05 and 2026-12-16; Keyhole also 2026-12-08 to 2026-12-14)
+# Keyhole and llama.cpp on the same PC, the same files and the same prompt (2026-12-05 and 2026-12-16; Keyhole also 2026-12-08 to 2026-12-18)
 
 Both engines on the reference PC (`rig.json`) in one sitting, one run each, on the two models'
 files that the app offers first: Qwen4-35B-A3B's UD-IQ4_XS (unsloth's, 32 GB) and
@@ -59,7 +59,11 @@ prompt, with its drafting head, the better of two runs; its pieces follow a warm
 
 The Keyhole 0.1.15 section has no 1,354-token prompt read of these files, so the prompt has no ratio here. The long reads of
 UD-Q4_K_XL, UD-Q5_K_M and UD-Q6_K_XL were not run this time; UD-IQ4_XS's took 508 s, and its placement was the prompt's
-best at 1,354 tokens, not swept at 100,000.
+best at 1,354 tokens, not swept at 100,000. The README's table divides Keyhole 0.1.19's numbers of 2026-12-18 ("Keyhole
+0.1.19", below) by these, which ran on the AMD driver before the one 0.1.19's runs had: 274.42 / 54.98 = 5.0x, 260.51 /
+43.94 = 5.9x, 225.73 / 36.76 = 6.1x and 195.54 / 34.34 = 5.7x written, and 2.2x to 5.9x on the pieces; its long read is
+0.1.21's of 2026-12-19, 1,857.82 tok/s ([qwen-read.md](qwen-read.md#the-four-sections-of-2026-12-19-together)): 1,857.82 /
+196.76 = 9.4x (0.1.19's 1,545.37 gave 7.9x).
 
 ### Every placement
 
@@ -154,6 +158,80 @@ server writes after the 1,354-token prompt, where `llama-bench` writes from an e
 placement. The two drafted replies part from the undrafted one at the same place, the 185th character, and agree with each
 other over the 600 characters kept. Before loading the DFlash draft the server logged that the draft's memory could not be
 measured and that it fitted without it.
+
+## Keyhole 0.1.19, the release's engine (2026-12-18)
+
+The engine of the 0.1.19 release's zip (`keyhole-engine.exe`, SHA-256 `bb2491bb842ad579...`), each Qwen4-35B-A3B file
+as that release's app starts it at a context of 32,768 (UD-Q6_K_XL with 17 GB of RAM, the others 16), on the same four
+of unsloth's files and the 4-bit-experts file as "Keyhole 0.1.15" below, with its commands and inputs. Since 0.1.15 the
+engine computes the VRAM experts' products, a written token's reads and a prompt's reads in kernels of shapes chosen for
+the card's maker (its log names them: on this card gate and up in IQ4_XS `32x1g32`, down in Q4_K `16x2`, and the
+`KEYHOLE_READ_SHAPES` and `KEYHOLE_STEP_SHAPES` lists). The app's variables for these files (`app/engine/modes.mjs`,
+which "Measure this PC", `app/bench.mjs`, uses too) are 0.1.15's and one more, `KEYHOLE_SAMPLING=model`, which only the
+server reads: `run` writes the most likely token with or without it. The card's driver is AMD's 32.0.32031.5009
+(`Get-CimInstance Win32_VideoController`), installed by Windows on 2026-12-17; 0.1.15's runs and llama.cpp's of
+2026-12-16 ran on 32.0.32029.2010. One run a cell, the writing twice, in rig jobs of up to four runs (a job a file for
+the writing and the pieces, a job each for the long reads); where a file has two, both are given in the order run.
+
+```
+E=results/cache/release/target/release/keyhole-engine.exe     # the 0.1.19 zip's engine
+H=$MAIN/models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf
+ENV="KEYHOLE_SPARE_GB=0.6 KEYHOLE_SAMPLING=model KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_PARK=2"
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $P --tokens 3000 --ctx 32768 --ram-gb R --head $H --draft 8                                  # writing
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $C/qwen4-35b/wiki-1200.bin --tokens 32 --ctx 32768 --ram-gb R --head $H --draft 8 --batch S   # pieces of S
+env $ENV $E run MODEL $C/qwen4-35b/warm-wiki-1200.bin $C/lead/p100k.bin --tokens 2 --ctx 131072 --ram-gb R --head $H --draft 8                     # the long read
+```
+
+| File | writing, the code reply of 3,000 tokens (experts in VRAM; tokens a pass; the 1,354-token prompt read) | a tool's result in pieces of 150, 300 | the 100,000-token prompt at 131,072 |
+|---|---|---|---|
+| UD-IQ4_XS | **274.42, 274.19** tok/s (6,471, 6,479; 4.22, 4.21; 926.74, 957.57) | 869.95, 973.54 | **1,545.37** (5,817) |
+| UD-Q4_K_XL | **259.78, 260.51** (5,132, 5,126; 4.69, 4.69; 933.27, 901.79) | 867.87, 993.27 | **1,437.56** (4,601) |
+| UD-Q5_K_M | **225.33, 225.73** (4,667, 4,669; 5.57, 5.57; 800.46, 793.47) | 834.47, 963.20 | **1,338.73** (4,194) |
+| UD-Q6_K_XL | **195.54, 194.97** (4,089, 4,089; 5.20, 5.20; 672.63, 653.65) | 824.87, 970.76 | **1,323.41** (3,660) |
+| the 4-bit-experts file | | | **1,561.80** (5,360) |
+
+**Against 0.1.15's table**, below, of 2026-12-16, the faster writing run of each file and every other cell:
+
+| File | writing | pieces of 150 | pieces of 300 | the 100,000-token prompt | the reply's text |
+|---|---|---|---|---|---|
+| UD-IQ4_XS | 252.61 to 274.42, **+8.6%** | 668.73 to 869.95, +30.1% | 832.06 to 973.54, +17.0% | 1,445.45 to 1,545.37, +6.9% | 0.1.15's in the second run; the first parts from it at the 2,277th token |
+| UD-Q4_K_XL | 249.84 to 260.51, **+4.3%** | 817.92 to 867.87, +6.1% | 917.10 to 993.27, +8.3% | 1,371.54 to 1,437.56, +4.8% | 0.1.15's, the same 639 passes |
+| UD-Q5_K_M | 221.56 to 225.73, **+1.9%** | 790.28 to 834.47, +5.6% | 903.00 to 963.20, +6.7% | 1,315.23 to 1,338.73, +1.8% | another, from the 304th token (539 passes for 526) |
+| UD-Q6_K_XL | 193.72 to 195.54, **+0.9%** | 810.23 to 824.87, +1.8% | 929.20 to 970.76, +4.5% | 1,274.13 to 1,323.41, +3.9% | 0.1.15's, the same 577 passes |
+| the 4-bit-experts file | | | | 1,479.97 to 1,561.80, +5.5% | |
+
+That table compares two days. Every load of this sitting held 2.3 to 3.3% more experts in VRAM than 0.1.15's did (6,471
+for 6,306 on UD-IQ4_XS's writing, 5,817 for 5,641 on its long read), because the engine found more of the card free: a
+VRAM budget of 15.67 to 15.69 GB in every log, where 0.1.15's logs give 15.37. What else used the card on either day was
+not looked at. So 0.1.15's engine was run again in this sitting, `results/cache/release/Keyhole-0.1.15/bin/keyhole-engine.exe`
+with the same variables (it does not read `KEYHOLE_SAMPLING`), in two rig jobs of four writing runs, 0.1.15 first and
+last:
+
+| Same sitting, the code reply, in the order run | 0.1.15 | 0.1.19 | 0.1.19 | 0.1.15 | 0.1.19 against 0.1.15, the means |
+|---|---|---|---|---|---|
+| UD-IQ4_XS | 248.85 (6,475) | 269.57 (6,479) | 274.30 (6,470) | 248.84 (6,472) | **+9.3%** |
+| UD-Q5_K_M | 213.50 (4,668) | 221.53 (4,672) | 220.69 (4,672) | 214.25 (4,664) | **+3.4%** |
+
+On the same day and driver 0.1.15's engine wrote UD-IQ4_XS's reply at 248.8, 1.5% under its 252.61 of 2026-12-16 with
+169 more experts in VRAM, and UD-Q5_K_M's at 213.5 to 214.3, 3.4% under its 221.56: so the table above, day against day,
+gives 0.1.19 less than it gains here. Why 0.1.15's engine writes slower on this day was not looked into; the driver is
+one difference, what else used the card another.
+
+**The texts.** The writing is the most likely token each time. Which experts VRAM holds decides where a product is
+computed, and so its last bits ("Keyhole 0.1.15" below, on UD-Q5_K_M; the gates pin the experts in place). In this
+sitting UD-IQ4_XS's reply came out as 0.1.15's text (713 passes) in the loads with 6,472 to 6,479 experts in VRAM, 0.1.15's
+engine's included, and as a text that parts from it at the 2,277th of 3,000 tokens (711 passes) in the two loads of 0.1.19
+with 6,470 and 6,471. UD-Q5_K_M's reply was one text in all six runs, both engines' (539 passes, 5.57 tokens a pass): it
+parts at the 304th token from 0.1.15's text of 2026-12-16 (526 passes, 5.70) and from 0.1.14's (540 passes, 5.56). So on
+UD-Q5_K_M the text follows the day's load, not the release, and the other text takes more passes: a pass took 24.66 ms
+here and 25.74 ms on 2026-12-16, 4.2% less, where the reply took 1.9% less time. The UD-Q4_K_XL and UD-Q6_K_XL replies
+are 0.1.15's, token for token. The pieces' and the long reads' tokens written are 0.1.15's on every file.
+
+Not checked here: the gates on this driver with 0.1.19's engine (`CONTRIBUTING.md` gives the newer driver's hashes, which
+unsloth's files kept); drawn replies; a context of 262,144; the prompt read in a writing run against 0.1.15's (it varies by
+up to 6.7% between runs of one engine on one file here, 782.00 and 732.87 on UD-Q5_K_M); Qwen3.8-Flash-Next, whose numbers below are
+0.1.15's; llama.cpp, whose numbers above are b13358's of 2026-12-16, on the older driver. The logs and the script that
+ran them are in `results/cache/readme-0119/` (not in git).
 
 ## Keyhole 0.1.15, the release's engine (2026-12-16)
 

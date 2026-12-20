@@ -149,6 +149,10 @@ KEYHOLE_KQ_FIXTURE=$CQ/q4km/fixture.bin cargo test --release --offline --manifes
 $PYCPU -I lab/qwen4.py selfcheck                                                                       # no rig
 ```
 
+The hashes below are those of the reference PC's driver until 2026-12-17 (AMD's 32.0.32029.2010), which the records name.
+Under the next one, 32.0.32031.5009, Flash-Next's file and Qwen4-35B-A3B's 8-bit file print others, with the same picks and
+KL; [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates", has both.
+
 | gate | holds | what it proves |
 |---|---|---|
 | `verify ... --vram-gb 9 --still` | all 2,208 picks the same as the lab's f32 reference, KL about 1e-9, the hash `f6619eb5c28cdb77`, one token at a time, in runs of 2 to 8 (`--batch 2` to `8`) and as a batch (`--batch 46`) | the whole model is the lab's model, experts in three tiers; a batch and a step add every product in the same order, to the bit |
@@ -167,6 +171,7 @@ $PYCPU -I lab/qwen4.py selfcheck                                                
 | `python -I lab/shed.py $E $MFLASH $C/qwen-engine/warm-wiki-1200.bin --ctx 32768 --ram-gb 24 --no-wait 0` (for a change to the server's shed) | "all checks passed"; sheds 4,352 tokens to 2,570 and 5,280 to 3,426, the first with 2,154 read from token 416 (where the system text and the tools end), the second with 2,177 from token 1,249 | `serve --shed`: what leaves a prompt, that the prompt's start stays, and that a shed is read again from its edge, the first from the start's end (`results/client.md`, "Stale parts of a history leave the prompt") |
 | `KEYHOLE_TRACE=FILE python -I lab/start.py short $E $MFLASH $WARMQ --ctx 4096 --ram-gb 24 --vram-gb 6 --still --batch 256` (for a change to the server's checkpoints) | "all checks passed"; the second conversation's first request keeps 1,507 tokens and reads 19; from there on 816 of 816 lines of the trace the same bits as after a read from zero | a new conversation is read from where the system text and the tools end, and what it reads from there is what a read from zero computes (`results/client.md`, "The start of every conversation is read once") |
 | `KEYHOLE_TRACE=FILE python -I lab/gone.py $E $MQ4E $C4/warm-wiki-300.bin --ctx 32768 --vram-gb 9 --still` (for a change to how the server reads a prompt) | "all checks passed"; a read whose client goes 3 s in ends after 4,096 tokens, another conversation sent at once is answered in 1.69 s, and the same prompt again keeps the 4,347 tokens read and gives the reply of a whole read | a client that goes ends the read, the context keeps what was read, and a read in two parts computes what a read in one does (`results/client.md`, "A client that goes ends the prompt's read") |
+| `python -I lab/bounds.py $E $MUX $F/qwen4-35b-warm-wiki-1200.bin $MAIN/models/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf` (for a change to what the server holds of a request, or to how it renders calls and pictures sent back oddly; also with `--ctx 131072`) | no check of its own: for a build and the one before it; at 8,192 a call with arguments of `""` or cut off 200, a count of 10 MB of digits 400 holding +26 MB, 16 million zeros 400 holding +110 MB, six connections announcing 500 MB +4 MB, one picture four times "pictures new to the server: 1"; at 131,072 the count 200 with 10,485,782 tokens holding +200 MB | what a request makes the engine hold stays within its bounds, and a conversation that was refused for good is rendered (`results/client.md`, "Requests the server should not hold whole") |
 | `KEYHOLE_MMA_FROM=9 verify $MQ4E $C4/warm-wiki-300.bin $C4/iq4/model-check-prose.bin --vram-gb 9 --still --batch 46 --long 1` (for a change to `engine/src/mma.rs`; also `$MUX` with `$CQ/iq4xs`, `$MU4` with `$CQ/q4km`, `$MQ4` with `$C4/model-check-prose.bin`, Flash-Next's gate) | all 1,840 picks the same as the lab's, KL as at the default, the hashes `1d9f9214cf99d95d`, `4bfc8bdcc1a1ae7e`, `70767f1bb25a9f1b`, `49b733641abe33a2`; Flash-Next all 2,208 picks, `de6f68694a8b33ab` | every dense product and expert by expert a run of 9 positions or more has on the card's matrix units computes what the lab does (`results/qwen-read.md`, "A long piece's products on the card's matrix units"); without the units (`KEYHOLE_MMA=0`, or a device without the extension) the hashes of `--long 1` alone (`37ceb692196c63f4` on `$MQ4E`) |
 
 **A gate's hash holds for its hot set.** `--vram-gb 9` pins 3,255 experts in VRAM, and the load
@@ -257,11 +262,13 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `quants.md` | unsloth's GGUF files of Qwen4-35B-A3B (UD-IQ4_XS, UD-Q4_K_M and _XL, UD-Q5_K_M and _XL, UD-Q6_K_XL): their decoders against the lab's and the 8-bit file's weights, their gate, how far each is from the 8-bit file, their speeds against the IQ4_NL-experts file like for like, the CPU's and the by-expert kernels on them |
 | `kv-ram.md` | a long context's old keys and values in RAM (`KEYHOLE_KVRAM`): how the indexer's choices repeat, the design, its gates and its speed, and the sessions with it |
 | `custom-models.md` | other people's files of the same models (fine-tunes): the bits without `--ple` and with it, what `inspect` says of a fine-tune's files and of the published n-gram tables, the Fable-5 distill's Q4_K_M with the stock head and without, on the RX 9070 XT |
+| `swift.md` | Swift-Qwen4-35B-A3B (ukisai's fine-tune, in the catalog) against unsloth's files: its seven files' headers beside unsloth's of the same packing, what `inspect` says of the IQ4_XS files, "Measure this PC"'s runs in turn on them, and the stock drafting head on each model's own reply |
 | `park.md` | a served conversation's context parked in RAM while another is served, and taken back (`KEYHOLE_PARK`): what it copies, its bits, where it refuses, the RAM it takes, a Claude Code-style session on the RX 9070 XT |
 | `avx2.md` | the CPU's kernels with AVX2 where a processor has no AVX-512: why they give the AVX-512 kernels' bits, the gates both ways, their speed on the reference PC, and a decode tried and dropped |
 | `rx9070xt.md` | a second PC (RX 9070 XT, Ryzen 9 5900X without AVX-512): its matrix units, five GPU tests that failed on its driver and the change that makes them pass, its RAM and PCIe |
 | `linux.md` | Linux on the RX 9070 XT: the gates (every pick the lab's; a step's hash and a batch's differ there), pictures through the API and the app, the app's tests |
 | `rx9070xt-host.md` | the same PC: where a written token's CPU time went, the changes that moved commands off the critical path, and the same changes on the reference PC |
+| `linux-gpu-reset.md` | the same PC under Linux: the GPU reset when the card fills during a pass (amdgpu's eviction against a submission that waits for the CPU), the budget, room and commands made ahead that make it rarer, the gates both ways, and a day it could not be reproduced |
 | `rtx4070.md` | a third PC, the first NVIDIA card (RTX 4070 of 12 GB, Ryzen 7 9800X3D): UD-IQ4_XS's writing and reads on release 0.1.12 beside the reference PC's, where a written token's time goes on it, the unit tests, and `kbench rewrites`, whose delta rule's rewrites give other bits there |
 | `qwen.md` | Qwen3.8-Flash-Next: the numbers, stage by stage; opens with "What holds today" |
 | `qwen-quality.md` | the yardstick for Qwen3.8-Flash-Next against its control |
@@ -281,6 +288,7 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | `foresight.md` | a learned guess of a written token's misses (the picks VRAM does not hold) from h′, a token or a layer ahead, on traces of `engine run --foresight`: no gain |
 | `qwen-check.md` | a release check of main 57da17f (Flash-Next) |
 | `client.md` | Claude Code as the client: what it sends, what the server does, the real sessions |
+| `tune.md` | `keyhole-engine tune` on the RX 7900 GRE: its search and its verdict on UD-IQ4_XS (the defaults best here), the verdict's noise with the defaults against themselves and against the kernels as built, the load with a tune file, the gates |
 
 ## Archive
 

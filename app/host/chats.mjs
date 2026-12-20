@@ -53,6 +53,22 @@ function pictures(node, dir) {
     return node;
 }
 
+/** Why a conversation read from its file is not one in the form the host writes, or "": a message is a role and a list
+ *  of blocks, each with its type; an item is an object with its kind (`t`). A file that is not so (damaged, or written
+ *  by hand) is not opened, and stays as it is. */
+function misshapen(chat) {
+    const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!object(chat)) return "it holds no conversation";
+    if (!Array.isArray(chat.messages) || !Array.isArray(chat.items)) return "it has no list of messages or of items";
+    const m = chat.messages.findIndex(x => !object(x) || !["user", "assistant"].includes(x.role) || !Array.isArray(x.content) || !x.content.every(b => object(b) && typeof b.type === "string"));
+    if (m >= 0) return `its message ${m + 1} is not a role and a list of blocks`;
+    const i = chat.items.findIndex(x => !object(x) || typeof x.t !== "string");
+    if (i >= 0) return `its item ${i + 1} is not one the page shows`;
+    if (chat.undo !== undefined && !object(chat.undo)) return "its undo is not a list by call";
+    if (["title", "folder"].some(key => chat[key] !== undefined && typeof chat[key] !== "string")) return "its title or folder is not text";
+    return "";
+}
+
 /** A new conversation in `folder`: what the model is sent (`messages`), what the page shows (`items`, which a
  *  compaction leaves whole), and for each write or edit the file as it was before (`undo`), so that the person can
  *  put it back. */
@@ -71,22 +87,44 @@ export function kept(dir) {
 export function chats(h, tell) {
     const place = id => { if (!ID.test(id)) throw fail(400, "no such conversation"); return path.join(h.opts.chats, id + ".json"); };
     const picturesOf = id => place(id).replace(/\.json$/, ".pictures");
-    /** Writes the conversation at hand, unless nothing is in it yet. */
+    /** Writes the conversation at hand, unless nothing is in it yet. A write that fails (a full drive, the file held by an
+     *  antivirus or a backup program) is the page's note, once until a write succeeds again, and the log's line: the
+     *  conversation stays whole in memory and is written again at its next change, and the turn that saves it goes on and
+     *  ends as it would. Gives whether it was written. */
+    let unsaved = "";
     function save() {
         const chat = h.chat;
-        if (!chat.items.length) return;
-        chat.updated = Date.now();
-        fs.mkdirSync(h.opts.chats, { recursive: true });
-        fs.writeFileSync(place(chat.id) + ".part", written(chat, picturesOf(chat.id)));
-        fs.renameSync(place(chat.id) + ".part", place(chat.id));
+        if (!chat.items.length) return true;
+        try {
+            chat.updated = Date.now();
+            fs.mkdirSync(h.opts.chats, { recursive: true });
+            fs.writeFileSync(place(chat.id) + ".part", written(chat, picturesOf(chat.id)));
+            fs.renameSync(place(chat.id) + ".part", place(chat.id));
+        } catch (e) {
+            h.log(`chats: a conversation could not be saved (${e.code ?? e.name ?? "error"})`);
+            if (unsaved !== chat.id) {
+                unsaved = chat.id;
+                tell.note("error", `This conversation could not be saved: ${e.message}. It is kept while Keyhole is open and saved again with its next change.`);
+            }
+            return false;
+        }
+        if (unsaved === chat.id) unsaved = "";
         h.chats = [brief(chat), ...h.chats.filter(c => c.id !== chat.id)];
         tell.listed();
+        return true;
     }
-    /** A kept conversation, read. A call that was waiting or running when the host ended was not finished. */
+    /** A kept conversation, read. One whose file is not in the host's form is refused and left as it is. A call that was
+     *  waiting or running when the host ended was not finished. */
     function load(id) {
         let loaded;
-        try { loaded = JSON.parse(fs.readFileSync(place(String(id)), "utf8")); } catch (e) { throw e.status ? e : fail(404, "that conversation is gone"); }
-        if (loaded.id !== id || !Array.isArray(loaded.messages) || !Array.isArray(loaded.items)) throw fail(400, "that file is not a conversation");
+        try { loaded = JSON.parse(fs.readFileSync(place(String(id)), "utf8")); } catch (e) {
+            if (e.status) throw e;
+            if (e instanceof SyntaxError) throw fail(409, `that conversation's file is damaged and was not opened; it is kept as it is: ${place(String(id))}`);
+            throw fail(404, "that conversation is gone");
+        }
+        if (loaded?.id !== id) throw fail(400, "that file is not a conversation");
+        const wrong = misshapen(loaded);
+        if (wrong) throw fail(409, `that conversation's file is damaged (${wrong}) and was not opened; it is kept as it is: ${place(id)}`);
         pictures(loaded, picturesOf(id));
         for (const item of loaded.items) {
             if (item.t === "tool" && !["done", "error", "denied"].includes(item.state)) change(item, { state: "denied", result: "not finished: the window was closed", ask: null, json: null });

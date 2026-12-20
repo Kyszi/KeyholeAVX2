@@ -10,7 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { NAME, opencodeFile, opencodeState, setUp, undo } from "../opencode.mjs";
+import { NAME, added, opencodeFile, opencodeState, setUp, undo } from "../opencode.mjs";
 
 const top = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-opencode-")), was = process.env.XDG_CONFIG_HOME;
 process.env.XDG_CONFIG_HOME = top; // OpenCode's folder is $XDG_CONFIG_HOME/opencode where that is set, as OpenCode has it
@@ -31,6 +31,8 @@ try {
     assert.equal(fs.existsSync(json), false);
     assert.equal(fs.existsSync(dir), true);
     undo(); // with nothing there, nothing is made
+    // The lines for another device's OpenCode have the key it must send.
+    assert.deepEqual(added({ ...served, key: "a-key-for-devices" }).provider.keyhole.options, { baseURL: `${served.url}/v1`, apiKey: "a-key-for-devices" });
     assert.equal(fs.existsSync(json), false);
 
     // A file of the person's: kept as it was, the provider added beside theirs and the model made Keyhole's; a second

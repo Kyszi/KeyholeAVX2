@@ -6,7 +6,7 @@ import { loadOf } from "../engine/load.mjs";
  *  record for every finished request and, while it works, lines that begin with "now". Counts and seconds
  *  only. `poll` reads what the log has gained; `view` is what the page shows; `live` is the request the
  *  latest "now" line is about, by the id its reply's stream carries (`ID` below): the prompt's tokens it reads,
- *  or the tokens it has written so far (the engine says so about once a second). The load's lines (engine/load.mjs)
+ *  or the tokens it has written so far (the engine says so twice a second). The load's lines (engine/load.mjs)
  *  are in `view().load` from the moment the engine has said them, before its server answers. `take`, if given, gets every
  *  whole line `poll` reads, in order, as one text a poll (chat-log.mjs keeps them with the conversations). */
 // A request's id in the engine's lines, the one its reply's stream carries: msg_N for a request through Anthropic's API
@@ -35,7 +35,6 @@ export function reader(log, effort, take = null) {
         [/^\s*RAM: ([\d.]+) GB locked of the ([\d.]+) asked for/, m => {
             if (m[2] - m[1] >= 0.5) note(`RAM is locked short of what was asked, ${m[1]} of ${m[2]} GB: fewer experts fit in RAM, and more are read from the SSD`);
         }],
-        [/^\s*a prompt's pieces do not keep the GPU busy/, () => { note("The GPU has no memory it does not cache: it is not kept busy while a prompt waits for the CPU"); }],
         [/^the GPU is opened as wgpu opens it/, () => { note("The GPU is opened without the copy engine, RAM it reads in place, uncached memory and its matrix units"); }],
         [/writing with the head: at most (\d+) drafts a pass/, m => { s.head = `on, up to ${m[1]} drafts a pass`; }],
         [/^\s*KEYHOLE_IQ4:/, () => { n.lean = true; }],
@@ -53,11 +52,11 @@ export function reader(log, effort, take = null) {
         [rx`^${ID}: the thinking reached its cap`, () => { n.caps++; }],
         [rx`^now ${ID}: reading (\d+) of (\d+) prompt tokens`, m => { Object.assign(s, { state: "Reading", used: (n.prompt = +m[2]), now: `${num(m[1])} new tokens of a prompt of ${num(m[2])}`, speed: "" }); }],
         [rx`^now ${ID}: read (\d+) of (\d+) in ([\d.]+) s`, m => { Object.assign(s, { state: "Reading", now: `${num(m[1])} of ${num(m[2])} tokens`, speed: `${rate(m[1], m[3])} tok/s` }); }],
-        // While a reply is written: its pace over the last 3 seconds of the engine's counts (about one a second), so
+        // While a reply is written: its pace over the last 3 seconds of the engine's counts (two a second), so
         // that a slower start does not weigh on the figure until the reply ends. The line of record gives its average.
         [rx`^now (${ID}): written (\d+) in ([\d.]+) s`, m => {
             const at = [+m[2], +m[3]], same = pace.id === m[1] && at[1] > pace.points.at(-1)[1];
-            pace = { id: m[1], points: same ? [...pace.points, at].slice(-4) : [at] };
+            pace = { id: m[1], points: same ? [...pace.points, at].filter(p => at[1] - p[1] <= 3) : [at] };
             const [[t0, s0], [t1, s1]] = [pace.points[0], at], speed = pace.points.length > 1 ? (t1 - t0) / (s1 - s0) : t1 / Math.max(s1, 0.01);
             Object.assign(s, { state: "Writing", used: n.prompt + t1, now: `${num(t1)} tokens`, speed: `${speed.toFixed(1)} tok/s` });
         }],

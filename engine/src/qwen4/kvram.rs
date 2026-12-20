@@ -347,7 +347,7 @@ impl KvRam {
         let with = |j: &Job, pos: &Buffer, more: &[&Buffer]| -> Vec<Buffer> { bound(&j.bind).into_iter().map(|b| if b == *params { pos.clone() } else { b }).chain(more.iter().map(|&b| b.clone())).collect() };
         let resolve = |pos: &Buffer| -> Vec<Buffer> { [pos, chosen, &c.table, &c.owner, &c.stamp, &c.state, &c.list, &c.free, &c.queue].map(|b| b.clone()).to_vec() };
         let gather = job(k.gather, &[&c.state, &c.list, &c.pool[0], &c.pool[1], keys[0], keys[1]], [k::GATHER_GROUPS, 1, 1], Per::None);
-        let again = |j: &Job| Job { kernel: j.kernel, bind: j.bind.clone(), grid: j.grid, per: j.per, bytes: j.bytes, batch: None };
+        let again = |j: &Job| Job { kernel: j.kernel, bind: j.bind.clone(), grid: j.grid, per: j.per, bytes: j.bytes, batch: None, alt: None };
         let mut jobs = vec![
             job(k.resolve, &resolve(params).iter().collect::<Vec<&Buffer>>(), [1, 1, 1], Per::None),
             again(&gather),
@@ -363,7 +363,7 @@ impl KvRam {
         for who in 0..2 {
             let parts: Vec<Vec<Job>> = (self.subs[who].iter())
                 .map(|sub| {
-                    let on = |kernel: usize, buffers: Vec<Buffer>, grid: [u32; 3], per: Per| Job { kernel, bind: gpu.bind(&pipes[kernel], &buffers.iter().collect::<Vec<&Buffer>>()), grid, per, bytes: 0, batch: None };
+                    let on = |kernel: usize, buffers: Vec<Buffer>, grid: [u32; 3], per: Per| Job { kernel, bind: gpu.bind(&pipes[kernel], &buffers.iter().collect::<Vec<&Buffer>>()), grid, per, bytes: 0, batch: None, alt: None };
                     vec![on(k.resolve, resolve(sub), [1, 1, 1], Per::None), again(&gather), on(k.prep, with(prep, sub, &[&c.table]), prep.grid, prep.per), on(k.through[3], with(group, sub, &[&c.table]), group.grid, Per::Y)]
                 })
                 .collect();
@@ -446,26 +446,26 @@ impl KvRam {
 /// position must be known as its commands are made, so runs made ahead and half-runs are never
 /// longer than a part (`Qwen4::ahead_for`, `step_inner`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut wgpu::ComputePass, pipes: &[ComputePipeline], l: usize, (who, pos): (usize, usize), rest: &[Job], count: usize) {
+pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut impl super::encode::Runs, pipes: &[ComputePipeline], l: usize, (who, pos): (usize, usize), rest: &[Job], count: usize) {
     let Some((kv, at)) = kv.and_then(|kv| kv.of[l].map(|at| (kv, at))) else {
-        return dispatch(pass, pipes, rest, count);
+        return pass.run(pipes, rest, count);
     };
     let (cache, after) = (at.attend + at.today, at.attend + at.today + at.cache);
     if !kv.past {
-        dispatch(pass, pipes, &rest[..cache], count);
-        return dispatch(pass, pipes, &rest[after..], count);
+        pass.run(pipes, &rest[..cache], count);
+        return pass.run(pipes, &rest[after..], count);
     }
-    dispatch(pass, pipes, &rest[..at.prep], count);
-    dispatch(pass, pipes, &rest[at.prep + 1..at.attend], count);
+    pass.run(pipes, &rest[..at.prep], count);
+    pass.run(pipes, &rest[at.prep + 1..at.attend], count);
     if count <= kv.part {
-        dispatch(pass, pipes, &rest[cache..after], count);
+        pass.run(pipes, &rest[cache..after], count);
     } else {
         kv.write_parts(gpu, who, pos, count);
         for (i, first) in (0..count).step_by(kv.part).enumerate() {
-            dispatch(pass, pipes, &kv.parts[who][at.a][i], kv.part.min(count - first));
+            pass.run(pipes, &kv.parts[who][at.a][i], kv.part.min(count - first));
         }
     }
-    dispatch(pass, pipes, &rest[after..], count);
+    pass.run(pipes, &rest[after..], count);
 }
 
 impl Qwen4 {

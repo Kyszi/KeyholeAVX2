@@ -10,8 +10,8 @@ fn pack_beside() -> bool {
     *BESIDE.get_or_init(|| std::env::var_os("KEYHOLE_PACK_BESIDE").map_or(true, |v| v != "0"))
 }
 
-/// With KEYHOLE_HEAD_PROFILE=1, every kernel of a draft step on the GPU's clock, each in a pass of
-/// its own with a stamp after it (results/qwen-kernels.md, "The eleventh pass"); with =2, the step
+/// With KEYHOLE_HEAD_PROFILE=1 (and with KEYHOLE_JOBS, which times the model's kernels so, jobs.rs), every
+/// kernel of a draft step on the GPU's clock, each in a pass of its own with a stamp after it (results/qwen-kernels.md, "The eleventh pass"); with =2, the step
 /// as it runs, a stamp before and after it; with =3, as =2, and the CPU waits after the
 /// submission until the GPU has begun the step (`Gpu::started`; results/qwen-kernels.md, "The
 /// twelfth pass"). All: the CPU's seconds encoding and submitting it, and from its submission to
@@ -30,10 +30,10 @@ struct Profile {
 }
 
 /// The kernels of a draft step in the order `head_run` dispatches them (open.rs).
-const PROFILED: [&str; 35] = [
+const PROFILED: [&str; 36] = [
     "input norms", "eh_proj, the embedding's half", "eh_proj, the streams' half (4 rows)",
     "attn mixer: x and its norm", "attn mixer: down", "(lowrank, a batch's)", "(up, a batch's)", "(combine, a batch's)", "attn mixer: up and output", "attention: q, k, v", "attention: prep and cache", "indexer: q and k", "indexer: prep", "indexer: pool",
-    "indexer: scores", "indexer: select", "(attention scores, short runs')", "attention: attend", "attention: out", "ffn mixer: x and its norm", "ffn mixer: down", "ffn mixer: up and output", "router", "picks", "shared expert: gate and up", "shared expert: swiglu", "shared expert: down", "experts: gate and up", "experts: down", "after the experts", "output mixer: down", "output mixer: up and output", "logits", "ten largest: parts", "ten largest: merge",
+    "indexer: scores", "indexer: select", "(attention scores, short runs')", "attention: attend, by class", "attention: the classes joined", "attention: out", "ffn mixer: x and its norm", "ffn mixer: down", "ffn mixer: up and output", "router", "picks", "shared expert: gate and up", "shared expert: swiglu", "shared expert: down", "experts: gate and up", "experts: down", "after the experts", "output mixer: down", "output mixer: up and output", "logits", "ten largest: parts", "ten largest: merge",
 ];
 
 fn profile() -> &'static std::sync::Mutex<Option<Profile>> {
@@ -49,7 +49,7 @@ fn encode_ahead() -> bool {
 
 fn profiling() -> u8 {
     static ON: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("KEYHOLE_HEAD_PROFILE").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+    *ON.get_or_init(|| std::env::var("KEYHOLE_HEAD_PROFILE").ok().and_then(|v| v.parse().ok()).unwrap_or(super::jobs::on() as u8))
 }
 
 /// The head's flags, for every command that writes: --head FILE loads the head that drafts
@@ -59,28 +59,48 @@ fn profiling() -> u8 {
 /// the most drafts and the most a pass copies from the context (lookup.rs: by KEYHOLE_LOOKUP and
 /// whether --no-wait is given; none where the head makes none), for `open_with`, and the
 /// confidence, for `Qwen4::sure`.
-pub fn head_flags(args: &[String]) -> (Option<(std::path::PathBuf, usize, usize)>, f64) {
-    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].as_str());
-    let (draft, copied) = draft_counts(args);
-    (value("--head").map(|file| (Path::new(file).to_path_buf(), draft, copied)), value("--sure").map_or(BY_RULE, |p| p.parse().expect("--sure needs a number")))
+pub fn head_flags(args: &[String]) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
+    let head = value(args, "--head", "a value")?; // as mtp.rs `mode` says it
+    let sure = match value(args, "--sure", "a number")? {
+        None => BY_RULE,
+        Some(p) => p.parse().ok().filter(|p: &f64| !p.is_nan()).ok_or_else(|| wrong(format!("--sure is {p}: it takes a number")))?,
+    };
+    let (draft, copied) = draft_counts(args)?;
+    Ok((head.map(|file| (Path::new(file).to_path_buf(), draft, copied)), sure))
+}
+
+/// The text after flag `name`, if it is given; an error that says it needs `what` where nothing follows it.
+fn value<'a>(args: &'a [String], name: &str, what: &str) -> io::Result<Option<&'a str>> {
+    match args.iter().position(|a| a == name) {
+        None => Ok(None),
+        Some(i) => args.get(i + 1).filter(|v| !v.is_empty() && !v.starts_with("--")).map(|v| Some(v.as_str())).ok_or_else(|| wrong(format!("{name} needs {what} after it"))),
+    }
+}
+
+fn wrong(what: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, what)
 }
 
 /// The most drafts a pass makes (--draft, DRAFT) and the most it copies from the context (lookup.rs), with a head.
-pub(super) fn draft_counts(args: &[String]) -> (usize, usize) {
-    let draft = args.iter().position(|a| a == "--draft").map_or(DRAFT, |i| args[i + 1].parse().expect("--draft needs a number"));
+pub(super) fn draft_counts(args: &[String]) -> io::Result<(usize, usize)> {
+    let draft = match value(args, "--draft", "a number")? {
+        None => DRAFT,
+        Some(k) => k.parse().map_err(|_| wrong(format!("--draft is {k}: it takes a whole number of drafts, such as 8")))?,
+    };
     let copied = if draft > 0 { lookup::room(args.iter().any(|a| a == "--no-wait")) } else { 0 };
-    (draft, copied)
+    Ok((draft, copied))
 }
 
 /// `head_flags`, with the head chosen by --mtp default|off|FILE or --no-mtp too (mtp.rs) for the model at `model`.
 /// Without those flags, `head_flags` as it is.
 pub fn head_choice(args: &[String], model: &Path) -> io::Result<(Option<(std::path::PathBuf, usize, usize)>, f64)> {
-    let (strict, sure) = head_flags(args);
-    match super::mtp::mode(args)? {
+    let mode = super::mtp::mode(args)?;
+    let (strict, sure) = head_flags(args)?;
+    match mode {
         None | Some(super::mtp::Mode::Strict(_)) => Ok((strict, sure)),
         Some(_) => {
             let g = crate::sources::read_model(model)?;
-            let (draft, copied) = draft_counts(args);
+            let (draft, copied) = draft_counts(args)?;
             Ok((super::mtp::choose(args, model, &g)?.map(|file| (file, draft, copied)), sure))
         }
     }
@@ -261,6 +281,44 @@ pub(super) struct Chain {
     /// Encoded in the output's shadow as the chain is sent, 120 kernels took the CPU some 0.2 to
     /// 0.5 ms, and the logits and the guess came late by as much.
     pub(super) ahead: Vec<Option<wgpu::CommandBuffer>>,
+    /// With KEYHOLE_STEP_SHAPES' `chain=raw`, `calls` again, for calls.rs to record past wgpu's checks.
+    pub(super) raw: Option<Vec<crate::calls::Call>>,
+    /// With KEYHOLE_TIMES, the GPU's clock around a chain's steps, and what it said of them so far.
+    pub(super) clock: Option<vk::QueryPool>,
+    pub(super) took: ChainTook,
+}
+
+/// Microseconds on the GPU's clock: a chain's first steps, its later ones, and what lies between two (k::HEAD_NEXT).
+#[derive(Default)]
+pub(super) struct ChainTook {
+    first: Vec<f32>,
+    later: Vec<f32>,
+    between: Vec<f32>,
+}
+
+/// The clock's places a chain takes: before and after its first step; then after each k::HEAD_NEXT and each further step.
+pub(super) const CHAIN_PLACES: u32 = 2 * (SHORT as u32 + 1);
+
+impl ChainTook {
+    /// A chain of `sent` steps whose places are `at` and whose step j + 1 ran where `ran(j + 1)`.
+    fn take(&mut self, at: &[u64], sent: usize, ran: impl Fn(usize) -> bool) {
+        let us = |from: usize, to: usize| (at[to] as f64 - at[from] as f64) as f32 / 1e3;
+        self.first.push(us(0, 1));
+        for j in (1..sent).take_while(|&j| ran(j + 1)) {
+            self.between.push(us(2 * j - 1, 2 * j));
+            self.later.push(us(2 * j, 2 * j + 1));
+        }
+    }
+
+    /// For `run`'s account; None where no chain was timed.
+    pub(super) fn said(&self) -> Option<String> {
+        let median = |all: &[f32]| {
+            let mut all = all.to_vec();
+            all.sort_by(f32::total_cmp);
+            all.get(all.len() / 2).copied().unwrap_or(0.0)
+        };
+        (!self.first.is_empty()).then(|| format!("on the GPU's clock, us at the median: a chain's first step {:.0} ({} of them), a later one {:.0} ({}), between two {:.0}", median(&self.first), self.first.len(), median(&self.later), self.later.len(), median(&self.between)))
+    }
 }
 
 impl Chain {
@@ -274,6 +332,13 @@ impl Chain {
             0 => {
                 dispatch(&mut enc.begin_compute_pass(&Default::default()), pipes, std::slice::from_ref(&self.next), 1);
                 gpu.kernels_done(&mut enc, self.events[k / 2]);
+                self.clock.iter().for_each(|&clock| gpu.stamp(&mut enc, clock, k as u32 + 2, None));
+            }
+            _ if self.raw.is_some() => {
+                use crate::calls::Groups;
+                let raw: Vec<&crate::calls::Call> = self.raw.iter().flatten().collect();
+                let calls: Vec<_> = crate::calls::by_level(&raw).into_iter().map(|i| (raw[i], Groups::From(12 * i as u64))).collect();
+                crate::calls::record(gpu, &mut enc, &calls, Some(&self.args));
             }
             _ => {
                 let mut pass = enc.begin_compute_pass(&Default::default());
@@ -283,6 +348,9 @@ impl Chain {
                     pass.dispatch_workgroups_indirect(&self.args, 12 * i as u64);
                 }
             }
+        }
+        if k % 2 == 1 {
+            self.clock.iter().for_each(|&clock| gpu.stamp(&mut enc, clock, k as u32 + 2, None));
         }
         self.ahead[k] = Some(enc.finish());
         true
@@ -403,6 +471,7 @@ pub(super) struct StepParts<'a> {
     pub(super) row: &'a Buffer,
     pub(super) last_row: &'a Job,
     pub(super) events: [vk::Event; 3],
+    pub(super) clock: Option<vk::QueryPool>, // the chain's (`Chain::clock`)
 }
 
 /// `guess_step`'s first command buffer: once the CPU has filled `given` (`guess_given`), its
@@ -428,7 +497,10 @@ pub(super) fn guess_first(gpu: &Gpu, pipes: &[ComputePipeline], s: &StepParts, c
         enc.copy_buffer_to_buffer(s.given, 32, s.row, 0, 16);
         dispatch(&mut enc.begin_compute_pass(&Default::default()), pipes, std::slice::from_ref(s.last_row), 1);
     }
+    let clock = s.clock.filter(|_| chain_state.is_some());
+    clock.iter().for_each(|&clock| gpu.stamp(&mut enc, clock, 0, Some(CHAIN_PLACES)));
     step_kernels(&mut enc, gpu, pipes, s.jobs, s.events[2]);
+    clock.iter().for_each(|&clock| gpu.stamp(&mut enc, clock, 1, None));
     enc.finish()
 }
 
@@ -1229,8 +1301,14 @@ impl Qwen4 {
                     if profiling() == 3 {
                         println!("    from the submission to the step's start seen (=3) {:.4} {:.4} {:.4}", cpu(0, 2), cpu(2, 2), cpu(1, 2));
                     }
+                    // Where the step is not the list PROFILED names (KEYHOLE_STEP_SHAPES makes one kernel of two), by what each is.
+                    let jobs: Vec<&Job> = self.head.iter().flat_map(|head| head.jobs.iter().flatten()).collect();
+                    let name = |i: usize| match jobs.len() == PROFILED.len() {
+                        true => PROFILED[i].to_string(),
+                        false => jobs.get(i).map_or("?".to_string(), |j| format!("{} {}", self.kinds[j.kernel], self.labels[j.kernel])),
+                    };
                     for i in (1..places as usize).filter(|_| places > 2) {
-                        println!("    {:<40} {:.4} {:.4} {:.4}", PROFILED.get(i - 1).copied().unwrap_or("?"), mean(0, i), mean(2, i), mean(1, i));
+                        println!("    {:<40} {:.4} {:.4} {:.4}", name(i - 1), mean(0, i), mean(2, i), mean(1, i));
                     }
                 }
             }
@@ -1351,6 +1429,11 @@ impl Qwen4 {
             let sent = std::mem::take(&mut c.sent);
             if sent > 0 {
                 self.gpu.wait_for_gpu(c.events[sent - 1]);
+                if let Some(clock) = c.clock {
+                    // Safety: the chain's flags, which the GPU wrote before the last event.
+                    let ran = |step: usize| unsafe { std::ptr::read_volatile(c.at.add(k::CHAIN_FLAGS + step)) } == 1;
+                    c.took.take(&self.gpu.stamped(clock, 2 * sent as u32), sent, ran);
+                }
                 c.events[..sent].iter().for_each(|&e| self.gpu.reset(e));
             }
         }
@@ -1403,7 +1486,7 @@ impl Qwen4 {
         let first = match made {
             Some((_, commands)) => commands,
             None => {
-                let s = StepParts { jobs: &head.jobs, params: &head.params, fan: &head.fan, given: &g.given, row: &g.row, last_row: &g.last_row, events: g.events };
+                let s = StepParts { jobs: &head.jobs, params: &head.params, fan: &head.fan, given: &g.given, row: &g.row, last_row: &g.last_row, events: g.events, clock: chain.and_then(|c| c.clock) };
                 guess_first(&self.gpu, &self.pipes, &s, chain.map(|c| &c.state), &self.ple_in, d, checked)
             }
         };
@@ -1605,9 +1688,27 @@ impl Qwen4 {
         let (count, row) = (tokens.len(), (16 * self.d) as u64);
         assert!(count <= self.rows_room() && pos + count <= self.ctx && (!whole || count == 1), "{count} tokens at position {pos} do not fit the head's run");
         let rows: Vec<f32> = {
-            let len = self.d / 32 * if head.q8 { 34 } else { 18 };
+            let (d, len) = (self.d, self.d / 32 * if head.q8 { 34 } else { 18 });
             let decode = if head.q8 { cpu::q8_row } else { cpu::q4_row };
-            tokens.iter().flat_map(|&t| decode(&head.table[t as usize * len..][..len])).collect()
+            match tokens.len() >= 256 {
+                // A prompt's piece's rows over the pool's threads, each row as alone, in its place: a piece of 2,048 took
+                // the main thread some milliseconds before its head's run.
+                true => {
+                    let mut rows: Vec<f32> = Vec::with_capacity(count * d);
+                    let (table, to, per) = (&head.table, rows.as_mut_ptr() as usize, count.div_ceil(16));
+                    cpu::run(16, &|task: usize| {
+                        for (i, &t) in tokens.iter().enumerate().skip(task * per).take(per) {
+                            let row = decode(&table[t as usize * len..][..len]);
+                            // Safety: row i is this task's alone, and `rows` holds `count` rows of d.
+                            unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), (to as *mut f32).add(i * d), d) };
+                        }
+                    });
+                    // Safety: every row was written above.
+                    unsafe { rows.set_len(count * d) };
+                    rows
+                }
+                false => tokens.iter().flat_map(|&t| decode(&head.table[t as usize * len..][..len])).collect(),
+            }
         };
         let queue = &self.gpu.queue;
         if count > 0 {

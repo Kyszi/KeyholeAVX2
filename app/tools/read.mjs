@@ -13,12 +13,16 @@ export const PICTURES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "i
 const picture = (media_type, bytes) => ({ type: "image", source: { type: "base64", media_type, data: bytes.toString("base64") } });
 
 /** A file's lines from `offset` on, numbered as `cat -n` numbers them, LINES of them or TEXT characters a call at the
- *  base and `env.scale()` times that where the host says so; a picture as a picture; pages of a PDF as pictures. */
+ *  base and `env.scale()` times that where the host says so; a picture as a picture; pages of a PDF as pictures. Only a
+ *  file that is one (a link to one too): a read of a FIFO, or of a device, waits until something writes to it, perhaps
+ *  for good, and it would wait on the host's only thread. On Windows a named pipe (\\.\pipe\NAME) is told from a file
+ *  only by its name: one that begins \\.\ or \\?\ is a device's, but for a drive's path (\\?\C:\...). */
 export async function read(a, env) {
     const given = file(a), { target } = locate(given);
     const stat = fs.statSync(target, { throwIfNoEntry: false });
     if (!given || !stat) throw new Error(`${given || "no file_path"}: no such file`);
     if (stat.isDirectory()) throw new Error(`${given} is a folder: Glob lists what it holds`);
+    if (!stat.isFile() || /^[\\/]{2}[.?][\\/](?![a-z]:[\\/])/i.test(target)) throw new Error(`${given} is not a file but a pipe or a device: it is not read`);
     const kind = path.extname(target).toLowerCase();
     if (PICTURES[kind] || kind === ".pdf") {
         if (!env.sees) throw new Error(`${given} is a ${kind === ".pdf" ? "PDF, which is read as pictures of its pages" : "picture"}, and this model does not see pictures`);

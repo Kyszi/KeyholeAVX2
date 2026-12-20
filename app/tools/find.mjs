@@ -20,13 +20,104 @@ function* walk(folder, budget = { left: 20000 }) {
     }
 }
 
-/** A glob as a pattern over paths written with /: ** any folders, * and ? within a name, {a,b} either. One
- *  without a / is a file's name, in any folder. */
-function pattern(glob) {
+/** The longest glob taken, in characters: no path of a project needs more, and the match's time grows with it. */
+const GLOB_MOST = 256;
+
+/** A glob as a test of paths written with /: ** any folders, * and ? within a name, {a,b} either (each a plain text).
+ *  One without a / is a file's name, in any folder. Every other character stands for itself; on Windows a letter's
+ *  case does not count. The test runs in time proportional to the path's length times the pattern's: a regular
+ *  expression in which every * was [^/]* backtracked without end on a pattern of many stars (one of 12 stars over a
+ *  name of 44 characters did not end within minutes), and Glob runs on the host's only thread. So the pattern is a set
+ *  of places (a Thompson automaton), all of which are followed at once, one character of the path at a time. */
+export function pattern(glob) {
     if (!glob.trim()) throw new Error("no pattern");
-    const body = slash(glob).replace(/\*\*\/|\*\*|\*|\?|\{([^}]*)\}|[.+^$()|[\]]/g, (m, either) => (m === "**/" ? "(?:.*/)?" : m === "**" ? ".*" : m === "*" ? "[^/]*" : m === "?" ? "[^/]"
-        : either !== undefined ? "(?:" + either.split(",").map(e => e.replace(/[.+^$()|[\]*?]/g, "\\$&")).join("|") + ")" : "\\" + m));
-    return new RegExp("^" + (glob.includes("/") || glob.includes("\\") ? "" : "(?:.*/)?") + body + "$", WINDOWS ? "i" : "");
+    if (glob.length > GLOB_MOST) throw new Error(`the pattern is longer than ${GLOB_MOST} characters`);
+    const low = ch => [...(WINDOWS ? ch.toLowerCase() : ch)]; // a character as compared: its code points
+    // The places: one takes a character (`c`, that one; `any`, any but /; `all`, any) and goes on to `next`; from each,
+    // the places of `also` are reached with no character (a * goes on, or takes one more; a {a,b} goes into either).
+    const places = [], place = () => places.push({ also: [] }) - 1, start = place();
+    const take = (from, how, to = place()) => { Object.assign(places[from], how, { next: to }); return to; };
+    // Characters taken over and over, from `from`, or none: a * (`any`), a ** (`all`). Gives the place after them.
+    const many = (from, how) => {
+        const loop = place(), out = place();
+        places[from].also.push(loop, out);
+        take(loop, how, loop);
+        places[loop].also.push(out);
+        return out;
+    };
+    // Any folders, or none: what (?:.*/)? matches. Gives the place after them.
+    const folders = from => {
+        const loop = place(), out = place();
+        places[from].also.push(loop, out);
+        take(loop, { all: true }, loop);
+        const slashed = place();
+        places[loop].also.push(slashed);
+        take(slashed, { c: "/" }, out);
+        return out;
+    };
+    const chars = [...slash(glob)];
+    let end = chars.includes("/") ? start : folders(start);
+    for (let i = 0; i < chars.length;) {
+        if (chars[i] === "*" && chars[i + 1] === "*" && chars[i + 2] === "/") { end = folders(end); i += 3; continue; }
+        if (chars[i] === "*") {
+            const every = chars[i + 1] === "*";
+            end = many(end, every ? { all: true } : { any: true });
+            i += every ? 2 : 1;
+            continue;
+        }
+        if (chars[i] === "?") { end = take(end, { any: true }); i++; continue; }
+        const close = chars[i] === "{" ? chars.indexOf("}", i) : -1;
+        if (close > 0) {
+            const out = place();
+            for (const either of chars.slice(i + 1, close).join("").split(",")) {
+                let from = place();
+                places[end].also.push(from);
+                for (const ch of either) for (const c of low(ch)) from = take(from, { c });
+                places[from].also.push(out);
+            }
+            end = out;
+            i = close + 1;
+            continue;
+        }
+        for (const c of low(chars[i])) end = take(end, { c });
+        i++;
+    }
+    // The places each place reaches with no character, itself among them, worked out once: those that take one, and the end.
+    const closure = places.map((x, from) => {
+        const list = [], todo = [from], met = new Set();
+        while (todo.length) {
+            const p = todo.pop();
+            if (met.has(p)) continue;
+            met.add(p);
+            if (places[p].next !== undefined || p === end) list.push(p);
+            todo.push(...places[p].also);
+        }
+        return list;
+    });
+    // For the loop below, the places as numbers: what each takes (0 nothing, 1 its character, 2 any but /, 3 any), its
+    // character, and where it goes.
+    const kind = Uint8Array.from(places, x => (x.next === undefined ? 0 : x.all ? 3 : x.any ? 2 : 1)), one = places.map(x => x.c), to = Int32Array.from(places, x => x.next ?? -1);
+    const seen = new Uint32Array(places.length); // the character (its round) at which each place was last reached: once each
+    let round = 0;
+    return {
+        test(name) {
+            let now = closure[start];
+            for (const ch of name) {
+                for (const c of low(ch)) {
+                    if (!now.length) return false;
+                    round++;
+                    const next = [];
+                    for (const p of now) {
+                        const k = kind[p];
+                        if (k === 0 || (k === 1 && one[p] !== c) || (k === 2 && c === "/")) continue;
+                        for (const q of closure[to[p]]) if (seen[q] !== round) { seen[q] = round; next.push(q); }
+                    }
+                    now = next;
+                }
+            }
+            return now.includes(end);
+        },
+    };
 }
 
 export function glob(a) {

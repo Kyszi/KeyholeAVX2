@@ -7,7 +7,9 @@ import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { engine } from "./fake.mjs";
+import { wide } from "../host/folder.mjs";
 import { start } from "../host/start.mjs";
 import { open } from "./browser.mjs";
 import { gitBash } from "../tools/run.mjs";
@@ -51,7 +53,7 @@ const TEXTS = [".user-text", ".reply p", ".reply li code", ".reply a", ".reply t
 const QUESTION = [".ask-title", ".ask .exact", ".ask-why", ".ask-buttons .btn", ".ask-buttons .risky", ".ask-buttons .deny", ".tool.asking .verb", ".tool.asking .went"];
 
 const fake = await engine(), host = await start({ engine: fake.url, ctx: 0, effort: "medium", log, bash: gitBash(), chats: path.join(home, "chats"), quiet: true, window: true });
-let small, third; // a second host, with a small context; a third, for the status line
+let small, third, mcpHost; // a second host, with a small context; a third, for the status line; a fourth, with an MCP server switched on
 const browser = null;
 try {
     if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -202,6 +204,47 @@ try {
     await page.run(`document.activeElement.click(); document.querySelector(".box").focus()`);
     await page.until(`window.copied === "Add a dark mode to the page" && document.querySelector(".user .msg-copy").textContent === "Copied"`, "the message's copy");
     await page.until(`document.querySelector(".user .msg-copy").textContent === "" && document.querySelector(".turn-end .msg-copy").textContent === ""`, "the copies' words to go");
+
+    // A read outside the working folder: the path read, whole, and the folder that an answer for the session would allow,
+    // named whole. For a folder too wide (here a drive's root) there is no answer for the session, and the question says why
+    // (host/folder.mjs, `wide`: on the drive of the home folder, that it holds it).
+    const nextDoor = path.join(home, "next-door"), rootFile = path.join(path.parse(home).root, "keyhole-page-check.txt"); // neither is read: both are denied
+    fs.mkdirSync(nextDoor);
+    fs.writeFileSync(path.join(nextDoor, "notes.txt"), "next door\n");
+    fake.script.push({ blocks: [{ name: "Read", input: { file_path: "../next-door/notes.txt" } }, { name: "Read", input: { file_path: rootFile } }] }, { blocks: [{ text: "Then I read neither." }] });
+    await page.say("Read the notes next door");
+    const readQuestion = async (subject, what) => {
+        await page.until(`document.querySelector(".tool.asking .ask .exact")?.textContent === ${JSON.stringify(subject)}`, what);
+        await page.until(`[...document.querySelectorAll(".ask-buttons button")].every(b => !b.disabled)`, "the buttons to come alive");
+        return page.run(`[document.querySelector(".ask-title").textContent, [...document.querySelectorAll(".ask-buttons button")].map(b => b.textContent), document.querySelector(".ask-why").textContent]`);
+    };
+    const realNextDoor = fs.realpathSync(nextDoor), everything = "“Allow everything” stops all questions, also those before commands.";
+    assert.deepStrictEqual(await readQuestion(path.join(realNextDoor, "notes.txt"), "the question before the read next door"),
+        ["Read this, outside the working folder?", ["Read once", "Deny", `Allow reading in ${realNextDoor} for the session`, "Allow everything"], everything]);
+    assert.deepStrictEqual(await page.run(contrast(QUESTION)), []);
+    await page.shot("3b-asks-to-read-dark");
+    await look(page, "light");
+    await sleep(400);
+    assert.deepStrictEqual(await page.run(contrast(QUESTION)), []);
+    await page.shot("3c-asks-to-read-light");
+    await look(page, "dark");
+    // At the narrowest the window allows, the folder's path wraps on its button, inside the box.
+    await page.resize(480, 560);
+    await page.until(`getComputedStyle(document.querySelector(".side")).display === "none"`, "the narrow layout");
+    await page.run(`document.querySelector(".tool.asking").scrollIntoView({ block: "end" })`);
+    assert.ok(await page.run(`(() => { const box = document.querySelector(".ask").getBoundingClientRect(); return [...document.querySelectorAll(".ask-buttons .btn")].every(b => b.getBoundingClientRect().right <= box.right + 0.5); })()`), "every button inside the question's box");
+    await page.shot("3e-asks-to-read-narrow-dark");
+    await page.resize(1240, 860);
+    await page.until(`innerWidth > 1200 && getComputedStyle(document.querySelector(".side")).display !== "none"`, "the wide layout again");
+    await page.click("Deny");
+    const drive = path.parse(home).root;
+    assert.deepStrictEqual(await readQuestion(rootFile, "the question before the read at the drive's root"),
+        ["Read this, outside the working folder?", ["Read once", "Deny", "Allow everything"], `Reading in ${drive} cannot be allowed for the session: ${wide(drive)}. ${everything}`]);
+    await sleep(400);
+    assert.deepStrictEqual(await page.run(contrast(QUESTION)), []);
+    await page.shot("3d-asks-to-read-a-drive-dark");
+    await page.click("Deny");
+    await page.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".reply")].at(-1).textContent === "Then I read neither."`, "the turn after the two refusals");
 
     // 3. A command is shown whole and as it is: a mark that turns the writing around is made visible, and a long one
     // cannot be allowed before it has been shown to its end.
@@ -394,7 +437,7 @@ try {
 
     // 6. A reload keeps the key and shows the conversation again; a second page gets none and says so.
     await page.send("Page.reload");
-    await page.until(`document.querySelectorAll(".tool").length === 11 && document.querySelector(".top-state .state").textContent === "Ready"`, "the page after a reload");
+    await page.until(`document.querySelectorAll(".tool").length === 13 && document.querySelector(".top-state .state").textContent === "Ready"`, "the page after a reload");
     const second = await tab(browser, host.url + "/");
     await second.until(`document.querySelector(".strip")`, "the second page's word");
     assert.deepStrictEqual(await second.run(`[document.querySelector(".strip").textContent, document.querySelectorAll(".tool").length, sessionStorage.getItem("keyhole")]`), ["This window's key was already taken. Close it and open Keyhole again.", 0, ""]);
@@ -407,6 +450,11 @@ try {
     await page.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".reply")].at(-1).textContent === "No such server here."`, "the turn with a server's tool");
     assert.deepStrictEqual(await page.run(`(() => { const t = [...document.querySelectorAll(".tool")].at(-1); return [t.querySelector(".verb").textContent, t.querySelector(".about").textContent]; })()`), ["MCP", "rea: find strings in a binary"]);
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".tool .verb")].filter(v => v.scrollWidth > v.clientWidth + 1).map(v => v.textContent)`), []);
+    // A call through the search across servers says the server and the tool it runs, by the name the search gave.
+    fake.script.push({ blocks: [{ name: "mcp__keyhole__call_tool", input: { name: "mcp__zword__list_strings", arguments: { page: 2 } } }] }, { blocks: [{ text: "No server is on here." }] });
+    await page.say("Call a found tool");
+    await page.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".reply")].at(-1).textContent === "No server is on here."`, "the turn with a found tool");
+    assert.deepStrictEqual(await page.run(`(() => { const t = [...document.querySelectorAll(".tool")].at(-1); return [t.querySelector(".verb").textContent, t.querySelector(".about").textContent]; })()`), ["MCP", 'zword: list_strings {"page":2}']);
 
     // Nothing the person or the model writes is read as HTML: a message, a thinking, a reply and a call's path that
     // hold tags stay text, and none of them makes an element or runs.
@@ -643,6 +691,30 @@ try {
     await line.send("Emulation.setEmulatedMedia", { features: [] });
     await line.close();
 
+    // 7b. A call of an MCP server's tool, asked (a host of its own, with a scripted server switched on): the tool, its
+    // server and its arguments whole, and beside "once" and "for the session" the answers that allow that tool alone, in
+    // this chat or always. Allowed in this chat, the same tool with other arguments runs unasked.
+    const mcpHome = path.join(home, "mcp"), claudeJson = path.join(mcpHome, "claude.json");
+    fs.mkdirSync(mcpHome);
+    fs.writeFileSync(claudeJson, JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-mcp.mjs"), "small"] } } }));
+    mcpHost = await start({ engine: fake.url, ctx: 0, effort: "medium", log: "", bash: gitBash(), chats: path.join(mcpHome, "chats"), quiet: true, window: true, mcp: ["fake"], claudeConfig: claudeJson, mcpOwn: path.join(mcpHome, "own.json") });
+    const asks = await tab(browser, mcpHost.url + "/");
+    await asks.until(`document.querySelector(".top-state .state")?.textContent === "Ready"`, "the page with an MCP server");
+    fake.script.push({ blocks: [{ name: "mcp__fake__echo", input: { text: "hello" } }] }, { blocks: [{ name: "mcp__fake__echo", input: { text: "again" } }] }, { blocks: [{ text: "Echoed twice." }] });
+    await asks.say("Echo hello");
+    await asks.until(`document.querySelector(".tool.asking") && [...document.querySelectorAll(".ask-buttons button")].every(b => !b.disabled)`, "the question, its buttons alive");
+    assert.deepStrictEqual(await asks.run(`[document.querySelector(".ask-title").textContent, document.querySelector(".ask .exact").textContent, [...document.querySelectorAll(".ask-buttons button")].map(b => b.textContent), document.querySelector(".tool.asking .about").textContent]`),
+        ["Call echo, a tool of the MCP server fake, with these arguments?", '{\n  "text": "hello"\n}', ["Call once", "Deny", "Allow this exact call for the session", "Allow echo in this chat", "Always allow echo", "Allow everything"], 'fake: echo {"text":"hello"}']);
+    for (const which of ["light", "dark"]) {
+        await look(asks, which);
+        assert.deepStrictEqual(await asks.run(contrast(QUESTION)), [], which);
+    }
+    await asks.shot("7b-asks-mcp-tool");
+    await asks.run(`[...document.querySelectorAll(".ask-buttons button")].find(b => b.textContent === "Allow echo in this chat").click()`);
+    await asks.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".reply")].at(-1)?.textContent === "Echoed twice."`, "both calls, the second unasked");
+    assert.deepStrictEqual(await asks.run(`[...document.querySelectorAll(".tool")].map(t => [t.classList.contains("done"), t.querySelector(".about").textContent])`), [[true, 'fake: echo {"text":"hello"}'], [true, 'fake: echo {"text":"again"}']]);
+    await asks.close();
+
     // 8. Nothing was refused by the page's own rules (no inline script or style, nothing loaded from elsewhere), and
     // when the window is gone the host ends.
     assert.deepStrictEqual(tabs.flatMap(t => t.errors).filter(e => !/403|claim/.test(e)), []);
@@ -656,6 +728,7 @@ try {
     host.quit();
     small?.quit();
     third?.quit();
+    mcpHost?.quit();
     fake.close();
     process.chdir(os.tmpdir());
     // On a busy PC the browser's helpers can hold files of its profile for many seconds after it has ended: the

@@ -2,6 +2,548 @@
 
 ## Unreleased
 
+### The app (`app/`)
+
+- **Eleven files of Qwen4-35B-A3B with packings under 4 bits, for a PC that holds no 4-bit file.** The Models page, the
+  Start page and `keyhole-cli` list three more of unsloth's files (UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS: 19.4, 16.2 and
+  11.9 GB with the n-gram table UD-IQ4_XS has) and, as a model of their own, the eight builds of ISTA-DASLab's GSQ-RCO
+  (2.75 to 4.5 bits a weight, 13.4 to 20.9 GB with the 8-bit file's n-gram table, which a download links where it is
+  here). Each has a launcher word (`qwen4-35b-q3kxl`, `qwen4-35b-gsq-q3k`, ...), in `chat.sh` too, and runs as
+  UD-IQ4_XS runs, with the stock model's drafting head and vision file. UD-IQ4_XS stays the file the app starts with:
+  the page's "nearest the 8-bit file" goes to one of these only where no file of 4 bits fits the PC. Measure this PC
+  takes them, without a reference yet.
+- **A start reckons such a file's RAM at each expert's own size where the PC needs it.** Their layers' experts differ
+  by half their bytes; where whole slots of the start's RAM would not hold the experts VRAM lacks, the app and
+  `keyhole-cli` ask the engine to keep each at its own size (`KEYHOLE_RAM_ROOMS=1`): GSQ-RCO Q3_K then fits a PC of
+  24 GB with an 8 GB card in 14 GB of RAM, where 4 GB of its experts were left to the drive.
+- **Measure this PC reads a long prompt too.** A third run reads the first 16,384 tokens of the README's long prompt as
+  the app reads a long prompt, where the card's matrix units take the pieces, so the report shows a long read beside
+  the reference PC's (1,880.87 tok/s on UD-IQ4_XS, the engine of 2026-12-20). The card's numbers have a comma at each
+  thousand, as the report's.
+- **Measure this PC takes a file of one's own too.** A Qwen4-35B-A3B file added with Use own model (a fine-tune, as
+  [#17](https://github.com/iTroy0/Keyhole/issues/17)'s) is offered by its name and marked "own file": it runs as a start of
+  it does, its numbers stand beside no reference, and its report says that they do not compare with the reference PC's
+  or with the table of other PCs.
+
+### The engine (`engine/`)
+
+- **Ten more packings of experts: Q2_0, Q2_K, Q3_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S.** Each
+  weight is ggml's own f32 value, held to ggml's C decoders to the bit on real rows of eleven files, on the CPU
+  (AVX-512, AVX2 and one weight at a time give the same bits) and on the GPU, where the IQ packings' tables are
+  constants of the kernel's text. A step and a batch of 46 print the same hash on each of the eleven files, and
+  each is the lab's reference of its own weights (every pick, a KL of about 1e-9; below). Written like for like on an
+  RX 7900 GRE they were from 2% under UD-IQ4_XS to 13% over it, with their fixed weights in Q8_0; a read of 16,384 tokens ran at 1,836 to 1,903 tok/s on the three measured for its
+  1,902, their experts by expert in the shape a tune finds for AMD's cards (1,896 tok/s on GSQ-RCO Q3_K for 1,211 as
+  built). The files the engine ran before keep their hashes ([results/quants.md](results/quants.md#the-files-with-packings-under-4-bits-2026-12-20)).
+- **RAM can keep each expert at its own size (`KEYHOLE_RAM_ROOMS=1`), for a file with a packing under 4 bits whose
+  layers differ.** A slot of RAM sets aside room for the largest expert of any layer: 19.5 GB for GSQ-RCO Q3_K's
+  12.8 GB of experts. Asked, the store reserves its slots' addresses and a slot takes only its own expert's pages,
+  which the thread that reads the expert locks; RAM of some GB holds as many experts as fit it whichever they are.
+  With 5 GB of RAM and 2 GB of VRAM GSQ-RCO Q3_K kept 3,584 experts in RAM for 2,625 and wrote a fifth faster, the
+  same bits as whole slots of the same count. It is asked for, not the default: the first read after a load is 15
+  to 23% slower with it (each expert's pages are made as it comes from the drive), a load takes 3 s longer, and the
+  GPU cannot take such RAM as its own.
+- **The fixed weights of the files under 4 bits in their own packings.** GSQ-RCO's BF16 attn_k, attn_v,
+  ssm_beta_alpha and output_hc_up, its IQ builds' attention and ssm_out in K-quants by layer, UD-Q2_K_XL's shared
+  expert in Q5_K and UD-IQ2_XXS's attention in Q6_K were computed in Q8_0 from the load on: 102 to 365 of 1,840 picks
+  and a KL of 2.3e-4 to 2.6e-3 from the file as stored. Each now has a product in its packing, a projection in two
+  packings a product of each part into its one row, and all eleven files are exact to themselves. Written 1.0 to 2.0%
+  slower on the four files measured (GSQ-RCO Q3_K 211.5 tok/s for 215.8; one more small product a layer), the reads
+  the same but UD-Q2_K_XL's (1.4% slower). `KEYHOLE_FIT_Q8=1` repacks them as before, and the files the engine ran
+  before keep their hashes. OpenUncensored's 8-bit file computes its BF16 ssm_beta_alpha in BF16 too.
+- **`engine tune` on a file whose attention holds BF16 tensors.** The search read the file's header as stored and
+  stopped ("not a whole number of blocks"); it reads it as the load fits it, and searches a projection in two
+  packings by part.
+- **VRAM's slots by layer where the layers' sizes do not fill whole buffers.** A size's layers past its last whole
+  buffer take the next size up: 8,186 of GSQ-RCO Q3_K's experts in VRAM at a context of 32,768 for 5,696.
+- **A prompt's read waits less beside its kernels.** After each pair of pieces the engine counted the experts every
+  position used, a position at a time on one thread, the card idle: 18 to 20 ms of a pair's 2.16 s. Each layer's
+  experts are now counted by a task of the pool's (2.6 to 2.8 ms, every number the same). A read's first pieces move
+  some 30 experts a layer into VRAM, and one thread packed them: four do now. A run's n-gram rows are read in the
+  file's order, whatever order its tokens ask for them in (the code prompt's 15,942 reads in 97 to 104 ms for 124 to
+  200). The long read as it was within a percent (1,857 and 1,849 tok/s for 1,846 and 1,840 with the first change);
+  the code prompt 1,052 tok/s for 992 and 1,033 with the second
+  ([results/qwen-read.md](results/qwen-read.md#what-a-read-waits-for-beside-its-kernels-a-pairs-uses-a-first-pieces-moves-and-rows-and-what-ram-holds-after-a-load-2026-12-20)).
+- **A prompt's pieces make a mixer's output in the kernel of its up product.** Each of a layer's two mixers ended, for
+  a piece of a prompt, in a product of 8,192 rows and a kernel that read those rows again to make the mixer's output:
+  67 MB written and read again for a piece of 2,048 positions. Where the up product is a K-quant's (UD-IQ4_XS), the
+  product's kernel now makes the output itself, on the card's matrix units for the long pieces and in a kernel of the
+  shader language for shorter ones of 128 positions or more, every word the same (the load checks that on the card, and
+  keeps the two kernels where one differs). On an RX 7900 GRE: a read of 16,384 tokens at 1,914 and 1,908 tok/s for
+  1,876 and 1,874, the read of 100,000 at 1,899 and 1,892 for 1,876 and 1,870, 50,000 tokens at a context of 262,144 at
+  1,882, 1,876 and 1,859 for 1,844, 1,810 and 1,811. `KEYHOLE_UP_FUSED=0`: as before
+  ([results/qwen-read.md](results/qwen-read.md#a-mixers-up-product-and-its-output-in-one-kernel-on-the-matrix-units-and-off-them-2026-12-20)).
+- **`KEYHOLE_RAM_FILL=1`, off by default: every expert VRAM lacks is read into RAM behind the load.** A process's
+  first read otherwise waits for the drive at each expert the warm-up did not use. It is off because a long read's
+  numbers then follow other copies in RAM than before (the record says how, and what `KEYHOLE_VRAM_CPU=0` changes).
+- **Tune's check of the bits compares the model alone.** The check's reply is written a token at a step with no drafts,
+  and its runs compare the model's numbers and the tokens written, which are all of the output. The drafting head's
+  guesses only choose what a pass checks: on an RX 9070 XT with a fine-tune's file, the guesses at one place differed
+  between two runs of the same settings while the model gave the same numbers, and the tune stopped with nothing changed
+  ([#17](https://github.com/iTroy0/Keyhole/issues/17)). The reply now also checks a step's shapes at one position, which
+  only the head's draft steps ran before; where runs differ, the message names both differences.
+
+## 0.1.21 (2026-12-19)
+
+### The app (`app/`)
+
+- **A new look.** The app's colours follow the banner: a teal-black ground, rules of one grey and orange for what acts
+  (in the light look a darker orange on a warm white, for its contrast). The mark is a memory tile with two corners
+  clipped and a keyhole cut out of it in straight edges (a chamfered head over a flared slot, which stays sharp at 16
+  pixels), at the head of the left bar, on an empty conversation, and as the window's and the page's icon. The places, **Chat**, **Engine**,
+  **Models** and **Settings**, are tabs in the top bar, each with its sign (the signs alone in a narrow window), and the
+  left bar opens with Keyhole's mark, name and version, then **New chat** in the accent. Every text keeps a contrast of
+  5:1 or more on the dark grounds; the 118 pictures of `node app/tests/preview.mjs` report no contrast under 4.5.
+
+- **Swift-Qwen4-35B-A3B, a model of its own.** ukisai's fine-tune of Qwen4-35B-A3B is on the Models screen after the
+  uncensored copy, with the stock card's files but the one made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL,
+  Q5_K_XL and Q6_K_XL, each unsloth's recipe of that packing by its header, pinned to the repository's revision and
+  SHA-256, with its publisher's own figures marked as theirs. Its words (`qwen4-35b-swift` for IQ4_XS,
+  `qwen4-35b-swift-exact` for the 8-bit file, `qwen4-35b-swift-q5km` and so on; the app, `chat.sh` and `keyhole-cli`)
+  start each file as the stock word of its packing starts unsloth's, with the stock model's drafting head and vision
+  file. Each second part is unsloth's of the same packing byte for byte: a download of either links it to the other's
+  where that is here, whichever came first (fetched where the link cannot be made). On each model's own reply the stock head drafts as many tokens a pass
+  for it as for the stock model ([docs/qwen4-35b.md](docs/qwen4-35b.md#11-swift-qwen4-35b-a3b),
+  [results/swift.md](results/swift.md)). The default stays UD-IQ4_XS.
+- **A part two files share says so on the Models screen.** A file here whose part is one file with another file's
+  (a hard link) says which part, with which file, and what **Delete** frees, since the part stays for the other file;
+  the folder's total counts it once (it counted it for each file). **Download**'s title says what is linked rather than
+  fetched.
+- **`keyhole-cli pull --json`: a download's progress for a program** (issue #22). One JSON object a line on standard
+  output and nothing else there: first every file the pull covers, the extras and each part of a file included, with
+  its exact bytes, what is here already and what is still to come; then each file's `downloading`, `checking` and
+  `making`, about every 0.5 s while bytes move; a `file_done` for each file (here already, downloaded, linked or made);
+  and `done` or `error` last, with the exit status. Every line from the first to `done` carries the files finished and
+  the bytes here, of all of them. A download that goes on from its part counts from there. Without
+  the flag the lines on standard error stay as they were, those into a pipe every 2 s instead of every 10, and a pull
+  also says which of the extras it uses are here already
+  ([docs/other-tools.md](docs/other-tools.md#the-progress-of-a-pull-as-json-lines)).
+- **Tune for this card, in the app.** The Start page has one small line under the file chosen, for every card a tune
+  covers: **Tune for this card**, which opens Settings at the card **This card** with its **Tune** button ready, and the
+  card's state for the file (tuned on a date; checked, the defaults best; built-in shapes for its family; not tuned yet;
+  unverified since the driver changed, the last two marked); a card of a family whose shapes are built in may tune too,
+  and nothing pops up. Settings has **Tune this card** for every card: the state in one line (built-in,
+  tuned on a date with its gains, checked, unverified, not tuned), **Tune**, **Re-check** and **Forget**. The state is
+  the engine's: the running engine's `tune`, else `engine inspect` of each of Qwen4-35B-A3B's files here. A tune runs as
+  Measure this PC does: the engine stopped first and started again after, the rig held, one line of progress with
+  **Stop** (nothing changes), then the verdict in a sentence and **Share on GitHub**, a filled-in issue under the new
+  "Tune result" template (the card and its PCI numbers, its driver, the system, the file, the verdict, the shapes kept;
+  every absolute path in the engine's words put as a stand-in, no name). Refused at once while another job holds the rig,
+  and on a laptop's battery (on Linux a wireless mouse's battery does not count, a USB-C charger does); the progress is
+  written in place, so a field being typed in keeps its text ([docs/app.md](docs/app.md#tune-for-this-card)).
+- **Tune for this card, in `keyhole-cli`.** `keyhole-cli tune [NAME]` runs the engine's tune of a file with its drafting
+  head, warm-up and switches as a start takes them, at a context of 32,768 (without NAME, the file the app would
+  start): with the engine stopped (refused while one answers or another job holds the rig, and on a laptop's battery),
+  its progress on standard error or, with `--json`, the engine's lines passed through as they are, and each failure of
+  its own (a refusal, a file not here, an engine that ended without saying why) as an `error` line too; `--check` and
+  `--forget` as the engine's; `--share` prints the run's report and the link that opens GitHub's form for a new issue
+  with it, under a new "Tune result" template. `keyhole-cli serve` passes the engine's `tune:` line through as it is
+  ([docs/other-tools.md](docs/other-tools.md#a-program-that-starts-the-engine-itself)).
+- **Measure this PC says which kernel shapes ran**: its report has a line "Kernel shapes" (this card's own tune, the
+  defaults a tune found best, the card family's built-in set, or the defaults with the reason the load gave), so that
+  shared numbers compare.
+
+### The engine (`engine/`)
+
+- **A prompt read up to 21% faster on AMD's cards, with the same bits.** A long piece's fixed products on the matrix units
+  in kernels placed for their threads (`engine/src/mma/placed.rs`, each product in its own shape; `KEYHOLE_MMA_PLACED=0`:
+  the kernels before); UD-IQ4_XS's experts by expert a thread a row, a row's sums in eight parts, every pair's input read
+  once a subgroup (`engine/src/kquant_many.rs`, AMD's cards; `KEYHOLE_KQ_MANY=0`: the kernels before), and the balance of
+  a long piece's RAM experts priced for it; each piece's CPU sums written straight into VRAM, its next layer's guesses
+  left out where RAM holds every expert they would ask for, the drafting head's n-gram rows decoded over the pool; the
+  linear attention's convolution of a long piece a thread a channel and position; the delta rule's walk and prep without
+  the register and workgroup-memory cliffs that held a quarter of their workgroups back. On the RX 7900 GRE against the
+  engine before them, back to back: 100,000 tokens at a context of 131,072 at 1,857 tok/s for 1,532 to 1,548 (+20 to
+  +21%), 50,000 session-shaped tokens at the app's 262,144 +19.4%, the 1,354-token code prompt +11.8%, a tool's result
+  in pieces of 150 and 300 +4.9 and +4.5%, UD-Q5_K_M's long read +7.7%; writing as before; every gate's hash as before
+  ([results/qwen-read.md](results/qwen-read.md#the-four-sections-of-2026-12-19-together)).
+- **`engine inspect --json` says the tune file's entry** (`tune_entry`: the entry of this card and model that the load's
+  rule finds, its date, driver, verdict and shapes as the file holds them) and whether a tune covers the file at all
+  (`tune_covers`), beside the state it said (`tune`): the app's account of a tune comes from them.
+- **Tune for this card: `keyhole-engine tune MODEL`.** A card's fastest kernel shapes differ by card and driver (an
+  RTX 3090 wrote 41 to 60% faster with its own than with the RX 7900 GRE's). A load now takes, in order: this card's
+  tune of the model from the tune file, a built-in set by the card's PCI device (the RX 7900 GRE's family, the RTX
+  3090's), its maker's set, or the kernels as built; the shapes are a value of the loaded model, no longer of the
+  process. `tune` searches the kernels that make most of the GPU's time (the search moved from `kbench writes`, `reads`
+  and `kqwide` into the engine, which kbench now calls), then loads the model with the defaults and the proposals and
+  runs a fixed session on the GPU's clock: every third piece of its prompts read by the defaults, the proposals and the
+  defaults again from the same position, the reply's passes by the three in turn. Writing and reading are each kept
+  where the gain less its noise (the half width of its interval, from the runs' own spread) is 2% or more, and settled
+  as no gain where the gain and its noise come to less than 2%; where a part is neither, the session goes on a round
+  at a time until both are decided (at most four times its rounds, or three minutes), and only a part still undecided
+  then leaves the file as it was ("could not tell"). The session's tokens and every layer's numbers must be the same
+  under both. `--check` judges a saved tune again after a
+  driver update, `--forget` drops it, `--json` says the progress as JSON lines. On the RX 7900 GRE a run took 57 s and
+  found the defaults best (writing -0.1%, reading -1.4%, the noise 0.3% and 0.4%); judged against the kernels as built,
+  AMD's sets saved 7.0% of writing's GPU time and 10.4% of reading's ([results/tune.md](results/tune.md)). Where a card
+  has no built-in set and no tune of the model, or its tune was made with another driver or other defaults, the load
+  says so in one line and `engine inspect` as a warning (only for the files a tune covers: Qwen4-35B-A3B's in K-quants
+  or IQ4_XS); `GET /health` and `/v1/models` say `"tune"`. `KEYHOLE_TUNED=0` leaves the file out
+  ([docs/setup.md](docs/setup.md#tune-for-this-card)). A new tune's first load runs a piece, a short run and a pass with
+  it before its crash marker goes, so that a tune whose kernels end the process stays off by itself. The search's time
+  is bounded (`--search-s`, 240 s), a card with too little free memory is told so first, a stop (Ctrl+C, SIGTERM or the
+  stop file) reaches the process that runs and changes nothing, and the tune's processes end with it. Stood in for on
+  this PC as a card of no known family, and as one whose defaults are the kernels as built (where the tune kept 37
+  shapes: writing +6.9%, reading +9.6%), and run on UD-Q4_K_M's several packings. The gates print what they printed.
+- **Tune for this card covers the placed kernels and the experts by expert.** The shapes of AMD's placed kernels for a
+  long piece's fixed products, and those of kquant_many's experts by expert, are two more parts of a card's set: the
+  RX 7900 GRE's family and AMD's set hold the shapes chosen on that card, so a load without a tune takes what it took
+  (the gates print what they printed; a read of 100,000 tokens 1,867 tok/s for main's 1,870, the mean of two orders),
+  and `tune` searches them on any AMD card, by kind of product for the placed kernels. `KEYHOLE_MMA_PLACED` and
+  `KEYHOLE_KQ_MANY` give their parts where set. The placed kernels run only in pieces of 512 positions or more, so where
+  their shapes are proposed the verdict's session also reads its prompts in pieces of 677, judged apart as long pieces
+  (`long` and `long_extensions` in the `verdict` line); the experts by expert are judged with reading. On the RX 7900
+  GRE a tune took 56 s and found the defaults best (writing -0.0%, reading +0.6%, the noise 0.3% and 0.4%): no placed
+  shape beat this card's, and kquant_many's `/alt8` for gate and up was proposed and not kept
+  ([results/tune.md](results/tune.md), [docs/setup.md](docs/setup.md#tune-for-this-card)).
+- **Fewer GPU resets on Linux when the card fills during a pass.** amdgpu could evict one of the engine's buffers while
+  its GPU work waited for the CPU, and reset the GPU after 10 s (`ring gfx_0.0.0 timeout`); the engine then spun on a
+  core. On Linux the VRAM budget now counts the memory amdgpu moved out of VRAM for other programs (a load right after
+  another program had read a budget of 17.10 GB on a 16 GB card, and wrote 73 to 85 tokens a second for 210), checking
+  runs of up to 8 positions have their commands made ahead (3 elsewhere), and 0.4 GB is kept beside the spare for the
+  engine's own growth (`KEYHOLE_GROWTH_GB`; 1.5% of the writing beside a light desktop). An event the GPU has not set
+  for 30 s now ends the engine with one line (`KEYHOLE_GPU_WAIT_S`, 0: forever), on every system. On an RX 9070 XT
+  under a test that took 3 GB beside the engine, 1 run in 12 reset where 4 in 10 had; the gates give the same bits
+  ([results/linux-gpu-reset.md](results/linux-gpu-reset.md), [docs/setup.md](docs/setup.md)). Contributed by Sharkjpg
+  (pull request #23).
+- **An earlier release of Qwen4-35B-A3B's drafting head is said at the load.** A head file with the size of unsloth's
+  release of 2026-12-07, or of its 4-bit copy, and other bytes is the release before, which drafted 2.62 tokens a pass
+  for 4.21 on the code reply on an RX 9070 XT (issue #24): `run`, `serve`, `chat` and `engine inspect` now say so, as
+  the app's Models screen did. The check reads the first 64 KiB of each tensor, 0.16 s for both heads here.
+
+## 0.1.20 (2026-12-19)
+
+For Windows and Linux.
+
+### The app (`app/`)
+
+- **Qwen4-35B-A3B's UD-IQ4_XS is the default, and nothing is settled before a file is chosen.** The first open settled
+  the context and the RAM from Flash-Next's file, the default then, before any file was downloaded, and kept them for
+  every file started after: 21 GB of RAM locked on a PC of 32 GB with a 16 GB card, where UD-IQ4_XS takes 14, and a
+  context of 65,536 on an 8 GB card, where 49,152 fits. The default mode is now UD-IQ4_XS, exact, first on the Models
+  screen and in the Start page's list; a mode chosen before stays chosen. The context and the RAM stay "auto" until you
+  set them, each start reckoning them from its own file, and the settings an earlier version settled so are put back
+  to auto once ([docs/app.md](docs/app.md), "Defaults from this PC").
+- **What to do when the engine stops.** Where the engine's last words name a cause the app knows, the Start page says
+  what to do before them: out of the GPU's memory ("VRAM for experts" at a figure 1 GB under what the experts took), the
+  GPU lost to a driver's reset, a file that is not the model's or is damaged, RAM refused, no Vulkan GPU found; with
+  **Open the log**. The Engine screen's log card has **Open the logs**. Where the app's last run ended without closing,
+  the next start says so with **Open the log**, and the host's log writes your home folder as `~`
+  ([docs/app.md](docs/app.md), "The Start page").
+- **The look at this PC says what stops a start.** The RAM line is the RAM the next start locks (the setting, or this
+  PC's figure for the file), not a fixed 24 GB; new lines say the GPU the engine finds through Vulkan and the CPU's
+  AVX-512 or AVX2; on Linux the render node's rights, RLIMIT_MEMLOCK and the Vulkan loader; what other programs hold of
+  the GPU is read through the engine, by Windows' counters' English names, so a Windows in another language says it too
+  ([docs/app.md](docs/app.md), "Models").
+- **An integrated GPU that holds every expert locks little RAM.** Its memory is the PC's RAM and the engine's budget of
+  it is its size (not the part the BIOS sets aside, on Windows too); where it holds every expert a start locks only what
+  the load needs beside them (2 GB of UD-IQ4_XS at 131,072 on a Radeon 890M with 96 GB, where 0.1.19 locked 8 and
+  0.1.18 19), and "Measure this PC"'s report names that budget. Not yet run on such a PC ([docs/setup.md](docs/setup.md)).
+- **Measure this PC says why.** A verdict above the numbers names the main limit on this PC's writing (the GPU itself,
+  the CPU's experts, the drive's reads, or the GPU's memory overfull beside other programs') and one change where the
+  numbers back one (other programs' VRAM, **VRAM for experts, at most**, **RAM for experts**); **Where the time goes**,
+  folded under them and in the shared report, gives each run's token on the CPU's clock, where the experts' picks came
+  from, the drive's rate, the VRAM other programs held, the matrix units and the kernels' shapes, all from what the same
+  two runs print (no run added; `KEYHOLE_TIMES` stays off, as it cost a read 1.6 to 2.4%). Each result is kept beside the
+  settings, and the card says what the last one gave and what changed since: a new driver or app version shows at once.
+  The engine's load says why the matrix units are not taken on any card that does not offer them.
+- **The Settings screen, easier to read.** The groups most used come first (MCP servers, Chat, Memory, Files and port,
+  Replies, Window, Updates); Exact mode, Making room, Never waiting and the further switches are folded under
+  **Advanced**, open while one of their settings is changed, and the filter finds settings there too. Group names are a
+  step larger and brighter, a setting's name is in the text's colour and medium weight, and what it does shows its first
+  sentence whole, the rest on **more** (by mouse or keyboard), where two lines were cut short before. A row that waits
+  for the engine's next start has a **next start** tag, so the screen's head says it in one line; a changed row has a
+  mark in the accent, its default and its own **reset**. Fields end at one edge with their units after them, numbers to
+  the right, every field and switch has a visible focus ring, and the cards stand in two columns only where the screen
+  is wide. No setting changed its meaning, default or rule. At the window's first size with the engine's panel open, the
+  screen is 1,701 pixels tall where it was 2,198, with nothing under Advanced changed ([docs/app.md](docs/app.md),
+  "Settings").
+- **The app survives the drive.** A start that fails inside the app (the settings' file refused by an antivirus or a
+  backup program, a full drive, the engine's log that cannot be opened) says the error's words on the Start page and
+  frees the rig; before, the app's host ended, and the page said only that it was gone. A failure that nothing waits for
+  is a line of `app.log`, and the app goes on. A download whose drive takes no more of it (full, gone in the middle, a
+  FAT32 drive past 4 GB) ends with the drive's own code, its part kept for the next start; before, it ended the app and
+  `keyhole-cli pull`. A conversation that cannot be saved is a note in it, once, and the turn ends as it would; before,
+  the app stayed busy until it was closed, refusing every message, Stop and New conversation
+  ([docs/app.md](docs/app.md), "The Start page", "Models", "A conversation").
+- **Nothing lost to an unplugged drive or a damaged settings file.** A folder or a file the settings name that is not
+  there when the app opens (the models' folder, the working folder, a LoRA adapter on a drive not plugged in) stays the
+  setting, marked **not there** on the page, and nothing is downloaded, made or started in its place; before, it went
+  back to its default, and the next downloads went to Keyhole's own drive. A settings file that is damaged, of a later
+  version, or holds a value this version does not take is kept as it was beside it (`settings.json.bad`, or
+  `settings.json.v3`) before anything is written over it, a later version's settings this version knows are read, and
+  the Start page says so; before, every setting went back to its default and the file was written over at the next
+  change. Every write of the settings is flushed to the drive before it takes the file's name ([docs/app.md](docs/app.md),
+  "Settings").
+- **One downloader a file.** The app and `keyhole-cli pull` downloading the same file wrote one part twice, and the next
+  start deleted it after a message that promised to go on from it. A shard's part is now held by its downloader
+  (`NAME.part.lock`, with its process id): the other is refused with that id, and so are its Cancel and Delete of the
+  file ([docs/app.md](docs/app.md), "Models").
+- **A damaged conversation is refused, not half opened.** A conversation's file that is not in the form the app writes
+  is not opened, the app says so, and the file stays as it is; before, opening one answered with an internal error, or
+  opened it and a message sent there was shown but never sent.
+- **MCP servers, several at once.** The setting **MCP servers** is a card of its own on the Settings screen: each server
+  switched on or off, starting at once and ending at once, its tools offered from the next message. They come from the
+  app's own list (a server added by a form, or by the `{"mcpServers": {...}}` snippet pasted from its README; kept beside
+  the settings, keys in variables and headers whose values the page never sees), Claude Code's servers for the working
+  folder, and its own; `${VAR}` and `${VAR:-default}` are expanded as Claude Code expands them. A server may be a
+  program or a server on the web, by streamable HTTP with its headers or by the older SSE; signing in (OAuth) is not
+  offered. Each row says how the server stands (starting, ready with its tools, failed with why, ended), lists its
+  tools, and starts it again. The servers' tools are offered as they are while together they fit a tenth of the context
+  (24,000 to 100,000 characters), the smallest first; the rest through one search across servers
+  (`mcp__keyhole__find_tools`, `describe_tool`, `call_tool`), which names each tool's server. A server that fails or is
+  slow leaves the others and the message alone. The client speaks the protocol's revision 2026-07-28 to a server that
+  answers `server/discover`, and the hello of 2024-11-05 to 2025-11-25 otherwise; a server's changed list is taken at
+  once; a picture from a call reaches a model that sees pictures. A call is asked as before, and may now be allowed for
+  that tool in this chat, or always (Settings, **MCP servers**, takes it back). **Open in Claude Code** and
+  `KEYHOLE_MCP=a,b,c` give Claude Code the same servers, one `app/mcp.mjs serve` each ([docs/app.md](docs/app.md), "MCP
+  servers"; [docs/limits.md](docs/limits.md), "MCP servers").
+- **Other devices on the network, switched on where their address is, and at once.** The Engine screen's card **Use it
+  from other programs** has the setting's switch, with a line of what it does, and the engine that runs takes it at
+  once, the model loaded and the conversation's context kept (`POST /keyhole/lan` below): the card shows the address and
+  the key as soon as it is on, and a new key counts at once too. The switch stays on the Settings screen
+  ([docs/other-tools.md](docs/other-tools.md), "From another device on the network").
+- **Other devices follow this PC's addresses, and not a VPN's.** While the switch is on, the app looks at this PC's
+  network addresses every 3 seconds and gives the engine that runs the new ones as they change (another Wi-Fi, a new
+  address from the router, a cable plugged in or out), with no start; before, other devices were shut out after such a
+  change until the switch was turned off and on. They are let in on the addresses of a home or office network alone (a
+  private address, of an adapter that is neither a VPN's nor a virtual machine's: not Hyper-V's or WSL's, VirtualBox's,
+  VMware's, Docker's, WireGuard's, Tailscale's or OpenVPN's), where before every address of the PC was opened, a VPN's
+  included, and with a VPN up the address shown could be the VPN's. Under the switch, the card says the addresses they
+  are let in at, each with its adapter's name, and those left closed, with why ([docs/other-tools.md](docs/other-tools.md),
+  "From another device on the network"). The Start page's card has **On another device** too, before a start: the
+  address and the key the engine will have, with the word that other devices can use them once it runs.
+- **Changed settings say what changed, and restart at once.** Where settings changed since the engine started, the line
+  that says so names each, from what to what ("Drafts a pass: 3 → 5"), with **Restart now**, which starts the engine
+  again with them and the same model and mode; before, it led to the Start page, which did not say what had changed.
+- **Use it from other programs open, and on the Start page too.** The card is open until folded, and the Start page has
+  it as well, for the engine it will start. The Start page's **Use own model** is folded until opened, unless a model of
+  one's own was saved. A block of code with a scroll of its own (OpenCode's file) keeps its scroll while the screen is
+  drawn again twice a second, and scrolling it holds the drawing, as scrolling the screen does; before, it jumped back
+  to its top.
+- **The live figures twice a second.** The side panel's and the Engine screen's graphs of the GPU's, the CPU's and the
+  drives' loads, the engine's VRAM and RAM, and the speed of the reply being written now change every 0.5 s, Task
+  Manager's fastest pace, where the graphs took a second and the memory 5 s; a graph still shows the last minute. The
+  same counters as before, so the same numbers as Task Manager, read in place by the engine's own `watch` at below-normal
+  priority: a quarter of a second of the CPU when it starts and about 1 ms a second after, where the `typeperf` and
+  `tasklist` runs it replaces took 50 ms a second ([docs/app.md](docs/app.md), "The side panel"). On Linux the kernel's
+  files, at the same pace.
+- **The folded left bar works on every screen.** The top bar's fold, the places' signs, New chat and the button at the
+  bar's foot work on the Engine, Models and Settings screens as in the chat; before, they did nothing there. Where a
+  screen shows no engine's panel, the right bar's fold waits.
+- **The Settings place's sign is a gear.** Its rays read as a sun in the folded bar.
+- **Measure this PC says what it is doing.** Each run's line says whether the engine is loading the model or reading and
+  writing, with the seconds that has taken; before, the second run said it read the tool's result while the model was
+  still loading, and its words stood still until it ended. The measurement is the same.
+- **No word of the drive's speed as a fault, and no Write anew.** The Engine screen shows the drive's rate at a load as a
+  plain figure, no longer in red below 4 GB/s, and the Models screen's **Write anew** is gone (`bash refresh.sh WORD`
+  still writes a word's files anew from a terminal: [docs/setup.md](docs/setup.md), step 4).
+- **No note that the GPU has no memory it does not cache.** Every card without `VK_AMD_device_coherent_memory`, NVIDIA's
+  among them, showed it on the Engine screen, and nothing could be done about it; the engine's log keeps its line.
+- **The notice of a new release has no Download button.** A small line under it leads to the release's page, the one way
+  in a folder that is not a release's; it goes while an update is under way or waits for its restart.
+- **The tools do what was asked, and no more.** Each fix has a check that failed before it (`app/tests/host.mjs`,
+  `skills.mjs`, `page.mjs`):
+  - a skill of the working folder that is a link to a file outside its `.claude/skills` is passed over. The model loads
+    a skill without asking, while a Read of that file is asked: a repository's skill linked to `~/.ssh/id_rsa` put the
+    key before the model unasked. The person's own skills may still be links;
+  - Edit, and Write's mode "append", leave a file that is not UTF-8 (Windows-1252, UTF-16) as it is and tell the model
+    to ask. One Edit of one line of such a file turned every character of it that is not ASCII into `�`, with no undo;
+  - the content of a refused Write is kept for a file of its name, in its own conversation, and for no other: it went
+    into the next empty file made (an empty `__init__.py`);
+  - a read outside the folder shows the file's whole path, and where a link on the way leads, and **Allow reading in
+    ... for the session** names the folder whole; there is none for a folder too wide (the home folder, a drive,
+    Windows', where programs keep their settings), and the question says why. A read of `~/.gitconfig` offered "Allow
+    reading in NAME for the session", which freed the whole home folder;
+  - a working folder where programs keep their settings (`%APPDATA%`, `%LOCALAPPDATA%` and Keyhole's own folder there,
+    or one that holds them; `~/.config` and `~/.local/share` on Linux) is wide: each read and write there is asked;
+  - Glob, the preview's probe of a page and Show's look for files named from a site's root take time in proportion to
+    what they read. A pattern of 14 stars over a name of 44 characters, and the probe of a page of 1 MB of tags not
+    closed, each take under a millisecond on the reference PC, where neither had ended after 20 s and either held the
+    app, Stop included (`app/tests/host.mjs` checks each against a second). A pattern of Glob has 256 characters at most;
+  - Read reads only a file that is one: a FIFO, a named pipe or a device held the app until something wrote to it.
+- **A dev server's Stop ends it.** A server started from the preview pane outlived its **Stop** and the app's quit on
+  Windows, with npm, and held its port, so the next start found the port taken: Git's bash handed `npm run dev` to a
+  process of its own that the stop no longer found. It now runs as the model's commands run, and its Stop and the quit end
+  it with all it started; the app ends only once they have.
+- **Closing the window while Claude Code's terminal is open keeps the engine.** `Keyhole.exe` ended its host 30 s after
+  its window closed, and the engine with it, though Claude Code still used it. It now waits for as long as that terminal
+  is open, then the engine is stopped as at any close; Keyhole started again meanwhile says why it does not open
+  ([docs/app.md](docs/app.md), "Claude Code").
+- **Measure this PC's engine is asked to stop.** Its Stop, the window closed or a restart ended its engine in the middle
+  of its GPU work, where an engine so ended had Windows reset the GPU 2 times in 4 ([docs/limits.md](docs/limits.md), "End
+  an engine through its script"); it is now asked first, through its stop file, as the app's engine is. A host that is
+  gone no longer leaves a measurement or a model file's make running on Linux, or the rig held until the next start
+  notices: a watcher ends their engine and frees the rig.
+- **The rig's lock knows a holder by when its process began.** A lock left by a process that ended without freeing it
+  was kept for 12 minutes after a reboot when another process had its id; the lock's line now holds when its holder
+  began, and a holder whose id another process has is taken for gone.
+- **More checks on every change.** The host's, the tools' for Claude Code, Look's, the preview pane's and the page's
+  checks run on GitHub's machines too, on Windows and Linux, each to its end whatever an earlier one did; the check of
+  the window's link to its host makes no request outside the PC, and shows it.
+
+### The engine (`engine/`)
+
+- **Wrong inputs are said before the load, in words.** `serve` and `chat` read and check every flag before anything
+  loads (`--vision` without a file, `--picture-tokens x`, `--shed many`, `--batch big`, `--head` with nothing after it...),
+  the model file's settings and every tensor the load reads in a packing it reads (`engine/src/qwen4/shape.rs`), its
+  tokenizer's pre-tokenizer and the chat format's special tokens, the warm-up trace against the model, and the vision
+  file's header: each ends the start in under 0.2 s with the file or flag named, where some ended after 11 to 12 s of
+  loading and others in a panic ("index out of bounds", "the warm-up trace is from another model"). `engine inspect`
+  makes the same checks, with `--warm FILE` and serve's flags. The VRAM that cannot hold a context's keys is an error,
+  not a panic.
+- **A lost GPU is one line.** Where the driver resets the GPU while the engine runs, the engine ends with `error: the GPU
+  stopped answering (ERROR_DEVICE_LOST) while ...: the driver reset it. Start the engine again`, where it ended on a
+  panic's "reading an event: ERROR_DEVICE_LOST".
+- **`keyhole-engine gpu`** also says the CPU kernels' path (`simd`: `avx512`, `avx2` or `scalar`), and where no GPU can
+  be had prints `{"error": ..., "simd": ...}` with status 1. **`keyhole-engine watch --users`**: every process's
+  dedicated VRAM, one JSON line, by Windows' counters' English names.
+- **`POST /keyhole/lan`**, from this PC's own programs alone: `{"key": KEY, "at": [ADDRESS, ...]}` lets the network's
+  other devices in with KEY on each ADDRESS of this PC at the engine's port, and on no other, while it runs; sent again
+  with other addresses, it closes those no longer named and opens the new ones; without `"at"`, the addresses stay; a
+  KEY of "" shuts them out again and closes what was opened for them (`engine/src/server/door.rs`). Its answer names the
+  addresses they are let in on and those that could not be opened, with why. The log says neither the key nor an address.
+- **`KEYHOLE_LAN_AT`**: with `KEYHOLE_LAN_KEY`, the addresses of this PC (separated by commas) that other devices are let
+  in on; a connection to another address of the PC is closed unread. The app sets it to the addresses of the home or
+  office network; unset, every address of the PC, as before ([docs/setup.md](docs/setup.md)).
+- **`keyhole-engine watch PID [EVERY_MS]`**: what a process puts on the PC and holds of it (the GPU's load by it, the
+  CPU's, the drives' reads, its working set, its VRAM and the card's), a line of JSON every 500 ms, from Windows'
+  performance counters, until the process ends or the command's input closes (`engine/src/cli/watch.rs`). A reply being
+  written is said in the log twice a second (`now ID: written N in T s`, its seconds to the hundredth). Nothing a model
+  computes changes.
+- **`kbench` on Linux.** The five benchmarks that find a card's fastest kernel shapes, `kbench card`, `mma wide`,
+  `kqwide`, `reads` and `writes`, build and run on Linux as on Windows; the others stay Windows' only. Built for Linux,
+  not yet run there on a GPU.
+- **A long prompt's products on NVIDIA's matrix units, by default**, with the arithmetic of AMD's, so that every output
+  has their bits: int8 by int8 products of 16 × 16 × 32 in subgroups of 32, which every NVIDIA driver lists
+  (`engine/src/mma.rs`, `mma::Units`). They are taken at the load only once one product of every kind has given every
+  output the CPU's bits (`engine/src/mma/check.rs`, 17 ms on an RTX 3070 Laptop GPU); on any other bits they stay off and
+  the load says why. On that laptop a text of 8,192 tokens read at 549.53 and 550.67 tok/s with them for 391.90 without, and on
+  an RTX 3090 at 1,302.31 and 1,314.45 for 687.60, every read the same numbers where the same experts are in VRAM, and the two
+  cards' bits the same as each other's. A run's products take them from 512 positions on, the
+  experts by expert (UD-IQ4_XS's too) in pieces from 1,024 on (`KEYHOLE_MMA_MANY_FROM`); `KEYHOLE_MMA=0` keeps them off,
+  `KEYHOLE_MMA_SHAPE` and `KEYHOLE_MMA_MANY` give their workgroups' shapes. The first load after the update compiles their
+  kernels once, some 12 s more on the laptop. AMD's kernels are the same to the word, and every gate prints its hash.
+  `kbench mma exact` holds every kind of the units' kernel against the CPU's arithmetic bit for bit; `kbench mma read`,
+  `shapes` and `parts` time them against a read's kernels and by their parts ([results/qwen-read.md](results/qwen-read.md),
+  "A long piece's products on NVIDIA's matrix units").
+- **A call whose arguments are not a JSON object is rendered, not refused.** A call the reply's limit cut, sent back as it
+  was written, or arguments a client keeps as `""`, render as a call with no parameters, as both models' templates
+  render `""`. After an engine's start, or once another conversation had taken the context, such a call had every later
+  request of its conversation refused with 400 (`engine/src/qwen/template.rs`; [results/client.md](results/client.md),
+  "Requests the server should not hold whole").
+- **What a request makes the engine hold is bounded.** A body grows as it comes, where room for all a head announced was
+  made at once: six connections that announced 500 MB each and sent 1 MB took 2,867 MB of RAM, and take 4 MB. The
+  bodies held at once (being read, waiting, with the model) may come to 1 GiB, and eight are read at once; a request
+  past either gets 503 and may be sent again. A body of more JSON values than eight for each of the context's tokens is
+  refused as the parser reaches the bound (16 million zeros in an ignored member took 944 MB), and a conversation of
+  more text than a prompt of the context could hold is refused before it is tokenized, in the words on which Claude
+  Code shortens a conversation. Tokenizing holds no piece of a text as a string of its own: a count of 10 MB of digits
+  takes 200 MB where it took 810 (`engine/src/server/http.rs`, `json.rs`, `tokenizer.rs`).
+- **An error of the engine in the middle of a reply ends it in the API's words**: a stream with an error event and its end
+  (`data: {"error": ...}` and `data: [DONE]` in OpenAI's API, `event: error` in Anthropic's), a reply that does not
+  stream with a 500, and the context is read whole at the next request. Before, a stream stopped in the middle and a
+  request that did not stream got no answer.
+- **Calls' ids differ from one start of the engine to the next** (`call_3f9a1c2b_1_0`, `toolu_3f9a1c2b_1_0`): they
+  began again at `toolu_1_0`, and a conversation that went on after a start held two calls of one id.
+- **A picture sent several times in one request is decoded and encoded once**: four copies of a picture of 1,600 x 1,200
+  took 3.25 s where they took 4.65. A picture with a side of 0, which the decoder off Windows could give, is one that
+  could not be read, where it made the engine ask for 2^64 bytes.
+- **The log has a line for every refused request of chat completions and of counts** (kinds and counts, no text), and
+  plainer words for a vision file or a drafting head given as the model; `engine inspect` on a file it cannot read no
+  longer heads its lines with "(,  GB)".
+
+## 0.1.19 (2026-12-18)
+
+For Windows and Linux.
+
+### The engine (`engine/`)
+
+- **Other devices on the network, with a key.** With `KEYHOLE_LAN_KEY` set, `engine serve` also answers programs on the
+  network's other devices that send that key as their API key; the others get 401. Off unless set, and this PC's programs
+  need no key, as before ([docs/other-tools.md](docs/other-tools.md), "From another device on the network";
+  [SECURITY.md](SECURITY.md)).
+- **A streamed reply of OpenAI's API says that it is alive** every few seconds while a long prompt is read (a comment,
+  which clients skip), as Anthropic's did already: a proxy or forwarder between ended connections that said nothing for a
+  minute.
+- **Writing is faster with unsloth's files, the text the same.** The kernels of the experts in VRAM now come in the shape a card
+  computes fastest for each packing: on the RX 7900 GRE UD-IQ4_XS writes 228.6 tokens a second for 224.0, UD-Q5_K_M 202.0 for
+  197.2 and UD-Q4_K_M 253.9 for 250.2 ([results/kernels-kq.md](results/kernels-kq.md), "By card and packing"). On an RTX 3090
+  gate and up of a layer's eight experts take 18.4 µs for 27.0, and down 12.0 for 16.4.
+- **An NVIDIA card is no longer filled past what it holds.** Windows' driver there gives each program a budget that leaves out
+  about half of what the others hold: on an RTX 3090 the engine asked for 1.1 GB too much, and reads fell to 189 tokens a second
+  for 451. The engine counts the other programs' memory itself now ([docs/setup.md](docs/setup.md)).
+- **Writing is faster again on AMD's cards, the text the same.** A written token's own kernels (the fixed products, the mixers'
+  up step, the shared expert, the attention) take the shapes measured fastest on the RX 7900 GRE over unsloth's six files: 1,500
+  tokens of UD-IQ4_XS at 236.1 tokens a second for 221.9, UD-Q4_K_M at 275.1 for 254.2 ([results/kernels-kq.md](results/kernels-kq.md),
+  "A written token's kernels in shapes of their own"). `KEYHOLE_STEP_SHAPES=0`: as built.
+- **Short reads are faster on AMD's cards.** A read's products and its experts by expert compute several rows from each fetch of
+  their input: after a reply, a tool's result of 180 tokens was read in 218 ms for 284, one of 330 in 350 for 431; longer ones as
+  before ([results/kernels-kq.md](results/kernels-kq.md), "A read's kernels with several rows from each fetch"). `KEYHOLE_READ_SHAPES=0`:
+  as built.
+- **NVIDIA's cards take their own kernels.** The shapes measured fastest on an RTX 3090 for a written token's kernels and a read's,
+  with the card's subgroup operations on (`KEYHOLE_SUBGROUPS=0`: off). There 1,500 tokens were written at 245.5 and 249.2 tokens
+  a second for 174.5 and 155.6, a text in pieces of 300 read at 887 for 494 and 8,192 tokens at 1,140 for 433, the text the same
+  as on the RX 7900 GRE ([results/rtx3090.md](results/rtx3090.md)).
+- **A card's own shapes, measured on it.** `kbench writes MODEL HEAD` and `kbench reads MODEL` time every shape of those kernels
+  on the model's own matrices, each checked for the bits as built, and print the set that is fastest on that card, for
+  `KEYHOLE_STEP_SHAPES` and `KEYHOLE_READ_SHAPES`. `kbench watch` says, twice a second beside a run, how much of the card's memory
+  the engine and all other programs hold, and how busy they keep it.
+
+### The app (`app/`)
+
+- The setting **Other devices on the network** (off) makes the key; the Engine screen's "Use it from other programs" then has
+  each program's settings for another device, with this PC's address and the key. `keyhole-cli serve NAME --lan` does the
+  same without the window.
+- **Linux: an integrated GPU's memory is read right.** The kernel names only the part of RAM the BIOS set aside for it, so a
+  Radeon 890M in a PC with 96 GB counted as a card with 1 GB: too much RAM was locked and the context stayed at 32,768. The app asks
+  the engine now, and Automatic means 8 GB and 131,072 tokens there.
+
+## 0.1.18 (2026-12-17, a preview for Linux)
+
+A pre-release with a file for Linux alone. On Windows 0.1.17 stays the latest; the changes below that are Windows' too
+come with its next release.
+
+### The engine (`engine/`)
+
+- **A checkpoint stays where prompts part.** A program that sends one long start with many endings (a template's rules,
+  then a case) had the start read again with every request. From the third such request on the read goes on from where
+  they part: twelve requests with 1,445 tokens in common took 22.8 and 23.6 s for 30.4 and 31.5 on the reference PC, the
+  replies the same ([results/park.md](results/park.md)). Contributed by Kyszi (pull request #16). Off Windows a
+  conversation is also parked on the CPU pool's threads, and `KEYHOLE_POOL_PIN=1` takes Linux's numbering of a core's
+  two threads.
+
+### The app (`app/`)
+
+- **An update leaves the models' folder as it is**, the release's note in it too. The folder may be a link to another
+  drive, where no file can be moved to: the update failed there and was undone.
+
+### Linux, a preview ([docs/linux-app.md](docs/linux-app.md))
+
+The port was contributed by Sharkjpg and edfriedman1996 (pull request #16).
+
+- **The engine on Linux**, with its server and `keyhole-cli`. The store's memory is mmap and mlock there, its reads are
+  O_DIRECT where the file system takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C asks, and a CPU adapter
+  is never taken for a GPU (`docs/setup.md`, "Linux"). Run on an RX 9070 XT and a Radeon 890M
+  ([results/linux.md](results/linux.md)).
+- **Pictures on Linux.** Off Windows a picture is decoded by the `image` crate (PNG, JPEG, GIF, WebP, BMP; TIFF, which
+  Windows' decoder reads, is refused by name). PNG, GIF, BMP and lossless WebP give the file's pixels as Windows' decoder
+  does; a JPEG's may differ from it by a few values, and the model's words about it with them.
+- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only parts
+  given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by zenity or
+  kdialog; the terminal for Claude Code), settings and conversations under `$XDG_DATA_HOME`, and a release as a `.tar.gz`
+  folder with its own Node.js (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Its
+  limits: `docs/linux-app.md`, "Known limits".
+- **The update in one click on Linux too**: a later release is offered on the Start page, downloaded, checked by its
+  SHA-256 and put in place in the same folder at the restart, as on Windows. The app there asks for the newest
+  releases, pre-releases too, and takes the latest that has a file for Linux ([docs/app.md](docs/app.md#updates)).
+- **The window shows what the app says at once.** WebKitGTK 2.52 gave the page the end of an event only once the next one
+  came, and not at all where none followed: an update stayed at "Unpacking" after it was ready. Of an event of 1,000
+  bytes the first 123 came at once and the others 0.4 s later, with the next. The host sends a blank line 15 ms after
+  its events there, and the page has each event whole within 20 ms.
+
+## 0.1.17 (2026-12-17)
+
 ### The engine (`engine/`)
 
 - **`GET /health`, and the model list, answered while a reply is written.** The server took one connection at a time, so a
@@ -10,6 +552,17 @@
   answers, the slowest after 2.2 ms. `/health` says 503 and `{"status":"loading"}` while the model loads, then 200 and
   `{"status":"ok","busy":false}` (`true` while a request is with the model). A request whose client went away while it
   waited is dropped: before, one that did not stream took the context from the conversation that held it.
+- **Side requests in twos go on from what they share.** Where a program sends two requests of side conversations in a row
+  between its main one's (VS Code's Copilot does), the next side request was read whole: the conversation put back for it
+  was the one that had nothing to go on from at that place. The one the prompt goes on from the furthest is put back now:
+  2.2 s for 5.3 a request of 6,100 tokens on the reference PC, the same replies
+  ([results/park.md](results/park.md)).
+- **A picture is encoded in six tenths of the time.** A screenshot (1,008 tokens) takes 0.48 s for 0.81 on the reference
+  PC, one at no cap (2,040 tokens) 1.32 s for 2.18, a small one (64 tokens) 0.06 s for 0.07, and the rows are the same
+  bytes. The vision encoder's products waited for memory twelve times a block where twice does; its attention made every
+  thread load the same key from workgroup memory, and reads it once a wave now; the resize before it runs on several
+  threads ([docs/qwen4-vision.md](docs/qwen4-vision.md#16-the-encoders-kernels-a-second-pass-2026-12-17)).
+  `KEYHOLE_VISION_TILES=1` gives the attention as it was, to compare on another card.
 
 ### The app (`app/`)
 
@@ -17,6 +570,9 @@
   for a program), `keyhole-cli pull NAME` downloads one with its drafting head and vision file, and `keyhole-cli serve NAME`
   serves it to other programs with the app's settings, for a terminal or a program that starts the engine itself. It needs
   no Git ([docs/other-tools.md](docs/other-tools.md)).
+- **A start no longer waits up to 12 minutes for a holder that is gone.** After a crash of the PC, or an app ended together
+  with everything it had started, the lock that keeps one engine running at a time stayed. It names its process now, and
+  the next start clears it once that process has been gone for 10 s.
 - **The Engine page counts every request, whatever program sent it.** The engine's log names a request through
   OpenAI's API (VS Code, OpenCode and most other programs) `chatcmpl-N`, and the app looked for Anthropic's `msg_N`
   alone: with such a program the session's writing and reading speeds, each request's graph and the context held stayed
@@ -27,11 +583,9 @@
 - **Other PCs** ([docs/benchmarks.md](docs/benchmarks.md)): the first, an RX 9070 XT with a Ryzen 7 9800X3D, measured
   with Measure this PC on 0.1.16 (issue #14): UD-IQ4_XS's code reply written at 309.3 tok/s where the reference PC
   writes 252.61, the code prompt read at 1,312.0 tok/s (951.2), a tool's result at 1,026.9 (832.06).
-- **Linux support in this port.** The engine, API server, native WebKitGTK app, terminal scripts, `keyhole-cli` and
-  Measure this PC benchmark run on Linux; the CLI and HTTP behavior follow the upstream implementations above. Linux
-  settings and chat data honor `XDG_DATA_HOME`, the release carries an executable `keyhole-cli`, and benchmark reports
-  name Linux instead of Windows. See [docs/linux-app.md](docs/linux-app.md) for build packages, commands and limitations;
-  APU engine tests are recorded, but Lemonade on the HX PRO 370 is untested.
+- **What a longer context costs, filled or not** ([docs/modes.md](docs/modes.md), "Context: how much it holds, and what
+  that costs"): a recorded coding session on UD-IQ4_XS, from 80,000 tokens on, wrote 189 tok/s with a context of 524,288
+  and 200 with 262,144. The shortest context that holds the work is the fastest one.
 
 ## 0.1.16 (2026-12-16)
 
@@ -96,15 +650,6 @@
 - **The engine says where other programs reach it** when it begins to serve (`other programs: ...`), and points to
   [docs/other-tools.md](docs/other-tools.md): the settings of VS Code's gateway, Cline, Continue, Aider, OpenCode and
   Claude Code, and why the engine wants one conversation at a time.
-- **The engine's command line runs on Linux.** The store's memory is mmap and mlock there, its reads
-  are O_DIRECT where the filesystem takes it, a stop is SIGINT or SIGTERM asked the same way Ctrl+C
-  asks, and a CPU adapter is never taken for a GPU. The app, the launchers and the benchmarks stay
-  Windows' (`docs/setup.md`, "Linux", with the one machine it was checked on and its numbers).
-- **Pictures on Linux.** Off Windows a picture is decoded by the `image` crate (PNG, JPEG, GIF, WebP,
-  BMP; TIFF, which WIC reads, is refused by name), and `serve --vision` is no longer refused. PNG, GIF,
-  BMP and lossless WebP give the file's pixels as WIC does; a JPEG's pixels are zune-jpeg's arithmetic,
-  so the same photo may differ from Windows' by a few values and the model's words about it with them.
-  The picture tests run on Linux again, with two more (`docs/setup.md`, "Linux").
 
 ### The app (`app/`)
 
@@ -128,11 +673,6 @@
   (`0`: none).
 - **The launch table sets the head's list with the context's tokens** for the exact words of Qwen4-35B-A3B's files
   in 4 to 6 bits (above), and "Further switches" take `KEYHOLE_HEAD_SEEN` (`0`: the list as before).
-- **The app on Linux**: its own window on WebKitGTK 4.1 (`app/native`, built as `Keyhole`), the host's Windows-only
-  parts given Linux counterparts (this PC's figures from `/sys` and `/proc`, `app/pc-linux.mjs`; the folder chooser by
-  zenity or kdialog; the terminal for Claude Code), and a release as a `.tar.gz` folder with its own Node.js
-  (`node app/release/pack-linux.mjs`, `install-desktop.sh` for the desktop's menu). Pictures work in it
-  (`results/linux.md`). No one-click update there. Its limits: `docs/linux-app.md`, "Known limits".
 
 ### The records
 

@@ -17,6 +17,13 @@ export function shellClose(asking = false) {
     return true;
 }
 
+/** Tells Keyhole.exe that the host, which quits, waits for Claude Code's terminal before it stops the engine and ends
+ *  (`waiting`), or no more: it then waits for the host for as long as that terminal is open, where it would otherwise end
+ *  it 30 s after its window closed (app/native/src/host.rs, `wait`). Nothing without a window. */
+export function shellWaits(waiting) {
+    if (linked) say({ waiting: waiting ? "claude" : "" });
+}
+
 /** The window's dialog for a folder, or with `file` for a GGUF file, opened at `from`: the path chosen, or "" if it was
  *  cancelled (or the window has gone). */
 export function shellDialog(from, file = false) {

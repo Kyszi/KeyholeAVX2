@@ -66,12 +66,23 @@ const PROBE = app => `<script>(() => {
 /** An HTML page with the probe before its own scripts: after <head>, else after <html>, else after its doctype. Its own
  *  scripts from the folder (a relative address) are fetched as CORS requests (`crossorigin`), which this server answers:
  *  an error in a script of another origin than the page's, as every script is to a sandboxed page, would be told only as
- *  "Script error.". A script from elsewhere is left as it is, since its server may not answer so. */
-function probed(page, app) {
-    const own = page.replace(/<script\b(?![^>]*\bcrossorigin\b)(?=[^>]*\bsrc\s*=\s*["']?(?!["']|[a-z][\w+.-]*:|\/\/))/gi, "<script crossorigin");
-    const at = /<head\b[^>]*>/i.exec(own) ?? /<html\b[^>]*>/i.exec(own) ?? /^\s*<!doctype[^>]*>/i.exec(own);
+ *  "Script error.". A script from elsewhere is left as it is, since its server may not answer so.
+ *  Done in time proportional to the page's length: a tag's text is taken up to its ">" once (`tag`), and a "<script"
+ *  inside another tag's text is that tag's, not one of its own. Lookaheads over [^>]* from every "<script" took time
+ *  that grew with the square of the page's length where tags were not closed (a page of 256 KB, 10 s), and a page is
+ *  probed at every load of the preview, on the host's only thread. */
+export function probed(page, app) {
+    const own = page.replace(/<script\b([^>]*)/gi, (whole, rest) => (/\bcrossorigin\b/i.test(rest) || !/\bsrc\s*=\s*["']?(?!["']|[a-z][\w+.-]*:|\/\/)/i.test(rest) ? whole : "<script crossorigin" + rest));
+    const at = tag(own, /<head\b/i) ?? tag(own, /<html\b/i) ?? /^\s*<!doctype[^>]*>/i.exec(own);
     const cut = at ? at.index + at[0].length : 0;
     return own.slice(0, cut) + PROBE(app).replace(/\n\s*/g, " ") + own.slice(cut);
+}
+
+/** The first tag of `text` that `start` begins, up to its ">", as a match ({ index, 0 }); null where it has none. A tag
+ *  that begins later has no ">" either where the first has none. */
+function tag(text, start) {
+    const at = start.exec(text), close = at ? text.indexOf(">", at.index) : -1;
+    return close < 0 ? null : { index: at.index, 0: text.slice(at.index, close + 1) };
 }
 
 /** With the network off (the pane's switch, `h.previewNetwork`), what a page may load and send: this server's origin, and

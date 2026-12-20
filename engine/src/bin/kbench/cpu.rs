@@ -44,6 +44,7 @@ const ROWS: usize = 32; // cpu.rs's: rows of gate and up a task
 const CHUNK: usize = ROWS * D / 32 * BLOCK; // a task's bytes of one matrix: 46,080
 const CHUNKS: usize = MATRIX / CHUNK; // 20
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn VirtualAlloc(address: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
@@ -53,6 +54,8 @@ extern "system" {
     fn SetProcessWorkingSetSize(process: isize, min: usize, max: usize) -> i32;
     fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
 }
+#[cfg(target_os = "linux")]
+use crate::linux::*;
 
 /// RAM as the store sets it aside for experts, filled with random blocks whose scales are
 /// fp16 of 2^-7 to 2^-6.

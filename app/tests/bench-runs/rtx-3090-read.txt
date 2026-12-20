@@ -1,0 +1,15 @@
+# The same PC's run of the article read in pieces of 300. The engine's lines as the app reads them; the reply's text and the rest left out.
+  RAM: 8.0 GB locked of the 8.0 asked for, after 1.6 s of asking: the PC had no more free at first
+  the VRAM experts' kernels of this card's own shape (KEYHOLE_KQ_SHAPE=0: as built): gate and up in IQ4_XS 32x4/gather, down in Q4_K 16x2
+  the drive: 17.45 GB read from the model's file of 20.52 GB in 2.63 s of reading: 6.65 GB/s
+loaded in 11.9 s: 10240 experts in VRAM, room for 4661 in RAM (locked)
+  VRAM: 21.89 GB used of a budget of 22.80 GB, keys and values for 32768 positions, batches of up to 300
+prompt, in batches of up to 300: 1200 tokens in 2.4 s = 494.39 tok/s
+  expert reads: VRAM 100.0%, RAM 0.0%, SSD 0.0%
+  ms per token: GPU and hand-offs 3.8, SSD 0.0, CPU experts 0.0
+  per token: 0.0 picks of experts read from the SSD, 0.00 waited for while on their way
+written: 32 tokens in 0.2 s = 179.47 tok/s
+  expert reads: VRAM 100.0%, RAM 0.0%, SSD 0.0%
+  ms per token: GPU and hand-offs 3.9, SSD 0.1, CPU experts 0.1
+  per token: 0.0 picks of experts read from the SSD, 0.00 waited for while on their way
+  with the head: 5 passes, 6.40 tokens a pass; 34 drafts made, 27 kept

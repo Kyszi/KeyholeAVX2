@@ -3,7 +3,7 @@
 
 use super::copy::{ns, Copy, Form};
 use super::readers::WAITED;
-use super::{Store, NONE, PAGE};
+use super::{room_of, Store, VirtualAlloc, VirtualFree, VirtualLock, VirtualUnlock, NONE, PAGE};
 use crate::mxfp4::join_streamed;
 use crate::tiers::Worth;
 use std::io::{self, Write as _};
@@ -23,6 +23,7 @@ impl Store {
         // Its last read may still be on its way: wait rather than take another slot, so that
         // which expert makes room does not depend on how fast the SSD is.
         self.empty(slot)?;
+        self.settle(slot, Some(id as usize / self.experts))?;
         (self.used[slot], self.ahead[slot]) = (self.now, ahead);
         match from {
             // An expert the token needs now goes to the front of the line; one read ahead waits its turn.
@@ -45,6 +46,52 @@ impl Store {
             None => {}
         }
         Ok(())
+    }
+
+    /// Where a slot keeps only its expert's pages (`rooms`): makes `slot`, which holds no expert and has no read on
+    /// its way, keep what an expert of `layer` takes of its three regions, or nothing. Pages it lacks are taken
+    /// (and locked by what fills them: the thread that reads them, `carry_out`, or `copy_kq` before its copy);
+    /// those past the expert's are given back. So RAM's pages are those of the experts it holds, never more than
+    /// the room it was opened with (`held`), and those of a slot whose expert left for VRAM (`give`) until the
+    /// next expert in takes it, which is the first that comes.
+    fn settle(&mut self, slot: usize, layer: Option<usize>) -> io::Result<()> {
+        if self.rooms.is_empty() {
+            return Ok(());
+        }
+        for part in 0..3 {
+            let (have, want) = (self.rooms[slot][part], layer.map_or(0, |l| room_of(self.sizes[l][part])));
+            // Safety: pages of this slot's region, inside the store's reservation.
+            let at = |bytes: usize| unsafe { self.ram.add(self.region_at(slot, part) + bytes) };
+            if want > have {
+                if unsafe { VirtualAlloc(at(have), want - have, 0x1000, 4) }.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+            } else if want < have {
+                unsafe {
+                    VirtualUnlock(at(want), have - want);
+                    VirtualFree(at(want), have - want, 0x4000); // decommit: the pages go back, the addresses stay
+                }
+            }
+            self.rooms[slot][part] = want;
+        }
+        if self.locked && super::LOCK_LOST.load(std::sync::atomic::Ordering::Relaxed) {
+            self.locked = false; // said once: the pages that come from here on can be paged out
+            eprintln!("  RAM: the experts' pages are no longer locked: the PC has less free than at the load");
+        }
+        Ok(())
+    }
+
+    /// Locks the pages `slot` keeps, before a copy from VRAM fills them (`copy_kq`), where the store is locked.
+    fn hold(&mut self, slot: usize) {
+        if self.rooms.is_empty() || !self.locked {
+            return;
+        }
+        for part in 0..3 {
+            // Safety: the slot's own pages, taken by `settle`.
+            if unsafe { VirtualLock(self.ram.add(self.region_at(slot, part)), self.rooms[slot][part]) } == 0 {
+                super::LOCK_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 
     /// Waits for the reads into `slot`, and for the GPU if it may still read the slot's bytes
@@ -175,6 +222,9 @@ impl Store {
     /// 32 weights, as for the other formats (COPY_BLOCKS's bytes): an eighth as many of 256.
     fn copy_kq(&mut self, at: usize, most: usize) {
         let (slot, from, done) = (self.copies[at].slot, self.copies[at].from, self.copies[at].done);
+        if done == 0 {
+            self.hold(slot as usize);
+        }
         let (id, kq) = (self.owner[slot as usize], crate::kquant_kernels::vram_bytes);
         let (l, per) = (id as usize / self.experts, self.cols * self.ff / 256); // blocks of 256 in each of the three matrices
         let (kinds, gate) = (self.kinds[l], crate::kquant_kernels::Layout::new(self.cols, self.ff, self.kinds[l]).gate);
@@ -287,6 +337,16 @@ impl Store {
         self.prefetch_from(&ids)
     }
 
+    /// Waits until every expert on its way into RAM has arrived: the reads started and not waited for (`prefetch`),
+    /// and the copies (`prefetch_from`).
+    pub fn settled(&mut self) -> io::Result<()> {
+        self.copy_all();
+        while self.pending.iter().any(|&reads| reads > 0) {
+            self.finish(true)?;
+        }
+        Ok(())
+    }
+
     /// `prefetch`, where an expert given with a place has its bytes there, as VRAM holds them
     /// (kernels::pack_expert: its three matrices split, one after another; the place stays
     /// valid until the expert has arrived, `copy_all` at the latest), and is copied from there
@@ -355,6 +415,71 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// `tokens` positions at once: each position's experts `touch`ed, then, with `outside` (the read rule's count of
+    /// every use), those of them it names counted where RAM does not hold them (`count_unheld`), then `token`. Position
+    /// t's k-th expert of layer l is `routed[(t * layers + l) * per_token + k]`. What a slot and an expert's numbers take
+    /// follows from the expert's own uses alone, in the positions' order, so each layer's experts are counted by a task
+    /// of the pool's and every number is the one those calls leave, one position after another. With KEYHOLE_SSD_LOG,
+    /// which records each position's end, the calls themselves.
+    pub fn touch_run(&mut self, tokens: usize, routed: &[u32], outside: Option<&(dyn Fn(u32) -> bool + Sync)>) {
+        let (layers, experts, per) = (self.layers, self.experts, self.per_token);
+        assert!(routed.len() >= tokens * layers * per, "the routing of {tokens} positions");
+        if self.log.is_some() {
+            for t in 0..tokens {
+                let ids: Vec<u32> = (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect();
+                self.touch(&ids);
+                if let Some(outside) = outside {
+                    self.count_unheld(&ids.iter().copied().filter(|&id| outside(id)).collect::<Vec<u32>>());
+                }
+                self.token();
+            }
+            return;
+        }
+        let (slot_of, used, slots, now) = (&self.slot_of, self.used.as_mut_ptr() as usize, self.used.len(), self.now);
+        let worth = self.worth.as_mut().map(|w| w.run());
+        crate::cpu::run(layers, &|l: usize| {
+            for t in 0..tokens {
+                for &e in &routed[(t * layers + l) * per..][..per] {
+                    assert!((e as usize) < experts, "expert {e} of a layer of {experts}");
+                    let id = (l * experts) as u32 + e;
+                    let slot = slot_of[id as usize];
+                    if slot != NONE {
+                        assert!((slot as usize) < slots, "slot {slot} of {slots}");
+                        // Safety: a slot holds one expert, here one of layer l, whose numbers and slot are this task's alone.
+                        unsafe {
+                            *(used as *mut u64).add(slot as usize) = now + t as u64 + 1;
+                            if let Some(w) = &worth {
+                                w.used(t as u32, id, Some(slot as usize));
+                            }
+                        }
+                    } else if let (Some(w), true) = (&worth, outside.is_some_and(|outside| outside(id))) {
+                        // Safety: an expert of layer l, whose numbers are this task's alone.
+                        unsafe { w.used(t as u32, id, None) };
+                    }
+                }
+                if let Some(w) = &worth {
+                    // Safety: layer l's experts' counts are this task's alone.
+                    unsafe { w.faded(l * experts, (l + 1) * experts) };
+                }
+            }
+        });
+        self.now += tokens as u64;
+        if let Some(w) = &mut self.worth {
+            w.ran(tokens as u32);
+        }
+    }
+
+    /// What `touch`, `count_unheld` and `token` change: each slot's last use, the store's clock, and the numbers kept
+    /// by worth (to hold `touch_run` against those calls: qwen4/batch.rs `pieces_touch`, KEYHOLE_TOUCH=check).
+    pub fn touched(&self) -> (Vec<u64>, u64, Option<Worth>) {
+        (self.used.clone(), self.now, self.worth.clone())
+    }
+
+    /// Puts back what `touched` gave.
+    pub fn touched_back(&mut self, (used, now, worth): (Vec<u64>, u64, Option<Worth>)) {
+        (self.used, self.now, self.worth) = (used, now, worth);
     }
 
     /// Counts the experts of `ids` that RAM holds as the least recently used of all: they make
@@ -426,6 +551,8 @@ impl Store {
     /// `id`, pinned, leaves RAM: its slot is left empty, to be filled before any other.
     pub fn give(&mut self, id: u32) {
         let slot = self.slot_of[id as usize] as usize;
+        // Its pages stay (`rooms`): the GPU may still read them, as `empty` knows; the next expert in takes this
+        // slot, and `settle` then makes its pages that expert's.
         (self.pinned[slot], self.ahead[slot], self.slot_of[id as usize], self.owner[slot], self.used[slot]) = (false, false, NONE, NONE, 0);
     }
 
@@ -442,11 +569,13 @@ impl Store {
         let differ: Vec<usize> = (0..self.slots).filter(|&s| self.owner[s] != self.kept.0[s]).collect();
         for &slot in &differ {
             self.empty(slot)?;
+            self.settle(slot, None)?;
         }
         let mut read = 0;
         for &slot in &differ {
             let id = self.kept.0[slot];
             if id != NONE {
+                self.settle(slot, Some(id as usize / self.experts))?;
                 self.load(slot, id, false);
                 read += 1;
             }

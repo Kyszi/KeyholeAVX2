@@ -1,11 +1,12 @@
-// The top bar: the mark and the name; what runs (the model, its mode's word, the effort, the context), which opens the
+// The top bar: the app's places (the chat, the engine and its start, the models and their files, the settings), the
+// engine's lamp beside the engine's; what runs (the model, its mode's word, the effort, the context), which opens the
 // Engine screen; Claude Code on the same engine, where this PC has it; and the engine's state with its lamp and, while
 // it reads a prompt or writes, its speed. At each end, the button that folds that side's bar as the preview pane folds
 // it (styles/pane.css): the left bar to its signs, the right one to a strip; each kept for the next time. In a narrow
-// window, the buttons that bring back the left bar (the conversations) and the right one (the engine). Where a newer
-// release of Keyhole is out, a small sign of it beside what runs. Beside the name, this copy's version. Once a reply is
+// window, the buttons that bring back the left bar (the conversations) and the right one (the engine), and the places
+// by their signs. Where a newer release of Keyhole is out, a small sign of it beside the places. Once a reply is
 // written its speed stays beside the state, quietly, until the next request: with the engine's panel folded it is the
-// one place that says it.
+// one place that says it. The mark, the name and this copy's version head the left bar (rail.js).
 import { engineState } from "../facts.js";
 import * as F from "../figures.js";
 import { el, fill, sign } from "./dom.js";
@@ -21,7 +22,6 @@ const claude = el("button", { type: "button", class: "btn small claude", hidden:
 // A newer release of Keyhole (app/host/updates.mjs): a sign of it that leads to its notice on the Start page.
 const updateWords = el("span", {});
 const update = el("button", { type: "button", class: "update-pill", hidden: true, onclick: () => redraw.go("engine") }, sign("save", 13), updateWords);
-const version = el("span", { class: "brand-version" });
 const lamp = el("span", { class: "lamp" }), word = el("span", { class: "state" }), rate = el("span", { class: "rate", "aria-hidden": "true" });
 const state = el("div", { class: "top-state", role: "status" }, lamp, word, rate);
 /** The fold of one side's bar (`bar`: rail, the left; side, the right): body.fold-rail or body.fold-side, kept. */
@@ -38,13 +38,43 @@ function folder(bar, icon, words) {
     return { button, cls, words };
 }
 const folds = [folder("rail", "rail", "the conversations' bar"), folder("side", "side", "the engine's panel")];
+const places = el("nav", { class: "places", "aria-label": "Places" });
 export const top = el("header", { class: "top" },
     el("button", { type: "button", class: "icon-btn menu", "aria-label": "Show or hide the conversations", onclick: () => document.body.classList.toggle("show-rail") }, sign("rail")),
     folds[0].button,
-    el("div", { class: "brand" }, sign("keyhole", 18), "Keyhole", version),
-    chip, update, el("div", { class: "grow" }), claude, state,
+    places, update, el("div", { class: "grow" }), chip, claude, state,
     el("button", { type: "button", class: "icon-btn side-toggle", "aria-label": "Show or hide the engine's panel", onclick: () => document.body.classList.toggle("show-side") }, sign("side")),
     folds[1].button);
+
+/** A place of the app's, by its screen's name ("" the chat): its sign and word, and the engine's lamp beside the
+ *  engine's. In a narrow window its word is for a screen reader alone. */
+function place(name, words, { lamp, title, icon } = {}) {
+    const here = redraw.shown?.() === name;
+    return el("button", { type: "button", class: "place", "aria-current": here ? "page" : null, title, onclick: () => { document.body.classList.remove("show-rail"); redraw.go(name); } },
+        el("span", { class: "place-sign", "aria-hidden": "true" }, sign(icon, 16)), el("span", { class: "place-name" }, words), lamp && el("span", { class: "lamp " + lamp, "aria-hidden": "true" }));
+}
+
+// What the places were last drawn from. The top bar is drawn many times a second while the engine works; the places
+// are built again only when the screen shown or the engine's phase has changed, so that a click on its way is not
+// taken away under the person.
+let placesFor = "";
+function drawPlaces(app) {
+    const key = JSON.stringify([redraw.shown?.(), app && [app.phase, app.stale]]);
+    if (key === placesFor) return;
+    placesFor = key;
+    places.hidden = !app;
+    if (!app) return;
+    // The engine's place carries its lamp: running, on its way (the rig, a start, a load), stopped by itself, or
+    // settings changed since its start (taken at a restart).
+    const stale = app.stale && app.phase === "ready";
+    const [lamp, word] = stale ? ["wait", "settings changed: a restart takes them"]
+        : { ready: ["ready", "running"], loading: ["load", "loading"], starting: ["load", "starting"], waiting: ["load", "waiting for the rig"], ended: ["stop", "stopped by itself"] }[app.phase] ?? [];
+    fill(places,
+        place("", "Chat", { title: "The conversation", icon: "chat" }),
+        place("engine", "Engine", { lamp, title: `The engine, its start and what it does${word ? `: ${word}` : ""}`, icon: "engine" }),
+        place("models", "Models", { title: "Models and downloads", icon: "models" }),
+        place("settings", "Settings", { title: "Every setting, with a filter (Ctrl+F)", icon: "settings" }));
+}
 
 const k = n => (n % 1024 ? n.toLocaleString("en-US") : `${n / 1024}k`);
 
@@ -60,14 +90,16 @@ export function running(st) {
 
 export function drawTop() {
     const st = page.state, { what, shape, now } = engineState(st), idle = st.app && ["idle", "ended", "stopping"].includes(st.app.phase);
-    // The folds: each pressed while its bar is folded; while the preview pane is open it folds both, and they wait.
-    const bars = document.body.classList, pane = bars.contains("pane-open") && !bars.contains("on-screen");
+    drawPlaces(st.app);
+    // The folds: each pressed while its bar is folded, over the chat and the screens alike; while the preview pane is
+    // open it folds both, and they wait. A screen without the engine's panel (body.no-side) has nothing to fold there.
+    const bars = document.body.classList, pane = bars.contains("pane-open") && !bars.contains("on-screen"), noSide = bars.contains("no-side");
     for (const { button, cls, words } of folds) {
-        const folded = bars.contains(cls);
+        const folded = bars.contains(cls), gone = cls === "fold-side" && noSide;
         button.setAttribute("aria-pressed", String(folded || pane));
-        button.disabled = pane;
+        button.disabled = pane || gone;
         button.setAttribute("aria-label", `${folded ? "Unfold" : "Fold"} ${words}`);
-        button.title = pane ? "The side bars are folded while the preview pane is open" : `${folded ? "Unfold" : "Fold"} ${words}`;
+        button.title = pane ? "The side bars are folded while the preview pane is open" : gone ? "This screen has no engine's panel to fold" : `${folded ? "Unfold" : "Fold"} ${words}`;
     }
     const words = running(st);
     fill(chip, words.length && !idle ? words.flatMap((w, i) => [i > 0 && el("span", { class: "dot", "aria-hidden": "true" }, "·"), el("span", { class: ["chip-model", "chip-mode"][i] ?? "chip-more" }, w)]) : "No engine running");
@@ -78,7 +110,6 @@ export function drawTop() {
     rate.textContent = speed ? `${speed} tok/s` : "";
     rate.className = "rate " + (!live ? "last" : st.status.state === "Writing" ? "write" : "read");
     state.title = `${word.textContent}${now ? `: ${now}` : speed ? `: the last reply was written at ${speed} tok/s` : ""}`;
-    [version.textContent, version.title] = [st.version ?? "", st.version ? `Keyhole ${st.version}` : ""];
     const u = st.app?.update;
     update.hidden = !u;
     if (u) [updateWords.textContent, update.title] = [`${u.version} is out`, `Keyhole ${u.version} is out: what is new, and its download, on the Start page`];

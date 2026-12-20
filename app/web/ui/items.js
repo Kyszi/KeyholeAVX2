@@ -25,10 +25,13 @@ function fold(n, part, open, summary, ...body) {
 // What a call is about, in one line, and how it went.
 const about = (name, a) => ({ Bash: a.command, Glob: a.pattern, Grep: a.pattern, WebSearch: a.query, WebFetch: a.url, Look: a.url ?? a.path ?? a.file_path, Show: a.url ?? a.file_path ?? a.path, Ask: a.question, Skill: a.name, Stop: a.job != null ? `background job ${a.job}` : "" }[name]
     ?? (name.startsWith("mcp__") ? served(name, a) : a.file_path ?? a.path) ?? "");
-// An MCP server's tool: the server, then the tool it runs with its arguments, the tool it reads about, or the words it looks for.
+// An MCP server's tool: the server, then the tool it runs with its arguments, the tool it reads about, or the words it
+// looks for. The search across servers (mcp__keyhole__...) names a tool as mcp__SERVER__TOOL: its server and tool.
 function served(name, a) {
     const [, server, ...rest] = name.split("__"), tool = rest.join("__");
-    return `${server}: ` + (tool === "call_tool" ? `${a.name ?? ""} ${JSON.stringify(a.arguments ?? {})}` : tool === "describe_tool" ? `describe ${a.name ?? ""}`
+    const which = String(a.name ?? ""), [, of, ...its] = which.split("__"), target = which.startsWith("mcp__") && its.length ? `${of}: ${its.join("__")}` : which;
+    if (server === "keyhole") return tool === "call_tool" ? `${target} ${JSON.stringify(a.arguments ?? {})}` : tool === "describe_tool" ? `describe ${target}` : `find ${a.query ?? ""}`;
+    return `${server}: ` + (tool === "call_tool" ? `${which} ${JSON.stringify(a.arguments ?? {})}` : tool === "describe_tool" ? `describe ${which}`
         : tool === "find_tools" ? `find ${a.query ?? ""}` : `${tool} ${JSON.stringify(a)}`);
 }
 export const seconds = item => `running ${Math.max(0, Math.round((Date.now() - (running.get(item.id) ?? Date.now())) / 1000))} s`;

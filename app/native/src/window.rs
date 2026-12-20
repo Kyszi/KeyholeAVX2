@@ -70,7 +70,7 @@ pub fn open(app: &AppHandle, first: Url, data: PathBuf) -> tauri::Result<Webview
         }
     }
     // The page's ground, light or dark as Windows is set, until the page draws its own.
-    let ground = if window.theme()? == Theme::Light { Color(0xf6, 0xf6, 0xf7, 0xff) } else { Color(0x18, 0x19, 0x1e, 0xff) }; // --bg of app/web/styles/tokens.css
+    let ground = if window.theme()? == Theme::Light { Color(0xf4, 0xf5, 0xf1, 0xff) } else { Color(0x10, 0x15, 0x16, 0xff) }; // --bg of app/web/styles/tokens.css
     window.set_background_color(Some(ground))?;
     let asking = window.clone();
     window.on_window_event(move |event| {

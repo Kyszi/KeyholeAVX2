@@ -11,6 +11,10 @@
 //! the load's and the model writes without a head: the text is the same, written a token a pass. A fine-tune's head
 //! may fit and still draft worse (its weights drifted from the base model's); the drafts kept are said for every
 //! reply (KEYHOLE_TURNS) and by `run`, which is how to judge whether a head helps.
+//!
+//! A file with the size of Qwen4-35B-A3B's head as unsloth released it on 2026-12-07 (or of its 4-bit copy) and other
+//! bytes is said on a line of the load and by `inspect`: such a file is, by its name and size, the release before,
+//! which drafts fewer tokens a pass (`HEADS_OF_DEC_7`).
 
 use super::*;
 use crate::sources;
@@ -27,7 +31,8 @@ pub enum Mode {
 
 /// The head's mode from the flags; None where none of --head, --mtp and --no-mtp is given (no head).
 pub fn mode(args: &[String]) -> io::Result<Option<Mode>> {
-    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{name} needs a value after it"))));
+    // A value is a word that is not another flag: `--head --ctx 4096` gives no file named --ctx.
+    let value = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).filter(|v| !v.is_empty() && !v.starts_with("--")).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{name} needs a value after it"))));
     let head = value("--head").transpose()?;
     let mtp = value("--mtp").transpose()?;
     let off = args.iter().any(|a| a == "--no-mtp");
@@ -113,13 +118,52 @@ pub fn candidates(model: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// Qwen4-35B-A3B's drafting head as unsloth released it on 2026-12-07 (`MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`, revision
+/// 252c8a4), and its 4-bit copy (`make head-q4`): each file's size in bytes and its `fingerprint`. The release before
+/// has the same name and size and other bytes, and drafts fewer tokens a pass: on an RX 9070 XT 2.62 for 4.21 on the
+/// code reply, 205 tok/s written for 255 (results/qwen4-35b.md, "The drafting head of 2026-12-07").
+const HEADS_OF_DEC_7: [(u64, u64); 2] = [(2_006_805_984, 0xd0cd_e763_0d05_58e5), (1_069_870_560, 0x0e80_4a13_2012_d1c4)];
+
+/// FNV-1a of the first 64 KiB of every tensor of the GGUF file at `path`, in the order of their offsets: a release's
+/// new weights change every tensor's first bytes, so this tells two releases of the same tensors apart without
+/// reading the whole file (some 2 MB of a 2 GB head).
+fn fingerprint(path: &Path) -> io::Result<u64> {
+    let g = gguf::read(path)?;
+    let mut tensors: Vec<&gguf::Tensor> = g.tensors.values().collect();
+    tensors.sort_by_key(|t| t.offset);
+    let (mut file, mut buf, mut hash) = (File::open(path)?, vec![0u8; 1 << 16], 0xcbf2_9ce4_8422_2325u64);
+    for t in tensors {
+        let n = t.bytes().min(buf.len());
+        file.seek(SeekFrom::Start(t.offset))?;
+        file.read_exact(&mut buf[..n])?;
+        for &b in &buf[..n] {
+            hash = (hash ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    Ok(hash)
+}
+
+/// Whether the file at `file` has the size of one of `releases` (size, `fingerprint`) and not its bytes: by its name
+/// and size, another release of the same head.
+fn other_release(file: &Path, releases: &[(u64, u64)]) -> bool {
+    let Ok(size) = std::fs::metadata(file).map(|m| m.len()) else { return false };
+    releases.iter().find(|(s, _)| *s == size).is_some_and(|&(_, print)| fingerprint(file).is_ok_and(|p| p != print))
+}
+
+/// What the load and `inspect` say of a head file that is not the release of 2026-12-07 (`HEADS_OF_DEC_7`).
+pub fn earlier_note(file: &Path) -> String {
+    format!("{} has the size of Qwen4-35B-A3B's drafting head but not the bytes of its release of 2026-12-07 (unsloth's revision 252c8a4); the release before it drafts fewer tokens a pass (2.62 for 4.21 on the code reply). The app's Models screen offers the current file", file.display())
+}
+
 /// What the flags choose for the model at `model` (header `g`): the head's file and packing, or none, and the files
-/// tried that did not fit, each with why.
+/// tried that did not fit, each with why; `earlier`, whether the file chosen is an earlier release of Qwen4-35B-A3B's
+/// head (`earlier_note`).
 #[derive(Debug, Default)]
 pub struct Resolved {
     pub mode: Option<Mode>,
     pub file: Option<(PathBuf, String)>,
     pub refused: Vec<(PathBuf, String)>,
+    pub earlier: bool,
 }
 
 impl Mode {
@@ -138,7 +182,7 @@ impl Mode {
 /// --head's file is checked too, for `inspect`: the load still stops at it where it does not fit.
 pub fn resolve(args: &[String], model: &Path, g: &Gguf) -> io::Result<Resolved> {
     let read = |p: &Path| if p == model { sources::read_model(p) } else { gguf::read(p) };
-    let trial = |p: &Path| read(p).map_err(|e| e.to_string()).and_then(|h| fits(g, &h).map(gguf::type_name));
+    let trial = |p: &Path| read(p).map_err(|e| e.to_string()).and_then(|h| fits(g, &h).map(|typ| (gguf::type_name(typ), other_release(p, &HEADS_OF_DEC_7))));
     let mode = mode(args)?;
     let mut out = Resolved { mode: mode.clone(), ..Resolved::default() };
     let files = match &mode {
@@ -148,8 +192,8 @@ pub fn resolve(args: &[String], model: &Path, g: &Gguf) -> io::Result<Resolved> 
     };
     for file in files {
         match trial(&file) {
-            Ok(typ) => {
-                out.file = Some((file, typ));
+            Ok((typ, earlier)) => {
+                (out.file, out.earlier) = (Some((file, typ)), earlier);
                 break;
             }
             // The model's own file is tried last by default, and most models' files hold no head: not a refusal to say,
@@ -165,6 +209,9 @@ pub fn resolve(args: &[String], model: &Path, g: &Gguf) -> io::Result<Resolved> 
 /// which and why. `model` is the model's file, `g` its header as the load reads it (with --ple's table).
 pub fn choose(args: &[String], model: &Path, g: &Gguf) -> io::Result<Option<PathBuf>> {
     if let Some(Mode::Strict(file)) = mode(args)? {
+        if other_release(&file, &HEADS_OF_DEC_7) {
+            println!("MTP: warning: {}", earlier_note(&file));
+        }
         return Ok(Some(file)); // open_with checks it and stops at a misfit, as before --mtp
     }
     let r = resolve(args, model, g)?;
@@ -173,7 +220,12 @@ pub fn choose(args: &[String], model: &Path, g: &Gguf) -> io::Result<Option<Path
     match (&r.mode, &r.file) {
         (None, _) => {}
         (Some(Mode::Off), _) => println!("MTP: off: the model writes without a drafting head"),
-        (Some(m), Some((file, typ))) => println!("MTP: {}, {} ({typ}){}", m.word(), file.display(), own(file)),
+        (Some(m), Some((file, typ))) => {
+            println!("MTP: {}, {} ({typ}){}", m.word(), file.display(), own(file));
+            if r.earlier {
+                println!("MTP: warning: {}", earlier_note(file));
+            }
+        }
         (Some(Mode::Custom(_)), None) => println!("MTP: warning: {}; writing without a drafting head", refused()),
         (Some(_), None) => {
             let tried = if r.refused.is_empty() { String::new() } else { format!(" ({})", refused()) };
@@ -261,6 +313,22 @@ mod tests {
         }
         // The model itself, which holds no head.
         assert!(fits(&g, &g).unwrap_err().contains("not a head"));
+    }
+
+    #[test]
+    fn a_head_of_another_release_is_told_apart_by_its_bytes() {
+        let d = dir("releases");
+        let (a, b) = (d.join("a.gguf"), d.join("b.gguf"));
+        head(&a, gguf::Q8_0, None);
+        // The same file with one byte of its experts changed: the same size, another release.
+        let at = gguf::read(&a).unwrap().tensors["blk.1.ffn_gate_exps.weight"].offset as usize;
+        let mut bytes = std::fs::read(&a).unwrap();
+        bytes[at] ^= 1;
+        std::fs::write(&b, bytes).unwrap();
+        let (size, print) = (std::fs::metadata(&a).unwrap().len(), fingerprint(&a).unwrap());
+        assert!(!other_release(&a, &[(size, print)]));
+        assert!(other_release(&b, &[(size, print)]));
+        assert!(!other_release(&b, &[(size + 1, print)]), "another size is another file, not a release of this one");
     }
 
     #[test]

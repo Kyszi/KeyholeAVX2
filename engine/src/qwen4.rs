@@ -496,6 +496,7 @@ mod cpu_part; // a layer's experts on the CPU, the read rule
 mod draft; // the head's drafts and their checking run
 pub mod mtp; // which head a start writes with: --head, --mtp default|off|FILE, --no-mtp
 pub mod fit; // packings repacked in Q8_0 where the load has no product for a file's
+pub mod shape; // what a model file must hold for the load, checked before it
 mod lookup; // drafts copied from the context
 mod room; // room for the keys, rows lent
 mod moves; // experts that trade places
@@ -509,13 +510,15 @@ mod park; // a conversation's context parked in RAM and taken back
 mod replay; // a refused draft's kept positions walked again in the recurrent layers
 mod picture; // pictures and their places
 mod times; // where the time goes
+mod jobs; // every kernel of a written pass on the GPU's clock (KEYHOLE_JOBS)
 mod commands; // the engine's commands
 mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM (KEYHOLE_KVRAM)
 mod foresight; // run --foresight: h′, picks and VRAM's experts of every written position, for lab/foresight.py
+mod twin; // two sets of kernel shapes in one load, run in turn (engine tune's verdict)
 
 use layout::{spare, reach, head_reach, fewest, below, slot_sizes, deal_by_size, spare_slots, vacate, returning, Dims, row_widths, beside, ledger, lay_out, clear_of};
-use encode::{enc, Ahead, Enc, Made, dispatch};
+use encode::{chosen, enc, Ahead, Enc, Made, dispatch};
 use warm::{WarmUp, WARM_MIB};
 use cpu_part::{cpu_view, CpuPart, CpuSplit, ReadRule};
 pub use draft::{head_choice, head_flags};
@@ -563,6 +566,17 @@ fn delta_chunk_from() -> Option<usize> {
     *FROM.get_or_init(|| {
         let on = std::env::var_os("KEYHOLE_DELTA_CHUNK").is_none_or(|v| v != "0");
         on.then(|| std::env::var("KEYHOLE_DELTA_CHUNK_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(SHORT + 1))
+    })
+}
+/// From how many positions on a run convolves its linear attention's projection a thread a channel and position
+/// (qwen4_kernels/delta.rs `conv_long`), or None for never: 512, a prompt's long pieces; shorter runs keep `conv`, whose
+/// thread walks a channel's positions. Both give every word the same. KEYHOLE_CONV_LONG=0: never; KEYHOLE_CONV_FROM=N:
+/// from N positions (at least 2), to check the words on a short prompt.
+fn conv_long_from() -> Option<usize> {
+    static FROM: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| {
+        let on = std::env::var_os("KEYHOLE_CONV_LONG").is_none_or(|v| v != "0");
+        on.then(|| std::env::var("KEYHOLE_CONV_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(2))
     })
 }
 /// From this many positions on, a batch's piece computes its experts on the GPU by expert, the
@@ -704,7 +718,7 @@ const MASK: u64 = 64;
 const MASKS: u64 = 256;
 
 /// How a run's number of positions enters a kernel's grid of workgroups.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Per {
     None, // the kernel walks the positions itself
     X,    // one workgroup a position in x
@@ -728,6 +742,11 @@ enum Per {
     /// As None, for runs of more than the first so many positions and up to the second
     /// (`k::delta_runs` where `k::delta_chunks` takes the longer runs).
     Between(usize, usize),
+    /// In y, for runs of some lengths alone: of n positions where bit n is set, of more than SHORT where bit 0 is
+    /// (`Job::but`).
+    Of(u16),
+    /// As Of, but for no run of more positions than the first number and up to the second (`Job::not_for`).
+    OfBut(u16, usize, usize),
     /// In y, for runs of more than the first so many positions alone: the run's positions over the
     /// second, rounded up, and the third more (k::delta_chunk_prep's chunks, k::delta_chunk_norm's
     /// positions).
@@ -738,6 +757,7 @@ enum Per {
 /// weights if it is a product (`time_gpu`), and a product's kernels for more than one position
 /// (`Product`): each for runs of up to so many positions, with its grid,
 /// whose x is the positions a workgroup takes; `dispatch` takes the first that serves the run.
+#[derive(Clone)]
 struct Job {
     kernel: usize,
     bind: BindGroup,
@@ -745,6 +765,39 @@ struct Job {
     per: Per,
     bytes: u64,
     batch: Option<Vec<(usize, usize, BindGroup, [u32; 3])>>,
+    /// Where the load holds a second set of kernel shapes (`Qwen4::use_shapes`, crate::tune) and this job is another in
+    /// it: the job as that set has it, which `swap` puts in its place.
+    alt: Option<Box<Job>>,
+}
+
+/// A descriptor of a load's kernels for each of its two sets of shapes (`Qwen4::use_shapes`): the first set's, then the
+/// second's, the same as the first's where the load holds one set.
+type Two<T> = [T; 2];
+
+/// `f` of each set (0 and 1): of the second only where the load holds two (`two`), else the first's again.
+fn both<T: Clone>(two: bool, mut f: impl FnMut(usize) -> T) -> Two<T> {
+    let first = f(0);
+    let second = if two { f(1) } else { first.clone() };
+    [first, second]
+}
+
+/// Whether two jobs run the same kernels on the same grids for every length of run.
+fn same(a: &Job, b: &Job) -> bool {
+    let runs = |j: &Job| j.batch.as_ref().map(|many| many.iter().map(|m| (m.0, m.1, m.3)).collect::<Vec<_>>());
+    (a.kernel, a.grid, a.per) == (b.kernel, b.grid, b.per) && runs(a) == runs(b)
+}
+
+/// The jobs of the first set of shapes, `a`, each with the second's, `b`, beside it where that differs (`Job::alt`):
+/// where one list is the longer (one set has a kernel that does what several do, `Job::but`), the other's places past
+/// its end hold those jobs never run (`Job::never`), so that both lists have the same places.
+fn union(mut a: Vec<Job>, mut b: Vec<Job>) -> Vec<Job> {
+    for i in a.len()..b.len() {
+        a.push(b[i].clone().never());
+    }
+    for i in b.len()..a.len() {
+        b.push(a[i].clone().never());
+    }
+    a.into_iter().zip(b).map(|(a, b)| if same(&a, &b) { a } else { a.or(Some(b)) }).collect()
 }
 
 /// A product's kernels (qwen4_kernels.rs PRODUCT): a step's, a row and a position a
@@ -759,7 +812,7 @@ struct Job {
 /// it 2.3 ms of a run of 2's layers up to their picks, against a step's (`kbench step`: the
 /// hc_attn and hc_ffn products, 4.10 ms for 1.79). Each position's sums are the same in every
 /// kernel of a product (qwen4_kernels.rs PRODUCT), so the bits are too.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Product {
     step: usize,
     pair: usize,
@@ -767,34 +820,124 @@ struct Product {
     short: usize,
     batch: usize,
     rows: usize,
+    lines: usize, // the workgroups for all the rows of a step's and a short run's kernels (`run_rows`)
     tiles: usize, // the batch's workgroups for all the rows
+    wide: usize,  // the positions a workgroup of the batch's takes
     /// A long piece's kernel on the card's matrix units (crate::mma), for runs of mma::from()
-    /// positions or more: Q8_0 products, where the device has the units.
-    mma: Option<usize>,
+    /// positions or more: Q8_0 products, where the device has the units; and the shape of its workgroups.
+    mma: Option<(usize, crate::mma::Shape)>,
+    /// Its kernels for runs of up to 1, 2, 4, 6 and SHORT positions in the shapes chosen for the card, each with the
+    /// positions a workgroup takes and the grid of its rows (step_shapes.rs); None: as built. Of the kernels as built
+    /// one that no run takes is not made, and its place holds NONE.
+    shapes: [Option<(usize, [u32; 3])>; 5],
+}
+
+/// The shapes `set` has for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
+/// (`Product::shapes`).
+/// The kernels of a product of `rows` rows by `cols` in `format` in the step's shapes chosen for it, by length of run,
+/// writing its rows from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
+/// A part of a row takes the shapes chosen for it, or where the set has none those of the whole row's product: of the
+/// projection it is a part of, as the set had it before the projection had parts (`engine tune` searches each part).
+fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize, row: usize, at: usize) -> [Option<(usize, [u32; 3])>; 5] {
+    let (source, period): (fn(k::Tile) -> String, usize) = match format {
+        "q8" => (k::q8_as, k::period(cols / 4)),
+        "q4" => (k::q4_as, k::period(cols / 8)),
+        _ => (k::bf16_as, 1),
+    };
+    let mut made: Vec<(k::Tile, usize)> = vec![];
+    crate::step_shapes::LENGTHS.map(|length| {
+        let tile: k::Tile = set.step.shape(&format!("{format}:{rows}x{cols}"), length).or_else(|| set.step.shape(&format!("{format}:{row}x{cols}"), length).filter(|_| row != rows))?;
+        let kernel = match made.iter().find(|m| m.0 == tile) {
+            Some(m) => m.1,
+            None => {
+                let source = if row == rows { source(tile) } else { k::into(source(tile), row, at) };
+                let kernel = make(kind, (source, vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+                made.push((tile, kernel));
+                kernel
+            }
+        };
+        Some((kernel, tile.grid(rows, period)))
+    })
 }
 
 /// Makes the kernels of a product of `rows` rows by `cols` in the format of `source`, whose
-/// rows' walks start at the same word every `period` rows.
-fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize) -> Product {
+/// rows' walks start at the same word every `period` rows, with the `shapes` chosen for it.
+fn product_in(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize, shapes: [Option<(usize, [u32; 3])>; 5]) -> Product {
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64)];
-    let step = make(kind, (source(1, 1), constants.clone()));
-    let pair = make(kind, (source(1, 2), constants.clone()));
-    let quad = source(1, 4);
-    let quad = match rows <= AHEAD_ROWS && quad_ahead() {
+    let apart = [constants.clone(), vec![("PERIOD", period as f64)]].concat();
+    let r = run_rows();
+    let of_run = if r == 1 { &constants } else { &apart };
+    // Which lengths of run take which of them: open.rs `prod_on`.
+    let (few, left) = (rows < 100_000, shapes.map(|s| s.is_none()));
+    let mut some = |wanted: bool, source: String| if wanted { make(kind, (source, of_run.clone())) } else { NONE as usize };
+    let step = some(left[0], source(r, 1));
+    let pair = some(left[1] || few && left[3], source(r, 2));
+    let quad = source(r, 4);
+    let quad = match r == 1 && rows <= AHEAD_ROWS && quad_ahead() {
         true => k::ahead(&quad, 4).unwrap_or(quad),
         false => quad,
     };
-    let quad = make(kind, (quad, constants.clone()));
-    let short = make(kind, (source(1, k::TB), constants.clone()));
-    let batch = make(kind, (k::batch(source(k::RB, k::TB), rows, cols), [constants, vec![("PERIOD", period as f64)]].concat()));
-    Product { step, pair, quad, short, batch, rows, tiles: k::tiles(rows, period), mma: None }
+    let quad = some(left[2] || few && left[4], quad);
+    let short = some(!few && (left[3] || left[4]), source(r, k::TB));
+    let batch = make(kind, (k::batch(source(k::RB, k::TB), rows, cols), apart));
+    Product { step, pair, quad, short, batch, rows, lines: if r == 1 { rows } else { period * rows.div_ceil(period).div_ceil(r) }, tiles: k::tiles(rows, period), wide: k::TB, mma: None, shapes }
+}
+
+/// `product_in` with every kernel as built.
+fn product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, source: impl Fn(usize, usize) -> String, rows: usize, cols: usize, period: usize) -> Product {
+    product_in(make, kind, source, rows, cols, period, [None; 5])
+}
+
+/// The shared expert's activation and down product of `rows` rows by `cols` in one kernel (k::glu_as), for the runs
+/// with a shape of it in `set` (step_shapes.rs `fused`).
+fn glu(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, q8: bool, rows: usize, cols: usize) -> Option<Vec<(usize, usize, [u32; 3])>> {
+    let period = k::period(cols / if q8 { 4 } else { 8 });
+    set.step.fused(&format!("glu{}:{rows}x{cols}", if q8 { 8 } else { 4 }), |tile: k::Tile| {
+        (make(kind, (k::glu_as(q8, tile), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)])), tile.grid(rows, period))
+    })
+}
+
+/// Rows a workgroup of a step's and a short run's products takes, each input read once for all of them
+/// (k::q8's R): 1, as built, unless KEYHOLE_RUN_ROWS gives another. The same bits.
+fn run_rows() -> usize {
+    static ROWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *ROWS.get_or_init(|| std::env::var("KEYHOLE_RUN_ROWS").ok().map_or(1, |v| v.parse().ok().filter(|r| [1, 2, 4, 8].contains(r)).unwrap_or_else(|| panic!("KEYHOLE_RUN_ROWS is {v}: 1, 2, 4 or 8"))))
 }
 
 /// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel on the
-/// card's matrix units (crate::mma) as well.
-fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, units: bool, rows: usize, cols: usize) -> Product {
-    let p = product(make, "Q8_0 products", k::q8, rows, cols, k::period(cols / 4));
-    Product { mma: units.then(|| make("Q8_0 products", (crate::mma::marker(crate::mma::Codes::Q8, rows, cols, rows, 0), vec![]))), ..p }
+/// card's matrix units (crate::mma) as well; with a shape for such rows among `set`'s read shapes the
+/// batch's in that shape, where the units do not take the piece: the same bits (crate::kquant_reads).
+/// Its rows go from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the
+/// whole row), as a K-quant's do (quants.rs `kproduct`): a projection whose tensors are in two packings,
+/// ISTA-DASLab's files' BF16 attn_k and attn_v beside a Q8_0 attn_q, is a product of each into the one row.
+fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, units: bool, rows: usize, cols: usize, row: usize, at: usize) -> Product {
+    use crate::kquant_reads as reads;
+    let period = k::period(cols / 4);
+    let shapes = product_shapes(make, set, "Q8_0 products", "q8", rows, cols, row, at);
+    let mut p = match row == rows {
+        true => product_in(make, "Q8_0 products", k::q8, rows, cols, period, shapes),
+        false => product_in(make, "Q8_0 products", move |r, t| k::into(k::q8(r, t), row, at), rows, cols, period, shapes),
+    };
+    if let Some(shape) = reads::product_shape(set.read.as_ref(), "q8", cols) {
+        let batch = make("Q8_0 products", (reads::product_q8_in(cols, shape, (row != rows).then_some((row, at))), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+        p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
+    }
+    let mma = units.then(|| {
+        let (marker, shape) = crate::mma::run_in(&set.placed, crate::mma::Codes::Q8, rows, cols, row, at);
+        (make("Q8_0 products", (marker, vec![])), shape)
+    });
+    Product { mma, ..p }
+}
+
+/// A BF16 product's kernels (k::bf16s) in the step's shapes chosen for it, its rows from element `at` on of a position's
+/// row of `row` elements, as `q8_product`'s. No matrix units: their int8 codes cannot hold a BF16 weight, and a long
+/// piece takes the batch's kernel, with a step's bits.
+fn bf16_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, rows: usize, cols: usize, row: usize, at: usize) -> Product {
+    let shapes = product_shapes(make, set, kind, "bf", rows, cols, row, at);
+    match row == rows {
+        true => product_in(make, kind, k::bf16s, rows, cols, 1, shapes),
+        false => product_in(make, kind, move |r, t| k::into(k::bf16s(r, t), row, at), rows, cols, 1, shapes),
+    }
 }
 
 /// A product of this many rows or fewer (the mixers' down products, 260 rows of 8,192 at
@@ -837,21 +980,52 @@ const FETCH_CLS: usize = 4 << 20;
 
 /// Makes the kernel of a mixer's low-rank step, up product and output in one (k::mixer_up), for
 /// a stream of `d`, `low` low rows and `inject` rows after them (none at the output), the up
-/// product's weights in Q8_0, IQ4_NL or (`q4`) Q4_0: one position a workgroup, for a short run a
-/// workgroup a position. At Qwen4-35B-A3B's shapes kbench took the layers up to their picks from
+/// product's weights in `format`: "q8" (Q8_0), "iq4" (IQ4_NL), "q4" (Q4_0) or "bf" (BF16): one position a
+/// workgroup, for a short run a workgroup a position. At Qwen4-35B-A3B's shapes kbench took the layers up to their picks from
 /// 6.62 and 6.65 ms to 6.46 and 6.50 a step, from 7.07 and 7.10 to 6.97 and 7.01 a run of 2, and
 /// from 8.57 and 8.59 to 8.49 and 8.49 a run of 4. Of two positions a workgroup it was no faster
 /// than the three kernels it stands for (7.02 and 7.15, 8.61 and 8.61), and of four it gave other
 /// bits (`kbench rewrites mixer`; results/qwen-kernels.md, the tenth pass).
-fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, iq4: bool, q4: bool, d: usize, low: usize, inject: usize) -> usize {
+fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, format: &str, d: usize, low: usize, inject: usize) -> usize {
+    let iq4 = matches!(format, "iq4" | "q4");
+    // BF16's walk starts every row at word 0 (k::mixer_up_bf16); the others' start by row.
     let words = low / 32 * if iq4 { 4 } else { 8 };
-    assert!(d % k::period(words) == 0, "the up product's rows of the four streams of an element do not start their walks at the same word");
+    assert!(format == "bf" || d % k::period(words) == 0, "the up product's rows of the four streams of an element do not start their walks at the same word");
     let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 32) as f64), ("PERIOD", d as f64), ("D", d as f64), ("CROW", (low + inject) as f64), ("INJECT", inject as f64)];
-    let source = k::mixer_up(iq4, 1);
-    make(kind, (if q4 { k::q4_0(source) } else { source }, constants))
+    let source = match format {
+        "bf" => k::mixer_up_bf16(1),
+        "q4" => k::q4_0(k::mixer_up(true, 1)),
+        _ => k::mixer_up(iq4, 1),
+    };
+    make(kind, (source, constants))
 }
 
 impl Job {
+    /// This job, with `other` beside it as the load's second set of shapes has it (`alt`), where there is one.
+    fn or(mut self, other: Option<Job>) -> Job {
+        self.alt = other.map(Box::new);
+        self
+    }
+
+    /// The second set's job in this one's place, and this one beside it (`Qwen4::use_shapes`).
+    fn swap(&mut self) {
+        if let Some(alt) = self.alt.take() {
+            let was = std::mem::replace(self, *alt);
+            self.alt = Some(Box::new(was));
+        }
+    }
+
+    /// The same job, never run: every grid of it without workgroups (`dispatch` passes it by). Where one set of shapes
+    /// has a kernel that does what several do (`Job::but`) and the other does not, the other's place holds this.
+    fn never(mut self) -> Job {
+        self.grid[1] = 0;
+        self.per = Per::None;
+        if let Some(many) = &mut self.batch {
+            many.iter_mut().for_each(|m| m.3[1] = 0);
+        }
+        self
+    }
+
     fn groups(&self, count: usize) -> [u32; 3] {
         let mut g = self.grid;
         match self.per {
@@ -865,9 +1039,32 @@ impl Job {
             Per::Upto(most) => g[1] = if count <= most { g[1] } else { 0 },
             Per::Past(most) => g[1] = if count > most { g[1] } else { 0 },
             Per::Between(least, most) => g[1] = if count > least && count <= most { g[1] } else { 0 },
+            Per::Of(lengths) => g[1] = if lengths >> if count > SHORT { 0 } else { count } & 1 == 1 { count as u32 } else { 0 },
+            Per::OfBut(lengths, from, to) => g[1] = if lengths >> if count > SHORT { 0 } else { count } & 1 == 1 && !(count > from && count <= to) { count as u32 } else { 0 },
             Per::PastBy(most, by, more) => g[1] = if count > most { (count.div_ceil(by) + more) as u32 } else { 0 },
         }
         g
+    }
+
+    /// The job for the runs that `fused` (step_shapes.rs) has no kernel for: a batch's pieces, and the steps and short
+    /// runs of the lengths whose grids there have no workgroups. `long` where it has one for every length.
+    fn but(mut self, fused: &[(usize, usize, [u32; 3])]) -> Job {
+        let has = |count: usize| fused.iter().find(|f| count <= f.0).is_some_and(|f| f.2[1] > 0);
+        match &mut self.batch {
+            Some(many) => {
+                if has(1) {
+                    self.grid[1] = 0;
+                }
+                for m in many.iter_mut().filter(|m| m.0 <= SHORT && has(m.0)) {
+                    m.3[1] = 0;
+                }
+            }
+            None => {
+                assert!(matches!(self.per, Per::Y), "a job for some runs alone takes its positions in y");
+                self.per = Per::Of((1..=SHORT).filter(|&count| !has(count)).fold(1, |bits, count| bits | 1 << count));
+            }
+        }
+        self
     }
 
     /// The job for a batch's pieces alone (more than SHORT positions): not run for a step or a
@@ -875,6 +1072,7 @@ impl Job {
     /// low-rank step, up product and output). A product's grids for those runs hold no
     /// workgroups (`dispatch` passes them by); another job's positions go in y (Per::Long).
     fn long(mut self) -> Job {
+        self.alt = self.alt.map(|a| Box::new(a.long()));
         match &mut self.batch {
             Some(many) => {
                 self.grid[1] = 0;
@@ -885,6 +1083,37 @@ impl Job {
             None => {
                 assert!(matches!(self.per, Per::Y), "a job for a batch's pieces alone takes its positions in y");
                 self.per = Per::Long;
+            }
+        }
+        self
+    }
+
+    /// The job without the runs of more than `least` positions (SHORT or more) and up to `most`: a batch's pieces of those
+    /// lengths have a kernel of their own in its place (a mixer's up product and output in one, kquant_reads::mixer_up
+    /// and mma::placed::mixer). A product's kernels for those runs get no workgroups (each serves the runs up to its own
+    /// most: the one that serves the runs past `least` is there twice, first for those up to `least`); another job
+    /// keeps its other lengths (`Per::OfBut`), and where it is left without runs twice, they are one stretch of lengths.
+    fn not_for(mut self, least: usize, most: usize) -> Job {
+        assert!(least >= SHORT && most > least, "runs past the short ones");
+        self.alt = self.alt.map(|a| Box::new(a.not_for(least, most)));
+        match &mut self.batch {
+            Some(many) => {
+                if !many.iter().any(|m| m.0 == least) {
+                    let at = many.iter().position(|m| m.0 > least).expect("a product's kernel for every length of run");
+                    let upto = (least, many[at].1, many[at].2.clone(), many[at].3);
+                    many.insert(at, upto);
+                }
+                assert!(many.iter().any(|m| m.0 == most), "the runs a product's kernels serve end elsewhere");
+                many.iter_mut().filter(|m| m.0 > least && m.0 <= most).for_each(|m| m.3[1] = 0);
+            }
+            None => {
+                self.per = match self.per {
+                    Per::Y => Per::OfBut(!0, least, most),
+                    Per::Of(lengths) => Per::OfBut(lengths, least, most),
+                    Per::OfBut(lengths, from, to) if to == least => Per::OfBut(lengths, from, most),
+                    Per::OfBut(lengths, from, to) if from == most => Per::OfBut(lengths, least, to),
+                    _ => panic!("a job left without some long runs takes its positions in y, and is left without one stretch of lengths"),
+                }
             }
         }
         self
@@ -1111,7 +1340,7 @@ pub struct Qwen4 {
     pub vram: Option<(u64, u64)>,
     many: Vec<cpu::Many>, // the CPU's experts: a batch's that RAM holds, then each CHUNK it reads; a step's that are there, then those it waits for
     embedding: u64,       // file offset of token_embd
-    embed_typ: u32,       // its ggml type: Q8_0, or in unsloth's files a K-quant or IQ4_NL (docs/quants.md)
+    embed_typ: u32,       // its ggml type: Q8_0, in unsloth's files a K-quant or IQ4_NL (docs/quants.md), or BF16
     row_reads: RowReads, // the readers of the embedding and n-gram tables' rows (`rows_ask`)
     ngram_reads: Option<RowReads>, // the n-gram table's own, where it is in another file than the embedding (`ngram_reader`)
     rows_waited: f64,    // seconds the last step waited for its n-gram rows, at the layer before the one that needs them
@@ -1129,6 +1358,12 @@ pub struct Qwen4 {
     stages: [std::sync::OnceLock<(Buffer, usize)>; 2],
     pipes: Vec<ComputePipeline>,
     kinds: Vec<&'static str>, // [pipeline]: what it computes, for `time_gpu`
+    /// The shapes of this load's kernels (crate::tune): one set, or two where `engine tune` asked for a second
+    /// (`use_shapes`, twin.rs); which runs now; and where the first came from: this card's tune, its family's built-in
+    /// set or none (`tune`, as /health and /v1/models say it).
+    shapes: Vec<crate::tune::Set>,
+    shapes_now: usize,
+    pub tune: crate::tune::State,
     labels: Vec<String>,      // [pipeline]: its constants, for `time_gpu`
     layer: Vec<Layer>,
     output: Vec<Job>,
@@ -1145,6 +1380,7 @@ pub struct Qwen4 {
     raws: Vec<Buffer>,  // each attention layer's ring of the indexer's raw keys, `raw_ring` positions of it (k::IDX_PREP)
     pooled: Vec<Buffer>, // each attention layer's pooled keys, a row of 128 a block of four positions (k::IDX_POOL): for `park`
     filed: Vec<Buffer>,  // the shared buffers that hold the attention layers' keys and values from byte 0 on, `key_bytes` a position: for `park`
+    attn_rows: [Buffer; 4], // the attention's rows of a run: q, qkv, att and the indexer's choice (KEYHOLE_DUMP_ATTN)
     raw_ring: usize,
     checkpoints: Vec<Checkpoint>, // of the sequence so far, by position (`keep`, `rewind`)
     pinned: [Option<usize>; keep::STAYS],   // the positions of those among them that stay whatever `leaves` says, by `Stay` (`pin`)
@@ -1159,6 +1395,7 @@ pub struct Qwen4 {
     cpu_host: Buffer, // in RAM: the RAM experts' sum, for the GPU
     cpu_out: *mut u8,
     cpu_bar: Option<*mut u8>, // cpu_in where it is in VRAM the CPU writes: a run in one piece's CPU part writes its sums there (encode.rs `join_bar`)
+    long_x: Option<batch::LongX>, // a long piece's h′ to the CPU by the copy engine (batch.rs `LongX`)
     events: Vec<[vk::Event; 2]>, // [layer]: h′ and the picks are in x_host; the CPU's sum is in cpu_host
     warm_up: Option<WarmUp>,     // a step's read of the next layer's weights while the GPU waits for the CPU
     busy: Option<busy::Busy>,    // a piece's card kept busy while it waits for the CPU's experts
@@ -1203,6 +1440,7 @@ pub struct Qwen4 {
     sums_written: [Vec<f32>; 2],
     stale: Vec<String>,
     times: Option<Times>, // with KEYHOLE_TIMES: where a step's time goes
+    jobs: Option<jobs::Jobs>, // with KEYHOLE_JOBS: what every kernel of a written pass takes (jobs.rs)
     scores: Option<crate::scores::Scores>, // with KEYHOLE_SCORES: the router's best experts, written (scores.rs)
     watch: Option<Watch>, // with KEYHOLE_BUDGET: a line a second of VRAM and of the tokens written
     kvram: Option<kvram::KvRam>, // with KEYHOLE_KVRAM: old positions' keys and values in RAM (kvram.rs)

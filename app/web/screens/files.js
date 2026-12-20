@@ -37,7 +37,10 @@ export function fileState(item, file, again) {
         button("Resume", "/api/app/download", "Go on from where it stopped"), cancel());
     if (item?.here && item.older) return el("span", { class: "file-state" }, el("span", { class: "small", title: file.news || "" }, "an earlier release"),
         button("Update", "/api/app/download", `${file.news || "A newer release is out"}. Download it over this one, checked by its SHA-256`));
-    return el("span", { class: "file-state" }, button("Download", "/api/app/download", `Download ${file.id} from its repository, checked by its SHA-256`));
+    // A part whose bytes another file has here is linked to it, not downloaded (app/models/download.mjs): the title says so.
+    const linked = (item?.shards ?? []).filter(s => s.link), parts = linked.map(s => `${["first", "second", "third"][item.shards.indexOf(s)] ?? "a"} part`).join(" and ");
+    const tail = linked.length ? `; its ${parts} ${linked.length === 1 ? "is" : "are"} ${[...new Set(linked.map(s => s.link))].join(" and ")}'s, already here, and linked to it: ${gb(item.size - linked.reduce((n, s) => n + s.size, 0))} to download` : "";
+    return el("span", { class: "file-state" }, button("Download", "/api/app/download", `Download ${file.id} from its repository, checked by its SHA-256${tail}`));
 }
 
 /** A catalog item's name as the screens say it: an extra by what it is, a file by its published name. */

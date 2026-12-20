@@ -102,6 +102,7 @@ catalog's; each file's SHA-256 is in the catalog, in [qwen4-35b.md](qwen4-35b.md
 | `Qwen4-35B-A3B-GGUF/` | the drafting head `mtp-Qwen4-35B-A3B-Q8_0.gguf` (2.0 GB), used by every word | the same, revision `252c8a4e6592`, `MTP/` there | |
 | `Qwen4-35B-A3B-GGUF/` | `Qwen4-35B-A3B-Q8_0-experts-IQ4_NL` (43.5 GB) and the head's 4-bit copy `mtp-Qwen4-35B-A3B-Q4_0.gguf` (1.1 GB), made on this PC | not downloaded | `qwen4-35b-q4`; the copy serves every 4- to 6-bit word |
 | `Qwen4-35B-A3B-Uncensored-GGUF/` | `Qwen4-35B-A3B-Uncensored-Q8_0` (59.4 GB, OpenUncensored's) and `...-Q8_0-experts-IQ4_NL` (43.0), made on this PC | `OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF`, revision `81a0b3d826fc` | `qwen4-35b-unc-q8`, `qwen4-35b-unc` |
+| `Swift-Qwen4-35B-A3B-GGUF/` | ukisai's `Swift-Qwen4-35B-A3B-IQ4_XS` (32.0 GB), `Q8_0` (60.0), `Q5_K_M` (42.4), `Q4_K_M` (35.2), `Q4_K_XL` (36.2), `Q5_K_XL` (43.2), `Q6_K_XL` (52.2), each in two parts; each second part is unsloth's file of the same packing's, linked where that is here | `ukisai/Swift-Qwen4-35B-A3B-GGUF`, revision `13978aa0c053`, a folder of each name there | `qwen4-35b-swift`, `-swift-exact`, `-swift-q5km`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5kxl`, `-swift-q6kxl` ([qwen4-35b.md](qwen4-35b.md), section 11) |
 
 The files made on this PC are made by the engine from the files above them: the app's **Make**, or from a terminal,
 each command in its files' folder,
@@ -166,7 +167,7 @@ that the name holds a whole file at every moment; a copy that differs is deleted
 
 The step may need repeating after some days: the file read 6.3 GB/s just after it was written again and 5.1 a day or
 two later ([results/now.md](../results/now.md)). Every load says the rate the drive gave it (`the drive: ... GB/s`),
-and the app's look at this PC says when the last one was under 4 GB/s ([app.md](app.md)); `KEYHOLE_SSD_LOG=FILE` with
+and the app's Engine screen shows it ([app.md](app.md)); `KEYHOLE_SSD_LOG=FILE` with
 `python -I ssdprobe/ssdlog.py FILE` says more of a run.
 
 ### Flash-Next's 8-bit file, for `qwen-q8` (optional)
@@ -289,7 +290,8 @@ From a terminal instead: `bash chat.sh WORD` (a chat), `bash serve.sh WORD` (Ope
 `http://127.0.0.1:8080/v1` and Anthropic's Messages API on `/v1/messages`), `bash code.sh WORD` (Claude Code in the
 folder it is called from). `bash chat.sh models` lists the words; [modes.md](modes.md) says what each promises. Without
 Git, and in a release too: `keyhole-cli list`, `keyhole-cli pull NAME` and `keyhole-cli serve NAME` list, download and
-serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself"). A
+serve the models with the app's settings ([other-tools.md](other-tools.md), "A program that starts the engine itself";
+`pull --json` gives a download's progress as JSON lines, "The progress of a pull, as JSON lines" there). A
 client that sizes its conversation by the model's window (an editor's gateway to an OpenAI-compatible server) reads it
 from `GET /v1/models`: `context_length`, `context_window` and `max_model_len` all give the context's tokens.
 [other-tools.md](other-tools.md) has the settings of some coding tools; the app's Engine screen gives them filled in.
@@ -306,6 +308,7 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_CTX` | `chat.sh`, the app | the context; 262,144 only for the Qwen4-35B-A3B words, 524,288 in the app only for their exact words of the files in 4 to 6 bits | `chat.sh` 32,768; the app's "auto" (below) |
 | `KEYHOLE_MODELS` | `chat.sh`, the app | the folder that holds the model folders | `models/` beside the scripts |
 | `KEYHOLE_RAM_GB` | `chat.sh`, the app | the RAM locked for experts, in GB | `chat.sh`: 24; 16 for the 4- to 6-bit Qwen4-35B-A3B words, 17 for `qwen4-35b-q5kxl` and `qwen4-35b-q6kxl`, 21 for `qwen4-35b-q4km` and `qwen4-35b-q4kxl` past a context of 131,072 (results/quants.md, "The XL files" and "A context of 262,144 with 16-bit keys"). The app: what it reckons for this PC ([app.md](app.md), "Defaults from this PC") |
+| `KEYHOLE_RAM_ROOMS=1` | `chat.sh`, the app | for a file with packings under 4 bits (the GSQ-RCO builds, UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS): RAM keeps each expert at its own size, and holds up to a half more of them; the first read after a load is slower ([quants.md](quants.md), "The files with packings under 4 bits") | `chat.sh`: whole slots; the app and `keyhole-cli` set it where whole slots of the start's RAM would not hold the experts VRAM lacks |
 | `KEYHOLE_HEAD=0` | `chat.sh`, the app | no drafting head: its VRAM goes to experts; exact modes write the same text slower | with it, where its file is |
 | `KEYHOLE_VISION=0` | `chat.sh`, the app | served without the vision file: no pictures | with it, where its file is |
 | `KEYHOLE_OWN_MODEL`, `KEYHOLE_OWN_PLE`, `KEYHOLE_OWN_MTP`, `KEYHOLE_OWN_VISION`, `KEYHOLE_OWN_NAME`, `KEYHOLE_OWN_FAMILY` | `chat.sh` (the word `own`) | a model file of one's own of either family (a fine-tune): its GGUF file (its first part, where it is split); its n-gram (engram, PLE) table's file, which a fine-tune's file often leaves out (`--ple`); its drafting head, `default`, `off` or a head's file (`--mtp`, `--no-mtp`); a vision file; the model's id the server gives (`--name`); its family, `Qwen4-35B-A3B` or `Qwen3.8-Flash-Next` (its warm-up, RAM and switches). The app's "Use own model" ([app.md](app.md)) starts the same | `own` stops without the model's file; no table given apart; the head `default`; no pictures; the file's name; the family `keyhole-engine inspect` reads from the file |
@@ -313,6 +316,8 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_LORA` | the engine | one LoRA adapter in llama.cpp's GGUF format, merged at the load; an adapter is made for one model's tensors, and `chat.sh` leaves out a Flash-Next one on a Qwen4-35B-A3B word ([modes.md](modes.md), "A LoRA adapter") | none |
 | `KEYHOLE_THINK` | the engine | a cap on a reply's thinking, in tokens; `0`: none | half of the reply's room ([modes.md](modes.md), "Effort") |
 | `KEYHOLE_PORT` | `code.sh`, the app | the engine's port | 8080 |
+| `KEYHOLE_LAN_KEY` | the engine (`engine serve`) | a key of 16 characters or more: the engine then also answers the programs of the network's other devices that send it, over plain HTTP ([other-tools.md](other-tools.md), "From another device on the network"); the app's setting and `keyhole-cli serve --lan` make one | unset: this PC's programs only |
+| `KEYHOLE_LAN_AT` | the engine (`engine serve`), with `KEYHOLE_LAN_KEY` | this PC's addresses, separated by commas, that the network's other devices are let in on; a connection to another of its addresses is closed unread. The app sets it to the addresses of the home or office network, and gives the engine the new ones as they change ([other-tools.md](other-tools.md), "Which of this PC's addresses") | unset: every address of the PC |
 | `KEYHOLE_SHED` | `code.sh`, the app | the mark in tokens from which stale steps of a session's history leave the prompt (`engine serve --shed`); `0`: none | `0` |
 | `KEYHOLE_SHED_WHOLE` | `code.sh`, the app | how many of a session's last steps a shed leaves whole at most | 2; 4 at a context of 131,072 or more |
 | `KEYHOLE_PARK` | the engine (`engine serve`) | `N`: up to N conversations' contexts kept in RAM while another is served, each put back when its conversation returns, the same bits as a context never parked; with `KEYHOLE_KVRAM` (the exact Qwen4-35B-A3B words turn it on past a context of 131,072) its VRAM cache's slots and its RAM pools' blocks too; not with `--shed`, the never-waiting mode, or after a picture; some 50 KB of RAM a position (30 with `KEYHOLE_KV16`), and a park leaves 1.5 GB of RAM free ([results/park.md](../results/park.md)). The launchers and the app set `2` for the exact words where nothing is shed; `0`: none | none in the engine alone: a second conversation overwrites the first's positions |
@@ -323,10 +328,13 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_BALANCE_PRICES` | the engine | `CPU_EXPERT,CPU_PAIR,GPU_PAIR[,UP,LAID,BESIDE]` in ms: the prices by which a long read balances its experts between the CPU and the GPU, for the PC it runs on; with `KEYHOLE_TIMES=1` each piece prints what it priced beside what the CPU measured, to fit them by ([results/vram-scratch-balance.md](../results/vram-scratch-balance.md)) | the reference PC's |
 | `KEYHOLE_VRAM_CPU` | the engine | `1`: in a long read the CPU may take VRAM's experts that RAM holds where the GPU sets the pace, on any CPU; `0`: never | only on a CPU with AVX-512 |
 | `KEYHOLE_CLIENT` | `code.sh` | `chat`: Keyhole's chat; `none`: no client, the engine alone while the caller keeps the script's standard input open | Claude Code |
-| `KEYHOLE_MCP` | `code.sh`, the app | the name of one stdio MCP server of `~/.claude.json`, given to Claude Code ([app.md](app.md), "An MCP server") | none |
+| `KEYHOLE_MCP` | `code.sh`, the app | the names of MCP servers, with commas between them (one name as before), of `~/.claude.json` or the app's own list, given to Claude Code ([app.md](app.md), "MCP servers") | none |
+| `KEYHOLE_MCP_OWN` | `code.sh`, the app | the app's own list of MCP servers (`mcp-servers.json` beside its settings), where `KEYHOLE_MCP` names one of them; the app sets it | the app's data folder's |
 | `KEYHOLE_NODE` | `code.sh` | the Node.js that runs the tools' servers (the app gives its own) | `node` on the PATH |
 | `KEYHOLE_SERVED=1` | `code.sh` | Claude Code alone, on an engine that runs already on `KEYHOLE_PORT` (the app's): no rig, no server | the engine is started |
 | `KEYHOLE_SIMD` | the engine | `avx2` or `scalar`: the CPU's kernels on that path on a processor that has more, to check it; the same bits, slower | the best the processor has |
+| `KEYHOLE_TUNED=0` | the engine | the tune file left out: the card's family's built-in set, its maker's, or the kernels as built ([below](#tune-for-this-card)) | this card's tune of the model where the file has one |
+| `KEYHOLE_TUNE_FILE` | the engine | the tune file `engine tune` writes and every load reads, and the folder of its other files | `tune.json` in the app's data folder |
 | `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/rx9070xt-host.md](../results/rx9070xt-host.md)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/qwen4-35b.md](../results/qwen4-35b.md), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
 | `KEYHOLE_DRY` | `chat.sh`, `refresh.sh` | anything: print what would run; take no rig, read no model | the command runs |
 | `KEYHOLE_RIG_HELD=1` | `chat.sh`, `refresh.sh` | the caller holds the rig already (a job of `rig.sh`): no lock is taken | the lock is taken |
@@ -347,12 +355,14 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_REJECT` | `1`: where a reply's text is drawn, the head's drafts drawn and kept by rejection sampling (`0`: its most likely, kept where the draw takes it) | the exact Qwen4-35B-A3B words with the head | off |
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
 | `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
-| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units | every Flash-Next word | on |
+| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: UD-IQ4_XS's experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
-`KEYHOLE_KQ_SHAPE` (`0`: the VRAM experts' kernels of unsloth's files as built on NVIDIA's cards too,
-[results/kernels-kq.md](../results/kernels-kq.md)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
+`KEYHOLE_KQ_SHAPE` (the VRAM experts' kernels of unsloth's files, the same bits: `0` as built, `1` with fewer threads a row,
+two shapes as `32x4/gather+16x2` with each input read once for several rows, or a list by packing as a tune keeps it,
+`in:iq4xs=32x1g32,in:q5k=32x1g32,out=16x2`; unless it is set the load chooses by card and packing,
+[results/kernels-kq.md](../results/kernels-kq.md), "By card and packing", or by this card's tune, [above](#tune-for-this-card)), `KEYHOLE_WRITTEN`, `KEYHOLE_SHED_PIN`, `KEYHOLE_PARK`, `KEYHOLE_SAMPLING` and `KEYHOLE_SSD_LOG`
 (`app/settings.mjs`). The app and `code.sh` start the engine with
 `KEYHOLE_TURNS=1` and `KEYHOLE_TIMES=1`: the log then says where each reply's picks and milliseconds went, which the
 app's panel shows. The engine reads many more variables, each of which turns a measured feature off to compare or
@@ -365,10 +375,115 @@ seconds with a video page took 1.2 GB ([results/qwen-vram.md](../results/qwen-vr
 more is fewer experts in VRAM: 0.6 GB held 5,161 experts of Qwen4-35B-A3B's 4-bit-experts file where 1.2 held 4,821
 (section 7). Close a program that needs much GPU memory before a start, or give it more room in the app's setting.
 
+**On an NVIDIA card the engine counts what other programs hold itself.** Windows' driver there tells each program a budget that
+leaves out about half of what the others hold. On an RTX 3090 beside 2.1 GB of other programs' the load filled the card by 1.1 GB
+too much, Windows moved as much of it into RAM, and a conversation's six prompts were read at 189 tokens a second for 451 with
+room left. The engine now takes the smaller of the driver's budget and the card's memory less 0.5 GB less what Windows' counters
+say all other programs hold, and keeps 0.3 GB more free, which that driver takes once the work begins (`KEYHOLE_VRAM_HELD=0`: the driver's
+budget alone; `=1`: so on every card). NVIDIA's cards also take the kernels measured fastest on an RTX 3090, with their subgroup
+operations on (`KEYHOLE_SUBGROUPS=0`: off; `=1`: on any card that has them; [results/rtx3090.md](../results/rtx3090.md)).
+
+**On Linux the engine keeps more room, because a full card can make amdgpu reset the GPU.** amdgpu makes room in VRAM
+by evicting buffers. If it picks one of the engine's while the engine's GPU work waits for an event the CPU sets, the
+eviction holds the engine's buffer lock until that work ends. The engine's next submission waits for the lock, the event
+is never set, and after 10 s the kernel resets the GPU (`ring gfx_0.0.0 timeout ... Process keyhole-engine`). On an
+RX 9070 XT this happened when another program took memory, when a load counted the desktop's memory that amdgpu had just
+moved out as free, or when the engine's own command memory grew in a reply's first passes
+([results/linux-gpu-reset.md](../results/linux-gpu-reset.md)). On Linux, therefore:
+
+- the budget also counts the memory amdgpu has moved out of VRAM for other programs (`amd-evicted-vram` in their fdinfo;
+  `KEYHOLE_VRAM_HELD=0`: the driver's budget alone);
+- 0.4 GB more than the spare is kept for the engine's own growth (`KEYHOLE_GROWTH_GB`);
+- checking runs of up to 8 positions have their commands made ahead (`KEYHOLE_MADE_RUNS`, 3 elsewhere), so the engine
+  does not submit in the middle of a pass.
+
+The 0.4 GB costs some 300 experts in VRAM, which was 1.5% of the code reply's writing on that card beside a light
+desktop. If the GPU is reset anyway, an engine that has waited 30 s for its GPU work (`KEYHOLE_GPU_WAIT_S`, 0: forever)
+ends with a line that says so, where it spun on a CPU core until it was killed.
+
 **How an engine is stopped.** The app and the scripts make the file `KEYHOLE_STOP` names; the engine then leaves its
 GPU nothing to wait on and ends, and only what still runs 3 s later is ended hard. Ctrl+C in a terminal asks the same
 way, and a second Ctrl+C ends it at once. An engine ended in the middle of its GPU work often made Windows reset the
 GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
+
+### Tune for this card
+
+Which shape of a kernel is fastest differs by card and driver; every shape gives the same bits. A load takes, in order:
+this card's tune of the model, if the tune file has one for its driver; else the built-in set of the card's family by
+its PCI device number (the RX 7900 GRE's, 0x744C, which the RX 7900 XT, XTX and the laptops' 7900M share; the RTX 3090's,
+0x2204: both as the PCI ID list `pci.ids` names them); else the
+set of its maker (AMD's, NVIDIA's); else the kernels as built. A set has five parts: a written token's kernels, a
+read's, the VRAM experts', the shapes of AMD's placed kernels for a long piece's fixed products (by packing, row length
+and class of rows: `q5k@2048:tall=128x32x2x2`; without an entry, the shapes measured on an RX 7900 GRE) and those of a
+piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8,down=16x1x512/w8`, taken where AMD's cards have
+gate and up in IQ4_XS). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
+engine's own kernels; `rt,pt,tr,tp`: one shape for every product) and `KEYHOLE_KQ_MANY` (`0`: the kernels before them;
+`GATE,DOWN`, or one shape for both), where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the
+file out.
+
+```
+keyhole-engine tune MODEL.gguf --head HEAD.gguf [--ctx N] [--ram-gb G] [--json]   # search, then a verdict in a session: about a minute here
+keyhole-engine tune MODEL.gguf --check ...    # the verdict alone on the saved tune, after a driver update (nothing left of it to judge: it is forgotten)
+keyhole-engine tune MODEL.gguf --forget       # this card's tune of the model out of the file: the defaults run
+```
+
+The search's time is bounded (`--search-s S`, 240 by default): past half of it each kernel is timed in one round, past
+all of it the kernels not raced keep their defaults. A card with too little free memory for the search (a layer's
+experts of each packing the file has, some 0.7 GB for UD-IQ4_XS) is told so before anything is made, and shapes a card
+cannot run are left out. Ctrl+C, SIGTERM, or the file `KEYHOLE_STOP` names made, stops a tune at any point and changes
+nothing: the tune passes the stop to the process that runs, which stops as an engine does. Its two processes end with it
+however it ends. `--rounds N` are the search's timings of a kernel (3), `--session-rounds N` the verdict's rounds of its
+session (3, the fewest that gives it the runs it needs).
+
+`tune` runs in two processes of its own after each other, with the engine not serving: a search of the kernels that
+make most of the GPU's time, in the shapes of every known card family (and more, for a card of no known family), then
+a load of the model with the defaults and the proposals on a fixed session, each run timed on the GPU's clock: every
+third piece of its prompts is read by the defaults, the proposals and the defaults again from the same position (in
+cycles of three such pieces, each of the three reading first, second and third once, so that a first read's own cost
+counts for none of them), and the reply's passes go to the three in turn. Writing and reading are judged apart: a part's
+gain is the median of its runs against the defaults', its noise the half width of that gain's interval from the runs'
+own spread (or the defaults' second run's distance from the first, where that is more), and a part is kept where the
+gain less its noise is 2% or more, and settled as no gain where the gain and its noise come to less than 2%; the tokens
+and every layer's numbers must be the same under both. Where nothing is kept and both parts are settled, the verdict
+"the defaults are best here" is kept too. Where a part is neither, the session goes on a round at a time, every piece
+then read by all three, judged again after each round, until both parts are decided, for at most four times its rounds
+or three minutes of session; a part kept after the first judgment must clear 2% by one and a half times its noise.
+Where a part is still undecided at the end, nothing is written: `could not tell: writing X% ± Y%, reading ...: the
+interval spans 2%; nothing changed. Other programs at work make it wider: close them and tune again`. The placed
+kernels run only in pieces of 512 positions or more, longer than the session's: where the proposals name their shapes,
+the session also reads its two prompts again in pieces of 677 positions, every piece by all three, a third part ("long
+pieces") with rounds of its own, and those shapes are kept where the long pieces gained clearly and no part clearly
+lost (some 20 s more of session on this PC). The search proposes none that save less than 2.7% of the placed kernels'
+time (too little for 2% of a long piece), and no shape of the experts by expert slower than the default by more than 1%
+in pieces of 1,024 positions, whatever it gains in shorter ones. Where the GPU's
+clock gave too few timings, nothing is written either. On this PC a run took about a minute and found the defaults
+best ([results/tune.md](../results/tune.md)). It takes Qwen4-35B-A3B's files whose experts are in K-quants or IQ4_XS
+(unsloth's); the others, Flash-Next's, the 8-bit file and the IQ4_NL-experts file, take the engine's own shapes.
+
+The tune file is `tune.json` in the app's data folder (`%LOCALAPPDATA%\Keyhole` on Windows; on Linux
+`$XDG_DATA_HOME/Keyhole` where that is a full path, else `~/.local/share/Keyhole`), or `KEYHOLE_TUNE_FILE`'s; the engine
+reads it at every load. An entry is one card, one driver and one model's kernels (files of one packing share it), with
+the shapes kept, each with a hash of its kernels' sources, and the defaults they were judged against: an engine whose
+kernel changed leaves that entry out and keeps the others. After a driver update, or where the engine's defaults
+changed, the defaults run until `--check` passes again. Before the first load with a new tune a marker file is written
+beside it, and once that load and a first run with the tune's kernels (a piece long enough for every read shape, a
+short run and a written pass) are done, it goes; it goes too where the load ends in an error of its own before that run,
+or the engine is stopped as asked with its GPU idle. A load whose batch or context holds less runs what they hold, and
+the tune stays new until a load runs all of it. A load that finds the marker there (the first load ended in a crash,
+hung its GPU, was killed, or its first run failed, which the marker then says) leaves the tune out and says so. A tune
+and a load may write the file at once: each takes the system's lock of a file beside it, which goes however the process
+ends, and reads the file again first. A file that does not read is kept as `tune.json.bad` by the next `tune` or
+`--forget`, which write it anew.
+
+Where a tune could matter and there is none, or the one there is runs no more, every load says so in one line, and
+`engine inspect` as a warning (one rule makes both): `tune: this card (NAME, driver X) has no tuned kernel shapes for
+this model; keyhole-cli tune (a few minutes) may make it faster`, or after a driver update `tune: the driver changed
+since this card was tuned (A to B): the defaults run; keyhole-cli tune --check (under a minute) checks it again`, and
+likewise where the engine's defaults changed or every kernel of the tune did. A card with a built-in set is told
+nothing of a tune it has not got, nor of one whose every kernel changed (its set runs, and `--check` says why), and a
+file a tune does not cover says nothing. A switch over a tune is named in the load's line of
+the tune. `GET /health` and `GET /v1/models` (under `keyhole`) say `"tune"`: `tuned`, `checked` (the defaults found
+best), `built-in` (the card's family's set, or a file a tune does not cover), `unverified` or `none`.
 
 ### Contexts
 
@@ -397,10 +512,12 @@ python -I lab/logparts.py results/cache/code.log   # the session's speed by cont
 
 **The app waits for the rig, or a terminal stays at `waiting for the rig ...`.** Another start (the app, `chat.sh`,
 `serve.sh`, `code.sh` or a job of `rig.sh`) holds the lock, or one that ended abnormally left it behind. The scripts and
-`rig.sh` clear a lock nobody has touched for 12 minutes; a running start keeps its own fresh. See who holds it:
+`rig.sh` clear a lock nobody has touched for 12 minutes; a running start keeps its own fresh. The lock of a start from the
+app or `keyhole-cli` names its process, and the next of their starts clears it once that process has been gone for 10 s
+(this PC was switched off under it, or it was ended with everything it had started). See who holds it:
 
 ```
-cat .git/rig.lock/who        # owner, since HH:MM:SS: serve
+cat .git/rig.lock/who        # owner, since HH:MM:SS: serve (process N)
 ```
 
 If nothing is running, remove it with `rm -rf .git/rig.lock`.
@@ -453,7 +570,8 @@ to Gen4 in the BIOS.
 
 The engine builds and runs on Linux (`cargo build --release --offline --manifest-path
 engine/Cargo.toml`), and so does the app in its own window, from a release or a clone
-([linux-app.md](linux-app.md)); the benchmarks (`kbench`, `vramtake`) and the one-click update do not.
+([linux-app.md](linux-app.md)). Of the benchmarks, `kbench` runs there the five that find a card's fastest kernel shapes
+(`card`, `mma wide`, `kqwide`, `reads`, `writes`); its others and `vramtake` are Windows' only.
 Pictures are decoded there by the `image` crate instead of Windows' WIC: PNG, JPEG, GIF, WebP and BMP,
 not TIFF. PNG, GIF, BMP and lossless WebP give the same pixels as on Windows; a JPEG's (and a lossy
 WebP's) decoder rounds its own way, so a photo may come out a few values apart from Windows' and the
@@ -462,7 +580,16 @@ node, usually by the `render` group (`/dev/dri/renderD*`); a CPU adapter is neve
 The expert RAM is locked only where RLIMIT_MEMLOCK allows it (8 MiB unless raised, by `ulimit -l`
 or `LimitMEMLOCK` in a systemd unit); otherwise the load says "(NOT locked)" and goes on. An
 integrated GPU's memory is the machine's RAM, so `--ram-gb` and the driver's VRAM budget are one
-pool there, and the load says so where the two are more than the RAM free.
+pool there, and the load says so where the two are more than the RAM free. Linux's kernel names only the part of
+it the BIOS set aside (often 1 GB), so the app asks the engine, which has the GPU's real budget from the driver
+(`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, whether it is integrated, and the path the CPU's
+kernels take, `avx512`, `avx2` or `scalar`; where no GPU can be had, `{"error": ..., "simd": ...}` and status 1), and
+takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same where the registry
+gives the largest adapter under 4 GB. Where that budget holds every expert, a start locks only what the load needs
+beside them: two layers' experts and 1 GB, and past 131,072 the old positions' keys and values. For a Radeon 890M in a
+PC with 96 GB (50.47 GB of them the GPU's budget) Automatic then means 2 GB for experts in RAM at 131,072 tokens and
+11 GB at 524,288, where 0.1.19 meant 8 GB, and 0.1.18 19 GB and 32,768; the 2 GB were not yet run on such a PC, and
+a figure too small is refused at the load in words ("RAM for N experts is too little"), not a crash.
 
 Checked on one machine only: an AMD Ryzen AI 7 PRO 360 with a Radeon 890M (RADV), 60 GiB of RAM
 and ext4, Qwen3.8-Flash-Next at `--ram-gb 12 --vram-gb 12`. It served a night at a context of

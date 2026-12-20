@@ -11,6 +11,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { KEYHOLE, WINDOWS } from "../common.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), checkout = KEYHOLE;
+// Windows may give the temporary folder by its short name (RUNNER~1 for runneradmin), and what the app says of a file
+// there has the long one, which the checks compare with: they get it by the long name too.
+if (WINDOWS) process.env.TEMP = process.env.TMP = fs.realpathSync.native(os.tmpdir());
 
 /** Removes a check's scratch folder. On a busy PC a browser's helpers can hold files of its profile for many seconds
  *  after it has ended: the folder is tried for 15 s and then left, with a line that says so, since the check is done. */
@@ -55,7 +58,7 @@ export async function scratch(prefix) {
     for (const name of ["code.sh", "chat.sh"]) fs.copyFileSync(path.join(checkout, name), path.join(repo, name));
     // The prompts "Measure this PC" has the engine read (app/bench.mjs), as a release carries them.
     fs.mkdirSync(path.join(repo, "engine", "fixtures"), { recursive: true });
-    for (const name of ["qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin"]) fs.copyFileSync(path.join(checkout, "engine", "fixtures", name), path.join(repo, "engine", "fixtures", name));
+    for (const name of ["qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin", "qwen-long-16k.bin"]) fs.copyFileSync(path.join(checkout, "engine", "fixtures", name), path.join(repo, "engine", "fixtures", name));
     // Git's bash runs a file by its first line, whatever its name.
     fs.writeFileSync(path.join(repo, "engine", "target", "release", WINDOWS ? "keyhole-engine.exe" : "keyhole-engine"), `#!/usr/bin/env node\nimport(${JSON.stringify(pathToFileURL(path.join(here, "fake.mjs")).href)});\n`, { mode: 0o755 });
     const seen = path.join(home, "seen.jsonl");

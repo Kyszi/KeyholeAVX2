@@ -3870,3 +3870,109 @@ past the end of their buffer. With `KEYHOLE_HEAD_RING=0` it ends: the ten as the
 of 282 steps, and the head's cache hashes to `00caf0a913fff221` filled by the chains and filled in runs of 8, the same
 bits (`eed15236e4922751` was the head's before). The gate wants its reference made again from the head's file of
 today (`lab/qwen4_mtp.py check`) and its command the ring off, or its last part the ring's own keys.
+
+## A longer context deep in a conversation, and what more experts in VRAM give there (2026-12-17)
+
+The reply that copies its context ("What a session's calls cost deep in a context", above: the same `deep.bin` and
+`copy8.save`, 85,354 positions, 2,000 tokens written), as the app starts each file today, one run a rig job, one
+sitting:
+
+```
+KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 \
+  $E run $MUX $C/qwen4-35b/warm-wiki-1200.bin deep.bin --tokens 0 --ctx 524288 --ram-gb 21 --batch 1024 --head $HEAD4Q --draft 8 --follow copy8.save
+# the other rows: KEYHOLE_SPARE_GB=0.24, --ctx 262144; UD-Q5_K_M: its file, --ctx 262144 --ram-gb 20
+```
+
+| file, context, VRAM left free | experts in VRAM past 81,920 positions | RAM's share of the picks | written, tok/s | the GPU waiting for the CPU's sums, ms a token | a pass of 8, ms |
+|---|---|---|---|---|---|
+| UD-IQ4_XS, 524,288, 0.6 GB (three runs) | 4,231, 4,218, 4,214 | 12.8, 12.9, 13.0% | 240.26, 248.21, 248.51 | 0.62, 0.55, 0.55 | 30.6, 29.7, 29.6 |
+| UD-IQ4_XS, 524,288, 0.24 GB | 4,452 | 11.6% | 253.85 | 0.48 | 29.2 |
+| UD-IQ4_XS, 262,144, 0.6 GB | 4,962 | 9.1% | 277.50 | 0.24 | 26.6 |
+| UD-IQ4_XS, 262,144, 0.24 GB | 5,167 | 8.3% | 277.44 | 0.28 | 26.5 |
+| UD-Q5_K_M, 262,144, 0.6 GB | 3,545 | 17.4% | 195.62 | 1.24 | 37.8 |
+| UD-Q5_K_M, 262,144, 0.24 GB | 3,709 | 16.2% | 199.41 | 1.13 | 36.8 |
+
+- **A context of 524,288 writes 12% slower than one of 262,144 at the same depth**, 248 tok/s for 277.5 on UD-IQ4_XS
+  85,354 positions deep. The drafting head's keys and values, the indexer's pooled keys and the rotary table are made
+  for the whole context at the load, 0.97 GB more at 524,288, and VRAM then holds 731 experts fewer once the
+  context has passed 81,920 positions. Who never fills 262,144 tokens writes faster with that context.
+- **Past some 5,000 experts in VRAM this reply gains nothing more** on UD-IQ4_XS (277.44 with 205 more than
+  4,962); from 4,231 to 4,452 it gained 2.2% over the two later base runs.
+- **UD-Q5_K_M at 262,144**: 164 experts more, 1.9%.
+- **At a context of 32,768 there is nothing to gain**: UD-IQ4_XS has 6,424 experts in VRAM, RAM serves 3.5% of the
+  code reply's picks and the GPU waits 0.11 ms a token for the CPU (the code reply written again as kept,
+  `--ram-gb 16`); with 216 more, 3.2% and 0.13.
+- The sitting's first run wrote 240.26 where the next two of the same command wrote 248.21 and 248.51: one run of
+  this reply decides nothing under 3%.
+
+**What it says about idle VRAM.** While a reply is written the drafting head's keys and values past the context's end
+hold nothing (899 MB at 85,354 positions of 524,288, the room of 527 experts of UD-IQ4_XS), and nor do the batch's
+rows past a written run's eight positions (some 395 more). `KEYHOLE_HEAD_ROOM` gives the first to whole layers and
+gains nothing ("The drafting head's keys and values as homes of experts", above); spread over every layer, as the
+shorter context spreads the same room, this table says 12% at 524,288 and little at 262,144 on UD-IQ4_XS. That needs
+a layer's experts in a second home, read by one more binding in the two expert kernels of a written run: built and
+measured in the next section, and not kept.
+
+## A second home for experts on the drafting head's idle keys and values (2026-12-17): built, measured, not kept
+
+What the section above ends on, built behind `KEYHOLE_SECOND_HOME=1` in a build that was not kept. The drafting head's
+keys and its values lay on one block of VRAM, and the block whole was a fifth binding of every layer's two expert
+kernels of a written run. An expert of any layer could lie in a slot of it past the head's reach: its layer's table
+named that slot with bit 31 set, and the kernels' decode read each word through a function that picks the buffer, so
+the same bits came from either home (a test over four pairs of packings, both orders of the grid and mixed picks). At
+a context of 524,288 it had 628 slots of UD-IQ4_XS at the load and 526 at 85,354 positions. It held what a step's
+moves took out of the layers' own homes: each expert that left was copied into it inside VRAM by the copy engine,
+before the one that came filled its slot, in place of the expert there that was picked least. RAM took the leaver back
+as before, so each expert there was a copy. A prompt's piece ran without it, since its kernels by expert read one
+home, and the first token written after a piece had it back, its free slots filled from RAM. A check read every
+expert of it back from VRAM and compared it with what RAM packs of it: the same bytes in 522 of 522 and in 520 of 520,
+twice in a reply of 2,000 tokens.
+
+A recorded coding session's requests, read and written again from position 80,000 on as the app starts UD-IQ4_XS
+(`KEYHOLE_READS`, [qwen-read.md](qwen-read.md), "A session's reads after its replies"): 19 reads of 6,591
+tokens and 19 replies of 20,039, between positions 80,000 and 103,003; one run a rig job of 300 s, one sitting.
+
+```
+KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 \
+KEYHOLE_READS=@$C/qwen-hot/cc-engine-kinds.bin KEYHOLE_READS_WRITE=1 KEYHOLE_READS_FROM=80000 \
+  $E run $MUX $C/qwen4-35b/warm-wiki-1200.bin $C/qwen-hot/cc-engine.bin --tokens 2 --ctx 524288 --ram-gb 21 --batch 1024 --head $HEAD4Q --draft 8
+# the other rows: --ctx 262144; KEYHOLE_SECOND_HOME=1, and with it KEYHOLE_SECOND_PROMOTE=0
+```
+
+| build and context | written, tok/s | the reads, s (less their waits for the n-gram rows' reads from the drive) | both, s | a written token's layers, ms | of them the GPU waiting for the CPU's sums |
+|---|---|---|---|---|---|
+| main, 524,288: the sitting's first run and its last | 189.16, 187.16 | 6.85 (6.84), 7.54 (7.30) | 112.8, 114.6 | 4.09, 4.10 | 0.47, 0.53 |
+| main, 262,144 | 200.28 | 6.71 (6.69) | 106.8 | 3.86 | 0.26 |
+| the second home, 524,288, its experts coming into the layers' own homes as their picks say | 191.92 | 7.15 (6.88) | 111.6 | 3.99 | 0.32 |
+| the second home, 524,288, its experts staying in it | 192.98 | 7.65 (7.64) | 111.5 | 3.98 | 0.35 |
+
+- **The shorter context is worth 5.9% of this session's writing** (200.28 tok/s for 189.16; 7.0% over the last run)
+  and some 2% of its reading: 5.3% of its time. The reply that copies its context said 12% (the section above): it
+  writes 7.0 tokens a pass, this session 3.4, and what a pass costs wherever the experts are is then the larger part
+  of a token (the layers up to their picks 2.39 ms of a token's 5.29 here, 1.50 of 4.02 there).
+- **The second home wrote 1.5 to 3.1% faster** (191.92 and 192.98 against 189.16 and 187.16), and the session took 1.1
+  to 2.7% less time. The two runs of main differ by 1.1% in the writing and by 6.7% in the reads, so no more than that
+  is said. Of a written token's layers it took 0.10 ms where the shorter context took 0.23.
+- **Why so little.** It has 526 slots where the shorter context gives the layers' own homes 731, and those serve a
+  prompt's pieces too. A piece cannot read it, which leaves two ways, and both were run. Where the moves take its
+  experts for RAM's, the layers' own homes hold what they hold without it (the reads' first pieces had 477 pairs a
+  layer on the GPU for main's 476, and 1,000 for 998) and the reads cost what they cost; but then it holds only what
+  those homes just put out, and 2.2% of the written picks were computed from it. Where its experts stay in it, 17.0%
+  of the written picks were, but the layers' own homes then hold colder experts: the reads' first pieces had 424
+  pairs a layer on the GPU for 476 and 880 for 998, and the reads took 7.64 s for main's 6.84 and 7.30. And it has
+  costs of its own: the down kernel took 14.0 us a layer's 8 picks for 12.4 with the fifth binding (gate and up 27.4
+  either way; `kbench kqstep`), and planning the copies 0.02 ms a token.
+- **The reply that copies its context** (the section above, 2,000 tokens at 85,354): 248.51 tok/s on main; 244.75
+  where its experts come into the layers' own homes (RAM's share of the picks 11.1% for 13.0%: a trade of an expert it
+  holds is the mover's work for no pick gained); 253.71 where they stay (10.7%); 256.91 in a first form that also
+  brought RAM's most picked experts into it every 16 passes (9.8%).
+- **A first form of the kernels** wrote the decode's loop twice, once a home, under a branch: the driver then asked
+  for one copy's loads one at a time, and a layer's gate and up took 35.1 us for 27.4, its down 16.5 for 12.4. One
+  loop whose loads go through a function that picks the buffer cost the gate and up nothing.
+- **Not tried**: a piece's kernels reading it; the batch's rows past a written run's eight positions as some 395
+  more slots, emptied by every piece; a form of the kernels for a down of 16 units a row (UD-Q5_K_M's Q6_K) and for
+  the other cards' shapes. At a context of 262,144 the head's idle keys are 210 slots at this depth.
+- **Not kept.** Whoever does not need more than 262,144 tokens gets more than all of it by choosing that context
+  ([docs/modes.md](../docs/modes.md), "Context: how much it holds, and what that costs").

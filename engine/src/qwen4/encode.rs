@@ -27,23 +27,78 @@ pub(super) struct Ahead {
     pub(super) past: bool, // with KEYHOLE_KVRAM's cache in use, whose layers' jobs are others (kvram.rs `rest`)
 }
 
-/// Runs jobs for `count` positions inside a compute pass: for more than one, a product's
+/// A job's kernel for `count` positions, with its bindings and its grid: for more than one, a product's
 /// kernel for a short run (up to SHORT positions) or for a batch.
+pub(super) fn chosen(j: &Job, count: usize) -> (usize, &wgpu::BindGroup, [u32; 3]) {
+    match &j.batch {
+        Some(many) if count > 1 => {
+            let (_, kernel, bind, [t, y, z]) = many.iter().find(|m| count <= m.0).expect("a product's kernel for every length of run");
+            (*kernel, bind, [count.div_ceil(*t as usize) as u32, *y, *z])
+        }
+        _ => (j.kernel, &j.bind, j.groups(count)),
+    }
+}
+
+/// Runs jobs for `count` positions inside a compute pass, each by its `chosen` kernel.
 pub(super) fn dispatch(pass: &mut wgpu::ComputePass, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
     for j in jobs {
-        let (kernel, bind, [x, y, z]) = match &j.batch {
-            Some(many) if count > 1 => {
-                let (_, kernel, bind, [t, y, z]) = many.iter().find(|m| count <= m.0).expect("a product's kernel for every length of run");
-                (*kernel, bind, [count.div_ceil(*t as usize) as u32, *y, *z])
-            }
-            _ => (j.kernel, &j.bind, j.groups(count)),
-        };
+        let (kernel, bind, [x, y, z]) = chosen(j, count);
         if x == 0 || y == 0 || z == 0 {
             continue; // Per::Short: not for a run of this length
         }
         pass.set_pipeline(&pipes[kernel]);
         pass.set_bind_group(0, bind, &[]);
         pass.dispatch_workgroups(x, y, z);
+    }
+}
+
+/// What runs a layer's jobs where they may be timed kernel by kernel (`kvram::rest`): a compute pass (`dispatch`), or
+/// with KEYHOLE_TIMES=3 a pass for each kernel with the GPU's clock after it (`Timed`).
+pub(super) trait Runs {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize);
+}
+
+impl Runs for wgpu::ComputePass<'_> {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
+        dispatch(self, pipes, jobs, count);
+    }
+}
+
+/// Jobs run each in a compute pass of its own, the GPU's clock written after each into the next place of `pool`, and
+/// the kernel it ran and its layer noted in `names` (batch.rs `Kinds`, KEYHOLE_TIMES=3), as long as the pool has places.
+/// A pass's end and a stamp cost the GPU a little each: what this measures is each part's share, not their sum.
+pub(super) struct Timed<'a> {
+    pub(super) gpu: &'a Gpu,
+    pub(super) enc: &'a mut wgpu::CommandEncoder,
+    pub(super) pool: vk::QueryPool,
+    pub(super) names: &'a mut Vec<(usize, usize)>,
+    pub(super) places: usize,
+    pub(super) layer: usize,
+}
+
+impl Timed<'_> {
+    /// A stamp that times no kernel: a layer's start (`usize::MAX` in `names`).
+    pub(super) fn mark(&mut self) {
+        if self.names.len() < self.places {
+            self.gpu.stamp(self.enc, self.pool, self.names.len() as u32, None);
+            self.names.push((usize::MAX, self.layer));
+        }
+    }
+}
+
+impl Runs for Timed<'_> {
+    fn run(&mut self, pipes: &[ComputePipeline], jobs: &[Job], count: usize) {
+        for j in jobs {
+            let (kernel, _, [x, y, z]) = chosen(j, count);
+            if x == 0 || y == 0 || z == 0 {
+                continue;
+            }
+            dispatch(&mut self.enc.begin_compute_pass(&Default::default()), pipes, std::slice::from_ref(j), count);
+            if self.names.len() < self.places {
+                self.gpu.stamp(self.enc, self.pool, self.names.len() as u32, None);
+                self.names.push((kernel, self.layer));
+            }
+        }
     }
 }
 
@@ -125,9 +180,16 @@ fn one_pass() -> bool {
 /// in one submission, and its CPU does nothing but its parts of the layers: made as it runs, in
 /// six submissions, the GPU lost some 70 us at each of the five later ones and the CPU came late
 /// for its picks, by some 150 us, at 10 to 15% of a checking run's layers.
+///
+/// On Linux the default is 8, every checking run of `--draft 8`: a run made as it goes submits while its GPU work
+/// waits for an event the CPU sets, and where another program's memory has amdgpu evict one of the engine's buffers
+/// meanwhile, the eviction holds the engine's VM lock until that work ends, the submission waits for the lock, the
+/// event is never set, and the GPU is reset after 10 s. Under a burst of 3 GB beside the engine: 4 resets in 10 runs
+/// made as they go, 0 in 11 made ahead; and 1.8% more written (results/linux-gpu-reset.md).
 fn made_runs() -> usize {
     static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("KEYHOLE_MADE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(3))
+    let default = if cfg!(target_os = "linux") { 8 } else { 3 };
+    *MOST.get_or_init(|| std::env::var("KEYHOLE_MADE_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(default))
 }
 
 /// What a run's commands are made of beside the model's weights (`Qwen4::enc`), borrowed apart from
@@ -172,6 +234,7 @@ pub(super) struct Enc<'a> {
     pub(super) vocab: usize,
     pub(super) kvram: Option<&'a super::kvram::KvRam>, // KEYHOLE_KVRAM's caches (kvram.rs `rest`)
     pub(super) pos: usize,                              // the context's next position
+    pub(super) jobs: Option<(vk::QueryPool, &'a (ComputePipeline, BindGroup))>, // KEYHOLE_JOBS' clock and its probe (jobs.rs)
 }
 
 /// `Enc` of a model (`$m`, a `Qwen4` or `self`), each field borrowed on its own.
@@ -181,6 +244,7 @@ macro_rules! enc {
             recorded: $m.recorded(),
             kvram: $m.kvram.as_ref(),
             pos: $m.pos,
+            jobs: $m.jobs.as_ref().map(|j| (j.pool, &j.clock)),
             gpu: &$m.gpu,
             pipes: &$m.pipes,
             layer: &$m.layer,
@@ -291,7 +355,7 @@ impl Enc<'_> {
 
     /// With KEYHOLE_TIMES (`clock`: the pool and its places), the GPU's clock into place `index`
     /// once all before it is done; the first place empties the pool first.
-    fn stamp(&self, enc: &mut wgpu::CommandEncoder, clock: Option<(vk::QueryPool, u32)>, index: usize) {
+    pub(super) fn stamp(&self, enc: &mut wgpu::CommandEncoder, clock: Option<(vk::QueryPool, u32)>, index: usize) {
         if let Some((pool, stamps)) = clock {
             self.gpu.stamp(enc, pool, index as u32, (index == 0).then_some(stamps));
         }
@@ -323,6 +387,13 @@ impl Enc<'_> {
     pub(super) fn encode_layer(&self, enc: &mut wgpu::CommandEncoder, l: usize, count: usize, checked: bool, clock: Option<(vk::QueryPool, u32)>) {
         let (d, rows, recorded) = (self.d, (count * self.d * 4) as u64, self.recorded);
         let (rest, hand) = (&self.layer[l].rest, self.layer[l].hand.as_ref().filter(|_| !self.whole));
+        if let Some(pool) = self.by_job(l) {
+            self.encode_by_job(enc, l, count, checked, clock, pool);
+            if let Some(w) = self.warm_up {
+                w.encode(enc, l);
+            }
+            return;
+        }
         match hand {
             // With the picks' hand-off and nothing copied between the mixer and the rest, both in
             // one compute pass (`one_pass`).

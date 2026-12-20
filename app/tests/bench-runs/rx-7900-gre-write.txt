@@ -1,0 +1,19 @@
+# An RX 7900 GRE's first run (the reference PC, 2026-12-18): UD-IQ4_XS, the code prompt and a reply of 3,000 tokens. The engine's lines as the app reads them; the reply's text and the rest left out.
+  RAM: 10.0 GB locked of the 10.0 asked for, after 2.1 s of asking: the PC had no more free at first
+  a read's kernels that compute several rows from each fetch of the input (KEYHOLE_READ_SHAPES=0: as built): q5k@2048=1x1x16g128/ahead/from41,q6k@2048=2x2x8,q6k@256=1x2x16g128,q8@256=8x4x8,q8@512=8x4x8,q8@2048=16x4x8g128,q8@4096=32x4x8g128/exp,gate=8x4x4,down=8x4x8,built=2048
+  the VRAM experts' kernels of this card's own shape (KEYHOLE_KQ_SHAPE=0: as built): gate and up in IQ4_XS 32x1g32, down in Q4_K 16x2
+  a written token's kernels in shapes of their own (KEYHOLE_STEP_SHAPES=0: as built): q8:256x8192@2=1x1a4,q8:256x8192@4=1x2a8,q8:256x8192@6=1x3a2,q8:256x8192@8=1x4a8,q8:260x8192@2=1x1a4,q8:260x8192@4=1x2a8,q8:260x8192@6=1x3a2,q8:260x8192@8=1x4a8,q8:1024x2048@2+4=2x2a2,q8:1024x2048@6=1x3a2,q8:1024x2048@8=2x8a2,q8:2048x4096@2=2x2a2,q8:2048x4096@6=2x3a1/16,q8:2048x4096@8=2x8a2,q8:9216x2048@2=1x1a4,q8:9216x2048@6=4x6a2,q8:9216x2048@8=2x8a4,q5k:12288x2048@4=16x2t4,q5k:12288x2048@6=16x2t6,q6k:248320x2048@2=32x2g128/local,q6k:248320x2048@6=32x2t6,bf:257x2048@1+2=1x1a8,bf:257x2048@4=1x2a8,bf:257x2048@6=1x3a8,bf:257x2048@8=1x4a8,bf:640x2048@4+8=1x4a8,bf:640x2048@1+2=1x1a8,bf:640x2048@6=1x3a8,bf:10240x2048@2+4=2x2a8,bf:10240x2048@1=1x1a8,bf:10240x2048@6=2x3a8,bf:10240x2048@8=2x4a8,glu8:2048x512@2=1x2a2,glu8:2048x512@1=1x1a2,glu8:2048x512@4=4x4a2,glu8:2048x512@6=4x6a2,up-q6k:8192x256@1+2=8x1g32,up-q6k:8192x256@4=8x1t2/gather,up-q6k:8192x256@6=8x1t3/gather,up-q6k:8192x256@8=8x1t4,scores:16x2=4,class:16x2=1a16,q4:256x8192@1=1x1a4,q4:260x8192@1=1x1a4,q4:2048x4096@1=2x1a2,q4:9216x2048@1=2x1a4,q4:2048x2048@1=2x1a4,q4:2048x2048@4=2x4a4,q8:12352x2048@2=1x1a4,q8:12352x2048@6=4x6a2,q8:12352x2048@8=2x8a2,q8:248320x2048@2=1x1a4,q8:248320x2048@6=8x3a2,q8:248320x2048@8=4x4a2
+  the drive: 11.97 GB read from the model's file of 20.52 GB in 2.94 s of reading: 4.07 GB/s
+loaded in 24.5 s: 6235 experts in VRAM, room for 5826 in RAM (locked)
+  VRAM: 14.67 GB used of a budget of 15.24 GB, keys and values for 32768 positions, batches of up to 1354
+prompt, in batches of up to 1354: 1354 tokens in 1.5 s = 888.65 tok/s
+  expert reads: VRAM 96.3%, RAM 3.5%, SSD 0.2%
+  ms per token: GPU and hand-offs 0.7, SSD 0.2, CPU experts 0.2
+  per token: 0.7 picks of experts read from the SSD, 0.18 waited for while on their way
+  1352 experts moved into VRAM
+written: 3000 tokens in 11.8 s = 254.74 tok/s
+  expert reads: VRAM 96.1%, RAM 3.8%, SSD 0.1%
+  ms per token: GPU and hand-offs 3.0, SSD 0.3, CPU experts 0.6
+  per token: 0.3 picks of experts read from the SSD, 0.00 waited for while on their way
+  5258 experts moved into VRAM
+  with the head: 711 passes, 4.22 tokens a pass; 2808 drafts made, 2289 kept

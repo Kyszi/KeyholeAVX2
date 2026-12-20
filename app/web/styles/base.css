@@ -59,11 +59,11 @@ kbd { padding: 0 5px; border: 1px solid var(--edge); border-radius: 4px; font-si
 svg.sign { flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Fields. */
-input[type="text"], input[type="number"], input[type="search"], select, textarea {
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
     font: var(--size) var(--font); color: var(--text);
     background: var(--well); border: 1px solid var(--edge); border-radius: 7px;
 }
-input[type="text"], input[type="number"], input[type="search"], select { height: 30px; padding: 0 9px; }
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select { height: 30px; padding: 0 9px; } /* a password field: a key of an MCP server's (screens/mcp.js) */
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 ::placeholder { color: var(--faint); opacity: 1; } /* the browser's own grey was 3.5:1 on the dark wells, and "default" says a value */
 select { padding-right: 6px; cursor: pointer; }

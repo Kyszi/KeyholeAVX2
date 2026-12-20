@@ -16,6 +16,7 @@ export function go(name) {
     drawScreens();
     redraw.rail?.();
     redraw.side?.();
+    redraw.top?.(); // the right fold waits where the screen has no engine's panel, which the side bar has just said
     if (name) screen.focus({ preventScroll: true });
     else redraw.focus?.();
 }
@@ -37,7 +38,7 @@ export function drawScreens() {
     if (answered(app) && shown === "engine") { shown = ""; redraw.rail?.(); redraw.focus?.(); } // started from the engine's screen: the chat, once it answers
     screen.hidden = !shown;
     document.body.classList.toggle("on-screen", !!shown);
-    redraw.top?.(); // the fold is the chat's: a screen has the frame as it is
+    redraw.top?.(); // the pane steps aside for a screen, and the folds it held wait no longer
     if (shown === "engine") drawEngine(screen);
     else if (shown === "models") drawModels(screen);
     else if (shown === "settings") drawSettings(screen, chosenWord());

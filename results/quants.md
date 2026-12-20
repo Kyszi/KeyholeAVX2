@@ -5,7 +5,10 @@ the three files below exactly, and the three XL files of the last section, each 
 f32 reference of its own weights; the files the engine ran before keep their gates' hashes. The
 speeds are single runs of each file; no control was run. The last two sections' speeds are like
 for like (every file writing the same tokens) and supersede the comparison of "Speeds"; the last
-section's, of a later sitting, supersede the one before it.
+section's, of a later sitting, supersede the one before it. The section "Ten low-bit packings against
+ggml's own decoders" (2026-12-20) is the lab's alone: its decoders of the two- and three-bit files'
+packings, checked against ggml's C code, with no engine run. The last section, "The files with packings under 4
+bits" (2026-12-20), is the engine on eleven such files: three more of unsloth's and ISTA-DASLab's GSQ-RCO builds.
 [docs/quants.md](../docs/quants.md) says what the files hold and how the engine reads them.
 
 Variables as in [README.md](README.md), and:
@@ -899,3 +902,634 @@ the gap on those packings. Two ways to shorten it did not
   `kqcore`'s runs of 2,000 products in a minute).
 - **Rows side by side for five to eight inputs** (a prompt's batch) on the down: one row at a time as before (the
   gate and up go two rows side by side over tiles since "The CPU's K-quant experts over their columns in tiles").
+
+## Ten low-bit packings against ggml's own decoders (2026-12-20)
+
+The lab decodes ten more of ggml's packings, those of the two- and three-bit files of Qwen4-35B-A3B:
+Q2_0, Q2_K, Q3_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S (`lab/kquants.py`, numpy in
+float32, each function following ggml-quants.c line by line). They are held to ggml's own C code, not
+to a second reading of it: `lab/ggml_rows.c` is linked with llama.cpp's ggml-quants.c, compiled
+unchanged, and turns packed blocks into floats with ggml's `dequantize_row_*` functions. Every weight
+compared, on random blocks and on real rows of thirteen model files, has the same 32-bit pattern from
+both. Nothing here ran the engine or the GPU; the engine's decoders of these packings are not part of
+this section, and `engine/src/kquant_grids.rs` (below) was not compiled when it was written.
+
+```
+G=$C/ggml/cd2112da                          # llama.cpp's files at commit cd2112da81ab533ee19315bb1dc94c128f368a44
+H=$C/ggml/ggml_rows                         # ggml's decoders as a program (lab/ggml_rows.c)
+R=$MAIN/models/Qwen4-35B-A3B-GSQ-RCO-GGUF
+```
+
+**The source.** llama.cpp at commit `cd2112da81ab533ee19315bb1dc94c128f368a44`: `ggml/src/ggml-quants.c`
+(238,282 bytes, SHA-256 `dcaf2b907467d7a1...`), `ggml/src/ggml-common.h` (136,206 bytes, `ff5e1db99778d9d4...`),
+and the headers ggml-quants.c includes (`ggml/src/ggml-quants.h`, `ggml/src/ggml-impl.h`,
+`ggml/src/ggml-cpu/ggml-cpu-impl.h`, `ggml/include/ggml.h`, `gguf.h`, `ggml-cpu.h`, `ggml-backend.h`,
+`ggml-alloc.h`), each fetched from
+`https://raw.githubusercontent.com/ggml-org/llama.cpp/cd2112da81ab533ee19315bb1dc94c128f368a44/PATH` to
+`$G/PATH`, with its `LICENSE`. At this commit `ggml.h` numbers Q2_0 42: a block of 64 weights (`QK2_0`)
+in 18 bytes, an fp16 `d` and 16 bytes of 2-bit codes, weight j = (code j - 1) d, code j in bits
+2 (j % 4) of byte j / 4; so its levels are -d, 0, d and 2d. `lab/kquants.py`'s `BLOCK` gives bytes of
+256 weights for every packing, Q2_0's four blocks included.
+
+**The harness.** Built with gcc 15.2.0 (Ubuntu 15.2.0-16ubuntu1) in WSL's Ubuntu, on x86-64:
+
+```
+bash lab/ggml_rows.sh $G $H        # in WSL, $G and $H as their /mnt/c/... paths
+$H list                            # 14 types: number, name, weights and bytes a block
+```
+
+The flags are `-std=c11 -O2 -ffp-contract=off -fno-strict-aliasing`, without `-ffast-math` and
+without `-march`, so float arithmetic is SSE's, in float (`FLT_EVAL_METHOD` 0), subnormals kept.
+`-fno-strict-aliasing` because the IQ1_M decoder reads its `uint8_t` scales through a `uint16_t`
+pointer. The four functions of ggml.c that ggml-quants.c's quantizers call (`ggml_abort`,
+`ggml_row_size`, `ggml_type_size`, `ggml_type_name`) are stubs that stop the program; no decoder
+calls them. ggml-quants.c compiled without a warning under `-Wall -Wno-unused-function`.
+
+Whether fused multiply-add could change a result: of these decoders only Q2_K's, Q4_K's and Q5_K's
+have a product followed by an addition (`dl * q - ml`); the others multiply alone, or add before they
+multiply (IQ1_S and IQ1_M: `dl * (grid[j] + delta)`). It cannot change any of them, because every
+product in every one of these decoders is exact in float: an fp16 `d` has at most 11 significant
+bits, and the integer scales, codes and grid values it meets add at most 12 more (Q6_K and IQ4_XS),
+within float's 24; nothing comes near float's subnormals or its largest values.
+So `fma(a, b, c)` rounds the same sum that `a * b + c` rounds once. Measured: three other builds,
+`bash lab/ggml_rows.sh $G OUT EXTRA` with `EXTRA` `-O0`, `-mfma -ffp-contract=fast` (objdump shows
+8 fused multiply-add instructions in each of `dequantize_row_q2_K`, `_q4_K` and `_q5_K`; the harness
+has none) and `-std=gnu11 -march=x86-64-v3` (after `-ffp-contract=off`, so nothing fused), each run
+as `against-ggml OUT` on all thirteen files of the table below, gave the same bits as the lab on
+every random block and every real row there (76 lines of 0 differing weights each). `-ffp-contract=off` stays, so that the build is the C code as
+written whatever a decoder holds.
+
+**The tables.** The IQ packings' lookup tables are never typed by hand:
+
+```
+$PYCPU -I lab/make_grids.py $G/ggml/src/ggml-common.h      # writes lab/kquant_grids.py and engine/src/kquant_grids.rs
+```
+
+It takes `iq2xxs_grid`, `iq2xs_grid`, `iq2s_grid`, `iq3xxs_grid`, `iq3s_grid`, `iq1s_grid`,
+`ksigns_iq2xs` and `kmask_iq2xs` from between ggml-common.h's `GGML_TABLE_BEGIN` and
+`GGML_TABLE_END`, checks each count against its declared size (`NGRID_IQ1S` is 2048) and each value
+against its type, and `IQ1S_DELTA` and `IQ1M_DELTA` (`0.125f` both). Run again, it wrote the same
+bytes. FNV-1a (64 bits) of each table's values as little-endian bytes, pinned in the Rust file's test
+`the_tables_are_ggmls` and in `lab/kquants.py`'s `GRID_HASHES`:
+
+| table | values | FNV-1a |
+|---|---|---|
+| `iq2xxs_grid` | 256 `uint64_t` | `0xbb4ee025b5ac6e8e` |
+| `iq2xs_grid` | 512 `uint64_t` | `0xc9b1ee61e79909bd` |
+| `iq2s_grid` | 1,024 `uint64_t` | `0x123edd38a3b62b90` |
+| `iq3xxs_grid` | 256 `uint32_t` | `0xdfa5dc83d6a155d5` |
+| `iq3s_grid` | 512 `uint32_t` | `0xfa37020c25b44829` |
+| `iq1s_grid` | 2,048 `uint64_t` | `0x6703ed863501ae2e` |
+| `ksigns_iq2xs` | 128 `uint8_t` | `0xf19ba8f8c3292ba5` |
+| `kmask_iq2xs` | 8 `uint8_t` | `0x0af7003a53c25e16` |
+
+**The decoders by hand.** `$PYCPU -I lab/kquants.py selfcheck` (numpy 2.5.5): "ggml-common.h's tables
+have their hashes; Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_0, Q2_K, Q3_K, IQ3_S, IQ3_XXS, IQ2_XXS, IQ2_XS, IQ2_S,
+IQ1_S and IQ1_M blocks decode as their bits say". Each new packing has a block made by hand (grid
+indices, signs, scales and codes chosen, packed as the block's layout says) and each of its weights
+written out from that layout and the tables, apart from the decoder.
+
+**Against ggml.**
+
+```
+$PYCPU -I lab/kquants.py against-ggml $H MODEL [MODEL ...]
+```
+
+- **Random blocks**, first, of each of the 14 packings the lab decodes: 16,384 blocks of 256 weights
+  (Q2_0: 65,536 of 64), 4,194,304 weights a packing, every byte drawn uniformly from 0 to 255
+  (numpy's `default_rng(20261220 + type number)`), then each fp16 scale made finite: where its five
+  exponent bits were all ones, its bit 14 was cleared (exponent 0b01111), the other fifteen bits as
+  drawn. IQ1_M's scale is the top nibbles of its four `uint16_t` scales, so there its exponent is bits
+  4 to 6 of byte 55 and bits 6 and 7 of byte 53, and bit 6 of byte 55 is the one cleared. Every
+  packing: 0 weights differ. The blocks look up every entry of every table, by the decoders' own
+  index formulas (the command counts them): `iq3s_grid` 512 of 512, `iq3xxs_grid` 256 of 256,
+  `iq2xxs_grid` 256, `iq2xs_grid` 512, `iq2s_grid` 1,024, `iq1s_grid` 2,048 (from IQ1_S's blocks and
+  again from IQ1_M's), `ksigns_iq2xs` 128 of 128; every lookup reads all of an entry's bytes and all 8
+  of `kmask_iq2xs`.
+- **Real rows**, then, of each packing the lab decodes among each file's routed experts
+  (`ffn_gate_exps`, `ffn_up_exps`, `ffn_down_exps`): 128 rows, the packing's tensors in turn by
+  layer with a random expert and row of each (`default_rng(type number)`), and one whole expert of
+  each kind (gate, up, down) the packing has, from the middle of its tensors of that kind by layer,
+  expert (37 layer + 11) mod 256. A gate's or up's expert is 512 rows of 2,048; a down's, 2,048 rows
+  of 512.
+
+| file | packing | its tensors (layers) | rows: 128 sampled, then whole experts | weights | differ |
+|---|---|---|---|---|---|
+| UD-IQ4_XS | Q4_K | 40 (40) | 2,176 (whole: down) | 1,114,112 | 0 |
+| UD-IQ4_XS | Q5_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| UD-IQ4_XS | IQ4_XS | 80 (40) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| UD-Q6_K_XL | Q6_K | 120 (40) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-Q3_K | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-Q3_K | Q5_K | 2 (1) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-Q3_K | Q2_0 | 5 (3) | 3,200 (whole: gate, up, down) | 3,369,472 | 0 |
+| GSQ-RCO-Q3_K | Q2_K | 42 (21) | 3,200 (whole: gate, up, down) | 3,367,936 | 0 |
+| GSQ-RCO-Q3_K | Q3_K | 71 (34) | 3,200 (whole: gate, up, down) | 3,317,248 | 0 |
+| UD-Q3_K_XL | Q4_K | 43 (41) | 3,200 (whole: gate, up, down) | 3,218,944 | 0 |
+| UD-Q3_K_XL | IQ4_XS | 32 (16) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| UD-Q3_K_XL | IQ3_S | 48 (24) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ2_S | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-IQ2_S | IQ3_S | 30 (20) | 3,200 (whole: gate, up, down) | 3,300,352 | 0 |
+| GSQ-RCO-IQ2_S | IQ3_XXS | 2 (2) | 2,176 (whole: down) | 1,114,112 | 0 |
+| GSQ-RCO-IQ2_S | IQ2_XXS | 33 (18) | 3,200 (whole: gate, up, down) | 3,389,440 | 0 |
+| GSQ-RCO-IQ2_S | IQ2_XS | 28 (17) | 3,200 (whole: gate, up, down) | 3,335,680 | 0 |
+| GSQ-RCO-IQ2_S | IQ2_S | 15 (11) | 3,200 (whole: gate, up, down) | 3,288,064 | 0 |
+| GSQ-RCO-IQ2_S | IQ1_S | 6 (3) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ2_S | IQ1_M | 6 (3) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-Q3_K_XXS | Q4_K | 4 (2) | 3,200 (whole: gate, up, down) | 3,309,568 | 0 |
+| GSQ-RCO-Q3_K_XXS | Q2_0 | 24 (11) | 3,200 (whole: gate, up, down) | 3,389,440 | 0 |
+| GSQ-RCO-Q3_K_XXS | Q2_K | 87 (36) | 3,200 (whole: gate, up, down) | 3,337,216 | 0 |
+| GSQ-RCO-Q3_K_XXS | Q3_K | 8 (6) | 3,200 (whole: gate, up, down) | 3,260,416 | 0 |
+| UD-Q2_K_XL | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| UD-Q2_K_XL | IQ4_XS | 16 (16) | 2,176 (whole: down) | 1,114,112 | 0 |
+| UD-Q2_K_XL | IQ3_S | 24 (24) | 2,176 (whole: down) | 1,114,112 | 0 |
+| UD-Q2_K_XL | IQ3_XXS | 80 (40) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| UD-IQ2_XXS | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| UD-IQ2_XXS | IQ3_XXS | 8 (8) | 2,176 (whole: down) | 1,114,112 | 0 |
+| UD-IQ2_XXS | IQ2_XXS | 48 (24) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| UD-IQ2_XXS | IQ2_XS | 40 (32) | 3,200 (whole: gate, up, down) | 3,284,992 | 0 |
+| UD-IQ2_XXS | IQ2_S | 24 (16) | 3,200 (whole: gate, up, down) | 3,334,144 | 0 |
+| GSQ-RCO-Q3_K_XL | Q4_K | 6 (4) | 3,200 (whole: gate, up, down) | 3,275,776 | 0 |
+| GSQ-RCO-Q3_K_XL | IQ4_XS | 39 (26) | 3,200 (whole: gate, up, down) | 3,275,776 | 0 |
+| GSQ-RCO-Q3_K_XL | Q2_K | 8 (4) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-Q3_K_XL | Q3_K | 70 (33) | 3,200 (whole: gate, up, down) | 3,375,616 | 0 |
+| GSQ-RCO-Q4_K_S | Q4_K | 22 (15) | 3,200 (whole: gate, up, down) | 3,280,384 | 0 |
+| GSQ-RCO-Q4_K_S | IQ4_XS | 91 (37) | 3,200 (whole: gate, up, down) | 3,346,432 | 0 |
+| GSQ-RCO-Q4_K_S | Q2_K | 2 (1) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-Q4_K_S | Q3_K | 8 (4) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ3_XXS | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ3_S | 66 (31) | 3,200 (whole: gate, up, down) | 3,317,248 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ3_XXS | 10 (6) | 3,200 (whole: gate, up, down) | 3,328,000 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ2_XXS | 11 (6) | 3,200 (whole: gate, up, down) | 3,389,440 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ2_XS | 9 (5) | 3,200 (whole: gate, up, down) | 3,384,832 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ2_S | 22 (11) | 3,200 (whole: gate, up, down) | 3,372,544 | 0 |
+| GSQ-RCO-IQ3_XXS | IQ1_M | 2 (1) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ3_S | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-IQ3_S | IQ3_S | 91 (39) | 3,200 (whole: gate, up, down) | 3,321,856 | 0 |
+| GSQ-RCO-IQ3_S | IQ3_XXS | 16 (9) | 3,200 (whole: gate, up, down) | 3,383,296 | 0 |
+| GSQ-RCO-IQ3_S | IQ2_XXS | 4 (2) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ3_S | IQ2_XS | 2 (1) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-IQ3_S | IQ2_S | 5 (3) | 3,200 (whole: gate, up, down) | 3,367,936 | 0 |
+| GSQ-RCO-IQ3_S | IQ1_M | 2 (1) | 1,152 (whole: gate, up) | 2,359,296 | 0 |
+| GSQ-RCO-Q2_K_XL | Q4_K | 3 (1) | 3,200 (whole: gate, up, down) | 3,341,824 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ3_S | 44 (27) | 3,200 (whole: gate, up, down) | 3,298,816 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ3_XXS | 5 (4) | 3,200 (whole: gate, up, down) | 3,288,064 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ2_XXS | 21 (11) | 3,200 (whole: gate, up, down) | 3,380,224 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ2_XS | 19 (10) | 3,200 (whole: gate, up, down) | 3,378,688 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ2_S | 28 (16) | 3,200 (whole: gate, up, down) | 3,364,864 | 0 |
+| GSQ-RCO-Q2_K_XL | IQ1_S | 3 (2) | 3,200 (whole: gate, up, down) | 3,343,360 | 0 |
+
+Every line: 0 weights differ; every command exited 0. Q6_K is not among the experts of the other
+files, so its real rows are the UD-Q6_K_XL file's (unsloth's, of "The XL files"). The files whose
+names begin GSQ-RCO are in `$R`, the others in `$U`; their sizes:
+
+| file | bytes |
+|---|---|
+| `Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf` | 20,516,282,464 |
+| `Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf` | 30,450,999,392 |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf` | 16,614,736,160 |
+| `Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf` | 19,360,743,520 |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf` | 13,386,391,840 |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K_XXS-00001-of-00002.gguf` | 14,460,526,880 |
+| `Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf` | 16,161,538,144 |
+| `Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf` | 11,876,524,128 |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K_XL-00001-of-00002.gguf` | 18,772,705,568 |
+| `Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-00001-of-00002.gguf` | 20,924,383,520 |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf` | 15,537,914,144 |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf` | 16,613,949,728 |
+| `Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL-00001-of-00002.gguf` | 14,462,927,136 |
+
+**The fixtures for the engine's tests.** `fixture` writes, of each packing a file holds, the rows it
+always wrote (expert 5's first 48 rows and the last expert's last 24 of a gate or up, an expert's last
+72 of a down, and a dense matrix's middle 16 and last 8, from the first layer that has one), now for
+the new packings too; given the harness, it decodes each matrix with it as well and writes nothing
+unless every weight is the same bits. The layout is the one the engine's tests read, unchanged (its
+test `real_blocks_of_the_file` stops at the first matrix of a packing its `Kq::of` does not know, so
+it takes these files once the engine decodes the new packings): the
+UD-Q4_K_M and UD-IQ4_XS files' fixtures written anew are the same bytes as `$CQ/q4km/fixture.bin` and
+`$CQ/iq4xs/fixture.bin` (`cmp`), and the GSQ-RCO-Q3_K, UD-Q3_K_XL and GSQ-RCO-IQ2_S fixtures were the
+same bytes written from numpy 2.4.4 and from 2.5.5.
+
+```
+$PYCPU -I lab/kquants.py fixture $R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf $CQ/lowbit/GSQ-RCO-Q3_K.kqfix $H
+```
+
+| fixture | bytes | SHA-256 | matrices | weights, ggml's bits |
+|---|---|---|---|---|
+| `$CQ/lowbit/GSQ-RCO-Q3_K.kqfix` | 4,525,372 | `17a418f330e59ea9...` | 18 | 983,040 |
+| `$CQ/lowbit/UD-Q3_K_XL.kqfix` | 2,710,280 | `6e8e5a1cc663a9c6...` | 11 | 577,536 |
+| `$CQ/lowbit/GSQ-RCO-IQ2_S.kqfix` | 7,040,756 | `92c098a8808bc422...` | 28 | 1,548,288 |
+| `$CQ/lowbit/GSQ-RCO-Q3_K_XXS.kqfix` | 3,810,660 | `a4395b5612c557f9...` | 16 | 835,584 |
+| `$CQ/lowbit/UD-Q2_K_XL.kqfix` | 2,600,832 | `8405d0c14c49923b...` | 13 | 552,960 |
+| `$CQ/lowbit/UD-IQ2_XXS.kqfix` | 4,290,428 | `b95d4d7a4e56d626...` | 18 | 933,888 |
+| `$CQ/lowbit/GSQ-RCO-Q3_K_XL.kqfix` | 3,701,080 | `1092278d5e2096c3...` | 15 | 798,720 |
+| `$CQ/lowbit/GSQ-RCO-Q4_K_S.kqfix` | 3,535,148 | `b03718d55c8fb356...` | 14 | 761,856 |
+| `$CQ/lowbit/GSQ-RCO-IQ3_XXS.kqfix` | 6,821,236 | `ce5a771d0b858265...` | 28 | 1,499,136 |
+| `$CQ/lowbit/GSQ-RCO-IQ3_S.kqfix` | 6,741,532 | `6661bc60462d2754...` | 26 | 1,474,560 |
+| `$CQ/lowbit/GSQ-RCO-Q2_K_XL.kqfix` | 6,975,072 | `d91727dc90395682...` | 29 | 1,536,000 |
+
+**Found on the way.**
+- IQ1_M's decoder takes its shift from `IQ1S_DELTA`, not `IQ1M_DELTA`; both are `0.125f`.
+- Q3_K's decoder copies its 12 scale bytes into `uint32_t aux[4]`, shuffles them as words and reads
+  the scales back as `int8_t` through the same array; IQ1_M's reads its scales as `uint16_t`. Both
+  give these values on a little-endian processor only, and the lab follows them as little-endian.
+- The comment over `dequantize_row_iq3_s` says 3.3125 bits a weight; `block_iq3_s` is 110 bytes,
+  3.4375, as its own comment says.
+- These files hold more packings among their experts than their names say (by their headers):
+  block 40's (the drafting layer's) gate, up and down are Q4_K in each of the eleven; GSQ-RCO-Q3_K has
+  Q5_K in one layer's gate and up; UD-Q3_K_XL, UD-Q2_K_XL, GSQ-RCO-Q3_K_XL and GSQ-RCO-Q4_K_S have
+  IQ4_XS experts. Every packing among their experts is one the lab decodes, and none of them holds a
+  dense matrix in any of the ten new packings.
+
+**Not checked.**
+- The engine's decoders of these packings, on the CPU or the GPU; `engine/src/kquant_grids.rs` was
+  written but not compiled, nor its test run.
+- Blocks whose fp16 scale is infinite or a NaN: left out of the random blocks.
+- ggml built by another compiler (clang, MSVC) or for another processor (AArch64), or with the
+  CPU backend's own decoders (ggml-cpu's vector paths); only the reference functions of ggml-quants.c
+  were built. By the argument above, a fused build would give the same bits; it was not run on another
+  processor.
+- A big-endian processor, on which Q3_K's and IQ1_M's C code reads its scales otherwise.
+- Dense matrices in these packings: none of the files has one, so the fixtures' dense rows are of the
+  older packings.
+- `lab/qwen4.py`, the 32-bit reference, on these files: it takes its decoders and block sizes from
+  `lab/kquants.py`, so it should read them, but it was not run.
+- The model files' SHA-256 against their source: not checked here; the sizes are those the download
+  expected.
+
+## The files with packings under 4 bits (2026-12-20)
+
+The engine runs eleven more files of Qwen4-35B-A3B: three of unsloth's (UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS) and the
+eight builds of ISTA-DASLab's GSQ-RCO, of 2.75 to 4.5 bits a weight by their makers' count. Their routed experts are
+in the ten packings of the section above (Q2_0, Q2_K, Q3_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S),
+by layer and by matrix, beside IQ4_XS, Q4_K and Q5_K. This section is the engine's: its decoders against ggml's
+bits on real rows, each file's gate, how far each is from the 8-bit file, how fast each writes and reads, and what
+they take of VRAM and RAM. One PC (`rig.json`), an RX 7900 GRE with its driver 26.12.1, one rig job at a time.
+
+```
+R=$MAIN/models/Qwen4-35B-A3B-GSQ-RCO-GGUF     # a build: $R/Qwen4-35B-A3B-GSQ-RCO-NAME-00001-of-00002.gguf
+U=$MAIN/models/Qwen4-35B-A3B-UD-GGUF          # unsloth's: $U/Qwen4-35B-A3B-UD-NAME-00001-of-00002.gguf
+MQ8=$MAIN/models/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf
+```
+
+### The files
+
+From `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` at revision `38e9fe264223145a2c0b52e77d569da0a1161e9f` (license tag
+`apache-2.0`) and `unsloth/Qwen4-35B-A3B-GGUF` at revision `3260a77d6f04ad2a5b227b1915b6a1d148140fad`; each first part's
+SHA-256 was checked against the Hub's record after the download ([models.md](models.md) has every size and hash). A
+GSQ-RCO build's second part is the n-gram table its repository keeps once for every build, in Q8_0
+(`ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf`, 21,760,487,616 bytes): the 8-bit file's second part byte for byte, here a hard
+link to it under the build's name. Its makers recommend their table in BF16 (40.96 GB), with which they measured;
+the engine does not read a BF16 n-gram table, and the Q8_0 one is the alternative their card names. unsloth's three
+have UD-IQ4_XS's second part.
+
+| file | bits a weight, its makers' | the first part, bytes | the routed experts, GB: in the file; as VRAM lays them out | experts: gate and up | experts: down | fixed weights in BF16 or a K-quant where the model's own files have Q8_0 |
+|---|---|---|---|---|---|---|
+| GSQ-RCO Q4_K_S | 4.50 | 20,924,383,520 | 16.94; 16.96 | IQ4_XS (32 layers), Q4_K (3), Q3_K (4), Q2_K (1) | IQ4_XS, Q4_K | 51 |
+| GSQ-RCO Q3_K_XL | 4.00 | 18,772,705,568 | 14.79; 14.94 | Q3_K (29), IQ4_XS (7), Q2_K (4) | Q3_K, IQ4_XS, Q4_K | 51 |
+| GSQ-RCO Q3_K (its makers' recommended) | 3.50 | 16,614,736,160 | 12.64; 12.78 | Q3_K (20), Q2_K (17), Q2_0 (2), Q5_K (1) | Q2_0, Q2_K, Q3_K | 51 |
+| GSQ-RCO Q3_K_XXS | 3.00 | 14,460,526,880 | 10.55; 10.57 | Q2_K (28), Q2_0 (11), Q3_K (1) | Q2_0, Q2_K, Q3_K, Q4_K | 51 |
+| GSQ-RCO IQ3_S | 3.50 | 16,613,949,728 | 13.12; 13.31 | IQ3_S (27), IQ3_XXS (7), IQ2_S (2), IQ2_XXS (2), IQ2_XS (1), IQ1_M (1) | IQ3_S, IQ3_XXS, IQ2_S | 95 |
+| GSQ-RCO IQ3_XXS | 3.25 | 15,537,914,144 | 12.11; 12.25 | IQ3_S (18), IQ2_S (9), IQ2_XXS (5), IQ2_XS (4), IQ3_XXS (3), IQ1_M (1) | IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS | 101 |
+| GSQ-RCO Q2_K_XL | 3.00 | 14,462,927,136 | 11.08; 11.17 | IQ2_S (11), IQ3_S (10), IQ2_XXS (9), IQ2_XS (8), IQ3_XXS (1), IQ1_S (1) | IQ1_S to IQ3_S | 101 |
+| GSQ-RCO IQ2_S | 2.75 | 13,386,391,840 | 10.08; 10.14 | IQ2_XXS (15), IQ2_XS (9), IQ3_S (7), IQ1_M (3), IQ1_S (3), IQ2_S (3) | IQ2_XXS to IQ3_S | 101 |
+| UD-Q3_K_XL | | 19,360,743,520 | 16.14; 16.24 | IQ3_S (24), IQ4_XS (16) | Q4_K | none |
+| UD-Q2_K_XL | | 16,161,538,144 | 13.27; 13.32 | IQ3_XXS | IQ3_S (24), IQ4_XS (16) | 120 |
+| UD-IQ2_XXS | | 11,876,524,128 | 9.31; 9.31 | IQ2_XXS (24), IQ2_XS (8), IQ2_S (8) | IQ2_XS (24), IQ2_S (8), IQ3_XXS (8) | 70 |
+
+Beside their experts, every GSQ-RCO build holds attn_k, attn_v, ssm_beta_alpha, output_hc_up and the embedding in
+BF16, and a drafting block (`blk.40`) in Q4_K, which the engine leaves on the drive as it does unsloth's (the head is
+the stock model's own file). Its IQ builds hold attn_q, attn_output and ssm_out in IQ4_XS, Q4_K, Q5_K and Q6_K by
+layer. UD-Q2_K_XL holds the shared expert's three matrices in Q5_K; UD-IQ2_XXS the attention's four projections and
+ssm_out in Q6_K.
+
+### What the engine gained
+
+- **The ten packings on the CPU** (`engine/src/kquants.rs`): a decode step each in the frame the K-quants have, 16
+  partial sums a row by fused multiply-add, the same bits on AVX-512, on AVX2 and one weight at a time. Each weight
+  is ggml's f32 value: every product in these decoders is exact in f32 (the section above).
+- **On the GPU** (`engine/src/kquant_kernels.rs`): a decode step each in the kernels' text, for a written token, a
+  batch and a long piece's experts by expert; the IQ packings' lookup tables (256 to 2,048 entries, generated from
+  ggml's header, `engine/src/kquant_grids.rs`) are constants of the kernel's text. A matrix takes in VRAM the bytes
+  it takes in the file, but for Q3_K and IQ3_S: 112 bytes a block of 256 weights for the file's 110, so that a
+  block's words fall on whole vectors.
+- **VRAM's slots by layer** (`engine/src/qwen4/layout.rs`) where the layers' sizes do not fill whole buffers: a
+  size's layers past its last whole buffer take the next size up. GSQ-RCO Q3_K's eight sizes of expert then put
+  8,186 experts in VRAM at a context of 32,768 where slots of the largest held 5,696.
+- **A long piece's experts by expert in the tuned shape** (`engine/src/kquant_many.rs`), below.
+- **RAM at each expert's own size**, where a start asks for it (`KEYHOLE_RAM_ROOMS=1`; `engine/src/store.rs`,
+  `own_rooms`), below.
+- **A BF16 embedding**, read a row at a time as the other packings' rows are.
+- **The fixed weights in their files' packings** (`engine/src/qwen4/open.rs`, `ByPacking`): products in BF16 and in
+  the K-quants for the attention's projections, ssm_beta_alpha, ssm_out, output_hc_up and the shared expert, so that
+  every file is exact to itself ("The fixed weights in their files' packings", below). Until then the load computed
+  them in Q8_0 (`engine/src/qwen4/fit.rs`), which `KEYHOLE_FIT_Q8=1` still does.
+- **`engine tune`'s search** read a file's header as the store has it, and stopped on a GSQ-RCO build ("not a whole
+  number of blocks": BF16 attn_k and attn_v read as Q8_0 beside attn_q). It now reads the header as the load fits
+  it (`engine/src/search/model.rs`): `engine tune` on GSQ-RCO Q3_K ended with exit 0 in 25 s, 111 kernels tried, "the
+  defaults are best here". A projection whose parts are in two packings is searched by part, as the load computes it
+  (`engine/src/search/writes.rs`).
+
+### The decoders on real rows
+
+`lab/kquants.py fixture` writes real rows of every packing a file holds, each weight ggml's own bits (the section
+above). The engine's tests read such a file where `KEYHOLE_KQ_FIXTURE` names one:
+
+```
+KEYHOLE_KQ_FIXTURE=$CQ/lowbit/GSQ-RCO-Q3_K.kqfix cargo test --release --offline --manifest-path engine/Cargo.toml --lib real_blocks -- --nocapture
+```
+
+Over the eleven fixtures: 216 matrices, 7,824 rows, every weight the same bits from the engine's decoders as from
+ggml's, and each row's product on the three CPU paths the same bits; the GPU's products of the same rows within 1e-5
+of the CPU's, as for the older packings. A second test makes a matrix of each of the fourteen packings end with its
+last page, the next page not there, and runs every CPU path over it with 1 to 9 inputs (`no_path_reads_past_its_matrix`):
+none reads past its matrix's last byte, on Windows and on Linux (WSL).
+
+### The gate
+
+The lab's reference of each file as stored (`lab/qwen4.py` reads BF16 as BF16 and every K-quant as itself), over the
+46-token prose prompt, 71 to 159 s a file as a rig job (one in two slices); then the engine against it, a step at a
+time and as a batch:
+
+```
+$PYCPU -I lab/qwen4.py run $R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf engine/fixtures/qwen-ref-prose-tokens.json $CQ/Q3_K/state 150
+$PYCPU -I lab/qwen4.py model-check $CQ/Q3_K/state $CQ/Q3_K/model-check-prose.bin
+KEYHOLE_TUNED=0 $E verify $R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf $C4/warm-wiki-300.bin $CQ/Q3_K/model-check-prose.bin --vram-gb 9 --still [--batch 46]
+```
+
+| file | against its own reference: picks of 1,840 that differ; KL; the same most likely token of 46 | against the 8-bit file's reference: KL; the same token of 46 | hash, a step and `--batch 46` | its check file in `$CQ` (75,867,088 bytes), SHA-256 |
+|---|---|---|---|---|
+| UD-Q3_K_XL | none; −7.0e-10; 46 | 8.7e-3; 45 | `daf2f2585054ae49` | `UD-Q3_K_XL/`, `09955197...b88916` |
+| UD-Q2_K_XL | none; 2.3e-10; 46 | 1.8e-2; 45 | `a924dbce46f8426d` | `UD-Q2_K_XL/`, `d574af2b...714b56` |
+| UD-IQ2_XXS | none; 5.4e-10; 46 | 2.5e-2; 46 | `acb35a8928417615` | `UD-IQ2_XXS/`, `35d973d0...d83bad` |
+| GSQ-RCO Q4_K_S | none; 1.3e-9; 46 | 7.0e-3; 45 | `032586e621ce7fbd` | `Q4_K_S/`, `631fab8f...9046c6` |
+| GSQ-RCO Q3_K_XL | none; 1.2e-9; 46 | 1.2e-2; 45 | `75cd273a91991297` | `Q3_K_XL/`, `2d6916d6...62a067` |
+| GSQ-RCO Q3_K | none; −2.2e-9; 46 | 1.9e-2; 43 | `4adf4dfd6a50d748` | `Q3_K/`, `446e0b08...91de20` |
+| GSQ-RCO Q3_K_XXS | none; 1.2e-9; 46 | 2.0e-2; 44 | `f301e0d66b569e62` | `Q3_K_XXS/`, `b9702e99...637d20` |
+| GSQ-RCO IQ3_S | none; 2.5e-9; 46 | 9.2e-3; 46 | `45d7fa331a63d7af` | `IQ3_S/`, `e9c0521c...60c292` |
+| GSQ-RCO IQ3_XXS | none; −1.1e-9; 46 | 9.9e-3; 45 | `e73214eb4b1653b3` | `IQ3_XXS/`, `75c0ce7a...010706` |
+| GSQ-RCO Q2_K_XL | none; 2.4e-9; 46 | 2.7e-2; 45 | `0f73c25812215d8b` | `Q2_K_XL/`, `0c2c62d7...bf216c` |
+| GSQ-RCO IQ2_S | none; 2.3e-10; 46 | 2.6e-2; 45 | `da95289ab7c01991` | `IQ2_S/`, `44c12435...5fb618` |
+
+On every file a step and a batch of 46 print the same hash. These are the hashes of the fixed weights in their files'
+packings ("The fixed weights in their files' packings", below; 2026-12-20): every file is exact to itself. Beside
+the 8-bit file's reference the GSQ-RCO K builds are a little further than with those weights in Q8_0 (Q3_K 1.9e-2 for
+1.4e-2): the 8-bit file holds attn_k, attn_v and ssm_beta_alpha in Q8_0, and a build's BF16 ones are the model's
+own, which the repack had made nearly that file's (rounded to nearest in numpy, GSQ-RCO Q3_K's blk.3.attn_k has the
+8-bit file's scale in all 32,768 blocks and its codes in 32,595; blk.0.ssm_beta_alpha in 4,096 and 4,082 of 4,096). The
+files the engine ran before keep theirs on this build, a step and `--batch 46` each:
+UD-IQ4_XS `ccedd55e2892fec9`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M `60a33d67c58763ac`, the 8-bit file
+`e93550f604997915`, the IQ4_NL-experts file `2aeeb9fab5c7f800`. `cargo test`: 319 and 13 passed, none failed.
+
+### The fixed weights in their files' packings
+
+Until 2026-12-20 the load computed in Q8_0 every fixed weight it found in BF16 or a K-quant at a place where the
+engine had a product in Q8_0 alone (`fit.rs`), and ten of the eleven files had some: a GSQ-RCO K build 51 tensors
+(attn_k and attn_v, 10 layers each; ssm_beta_alpha, 30; output_hc_up), an IQ build 95 to 101 (the same, and attn_q,
+attn_output and ssm_out in IQ4_XS to Q6_K by layer), UD-Q2_K_XL the shared expert's 120 (Q5_K), UD-IQ2_XXS the
+attention's four and ssm_out, 70 (Q6_K). It cost 102 to 365 of the 1,840 picks and a KL of 2.3e-4 to 2.6e-3 from the
+lab's reference of the file as stored.
+
+Each such place now has a product of each packing a file has there (`open.rs`, `ByPacking`): BF16's (the router's
+kernels, `k::bf16s`), each K-quant's (`quants::kproduct`, on the matrix units where the packing has codes there) and
+Q8_0's as before. A layer's projection whose parts are in two packings (a GSQ-RCO build's Q8_0 attn_q beside its BF16
+attn_k and attn_v, its attn_qkv_gate beside its BF16 ssm_beta_alpha) is a product of each part into the one row, the
+Q8_0 part in the step's shapes chosen for the whole projection where a card's set has none for the part; the output
+mixer's kernel of its three steps in one takes BF16 (`k::mixer_up_bf16`); a shared expert in a K-quant runs its
+activation and its down product apart, the kernel of the two in one being Q8_0's. BF16 products take no matrix units
+(their int8 codes cannot hold a BF16 weight): a long piece takes the batch's kernel, with a step's bits. A layer whose
+tensors are all Q8_0 keeps its products and its bits. `KEYHOLE_FIT_Q8=1` repacks those tensors in Q8_0 as before, to
+compare.
+
+Every file is now exact to itself, as UD-Q3_K_XL was: every pick the lab's, the most likely token the lab's at 46 of
+46 positions, a step and a batch of 46 the same hash (the gate's commands above):
+
+| file | before, in Q8_0: picks of 1,840 apart; KL | now: KL | hash, a step and `--batch 46` |
+|---|---|---|---|
+| GSQ-RCO Q4_K_S | 182; 2.3e-4 | 1.3e-9 | `032586e621ce7fbd` |
+| GSQ-RCO Q3_K_XL | 242; 6.3e-4 | 1.2e-9 | `75cd273a91991297` |
+| GSQ-RCO Q3_K | 190; 2.6e-3 | −2.2e-9 | `4adf4dfd6a50d748` |
+| GSQ-RCO Q3_K_XXS | 102; 1.9e-3 | 1.2e-9 | `f301e0d66b569e62` |
+| GSQ-RCO IQ3_S | 328; 5.4e-4 | 2.5e-9 | `45d7fa331a63d7af` |
+| GSQ-RCO IQ3_XXS | 365; 1.5e-3 | −1.1e-9 | `e73214eb4b1653b3` |
+| GSQ-RCO Q2_K_XL | 212; 1.7e-3 | 2.4e-9 | `0f73c25812215d8b` |
+| GSQ-RCO IQ2_S | 275; 7.4e-4 | 2.3e-10 | `da95289ab7c01991` |
+| UD-Q2_K_XL | 167; 2.7e-4 | 2.3e-10 | `a924dbce46f8426d` |
+| UD-IQ2_XXS | 282; 6.2e-4 | 5.4e-10 | `acb35a8928417615` |
+
+The files the engine ran before keep their hashes, a step and `--batch 46` each: UD-IQ4_XS `ccedd55e2892fec9`,
+UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M `60a33d67c58763ac`, the 8-bit file `e93550f604997915`, the IQ4_NL-experts file
+`2aeeb9fab5c7f800`, UD-Q3_K_XL `daf2f2585054ae49`. With `KEYHOLE_FIT_Q8=1` GSQ-RCO Q3_K prints `5173a54e56540389`,
+GSQ-RCO IQ3_S `2d4ed39d6f7f58fc` and UD-Q2_K_XL `613093c230bdf562`, their hashes in Q8_0, with the load's line of
+before ("repacked in Q8_0 as they load, 51 tensors ...").
+
+What it costs, like for like: the third command of the next section (UD-IQ4_XS's kept 600 tokens after the code
+prompt, with the head), the build before the products, then this one twice, then the one before:
+
+| file | written, tok/s: before | now | experts in VRAM: before; now | the code prompt's read, tok/s: before; now |
+|---|---|---|---|---|
+| GSQ-RCO Q3_K | 215.77, 215.73 | 211.19, 211.85 (−2.0%) | 8,685; 8,669 | 1,601.03, 1,638.43; 1,623.39, 1,629.17 |
+| GSQ-RCO IQ3_S | 197.11, 197.71 | 193.82, 193.97 (−1.8%) | 8,589; 8,701 | 1,522.14, 1,527.97; 1,522.14, 1,519.21 |
+| UD-IQ2_XXS | 223.07, 222.19 | 219.96, 220.91 (−1.0%) | 10,240; 10,240 | 1,852.86, 1,939.32; 1,892.19, 1,887.60 |
+| UD-Q2_K_XL | 208.97, 209.09 | 206.68, 204.54 (−1.6%) | 8,548; 8,579 | 1,649.85, 1,651.06; 1,621.07, 1,633.57 |
+
+With `KEYHOLE_TIMES=1`, GSQ-RCO Q3_K's layers took 0.26 ms more a pass of one position (7.98 for 7.72) and 0.27 to
+0.62 ms more a pass of two to eight. A projection in two packings is two products where it was one: 40 dispatches more
+a pass on a GSQ-RCO build (its 10 attention layers and 30 linear ones), most of them small. The BF16 tensors take 25
+MB more of VRAM than in Q8_0 (54 MB for 28.7). On the IQ builds and UD-IQ2_XXS the K-quant tensors take less than in
+Q8_0 (IQ3_S: 112 experts more in VRAM), and their products take longer a byte in a step than Q8_0's; the shared
+expert in Q5_K runs two kernels where Q8_0's runs one. The reads are the same within the spread of two runs, but
+UD-Q2_K_XL's, 1.4% slower. Not tried: one kernel for a projection's two packings; `engine tune`'s shapes for the
+new products (none was searched: they take the whole projection's or the defaults).
+
+### How far from the 8-bit file, and how fast, like for like
+
+The 8-bit file's exact run of 250 tokens after the code prompt and after the prose prompt kept, and each file
+following it, as in "How far from the 8-bit file" above; then every file writing UD-IQ4_XS's kept reply of 600 tokens
+after the code prompt with the drafting head's 4-bit copy, every token's logits compared, so that each writes the
+same tokens. These runs are of the build before the fixed weights had their own products: with `KEYHOLE_FIT_Q8=1` a
+file has the bits it had in them, and the section above says what the products cost:
+
+```
+KEYHOLE_TUNED=0 $E run $MQ8 $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 24 --save KEPT-CODE     # and qwen-ref-prose-tokens.bin
+KEYHOLE_TUNED=0 $E run FILE $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 16 --follow KEPT-CODE
+KEYHOLE_TUNED=0 KEYHOLE_SPARE_GB=0.6 KEYHOLE_BAR=0 KEYHOLE_HALVES=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 \
+  $E run FILE $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 600 --ctx 32768 --ram-gb 16 --head $HEAD4Q --draft 8 --follow KEPT-600   # KEPT-600: UD-IQ4_XS's own run with --save
+```
+
+| file | KL from the 8-bit file on code (the same most likely token of 249) | on prose | experts in VRAM at the load, of 10,240 | written, tok/s: one order, then the other |
+|---|---|---|---|---|
+| UD-IQ4_XS | 1.77e-2 (240) | 3.64e-2 (242) | 6,156 | 196.56, 199.86 |
+| UD-Q3_K_XL | 1.53e-2 (238) | 3.03e-2 (243) | 6,422 | 192.07, 195.59 (−2%) |
+| UD-Q2_K_XL | 2.93e-2 (238) | 5.58e-2 (237) | 8,046 | 202.51, 204.91 (+3%) |
+| UD-IQ2_XXS | 6.78e-2 (235) | 1.12e-1 (234) | 10,240 | 221.21, 223.26 (+12%) |
+| GSQ-RCO Q4_K_S | 1.55e-2 (240) | 3.66e-2 (243) | 6,095 | 195.06, 199.42 (0%) |
+| GSQ-RCO Q3_K_XL | 2.14e-2 (237) | 2.54e-2 (244) | 6,976 | 204.38, 206.53 (+4%) |
+| GSQ-RCO Q3_K | 5.16e-2 (231) | 3.66e-2 (242) | 8,187 | 203.77, 212.59 (+5%) |
+| GSQ-RCO Q3_K_XXS | 9.02e-2 (227) | 1.13e-1 (239) | 9,845 | 224.57, 224.26 (+13%) |
+| GSQ-RCO IQ3_S | 3.21e-2 (231) | 2.80e-2 (244) | 8,097 | 194.57, 193.09 (−2%) |
+| GSQ-RCO IQ3_XXS | 3.84e-2 (238) | 4.05e-2 (242) | 8,815 | 198.78, 200.77 (+1%) |
+| GSQ-RCO Q2_K_XL | 5.73e-2 (232) | 6.06e-2 (241) | 9,584 | 200.72, 202.54 (+2%) |
+| GSQ-RCO IQ2_S | 1.06e-1 (230) | 9.24e-2 (240) | 10,240 | 217.23, 217.85 (+10%) |
+
+UD-IQ4_XS's 1.77e-2 and 3.64e-2 are the table's of "How far from the 8-bit file" again, to the digit. The speeds are
+one run of each file in each order, in one sitting on the final build; in an earlier sitting three and four runs of
+one file spread over 5 to 8%. The files under 4 bits write from 2% under UD-IQ4_XS to 13% over it on this card, where
+VRAM holds 60% to all of each file's experts and RAM the rest: what a smaller file gains is the picks that VRAM
+serves (94.2% of UD-IQ4_XS's written picks, 99.6% of GSQ-RCO Q3_K_XXS's, all of GSQ-RCO IQ2_S's and UD-IQ2_XXS's). A
+reply of 3,000 tokens free-running does not compare two files: past the end of the code each model writes another
+text, and one wrote the same Go file five times at 373 tok/s. The code prompt's 1,354 tokens, one piece, were read
+in these runs at 1,047.61 and 1,062.38 tok/s by UD-IQ4_XS and faster by every other file: 1,259.84 and 1,272.45 by
+GSQ-RCO Q4_K_S, the slowest of them, 1,521.02 and 1,555.03 by GSQ-RCO Q3_K, 1,840.51 and 1,859.02 by UD-IQ2_XXS,
+whose experts are all in VRAM.
+
+By the KL on these two replies unsloth's files are nearer the 8-bit file than the GSQ-RCO builds of their size
+(UD-Q2_K_XL, 13.3 GB of experts: 2.93e-2 on code; GSQ-RCO IQ3_S, 13.1 GB: 3.21e-2; GSQ-RCO Q3_K, 12.6 GB: 5.16e-2). The
+KL from an 8-bit file's output on 250 tokens is not what GSQ-RCO is fitted to: its makers report their builds
+against the model at full precision on tasks (Q3_K 99.8% of its average over AIME25, GPQA-Diamond, LiveCodeBench v6
+and DeepSWE 1.1, Q3_K_XXS 96.9%; IQ3_XXS 100.2% and IQ2_S 95.3% with Terminal-Bench 2.1 too, by their card). No task
+was run here, on any file.
+
+### A long prompt's read
+
+Measure's read of 16,384 tokens (`engine/fixtures/qwen-long-16k.bin`, as the app starts a file, the kernels' times
+on):
+
+| file | read, tok/s: its experts by expert as built | in the tuned shape |
+|---|---|---|
+| UD-IQ4_XS | | 1,908 and 1,902 |
+| GSQ-RCO Q3_K | 1,211 | 1,896 |
+| UD-Q3_K_XL | 1,404 | 1,903 |
+| GSQ-RCO IQ2_S | | 1,836 |
+
+A long piece's experts go to the card's matrix units where every layer's packings have codes there (IQ4_XS, Q4_K,
+Q5_K, Q6_K); a file with any other packing computes them by expert in the shader language. As built, those kernels
+took 1.30 us an (expert, input) pair on GSQ-RCO Q3_K where UD-IQ4_XS's take 0.36 on the units. The shape a tune finds
+for UD-IQ4_XS on AMD's cards (`kquant_many`'s `Many { pairs: 16, per: 1, group: 512, parts: 8 }`) serves the ten
+packings unchanged, their decode steps in its text: `kquant_many::of_card` now gives it to a file with a packing the
+units have no codes for. In `kbench xmany FILE 5` (`KBENCH_GROUP=N` picks the layers of one pair
+of packings), a piece of 2,048 positions, the same bits in each shape:
+
+| layers | us a pair: as built | the read's shape | AMD's shape |
+|---|---|---|---|
+| GSQ-RCO Q3_K's Q2_0 and Q3_K | 0.818 | 0.769 | 0.313 |
+| GSQ-RCO IQ2_S's twelve pairs of packings | 0.963 to 1.132 | 1.194 to 1.455 | 0.322 to 0.419 |
+
+A read of 8,830 tokens with its hot set pinned hashes the same with the tuned shape and with `KEYHOLE_KQ_MANY=0` on
+GSQ-RCO Q3_K (`c2c6ed9595b407dc`) and GSQ-RCO IQ2_S (`26e89f225ec9f0ce`). On UD-Q3_K_XL it does only with
+`KEYHOLE_BALANCE=0` (`a79d588a0dff5c7d`): the batch's balance prices a GPU pair by the kernels it has (0.0004 ms
+for 0.00113), and sends other pairs to the CPU; a piece of 512 or more whose RAM experts go through the GPU's
+scratch follows the balance, as on every file ([CONTRIBUTING.md](../CONTRIBUTING.md), "The gates").
+
+### At the app's long context
+
+A context of 262,144 with 16-bit keys and the old positions' keys in RAM, 14 GB of RAM for experts, the head: a
+session-shaped read of 50,000 tokens ([qwen-read.md](qwen-read.md)), then 200 tokens of each file's own text:
+
+| file | experts in VRAM | read, tok/s | written, tok/s | written picks in VRAM |
+|---|---|---|---|---|
+| UD-IQ4_XS | 5,218 | 1,883 | 124 | 75.2% |
+| GSQ-RCO Q3_K | 6,820 | 1,899 | 160 | 87.6% |
+| GSQ-RCO IQ2_S | 9,124 | 1,862 | 206 | 94.7% |
+
+Each wrote its own 200 tokens, so the written speeds are not like for like; a long context's keys take VRAM from
+the experts, and a smaller file keeps more of its experts there.
+
+### RAM at each expert's own size
+
+A slot of RAM set aside room for the largest gate, up and down of any layer. These files' layers differ by half
+their bytes (GSQ-RCO Q3_K: 0.95 to 1.80 MB an expert, by `engine/src/store.rs`'s count of whole pages), so RAM's
+experts would take up to 1.53 times their bytes:
+
+| file | every expert in RAM, GB: at its own size | in slots of the largest |
+|---|---|---|
+| GSQ-RCO Q3_K | 12.76 | 19.50 |
+| GSQ-RCO Q3_K_XXS | 10.67 | 15.39 |
+| GSQ-RCO IQ2_S | 10.20 | 13.97 |
+| GSQ-RCO Q2_K_XL | 11.21 | 13.97 |
+| GSQ-RCO Q3_K_XL | 14.92 | 17.57 |
+| UD-IQ2_XXS | 9.44 | 11.11 |
+| GSQ-RCO IQ3_XXS | 12.23 | 13.97 |
+| UD-Q3_K_XL | 16.27 | 17.57 |
+| GSQ-RCO Q4_K_S | 17.07 | 18.25 |
+| GSQ-RCO IQ3_S | 13.25 | 13.97 |
+| UD-Q2_K_XL | 13.40 | 14.05 |
+
+Where a start asks for it (`KEYHOLE_RAM_ROOMS=1`), for a file with a packing under 4 bits whose layers differ, the
+store takes only the addresses of its slots (reserved, nothing committed), and a slot keeps the pages its own expert
+takes: taken as the expert enters, locked by the thread that reads it from the drive (or before its copy from VRAM),
+given back past the next expert's size. The RAM asked for holds as many experts as fit it whichever they are (the
+largest counted first: `held`), so what the model reckons with RAM's count holds as before, and RAM's pages never
+pass what was asked for. The lock is tried on that much RAM at the load as before, and given back. Unasked, and for
+the files of 4 bits and more whatever is asked, every slot is whole as before: whole slots are locked once at the
+load, and the GPU can take them as memory of its own for a long piece.
+
+GSQ-RCO Q3_K with little of both, so that experts leave RAM for the drive: the code prompt read and 64 tokens written
+with the head, every written token's logits kept.
+
+```
+KEYHOLE_RAM_ROOMS=1 KEYHOLE_TUNED=0 KEYHOLE_SPARE_GB=0.6 KEYHOLE_SAMPLING=model KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share \
+  $E run $R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 64 --ctx 32768 --ram-gb 5 --vram-gb 2 --head $HEAD4Q --draft 8 --save OUT
+```
+
+| | experts RAM holds | the prompt read, tok/s | written, tok/s | picks read from the drive |
+|---|---|---|---|---|
+| 5 GB, each expert at its own size (`KEYHOLE_RAM_ROOMS=1`) | 3,584 | 822.32 | 89.41 | 6.4% |
+| 5 GB, whole slots | 2,625 | 794.50 | 74.47 | 9.6% |
+| 6.8263 GB, whole slots | 3,584 | 843.76 | 90.87 | 6.4% |
+
+The first and the third hold the same count, and their kept logits are the same file (`cmp`): where a slot's pages
+are does not reach the output. At the same 5 GB the store holds 959 experts more, and the reply is written 20%
+faster. (The third row is its second run: the first read the prompt at 384.55 tok/s, the same bits, its reads from
+the drive slow that once; why was not looked for.)
+
+What it costs is the first read after a load, when the experts a prompt uses and the load did not are read from
+the drive and each one's pages are made as it comes: 15 to 23% of it here. The code prompt read right after the
+load, whole slots and each expert at its own size, at 16 GB of RAM where either holds every expert:
+
+| file | the code prompt read after the load, tok/s: whole slots (two runs) | each expert at its own size |
+|---|---|---|
+| UD-Q3_K_XL | 1,358.48, 1,377.54 | 1,051.13 |
+| GSQ-RCO Q3_K | 1,521.02, 1,555.03 | 1,256.37 |
+| GSQ-RCO Q3_K_XL | 1,318.44, 1,329.75 | 1,019.66 |
+| GSQ-RCO IQ3_S | 1,423.74, 1,450.07 | 1,214.89 |
+
+So it is not the engine's default: a PC whose RAM holds what VRAM lacks in whole slots loses that and gains
+nothing. The app and `keyhole-cli` ask for it where whole slots of the start's RAM do not hold the experts VRAM lacks
+(`app/fit.mjs`, `ramVars`); from a terminal `KEYHOLE_RAM_ROOMS=1` does. By the app's reckoning (with 1 GB to spare),
+GSQ-RCO Q3_K then asks 14 GB of RAM on a PC of 24 GB with an 8 GB card and holds every expert; in slots of its largest
+expert 4 GB of them were left to the drive there. A PC of 16 GB of RAM with a card of 6 to 12 GB still leaves 1 GB of
+the smallest files' experts to the drive (UD-IQ2_XXS, GSQ-RCO Q3_K_XXS, Q2_K_XL, IQ2_S): the app gives the engine 8 GB
+of RAM there.
+
+### What did not work
+
+- **The by-expert kernels as built, and the read's tuned shape, on the new packings**: 0.77 to 1.46 us a pair where
+  AMD's `kquant_many` shape takes 0.31 to 0.42; the long read 25 to 35% slower than UD-IQ4_XS's until the shape
+  was given to them (above).
+- **A free-running reply as a speed comparison** between files (above).
+- **Step kernels' shapes of their own**: `engine tune` on GSQ-RCO Q3_K found none clearly faster than the defaults.
+- **A slot's pages locked as its expert enters, by the thread that asks for it**: the code prompt right after a load
+  read at 793 tok/s on UD-Q3_K_XL for 1,370 in whole slots (1,010 for 1,564 on GSQ-RCO Q3_K, 943 for 1,454 on
+  GSQ-RCO IQ3_S), the model's thread making each expert's pages while the card waited: 25.0 ms a layer "waiting for
+  the drive" for 3.9. The reading thread locks them now, and the mode is asked for (above).
+- **A slot's pages given back as its expert leaves for VRAM**: the GPU's copy of that expert may still read them, and
+  the first run ended with a fault. Such a slot keeps its pages until the next expert takes it.
+
+### Not checked
+
+- The products of the fixed weights in their files' packings on another card, and in shapes `engine tune` found
+  for them. OpenUncensored's 8-bit file, whose 30 BF16 ssm_beta_alpha tensors now take BF16's product (its 121 BF16
+  mixer tensors are still repacked in Q8_0), beyond one run.
+- The files on an NVIDIA card, on Linux, or on a PC without AVX-512: the CPU's three paths give the same bits in
+  the tests, and the store's memory calls and the test of reads past a matrix pass in WSL; no file was run there.
+  The tuned shape for a long piece's experts is AMD's: another maker's card takes the kernels as built, or a tune's.
+- RAM at each expert's own size on a PC that needs it: run here only with `--ram-gb` and `--vram-gb` set low, and
+  on Linux not at all (its memory calls are tested by themselves). A load with it takes about 3 s longer, the lock's
+  trial; a long piece's RAM experts then never go to the GPU from their slots.
+- The matrix units for the layers of a mixed file that have codes there (GSQ-RCO Q4_K_S's 32 layers of IQ4_XS): the
+  whole file computes a long piece's experts by expert.
+- Never waiting, the head against the lab's, a budget of 8, going back to a checkpoint, on any of the eleven.
+- Answers to tasks, on any file; the makers' figures are theirs.
+- GSQ-RCO's n-gram table in BF16, and the drafting block inside the GSQ-RCO files.
+- The 1-bit files of unsloth (UD-IQ1_S, UD-IQ1_M): their packings are among the ten, and the files were not
+  downloaded.

@@ -3,9 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { WINDOWS, fold } from "../common.mjs";
 
-// The content of the last call that was refused (a create over a file, a replace that would drop most of one) or
-// that the reply's limit cut off before its path: { target, text, frag, replace }. The model wrote it at 30 tokens a
-// second, so it is not asked for again: a call for that file with no content, or with the same, writes it.
+// The content of the last call that was refused (a create over a file, a replace that would drop most of one, a path
+// out of the folder) or that the reply's limit cut off before its path: { chat, fits, text, frag, replace }. The model
+// wrote it at 30 tokens a second, so it is not asked for again: a call of the same conversation (`chat`) for a file it
+// was meant for (`fits(target)`: that file; for a path out of the folder, a file of the same name; any file where the
+// call had no path) with no content, or with the same, writes it. A call for another file, such as an empty file that
+// is meant to be empty, does not.
 let kept = null;
 // The refusal names the call to answer with: left to its habit, the model sends the content again (results/client.md).
 // `over`: the content starts as the file does, so it is the whole file again and not a next part: the call named replaces.
@@ -15,7 +18,8 @@ const confirm = (given, over) => {
         + `and no content parameter (mode "${over ? "append" : "replace"}" would ${over ? append : replace} instead)`;
 };
 const first = text => text.trimStart().split("\n", 1)[0].trim(); // a text's first line that is not blank
-// After a call cut inside its content: { target, text }, the unfinished last line that was held back, for the next part.
+// After a call cut inside its content: { chat, target, text }, the unfinished last line that was held back, for the next
+// part of that file in that conversation.
 let tail = null;
 // The file the last call wrote: the one the model is in the middle of, if any.
 let last = null;
@@ -53,6 +57,18 @@ export function actual(target) {
     return path.join(fs.realpathSync.native(target), ...rest);
 }
 
+/** The text of the file `target`, where its bytes are UTF-8 that reads back to the same bytes; else a refusal, as an
+ *  error the model reads (`what`: the tool or the mode that would change the file). Read as UTF-8, every byte of another
+ *  encoding (an é of Windows-1252, every character of UTF-16) becomes U+FFFD, and writing the text back puts that in
+ *  place of each of them, in the whole file; appending UTF-8 to such a file mixes two encodings in it. */
+export function utf8(given, target, what) {
+    const bytes = fs.readFileSync(target), text = bytes.toString("utf8");
+    if (!Buffer.from(text, "utf8").equals(bytes)) throw notText(given, what);
+    return text;
+}
+const notText = (given, what) => new Error(`${given} is not UTF-8 text (it may be Windows-1252 or UTF-16): ${what} would change every character of it that is not ASCII, `
+    + "so nothing was changed. Tell the user; whether to convert the file is theirs to decide");
+
 /** The whole path of the file `given` if a tool may write it, with the working folder: a file inside the folder,
  *  not through a link out of it, not in .git or .claude (what is written there can run as code or change what
  *  the model is allowed), by whatever name the path reaches them. Otherwise the refusal, as an error the model reads.
@@ -83,8 +99,9 @@ export function writable(given) {
  *  its last whole line, and the answer says which line is unfinished and where it stops. That line is held back
  *  (`tail`) because the model goes on in one of two ways (both seen, results/client.md): from where its text
  *  stopped, and then what was held back is put before the next part; or with that line written again, whole.
- *  Says what the file then holds. */
-export function write(given, content, mode = "create", cut = "", known = null) {
+ *  `chat`: the conversation the call is of, whose alone the kept content and the held back line are. A file that is
+ *  not UTF-8 is not appended to (`utf8`). Says what the file then holds. */
+export function write(given, content, mode = "create", cut = "", known = null, chat = "") {
     if (cut && cut !== "content") throw new Error(`the reply's length limit cut this call off inside its ${cut}: nothing is written. Send the call again`);
     const unsaid = mode === ""; // a tool's call that named no mode
     if (unsaid) mode = "create";
@@ -97,7 +114,7 @@ export function write(given, content, mode = "create", cut = "", known = null) {
         content = content.slice(0, content.length - frag.length);
     }
     if (cut && !given) {
-        kept = { text: content, frag };
+        kept = { chat, fits: () => true, text: content, frag };
         throw new Error(`the reply's length limit cut this call off before its path, so nothing was written. Do not send the content again, it is remembered (${content.length} characters). Reply with a call that has the path, the mode, and no content parameter`);
     }
     let place;
@@ -108,19 +125,21 @@ export function write(given, content, mode = "create", cut = "", known = null) {
         // file's 14,938 characters were written again (two minutes): the text is kept as it is for a refused mode, and
         // the answer names the path that the wrong one's last parts make under the folder, where its folder is there.
         if (!/give a file inside the working folder/.test(e.message) || !given || !content) throw e;
-        kept = { text: content, frag };
         const parts = given.split(/[\\/]+/).filter(part => part && part !== "." && part !== ".." && !/^[a-z]:$/i.test(part)), here = fs.realpathSync(process.cwd());
         const right = parts.map((part, i) => parts.slice(i).join("/")).find(rest => fs.existsSync(path.dirname(path.join(here, rest))));
+        // For the file the wrong path meant: one of its name, in whichever folder the model then names.
+        const name = fold(parts.at(-1) ?? "");
+        kept = { chat, fits: t => fold(path.basename(t)) === name, text: content, frag };
         throw new Error(`${e.message}, by its path from there${right ? ` (as "${right}")` : ""}. Do not send the content again, it is remembered (${content.length} characters). `
             + `Reply with a call that has ${right ? `the path "${right}"` : "a path inside the working folder"}, the mode, and no content parameter`);
     }
     const { root, target } = place;
-    // The kept content confirmed: a call for its file (any file, if its call had no path yet) without content, or with it again.
-    const again = kept && !cut && (kept.target ?? fold(target)) === fold(target) && (content === "" || content === kept.text) ? kept : null;
+    // The kept content confirmed: a call of its conversation for its file (`fits`) without content, or with it again.
+    const again = kept && !cut && kept.chat === chat && kept.fits(target) && (content === "" || content === kept.text) ? kept : null;
     kept = null;
     if (again) [content, frag] = [again.text, again.frag];
-    const keep = replace => (kept = { target: fold(target), text: content, frag, replace });
-    const there = !!fs.statSync(target, { throwIfNoEntry: false })?.isFile(), held = there ? fs.readFileSync(target, "utf8") : "";
+    const keep = replace => (kept = { chat, fits: t => fold(t) === fold(target), text: content, frag, replace });
+    const there = !!fs.statSync(target, { throwIfNoEntry: false })?.isFile(), raw = there ? fs.readFileSync(target) : null, held = raw ? raw.toString("utf8") : "";
     const same = first(content) !== "" && first(content) === first(held); // it starts as the file does: the whole file again, not a next part
     // A call that named no mode, for the file the last call wrote: that file's next part, unless the content starts as
     // the file does. The model left the mode out in 6 of 22 calls of one session, each the next part of the file it
@@ -151,7 +170,8 @@ export function write(given, content, mode = "create", cut = "", known = null) {
     }
     // The next part after a cut call. It starts the unfinished line again (with that line; after blank space only, with
     // blank space of its own), or it goes on from where the model's text stopped: then what was held back comes first.
-    const lead = mode === "append" && tail?.target === fold(target) ? tail.text : "";
+    if (mode === "append" && raw && !Buffer.from(held, "utf8").equals(raw)) throw notText(given, 'mode "append"');
+    const lead = mode === "append" && tail?.chat === chat && tail.target === fold(target) ? tail.text : "";
     if (lead && !(lead.trim() ? content.replace(/^\n+/, "").startsWith(lead) : /^\s/.test(content))) content = lead + content;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     try {
@@ -161,7 +181,7 @@ export function write(given, content, mode = "create", cut = "", known = null) {
         keep(false);
         throw new Error(`${given} exists (${fs.statSync(target).size} bytes) and ${own ? "this call named no mode" : 'mode "create" never overwrites'}, so nothing was written. ${confirm(given, same)}`);
     }
-    if (tail?.target === fold(target)) tail = null;
+    if (tail?.chat === chat && tail.target === fold(target)) tail = null;
     last = fold(target);
     refused.delete(last);
     if (!there || mode === "replace") made.add(last); // made by this call, or written whole by it: the model's own from now on
@@ -170,7 +190,7 @@ export function write(given, content, mode = "create", cut = "", known = null) {
     if (frag === null) return `${mode === "append" ? "appended" : "wrote"} ${content.length} characters: ${holds}`
         + (next ? ` (the call named no mode and the file exists, so the content went to its end; mode "replace" writes a file anew)` : "")
         + (own && named === "create" ? ` (the file was ${wrote ? "written earlier in this session" : "made or read in this conversation"}: it is written anew)` : "");
-    if (frag) tail = { target: fold(target), text: frag };
+    if (frag) tail = { chat, target: fold(target), text: frag };
     // The answer asks for what the model does by itself more often than not: to go on from where its text stopped.
     return `the reply's length limit cut this call off: ${holds}`
         + (frag.trim() ? `. The content stopped inside this line:\n${frag}\nGo on from exactly where it stops`

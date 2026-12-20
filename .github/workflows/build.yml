@@ -1,0 +1,105 @@
+# Every change built and checked on GitHub's machines, on Linux and on Windows: the engine, the app's window, and the
+# tests that need no GPU, which those machines have not. What the GPU computes is checked on a PC that has one
+# (CONTRIBUTING.md, "The gates"). The Linux build is kept for 14 days as the folder a release is (docs/linux-app.md), to
+# unpack and try.
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      KEYHOLE_NO_GPU: "1"
+      TARGET: results/cache/release/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1 # the release's own (app/release/pack.mjs)
+      - name: Rust
+        run: rustup toolchain install 1.95.0 --profile minimal --no-self-update && rustup default 1.95.0
+      - name: The window's libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ env.TARGET }}
+          key: ${{ matrix.os }}-1.95.0-${{ hashFiles('engine/Cargo.lock', 'app/native/Cargo.lock') }}
+      # The builder's home folder is written as ~ in the paths a build keeps (app/release/pack-linux.mjs).
+      - name: The engine
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=~"
+          cargo build --release --locked --manifest-path engine/Cargo.toml --target-dir "$TARGET"
+      - name: The engine's tests that need no GPU
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=~"
+          cargo test --release --locked --manifest-path engine/Cargo.toml --target-dir "$TARGET"
+      - name: The app's window
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=~"
+          cargo build --release --locked --manifest-path app/native/Cargo.toml --target-dir "$TARGET"
+      # The app's checks find the engine and the window where a checkout's build puts them: `updates` runs Keyhole.exe,
+      # and on Windows the tools' commands and the dev servers run in the engine's jobs (`host`, `pane`).
+      - name: The app's tests find the build
+        id: built
+        run: |
+          mkdir -p engine/target/release && cp "$TARGET"/release/keyhole-engine* engine/target/release/
+          mkdir -p app/native/target/release && cp "$TARGET"/release/Keyhole* app/native/target/release/
+      # Each suite runs, whatever an earlier one did, and the step fails at the end with the names of those that failed.
+      - name: The app's tests that need no browser
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          failed=""
+          for test in own cli bench models opencode shell side skills app host claude-tools; do
+            echo "== $test"; s=$SECONDS
+            node "app/tests/$test.mjs" || failed="$failed $test"
+            echo "== $test: $((SECONDS - s)) s"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      # These drive the page in the Chrome or Edge these machines have.
+      - name: The app's tests in a browser
+        if: ${{ !cancelled() && steps.built.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          failed=""
+          for test in updates look pane page app-page; do
+            echo "== $test"; s=$SECONDS
+            node "app/tests/$test.mjs" || failed="$failed $test"
+            echo "== $test: $((SECONDS - s)) s"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+      - name: The documents' links
+        run: node docs/check-links.mjs
+      - name: The Linux release's folder
+        if: runner.os == 'Linux'
+        run: node app/release/pack-linux.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: Keyhole-linux-x64
+          path: results/cache/release/Keyhole-*-linux-x64.tar.gz
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

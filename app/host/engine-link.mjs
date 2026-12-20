@@ -31,13 +31,14 @@ export function link(h) {
     const post = (route, body, signal) => fetch(new URL(route, h.engine), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     const refusal = async res => { const said = await res.text(); try { return JSON.parse(said).error.message; } catch { return `the engine answered ${res.status}`; } };
     // The same bytes in every request of a session: the engine keeps its context only as far as a prompt starts as the last one did.
-    // An MCP server adds its words to the system text and its tools after the host's own, the same while it runs. The tool
+    // The MCP servers add their words to the system text and their tools after the host's own (mcp-link.mjs), the same
+    // from one message to the next while the servers and their lists stay as they are. The tool
     // Show is offered while the app's setting lets the model open the preview (start.mjs, `showing`), Skill while
     // the app's setting lets the model pick skills (`picking`), and Look where the model sees pictures and the host has a
     // browser to look with (`looking`): the same for as long as one engine runs.
     const tools = () => DECLARED.filter(t => (t.name !== "Show" || h.showing?.() !== false) && (t.name !== "Skill" || h.picking?.() === true) && (t.name !== "Look" || h.looking?.() === true));
-    const base = () => ({ model: "keyhole", system: h.mcp?.offered ? `${h.system}\n\n${h.mcp.offered.instructions}` : h.system,
-        tools: h.mcp?.offered ? [...tools(), ...h.mcp.declared] : tools(), messages: h.chat.messages, output_config: { effort: h.opts.effort } });
+    const base = () => ({ model: "keyhole", system: h.mcp?.offer ? `${h.system}\n\n${h.mcp.offer.instructions}` : h.system,
+        tools: h.mcp?.offer ? [...tools(), ...h.mcp.offer.declared] : tools(), messages: h.chat.messages, output_config: { effort: h.opts.effort } });
     async function count(signal) {
         const res = await post("/v1/messages/count_tokens", base(), signal);
         if (!res.ok) throw new Error(await refusal(res));

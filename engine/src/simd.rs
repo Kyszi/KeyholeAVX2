@@ -13,6 +13,17 @@ pub enum Simd {
     Avx512,
 }
 
+impl Simd {
+    /// Its name as KEYHOLE_SIMD and `engine gpu` say it: avx512, avx2 or scalar (plain Rust).
+    pub fn word(self) -> &'static str {
+        match self {
+            Simd::Avx512 => "avx512",
+            Simd::Avx2 => "avx2",
+            Simd::Scalar => "scalar",
+        }
+    }
+}
+
 /// The best this CPU has (AVX-512 = avx512f+avx512bw+f16c; AVX2 = avx2+fma+f16c), lowered by
 /// KEYHOLE_SIMD=avx2 or scalar; read once.
 pub fn simd() -> Simd {

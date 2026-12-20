@@ -25,6 +25,13 @@ cargo test --release --manifest-path engine/Cargo.toml        # about 10 s there
 `test result:` line must say `0 failed`. The lab is Python 3.12 with torch and numpy
 (`docs/setup.md`, step 3); run its scripts with `python -I`.
 
+Every push and pull request is built on GitHub's machines, on Windows and on Linux
+(`.github/workflows/build.yml`): the engine and its tests that need no GPU, the app's window, the
+app's checks (`app/tests/`: first those that need no browser, then those that drive the page in the
+Chrome or Edge those machines have; each runs to its end, and the step names those that failed), and
+the documents' links. Before you send a change to the app, run the checks of what it touches:
+`node app/tests/NAME.mjs`; [docs/app.md](docs/app.md), "Checking it", says what each covers.
+
 Only one engine fits in the PC's memory, and a build or a run beside a measurement makes the
 measurement wrong: run one thing at a time. `bash rig.sh WHO SECONDS COMMAND ...` queues jobs so
 that they do: it waits up to 4 minutes for its turn, runs the command for at most SECONDS (180 at
@@ -58,10 +65,18 @@ record took seven jobs and 8 GB of state (`results/qwen.md`, "The indexer"); how
 pass takes is not recorded. The check file's size is in `results/models.md`. The 49 tokens of the
 sparse-attention gate's question and answer (`QA-TOKENS.json`) are not tracked.
 
-**The hashes are the reference PC's.** No other GPU or driver was tried, so it is not known whether
-another gives the same bits. The proof of exactness is the agreement with the reference: every pick
-the same and the KL about 1e-9. The hash pins one PC's own runs to each other: a batch against a
-step, a change against the build before it. The CPU's AVX2 kernels give the AVX-512 kernels' bits:
+**The hashes are the reference PC's, and its driver's.** The proof of exactness is the agreement with
+the reference: every pick the same and the KL about 1e-9. The hash pins one PC's own runs to each
+other: a batch against a step, a change against the build before it. A driver compiles the kernels
+its own way, and may round the last bits its own way: when the reference PC's went from AMD's
+32.0.32029.2010 to 32.0.32031.5009 on 2026-12-17, the hashes of Flash-Next's file and of
+Qwen4-35B-A3B's 8-bit file moved, for release 0.1.16's engine as for a newer one, and those of
+unsloth's six files did not. Every pick and KL stayed, and a batch still gives a step's bits. The table has the newer
+driver's hashes; the older one's, which the records name, stand after them as "was". So before a
+hash that differs is taken for a fault, run the build before the change on the same PC. A tune of the card
+([docs/setup.md](docs/setup.md#tune-for-this-card)) changes only shapes that give the same bits, so the gates print the
+same with it; `KEYHOLE_TUNED=0` leaves it out. On an RX 9070 XT
+under Linux a step and a batch of 9 or more gave two hashes ([results/linux.md](results/linux.md)). The CPU's AVX2 kernels give the AVX-512 kernels' bits:
 with `KEYHOLE_SIMD=avx2` on the reference PC, the gates of Flash-Next (46 tokens, the budget of 8,
 going back with the head) and of Qwen4-35B-A3B's 4-bit experts printed the hashes they print without
 it ([results/avx2.md](results/avx2.md)).
@@ -72,14 +87,15 @@ it ([results/avx2.md](results/avx2.md)).
 | Tokenizer | `$E tokcheck $MFLASH $F/qwen-texts.bin` | every text of the fixture (329 of 329), as llama.cpp cuts them |
 | Chat format | `$E servecheck $MFLASH $F/qwen-requests.json $F/qwen-requests.bin` | 27 of 27 requests, as llama.cpp's server renders them |
 | One expert | `$E check $MFLASH $C/expert-check-qwen.bin` | the largest difference from the reference at most 1e-4 of the largest output, or the command fails (7.85e-7 of record; 8.07e-7 on releases 0.1.14 and 0.1.15, with AVX-512 and AVX2 alike) |
-| The whole model, 46 tokens, nothing moving | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/model-check-qwen.bin --vram-gb 9 --still` | all 2,208 picks the same, KL about 1e-9, hash `f6619eb5c28cdb77` |
-| The same in short runs and as a batch | the same with `--batch 2` to `--batch 8`, and `--batch 46` | `f6619eb5c28cdb77` |
-| Experts moving | the same without `--still` | `17824bbef4fa73ec`; the picks and the KL as above |
-| A batch's trades | `--batch 46 --trades 0`, without `--still` | `af0aea7703ac6ea4` |
-| The sparse attention (a budget of 8 positions) | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/qwen-engine/model-check-qa-k8.bin --vram-gb 9 --top-k 8 --still`, and with `--batch 49` | all 2,352 picks, `0887f49479e0968f` |
-| Going back to a checkpoint | `$E back $MFLASH $F/qwen-warm-wiki-300.bin $F/qwen-ref-code-tokens.bin --vram-gb 9 --still --batch 4 --tokens 8 --at 40` | `the same bits at 9 of 9 rows`, `2ccb92608d152a86`; at `--vram-gb 5`, with and without `--head $HEAD`: `44fb1d4e934ae8fc` |
-| Qwen4-35B-A3B, 46 tokens | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46` (`MQ4`, `C4`: `results/README.md`) | all 1,840 picks the same, KL about 1e-9, `c01cb1a95f03ab1d` |
+| The whole model, 46 tokens, nothing moving | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/model-check-qwen.bin --vram-gb 9 --still` | all 2,208 picks the same, KL about 1e-9, hash `16771c64595339a2` (was `f6619eb5c28cdb77`) |
+| The same in short runs and as a batch | the same with `--batch 2` to `--batch 8`, and `--batch 46` | `16771c64595339a2` (was `f6619eb5c28cdb77`) |
+| Experts moving | the same without `--still` | `a18b7017a82183b6` (was `17824bbef4fa73ec`); the picks and the KL as above |
+| A batch's trades | `--batch 46 --trades 0`, without `--still` | `b46ac21c46049e4f` (was `af0aea7703ac6ea4`) |
+| The sparse attention (a budget of 8 positions) | `$E verify $MFLASH $F/qwen-warm-wiki-300.bin $C/qwen-engine/model-check-qa-k8.bin --vram-gb 9 --top-k 8 --still`, and with `--batch 49` | all 2,352 picks, `9018b3c0d1e85688` (was `0887f49479e0968f`) |
+| Going back to a checkpoint | `$E back $MFLASH $F/qwen-warm-wiki-300.bin $F/qwen-ref-code-tokens.bin --vram-gb 9 --still --batch 4 --tokens 8 --at 40` | `the same bits at 9 of 9 rows`, `bed271fa4548b25b` (was `2ccb92608d152a86`); at `--vram-gb 5`, with and without `--head $HEAD`: `fe964cc49b300f4f` (was `44fb1d4e934ae8fc`) |
+| Qwen4-35B-A3B, 46 tokens | `$E verify $MQ4 $C4/warm-wiki-300.bin $C4/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46` (`MQ4`, `C4`: `results/README.md`) | all 1,840 picks the same, KL about 1e-9, `e93550f604997915` (was `c01cb1a95f03ab1d`) |
 | unsloth's files of Qwen4-35B-A3B | `$E verify $MU4 $C4/warm-wiki-300.bin $CQ/q4km/model-check-prose.bin --vram-gb 9 --still`, and with `--batch 46`; the same for `$MU5` (`q5km`), `$MUX` (`iq4xs`) and the XL files (`q4kxl`, `q5kxl`, `q6kxl`) | all 1,840 picks the same, KL about 1e-9, `60a33d67c58763ac`, `bca5f6ec7b18dfa3`, `ccedd55e2892fec9`, `381635b3faf68f69`, `5cf04e8ebdc5db2d`, `0327825f23a1ce3d` |
+| The files with packings under 4 bits | the same command with `$R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf` and `$CQ/Q3_K/model-check-prose.bin` (`R`, and the other ten: `results/quants.md`, "The files with packings under 4 bits"), and with `--batch 46` | all 1,840 picks the same, KL about 1e-9, each file its hash of that section's table: UD-Q3_K_XL `daf2f2585054ae49`, GSQ-RCO Q3_K `4adf4dfd6a50d748` (was `5173a54e56540389`, its fixed weights in Q8_0) |
 | The lab's reference | `python -I lab/qwen4.py selfcheck` | its self-check passes |
 | Kernel rewrites | `engine/target/release/kbench.exe rewrites` | ends with "the same bits" |
 | The tools for Claude Code | `node app/tests/claude-tools.mjs` | `ok` |

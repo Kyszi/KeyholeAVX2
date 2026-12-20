@@ -2,7 +2,7 @@
 // the prompt. Two graphs and not two lines on one: a prompt is read some five to ten times faster than a reply is written,
 // so one graph of both would need two scales, and where its lines crossed would mean nothing. Each graph's scale runs from
 // 0 to a round number over its highest point. The request in flight, once the engine says its speed (the log's "now"
-// lines, about once a second), ends its graph as a dot. The pointer over either graph marks one request in both: a line
+// lines, about twice a second), ends its graph as a dot. The pointer over either graph marks one request in both: a line
 // across them, its values in their heads, and a note under them with its context and its tokens. Small in the side bar
 // (side.js), large with each graph's scale beside it on the Engine screen (screens/engine.js). The graphs are drawn anew
 // many times a second while the engine writes, so where the pointer is is kept here, by the graphs' name, and marked

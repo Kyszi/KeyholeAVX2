@@ -7,11 +7,10 @@
 // `own`), and Start runs the one chosen (app/engine/modes.mjs, `ownPlan`).
 import { base, el, number } from "../ui/dom.js";
 import { post } from "../ui/page.js";
-import { card } from "./parts.js";
 
 const EMPTY = { id: "", name: "", model: "", ple: "", mtp: "default", mtpFile: "", vision: "" };
 const FILES = ["model", "ple", "mtp", "mtpFile", "vision"];
-let form = null, result = null, said = "", busy = "";
+let form = null, result = null, said = "", busy = "", open = null; // `open`: the card, kept across the screen's drawings
 /** The files of a form as the host compares them: a check stands for the files it was made of, and no others. */
 const filesOf = p => JSON.stringify(FILES.map(k => (k === "mtpFile" && p.mtp !== "custom" ? "" : p[k] ?? "")));
 /** A name for the model from its file: the file's name without its extension and a split's numbers, as the engine's. */
@@ -79,7 +78,9 @@ export function ownCard(app, draft, again, running) {
         optional && form[key] && el("button", { type: "button", class: "btn", "data-name": "own-clear-" + key, onclick: () => set({ [key]: "" }) }, "Clear")));
     const heads = [["default", "Default"], ["custom", "Custom file"], ["off", "Off"]];
     const bad = checked && !checked.ok;
-    return card("Use own model", "a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next", el("div", { class: "form own" },
+    open ??= saved.length > 0; // folded until opened, where no model of one's own was saved before
+    return el("details", { class: "card own-card", "data-name": "own", open, ontoggle: e => { open = e.target.open; } },
+        el("summary", {}, el("h2", {}, "Use own model"), el("span", { class: "card-note" }, "a GGUF file of Qwen4-35B-A3B or Qwen3.8-Flash-Next")), el("div", { class: "form own" },
         saved.length > 0 && el("label", { class: "field-row" }, el("span", {}, "Saved"),
             el("select", { "data-name": "own-saved", onchange: e => pickSaved(e.target.value) },
                 el("option", { value: "", selected: !form.id }, "A new model"),

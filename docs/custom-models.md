@@ -4,7 +4,9 @@ The engine runs files of the architecture qwen4exp: Qwen4-35B-A3B and Qwen3.8-Fl
 other people's files of the same models, fine-tunes among them, in the packings the engine computes (F32, F16, BF16,
 Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K and IQ4_XS: from 4 to 8 bits). Such a file is given by its path; three things
 then differ from a file of the catalog, each with a flag, and `engine inspect` says what a start would find before
-anything loads. The app's "Use own model" takes the same files and asks `inspect` first ([app.md](app.md)).
+anything loads. The app's "Use own model" takes the same files and asks `inspect` first ([app.md](app.md)). A fine-tune
+the catalog lists, Swift-Qwen4-35B-A3B's files in unsloth's recipes, needs none of this: the app downloads and starts
+them as a model of its own, with the stock model's head and vision file ([qwen4-35b.md](qwen4-35b.md), section 11).
 
 The record of what was measured is [results/custom-models.md](../results/custom-models.md).
 
@@ -84,18 +86,28 @@ A head that fits may still draft worse for a fine-tune, whose weights moved from
 trained beside. Whether it helps is measured, not checked: `engine run ... --tokens N` says `with the head: P passes,
 T tokens a pass; M drafts made, K kept`, and a served reply's line says its passes, drafts made and kept
 (KEYHOLE_TURNS). In exact mode the head never changes the text, only how fast it is written: compare the two runs'
-`written:` lines and their speed.
+`written:` lines and their speed. Compare a fine-tune and its base model on each one's own reply, cut before either
+ends or repeats itself: the stock 4-bit head drafted 3.33 tokens a pass on the first 290 tokens of Swift-Qwen4-35B-A3B's
+code reply and of the stock model's, where the 3,000 tokens of "Measure this PC" gave 5.28 and 4.22 on two texts that
+were mostly not a reply ([results/swift.md](../results/swift.md)).
 
 ## Before a start: inspect
 
 ```
-engine inspect MODEL.gguf [--ple TABLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--json]
+engine inspect MODEL.gguf [--ple TABLE.gguf] [--mtp default|off|FILE | --head FILE] [--vision MMPROJ.gguf] [--warm WARM.bin] [serve's flags] [--json]
 ```
 
 reads the files' headers alone (no GPU, no RAM held, a second or so) and says: the architecture and the packings, the
 model's shape and which model of the catalog it is of (`family`), where its n-gram table comes from or that it is
-missing, the tensors the load would repack, the head the flags choose or why each one tried does not fit, and whether a
-vision file is the model's. It ends with status 1 where a start would stop. With `--json` it is one object, for the app.
+missing, the tensors the load would repack, whether the file holds every setting and tensor the load reads in a packing
+it reads, its tokenizer (a pre-tokenizer the engine knows) and the chat format's special tokens, the head the flags
+choose or why each one tried does not fit, whether a vision file is the model's, whether a warm-up trace given with
+`--warm` is of this model, the values of `serve`'s flags given after the model, and the kernel shapes a load would take
+on this PC's card ([setup.md](setup.md#tune-for-this-card)): in its JSON `tune` (the state `/health` says), `tune_entry`
+(the tune file's entry of this card and model that the load's rule finds, as the file holds it: its date, driver, verdict
+and shapes; null where there is none) and `tune_covers` (false for a file a tune does not cover). It ends with status 1
+where a start would stop. With `--json` it is one object, for the app. `serve` and `chat` make the same checks before they load, so a
+wrong input ends a start in a second, its file or flag named, not after the load.
 
 ## The server's name for the model
 

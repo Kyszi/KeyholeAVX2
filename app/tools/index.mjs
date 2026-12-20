@@ -1,5 +1,5 @@
 // The tools as the model is offered them, each with its code (`run`), and as they are declared in a request.
-import { file, port } from "../common.mjs";
+import { SHELL, file, port } from "../common.mjs";
 import { bash } from "./bash.mjs";
 import { edit } from "./edit.mjs";
 import { MODES, write } from "./files.mjs";
@@ -30,10 +30,10 @@ export const TOOLS = {
     Write: { description: "Write a text file in the working folder. Use this, not a shell command, to create a file, and to write a long file in parts (create, then append). Give file_path and mode before content.",
         properties: { file_path: { type: "string" }, mode: { type: "string", enum: ["create", "append", "replace"], description: MODES },
             content: { type: "string" }, cut_by_limit: text("set by the server, never by you") }, required: ["file_path"],
-        run: (a, env) => write(file(a), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? ""), env.own) },
+        run: (a, env) => write(file(a), String(a.content ?? ""), a.mode ?? "", String(a.cut_by_limit ?? ""), env.own, env.chat ?? "") },
     Edit: { description: "Change a file: replace old_string, copied exactly from the file and found there once, by new_string. replace_all changes every place it is found.",
         properties: { file_path: { type: "string" }, old_string: { type: "string" }, new_string: { type: "string" }, replace_all: { type: "boolean" } }, required: ["file_path", "old_string", "new_string"], run: edit },
-    Bash: { description: "Run a command in Git Bash, in the working folder. The user sees the command first and may refuse it. timeout: seconds, 120 unless given. background: true for a server or a long build: returns at once with a job number and an output file to Read.",
+    Bash: { description: `Run a command in ${SHELL}, in the working folder. The user sees the command first and may refuse it. timeout: seconds, 120 unless given. background: true for a server or a long build: returns at once with a job number and an output file to Read.`,
         properties: { command: { type: "string" }, timeout: { type: "integer" }, background: { type: "boolean" } }, required: ["command"], run: bash },
     // A background job of Bash's (host/jobs.mjs), ended with all it started.
     Stop: { description: "Stop a background job by its number.", properties: { job: { type: "integer" } }, required: ["job"],

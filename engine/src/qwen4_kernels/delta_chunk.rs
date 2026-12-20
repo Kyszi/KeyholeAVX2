@@ -265,7 +265,6 @@ const BATCH = BATCH_N;      // keys asked for at once
 
 var<workgroup> sm: array<vec4<f32>, DK * NB4>;   // [DK][NB4]: the block of S
 var<workgroup> dl: array<vec4<f32>, HALF>;       // [C][NB4]: δ
-var<workgroup> oy: array<vec4<f32>, HALF>;       // [C][NB4]: Y
 var<workgroup> pr: array<vec4<f32>, C * C4>;     // [C][C4]: the products
 var<workgroup> th: array<vec4<f32>, C>;          // the three numbers
 
@@ -287,6 +286,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let other = li - HALF;     // in the second half: a task of its own
     let d4 = other / NB4;      // four rows of the state, in the second half
     let total = chunks();
+    var yk = vec4(0.0); // the thread's Y, from the rows to the outputs (both its own)
     for (var k = 0u; k < total; k++) {
         let start = chunk_start(k);
         let n = chunk_len(k);
@@ -299,7 +299,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
                 let qb = (start + r) * ch4 + i * Q4;
 // THE ROWS
                 dl[li] = u[(start + r) * ch4 + (2u * KEYS + j) * Q4 + col + c4] - x;
-                oy[li] = y;
+                yk = y;
             }
         } else {
             let e1 = min(other + HALF, n * C4 - 1u);
@@ -319,7 +319,7 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
         let at = start + n - 1u;
         if (li < HALF) {
             if (r < n) {
-                var o = oy[li] * th[r].x;
+                var o = yk * th[r].x;
                 for (var s = 0u; s <= r; s++) {
                     o = fma(vec4(pr[r * C4 + s / 4u][s % 4u]), dl[s * NB4 + c4], o);
                 }
@@ -361,14 +361,19 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 "#;
 
 /// A thread's X and Y (`WALK`): its position's rows of W (from `wb`) and of q (from `qb`), Q4 vec4s
-/// each, with column c4 of the block of S, the rows in order: WALK_BATCH vec4s of each row asked for at
+/// each, with column c4 of the block of S, the rows in order: WALK_ROWS vec4s of each row asked for at
 /// once, then their terms, each element of S read once for both.
 fn rows_product() -> String {
-    let mut text = format!("                for (var d0 = 0u; d0 < Q4; d0 += {WALK_BATCH}u) {{\n");
-    for x in 0..WALK_BATCH {
+    rows_product_by(WALK_ROWS)
+}
+
+/// `rows_product` with `batch` vec4s of each row asked for at once.
+fn rows_product_by(batch: usize) -> String {
+    let mut text = format!("                for (var d0 = 0u; d0 < Q4; d0 += {batch}u) {{\n");
+    for x in 0..batch {
         text += &format!("                    let w{x} = p[wb + d0 + {x}u];\n                    let q{x} = u[qb + d0 + {x}u];\n");
     }
-    for x in 0..WALK_BATCH {
+    for x in 0..batch {
         for (c, part) in ["x", "y", "z", "w"].iter().enumerate() {
             text += &format!("                    let s{x}{part} = sm[(4u * (d0 + {x}u) + {c}u) * NB4 + c4];\n                    x = fma(vec4(w{x}.{part}), s{x}{part}, x);\n                    y = fma(vec4(q{x}.{part}), s{x}{part}, y);\n");
         }
@@ -379,9 +384,21 @@ fn rows_product() -> String {
 /// The vec4s of a row (X and Y) or the keys (the state) a thread of `WALK` asks for at once.
 const WALK_BATCH: usize = 4;
 
+/// The vec4s of a row (X and Y) a thread of `WALK` asks for at once. With four, as the keys, the walk took 102 VGPRs
+/// (118 with Y through workgroup memory), and three workgroups of 256 threads a compute unit: of its 256 workgroups
+/// the last 16 waited for a second round, 1.00 ms a piece of 2,048 where 240 took 0.65 (`kbench walk`, with
+/// KBENCH_WALK_GROUPS). Two at a time it takes 71, every workgroup runs at once: 0.77 to 0.79 ms for 1.01 to 1.04, the
+/// same words (rows of 1 0.81, 8 0.97; keys of 2 0.91, 8 0.97 to 0.98, 16 1.03).
+const WALK_ROWS: usize = 2;
+
 /// The keys of WALK_BATCH positions from s0, asked for together.
 fn walk_keys() -> String {
-    (0..WALK_BATCH).map(|x| format!("                let k{x} = u[(start + s0 + {x}u) * ch4 + kb];\n")).collect()
+    walk_keys_by(WALK_BATCH)
+}
+
+/// `walk_keys` for `batch` positions.
+fn walk_keys_by(batch: usize) -> String {
+    (0..batch).map(|x| format!("                let k{x} = u[(start + s0 + {x}u) * ch4 + kb];\n")).collect()
 }
 
 /// A thread's terms of the state (`WALK`) for `count` of the chunk's positions from s0, each key's
@@ -496,10 +513,53 @@ fn with_chunk(source: &str) -> String {
 /// channels, the projection, ssm_a, ssm_dt.bias. Dispatch (VALUES, the run's chunks or more, 1):
 /// count / DELTA_CHUNK rounded up, and COPIES − 1 more, is enough.
 pub fn delta_chunk_prep() -> String {
+    lean(delta_chunk_prep_staged())
+}
+
+/// `PREP` as main had it, q̂ and v staged in workgroup memory (41 KB of it: one workgroup a compute unit): `kbench walk`.
+pub fn delta_chunk_prep_staged() -> String {
     let source = PREP.replace("// THE QK STAGE\n", &qk_stage()).replace("// THE V STAGE\n", &v_stage()).replace("// THE COLUMN\n", &t_column());
     with_chunk(&source.replace("// THE PRODUCTS\n", &products()))
 }
 
+
+/// `PREP` without q̂ and v in workgroup memory: q̂_r taken as q_r times 1 / |q_r| where the products read it, v read
+/// where U reads it, U written only once every thread has read its v. 25 KB of workgroup memory where the staged
+/// prep holds 41 KB, so that a compute unit holds two of its workgroups: 0.46 ms a piece of 2,048 for 0.63, every word
+/// of U, W, the products and the three numbers the same (`kbench walk 2048 7 prep:staged prep:built`).
+fn lean(staged: String) -> String {
+    let built = staged;
+    let mut qk = String::new();
+    for x in 0..4 {
+        qk += &format!("    let e{x} = min(li + {}u, n * Q4 - 1u);\n    let b{x} = (start + e{x} / Q4) * ch4 + i * Q4 + e{x} % Q4;\n    let k{x} = u[b{x} + KEYS * Q4];\n", 256 * x);
+    }
+    for x in 0..4 {
+        qk += &format!("    if (li + {o}u < n * Q4) {{\n        kh[li + {o}u] = k{x} * nrm[C + e{x} / Q4];\n    }}\n", o = 256 * x);
+    }
+    let swaps: [(String, String); 6] = [
+        ("var<workgroup> qv: array<vec4<f32>, C * Q4>;   // [C][Q4]: q̂, then v\n".into(), String::new()),
+        (qk_stage(), qk),
+        (v_stage(), String::new()),
+        ("            let b = qv[rr * Q4 + c];\n".into(), "            let b = u[(start + rr) * ch4 + i * Q4 + c] * nrm[rr];\n".into()),
+        (
+            "    let ru = li / 8u;\n    let c0 = (li % 8u) * 4u;\n    if (ru < n) {\n        var u0 = vec4(0.0);\n        var u1 = vec4(0.0);\n        var u2 = vec4(0.0);\n        var u3 = vec4(0.0);\n        var w0 = vec4(0.0);\n        var w1 = vec4(0.0);\n        var w2 = vec4(0.0);\n        var w3 = vec4(0.0);\n".into(),
+            "    let ru = li / 8u;\n    let c0 = (li % 8u) * 4u;\n    var u0 = vec4(0.0);\n    var u1 = vec4(0.0);\n    var u2 = vec4(0.0);\n    var u3 = vec4(0.0);\n    var w0 = vec4(0.0);\n    var w1 = vec4(0.0);\n    var w2 = vec4(0.0);\n    var w3 = vec4(0.0);\n    let vb = start * ch4 + (2u * KEYS + j) * Q4 + c0;\n    if (ru < n) {\n".into(),
+        ),
+        (
+            "            u0 = fma(vec4(t), qv[s * Q4 + c0], u0);\n            u1 = fma(vec4(t), qv[s * Q4 + c0 + 1u], u1);\n            u2 = fma(vec4(t), qv[s * Q4 + c0 + 2u], u2);\n            u3 = fma(vec4(t), qv[s * Q4 + c0 + 3u], u3);\n".into(),
+            "            u0 = fma(vec4(t), u[vb + s * ch4], u0);\n            u1 = fma(vec4(t), u[vb + s * ch4 + 1u], u1);\n            u2 = fma(vec4(t), u[vb + s * ch4 + 2u], u2);\n            u3 = fma(vec4(t), u[vb + s * ch4 + 3u], u3);\n".into(),
+        ),
+    ];
+    let mut out = built;
+    for (from, to) in &swaps {
+        assert!(out.matches(from.as_str()).count() == 1, "the prep as delta_chunk_prep_lean expects it: {from}");
+        out = out.replace(from.as_str(), to);
+    }
+    // U and W written after every thread has read its v (U goes where v is).
+    let write = "        }\n        let ub = (start + ru) * ch4 + (2u * KEYS + j) * Q4 + c0;\n";
+    assert!(out.matches(write).count() == 1, "the prep's writes of U and W");
+    out.replace(write, "        }\n    }\n    workgroupBarrier();\n    if (ru < n) {\n        let ub = (start + ru) * ch4 + (2u * KEYS + j) * Q4 + c0;\n")
+}
 
 /// The walk down the chunks (`WALK`). Bindings: a `Pos`, the convolved channels (U in v's place),
 /// the projection (as `delta_chunk_prep` left it), the state, the output. Dispatch
@@ -508,6 +568,14 @@ pub fn delta_chunk_walk() -> String {
     assert!(DELTA_BLOCK == 16 && DELTA_CHUNK * DELTA_BLOCK / 4 == 128, "WALK's threads are laid out for a block of 16 columns and chunks of 32");
     let source = WALK.replace("// THE ROWS\n", &rows_product()).replace("// THE KEYS\n", &walk_keys()).replace("// THE STATE\n", &state_terms(WALK_BATCH)).replace("// THE LAST\n", &state_terms(1));
     with_chunk(&source.replace("BATCH_N", &format!("{WALK_BATCH}u")))
+}
+
+/// `delta_chunk_walk` with `rows` vec4s of a row and `keys` keys asked for at once (WALK_ROWS and WALK_BATCH as built),
+/// for `kbench walk`.
+pub fn delta_chunk_walk_mixed(rows: usize, keys: usize) -> String {
+    assert!(DELTA_CHUNK % keys == 0 && DELTA_CHUNK % rows == 0);
+    let source = WALK.replace("// THE ROWS\n", &rows_product_by(rows)).replace("// THE KEYS\n", &walk_keys_by(keys)).replace("// THE STATE\n", &state_terms(keys)).replace("// THE LAST\n", &state_terms(1));
+    with_chunk(&source.replace("BATCH_N", &format!("{keys}u")))
 }
 
 /// The gated norm (`NORM`). Bindings: the projection, ssm_norm, the output. Dispatch (VALUES, count, 1).

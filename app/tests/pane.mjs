@@ -41,7 +41,8 @@ const root = fs.realpathSync(folder);
     assert.deepStrictEqual(counts("a\nb\nc\n", "a\nB\nc\nd\n"), { add: 2, del: 1 });
     assert.deepStrictEqual(hunks("1\n2\n3\n", "1\n2\n3\n"), [{ t: "skip", n: 3 }]);
     assert.strictEqual(unified("x.js", null, "a\nb\n"), "--- /dev/null\n+++ b/x.js\n@@ -0,0 +1,2 @@\n+a\n+b\n");
-    assert.deepStrictEqual([relative("src/a.js", root), relative(root + "\\src\\a.js", root), relative("/" + root[0].toLowerCase() + root.slice(2).replaceAll("\\", "/") + "/a.js", root), relative("../x", root), relative("./a/../b.js", root)],
+    const whole = root.replaceAll("\\", "/"), bash = process.platform === "win32" ? "/" + root[0].toLowerCase() + whole.slice(2) : whole; // Git Bash writes C:\\ as /c/
+    assert.deepStrictEqual([relative("src/a.js", root), relative(path.join(root, "src", "a.js"), root), relative(bash + "/a.js", root), relative("../x", root), relative("./a/../b.js", root)],
         ["src/a.js", "src/a.js", "a.js", "", "b.js"]);
 }
 
@@ -96,7 +97,7 @@ try {
     assert.deepStrictEqual([(await post("/api/file", { path: "dot.bin" })).binary, (await post("/api/file", { path: "big.txt" })).large, (await post("/api/file", { path: "gone.js" })).missing], [true, true, true]);
     for (const wrong of ["../elsewhere/secret.txt", "way-out/secret.txt", path.join(outside, "secret.txt"), "", "."]) assert.ok([400, 403].includes((await post("/api/file", { path: wrong })).status), wrong);
     // A file's changes, newest first, each with its text before and after (the second edit's "before" is the first's "after").
-    const h = await post("/api/changes", { path: "APP.JS" });
+    const h = await post("/api/changes", { path: process.platform === "win32" ? "APP.JS" : "app.js" }); // Windows compares names without case
     assert.deepStrictEqual([h.path, h.changes.map(c => [c.id, c.by, c.what, c.add, c.del, c.kept, c.can])], ["app.js", [[edit2.id, "model", "Edit", 1, 0, true, true], [edit1.id, "model", "Edit", 2, 3, true, true]]]);
     assert.strictEqual(h.changes[0].before, h.changes[1].after);
     const kept = JSON.parse(fs.readFileSync(path.join(home, "chats", state.chat.id + ".json"), "utf8")).changes;
@@ -213,7 +214,6 @@ try {
     await post("/api/preview-network", { on: "yes" });
     await until(() => state.network === false, "the switch off again");
     assert.strictEqual((await fetch(base + "site/")).headers.get("content-security-policy"), policy);
-    stop.abort();
 
     // 2. The page.
     fs.writeFileSync("styles.css", ".cards {\n  display: grid;\n  gap: 12px;\n}\n");
@@ -227,6 +227,9 @@ try {
     await page.until(`document.querySelector(".strip")?.textContent.includes("already taken")`, "the page without a key");
     await page.run(`sessionStorage.setItem("keyhole", ${JSON.stringify(claimed.token)}); setTimeout(() => location.reload(), 50); 1`);
     await page.until(`document.querySelector(".top-state .state")?.textContent === "Ready" && document.querySelectorAll(".tool").length > 4`, "the page with the conversation");
+    // The check's own stream of events is let go only now that the page listens: a host with a window quits when no page
+    // has listened for 5 seconds, and a browser can take longer than that to start (a CI runner's, on Windows).
+    stop.abort();
     // The side bar's switch: Engine and Files with its count; the Files tab lists them, newest first.
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".side-tab")].map(t => [t.textContent, t.getAttribute("aria-selected")])`), [["Engine", "true"], ["Files3", "false"]]);
     await page.run(`document.querySelector("#side-tab-files").click()`);
@@ -602,8 +605,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
             fs.writeFileSync("site/dist/index.html", `<!doctype html><link rel="stylesheet" href="/_astro/site.css"><h1>Built</h1>`);
             fake.script.push({ blocks: [{ name: "Show", input: { path: "site/dist/index.html" } }] }, { blocks: [{ text: "There." }] });
             await say("Show the built page");
-            await page.until(`/^The page names \\/_astro\\/site\\.css from its site's root/.test(document.querySelector(".preview-servers:not([hidden]) p")?.textContent ?? "") && document.querySelector(".preview-servers [data-name=server-start]")`,
-                "the bar of servers for a built page, with the offer to start its dev script");
+            await page.until(`/^The page names \\/_astro\\/site\\.css from its site's root/.test(document.querySelector(".preview-servers:not([hidden]) p")?.textContent ?? "") && document.querySelector(".preview-servers [data-name=server-start]") && document.querySelector(".console-count .num")?.textContent === "1 error"`,
+                "the bar of servers for a built page, with the offer to start its dev script, the file it could not load counted");
             assert.deepStrictEqual(await page.run(`[document.querySelector("[data-name=server-start]").textContent, document.querySelector("[data-name=servers]").getAttribute("aria-pressed"), document.querySelector(".console-count .num").textContent]`),
                 ["Start npm run dev", "true", "1 error"]);
             await page.shot("preview-built-dark-1240");
@@ -658,6 +661,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
                 await page.until(`document.body.classList.contains("pane-open") && document.querySelector(".pane-file-tab[aria-selected=true]")?.dataset.file === "localhost:${ownPort}" && document.querySelector(".preview-frame")?.src === "http://localhost:${ownPort}/" && document.querySelector(".pane-status").textContent === "Live"`,
                     "the pane opened on the server's page by the model's Show");
                 await page.until(`!document.querySelector(".btn.stop")`, "the reply after the Show to end");
+                // A call's row says "shown" once its result is in, which on a slow PC can come a moment after the reply's end.
+                await page.until(`(rows => rows.length === 2 && rows.every(b => b.parentNode.querySelector(".went").textContent === "shown"))([...document.querySelectorAll('.open-file[data-file="server:${ownPort}"]')])`, "both Show calls' rows marked shown");
                 assert.deepStrictEqual(await page.run(`[document.activeElement.className, [...document.querySelectorAll('.open-file[data-file="server:${ownPort}"]')].map(b => [b.textContent, b.parentNode.querySelector(".about").textContent, b.parentNode.querySelector(".went").textContent].join(" | "))]`),
                     ["box", [`Shown | http://localhost:${ownPort}/shop?x=1 | shown`, `Shown | http://127.0.0.1:${ownPort}/ | shown`]]);
                 await page.shot("preview-shown-server-dark-1240");

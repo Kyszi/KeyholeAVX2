@@ -1,9 +1,11 @@
-//! ggml's K-quants Q4_K, Q5_K and Q6_K and its IQ4_XS, and their products on the CPU: a matrix
+//! ggml's K-quants Q2_K to Q6_K, its IQ4_XS and its Q2_0, and their products on the CPU: a matrix
 //! times one vector or a batch of vectors, for a dense matrix and for an expert's three matrices
 //! as the model file stores them. The formats are ggml's (ggml-common.h `block_q4_K`,
-//! `block_q5_K`, `block_q6_K`, `block_iq4_xs`; ggml-quants.c `dequantize_row_q4_K`,
-//! `dequantize_row_q5_K`, `dequantize_row_q6_K`, `dequantize_row_iq4_xs`, `get_scale_min_k4`); a
-//! row is a run of blocks of 256 weights, so a row's length is a multiple of 256.
+//! `block_q5_K`, `block_q6_K`, `block_iq4_xs`, `block_q2_K`, `block_q3_K`, `block_q2_0`;
+//! ggml-quants.c `dequantize_row_q4_K`, `dequantize_row_q5_K`, `dequantize_row_q6_K`,
+//! `dequantize_row_iq4_xs`, `get_scale_min_k4`, `dequantize_row_q2_K`, `dequantize_row_q3_K`,
+//! `dequantize_row_q2_0`); a row is a run of blocks of 256 weights, so a row's length is a
+//! multiple of 256.
 //!
 //! Q4_K, 256 weights in 144 bytes: an fp16 d, an fp16 dmin, 12 bytes holding eight 6-bit scales
 //! and eight 6-bit minimums, then 128 bytes of 4-bit codes. Chunk c of 64 weights is code bytes
@@ -28,10 +30,63 @@
 //! in its high one. Weight i of sub-block s is (d * (scale_s - 32)) * level(code), the level
 //! IQ4_NL's (ggml's kvalues_iq4nl).
 //!
+//! Q2_K, 256 weights in 84 bytes: 16 bytes of the sixteen sub-blocks' 4-bit scales (low nibble)
+//! and 4-bit minimums (high nibble), 64 bytes of 2-bit codes, an fp16 d, an fp16 dmin. Each half
+//! of 128 weights has 32 code bytes: weight 32j + l of the half (j < 4, l < 32) is bits 2j and
+//! 2j + 1 of byte l. Weight i of sub-block s (16 weights) is (d * scale_s) * code - (dmin * min_s).
+//!
+//! Q3_K, 256 weights in 110 bytes: 32 bytes of the codes' third bits (hmask), 64 bytes of their
+//! low two bits, laid out as Q2_K's codes, 12 bytes of the sixteen sub-blocks' 6-bit scales, an
+//! fp16 d. Weight 32j + l of half n has its third bit at bit 4n + j of hmask[l]; a code is its low
+//! two bits, less 4 where its third bit is clear. Weight i of sub-block s is (d * (scale_s - 32))
+//! * code.
+//!
+//! Q2_0, 64 weights in 18 bytes, so 256 in 72: an fp16 d, then 16 bytes of 2-bit codes, weight j
+//! at bits 2 (j % 4) and 2 (j % 4) + 1 of byte j / 4. A weight is (code - 1) * d. Here four such
+//! blocks are a block of 256.
+//!
+//! IQ3_S, 256 weights in 110 bytes (`block_iq3_s`, `dequantize_row_iq3_s`): an fp16 d, 64 bytes of
+//! codes (qs), a code for every four weights, 8 bytes of the codes' ninth bits (qh, a byte a
+//! sub-block of 32 weights, code g of the sub-block at bit g), 32 bytes of signs, a bit a weight,
+//! and 4 bytes of the eight sub-blocks' 4-bit scales. A code's four weights have the magnitudes of
+//! its entry of ggml's `iq3s_grid` (kquant_grids.rs: 512 entries of four bytes, odd numbers up to
+//! 15), so weight i of sub-block s is (d * (1 + 2 scale_s)) * magnitude, negated where its sign
+//! bit is set.
+//!
+//! IQ3_XXS, 256 weights in 98 bytes (`block_iq3_xxs`): an fp16 d, 64 bytes of codes, a code for
+//! every four weights into `iq3xxs_grid` (256 entries), then a word a sub-block of 32 weights:
+//! four 7-bit indices of signs, one for every eight weights (`ksigns_iq2xs` gives its eight signs:
+//! the seven bits and the bit that makes their count even), and a 4-bit scale. A weight is
+//! ((d * (0.5 + scale)) * 0.5) * magnitude, negated where its sign is set.
+//!
+//! IQ2_XXS, 256 weights in 66 bytes (`block_iq2_xxs`): an fp16 d, then two words a sub-block:
+//! four codes of eight weights each into `iq2xxs_grid` (256 entries of eight bytes), and IQ3_XXS's
+//! word of signs and scale. A weight is ((d * (0.5 + scale)) * 0.25) * magnitude, with its sign.
+//!
+//! IQ2_XS, 256 weights in 74 bytes (`block_iq2_xs`): an fp16 d, 32 16-bit words, each a code of
+//! nine bits into `iq2xs_grid` (512 entries of eight bytes) and the 7-bit index of its eight
+//! weights' signs, then 8 bytes of 4-bit scales, one for every 16 weights. The factor is
+//! IQ2_XXS's.
+//!
+//! IQ2_S, 256 weights in 82 bytes (`block_iq2_s`): an fp16 d, 32 bytes of codes, 32 bytes of
+//! signs (a bit a weight), 8 bytes of the codes' bits 8 and 9 (two bits a code) and IQ2_XS's 8
+//! bytes of scales. A code of ten bits is an entry of `iq2s_grid` (1,024 entries).
+//!
+//! IQ1_S, 256 weights in 50 bytes (`block_iq1_s`): an fp16 d, 32 bytes of codes, and a 16-bit
+//! word a sub-block of 32 weights: its four codes' bits 8 to 10, three a code, a 3-bit scale and
+//! the sign of a delta of 0.125. A code of eleven bits is an entry of `iq1s_grid` (2,048 entries
+//! of eight values, each -1, 0 or 1), and a weight is (d * (2 scale + 1)) * (value + delta).
+//!
+//! IQ1_M, 256 weights in 56 bytes (`block_iq1_m`): 32 bytes of codes, 16 bytes of nibbles (a
+//! code's bits 8 to 10 and the sign of its own delta), and four 16-bit words of scales: three
+//! bits for every 16 weights, and in the words' top four bits the four nibbles of the block's
+//! fp16 d. The grid and the weight are IQ1_S's.
+//!
 //! **Every weight is ggml's f32 value, exactly.** d * scale and dmin * min are products of an
-//! 11-bit and a 6- or 8-bit integer, and times a code (or IQ4_XS's level, of at most 7 bits) they
-//! stay within f32's 24 bits; only Q4_K's and Q5_K's subtraction of the minimum rounds, once, as
-//! ggml's does (here a fused multiply-subtract, whose product is exact, so the same value).
+//! 11-bit and a 4-, 6- or 8-bit integer, and times a code (or IQ4_XS's level, of at most 7 bits)
+//! they stay within f32's 24 bits; only Q2_K's, Q4_K's and Q5_K's subtraction of the minimum
+//! rounds, once, as ggml's does (here a fused multiply-subtract, whose product is exact, so the
+//! same value).
 //!
 //! **The order of operations**, the same in the AVX-512 kernel and in the scalar reference
 //! (`gemv_plain`), so that the two agree to the bit: a row's dot product is kept in 16 partial
@@ -50,7 +105,7 @@
 //! tiles that stay in a core's first-level cache, six a decode (`tiled`, `Tiles`; results/quants.md,
 //! "The CPU's K-quant experts over their columns in tiles").
 //!
-//! **One skeleton, two decode steps.** What differs by format is `Decode`: a block's bytes into
+//! **One skeleton, a decode step a format.** What differs by format is `Decode`: a block's bytes into
 //! its 256 weights, 64 at a time (`head`, `chunk`), and the same as plain Rust (`block`). The rows'
 //! loop, the batch of up to 8 vectors, the reduction, the threads and the checks are written once
 //! (`rows`, `plain`, `many`, `matmul`, `experts_many`) and compiled for each format, so the hot
@@ -59,41 +114,88 @@
 //! skeleton their sums would round otherwise than they do now.
 
 use crate::cpu::on_rows;
+use crate::kquant_grids::{IQ1S_DELTA, IQ1S_GRID, IQ2S_GRID, IQ2XS_GRID, IQ2XXS_GRID, IQ3S_GRID, IQ3XXS_GRID, KSIGNS_IQ2XS};
 use crate::mxfp4::half;
 use crate::simd::{simd, Simd};
 use std::arch::x86_64::*;
 use std::hint::spin_loop;
 use std::sync::atomic::{AtomicUsize, Ordering::*};
 
-/// ggml's tensor types (ggml.h, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K, GGML_TYPE_Q6_K and
-/// GGML_TYPE_IQ4_XS).
+/// ggml's tensor types (ggml.h, GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_Q4_K, GGML_TYPE_Q5_K,
+/// GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS and GGML_TYPE_Q2_0).
+pub const Q2_K: u32 = 10;
+pub const Q3_K: u32 = 11;
+pub const Q2_0: u32 = 42;
+pub const IQ3_S: u32 = 21;
+pub const IQ3_XXS: u32 = 18;
+pub const IQ2_XXS: u32 = 16;
+pub const IQ2_XS: u32 = 17;
+pub const IQ2_S: u32 = 22;
+pub const IQ1_S: u32 = 19;
+pub const IQ1_M: u32 = 29;
 pub const Q4_K: u32 = 12;
 pub const Q5_K: u32 = 13;
 pub const Q6_K: u32 = 14;
 pub const IQ4_XS: u32 = 23;
 
-/// A packing of blocks of 256 weights: the K-quants and IQ4_XS.
+/// `$call` with `$k` the decode step (`Decode`) of the packing `$kq`.
+macro_rules! by_kind {
+    ($kq:expr, $k:ident => $call:expr) => {
+        match $kq {
+            Kq::Q4k => { type $k = Four; $call }
+            Kq::Q5k => { type $k = Five; $call }
+            Kq::Q6k => { type $k = Six; $call }
+            Kq::Iq4xs => { type $k = Xs; $call }
+            Kq::Q2k => { type $k = Two; $call }
+            Kq::Q3k => { type $k = Three; $call }
+            Kq::Q20 => { type $k = Twos; $call }
+            Kq::Iq3s => { type $k = S3; $call }
+            Kq::Iq3xxs => { type $k = Xxs3; $call }
+            Kq::Iq2xxs => { type $k = Xxs2; $call }
+            Kq::Iq2xs => { type $k = Xs2; $call }
+            Kq::Iq2s => { type $k = S2; $call }
+            Kq::Iq1s => { type $k = S1; $call }
+            Kq::Iq1m => { type $k = M1; $call }
+        }
+    };
+}
+
+/// A packing of blocks of 256 weights: the K-quants, IQ4_XS, and Q2_0 four blocks at a time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kq {
     Q4k,
     Q5k,
     Q6k,
     Iq4xs,
+    Q2k,
+    Q3k,
+    Q20,
+    Iq3s,
+    Iq3xxs,
+    Iq2xxs,
+    Iq2xs,
+    Iq2s,
+    Iq1s,
+    Iq1m,
 }
 
 impl Kq {
-    /// Every packing, for the tests.
-    pub const ALL: [Kq; 4] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs];
+    /// Every packing.
+    pub const ALL: [Kq; 14] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs, Kq::Q2k, Kq::Q3k, Kq::Q20, Kq::Iq3s, Kq::Iq3xxs, Kq::Iq2xxs, Kq::Iq2xs, Kq::Iq2s, Kq::Iq1s, Kq::Iq1m];
+
+    /// The packings the model's fixed weights may be in where the engine has a product of its own
+    /// for them (qwen4/fit.rs; the matrix units' codes, mma.rs): the four of unsloth's files of 4
+    /// bits and more. The others are packings of the routed experts alone.
+    pub const DENSE: [Kq; 4] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs];
 
     /// The packing of a ggml tensor type, if it is one of these.
     pub fn of(typ: u32) -> Option<Kq> {
-        match typ {
-            Q4_K => Some(Kq::Q4k),
-            Q5_K => Some(Kq::Q5k),
-            Q6_K => Some(Kq::Q6k),
-            IQ4_XS => Some(Kq::Iq4xs),
-            _ => None,
-        }
+        Kq::ALL.into_iter().find(|kq| kq.typ() == typ)
+    }
+
+    /// The same, if it is one a fixed weight's product is written for (`DENSE`).
+    pub fn dense(typ: u32) -> Option<Kq> {
+        Kq::DENSE.into_iter().find(|kq| kq.typ() == typ)
     }
 
     /// Its ggml tensor type.
@@ -103,6 +205,16 @@ impl Kq {
             Kq::Q5k => Q5_K,
             Kq::Q6k => Q6_K,
             Kq::Iq4xs => IQ4_XS,
+            Kq::Q2k => Q2_K,
+            Kq::Q3k => Q3_K,
+            Kq::Q20 => Q2_0,
+            Kq::Iq3s => IQ3_S,
+            Kq::Iq3xxs => IQ3_XXS,
+            Kq::Iq2xxs => IQ2_XXS,
+            Kq::Iq2xs => IQ2_XS,
+            Kq::Iq2s => IQ2_S,
+            Kq::Iq1s => IQ1_S,
+            Kq::Iq1m => IQ1_M,
         }
     }
 
@@ -113,6 +225,16 @@ impl Kq {
             Kq::Q5k => "Q5_K",
             Kq::Q6k => "Q6_K",
             Kq::Iq4xs => "IQ4_XS",
+            Kq::Q2k => "Q2_K",
+            Kq::Q3k => "Q3_K",
+            Kq::Q20 => "Q2_0",
+            Kq::Iq3s => "IQ3_S",
+            Kq::Iq3xxs => "IQ3_XXS",
+            Kq::Iq2xxs => "IQ2_XXS",
+            Kq::Iq2xs => "IQ2_XS",
+            Kq::Iq2s => "IQ2_S",
+            Kq::Iq1s => "IQ1_S",
+            Kq::Iq1m => "IQ1_M",
         }
     }
 
@@ -123,6 +245,16 @@ impl Kq {
             Kq::Q5k => Five::BYTES,
             Kq::Q6k => Six::BYTES,
             Kq::Iq4xs => Xs::BYTES,
+            Kq::Q2k => Two::BYTES,
+            Kq::Q3k => Three::BYTES,
+            Kq::Q20 => Twos::BYTES,
+            Kq::Iq3s => S3::BYTES,
+            Kq::Iq3xxs => Xxs3::BYTES,
+            Kq::Iq2xxs => Xxs2::BYTES,
+            Kq::Iq2xs => Xs2::BYTES,
+            Kq::Iq2s => S2::BYTES,
+            Kq::Iq1s => S1::BYTES,
+            Kq::Iq1m => M1::BYTES,
         }
     }
 
@@ -133,12 +265,7 @@ impl Kq {
 
     /// A row's weights, `out.len()` of them, as ggml's dequantize_row gives them, value for value.
     pub fn dequantize(self, row: &[u8], out: &mut [f32]) {
-        match self {
-            Kq::Q4k => dequantize::<Four>(row, out),
-            Kq::Q5k => dequantize::<Five>(row, out),
-            Kq::Q6k => dequantize::<Six>(row, out),
-            Kq::Iq4xs => dequantize::<Xs>(row, out),
-        }
+        by_kind!(self, K => dequantize::<K>(row, out))
     }
 
     /// y = W x. W is y.len() rows of x.len() weights as the file stores them.
@@ -150,34 +277,19 @@ impl Kq {
     /// 8 vectors; where the rows are wide (the experts' gate and up), once for every few, the
     /// columns in tiles (`tiled`, `Tiles`).
     pub fn gemv_many(self, w: &[u8], xs: &[&[f32]], ys: &mut [&mut [f32]]) {
-        match self {
-            Kq::Q4k => many::<Four>(w, xs, ys),
-            Kq::Q5k => many::<Five>(w, xs, ys),
-            Kq::Q6k => many::<Six>(w, xs, ys),
-            Kq::Iq4xs => many::<Xs>(w, xs, ys),
-        }
+        by_kind!(self, K => many::<K>(w, xs, ys))
     }
 
     /// `gemv_many` by a plan on the path `simd` picks, for kbench: None, every row over all of
     /// every vector (`as_built`); Some(plan), the columns in tiles by that plan.
     pub fn gemv_many_by(self, w: &[u8], xs: &[&[f32]], ys: &mut [&mut [f32]], plan: Option<Tiles>) {
-        match self {
-            Kq::Q4k => many_by::<Four>(w, xs, ys, plan),
-            Kq::Q5k => many_by::<Five>(w, xs, ys, plan),
-            Kq::Q6k => many_by::<Six>(w, xs, ys, plan),
-            Kq::Iq4xs => many_by::<Xs>(w, xs, ys, plan),
-        }
+        by_kind!(self, K => many_by::<K>(w, xs, ys, plan))
     }
 
     /// `gemv` by the scalar reference: the same operations in the same order, one weight at a
     /// time, without AVX-512. What the fast kernel is checked against, and its fallback.
     pub fn gemv_plain(self, w: &[u8], x: &[f32], y: &mut [f32]) {
-        match self {
-            Kq::Q4k => plain::<Four>(w, x, y),
-            Kq::Q5k => plain::<Five>(w, x, y),
-            Kq::Q6k => plain::<Six>(w, x, y),
-            Kq::Iq4xs => plain::<Xs>(w, x, y),
-        }
+        by_kind!(self, K => plain::<K>(w, x, y))
     }
 
     /// `gemv_many` for a dense matrix on the engine's threads (cpu.rs's pool): tasks of TASK
@@ -200,36 +312,48 @@ impl Kq {
 /// Rows of a task of `matmul`.
 const TASK: usize = 64;
 
-/// A format's decode step: what differs between Q4_K, Q5_K, Q6_K and IQ4_XS.
+/// A format's decode step: what differs between the packings.
 trait Decode {
     /// Bytes of a block of 256 weights.
     const BYTES: usize;
+    /// What a block's header gives its four chunks: the factors of its sub-blocks, 16 of them for
+    /// most packings (Q2_K's sixteen scales and sixteen minimums are 32).
+    type Head: Copy + Default;
     /// The block's weights as ggml's dequantize_row gives them: the reference.
     fn block(b: &[u8], y: &mut [f32; 256]);
-    /// What a block's header gives its four chunks: 16 factors of its sub-blocks.
-    /// Safety: p points to a block, and the CPU is one `fast` says yes to.
-    unsafe fn head(p: *const u8) -> [f32; 16];
+    /// The block's `Head`. Safety: p points to a block, and the CPU is one `fast` says yes to.
+    unsafe fn head(p: *const u8) -> Self::Head;
     /// Weights 64C to 64C + 63 of the block at p, as four vectors of 16 in their order, each
     /// weight the value `block` gives. Safety: as `head`.
-    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4];
-    /// `head`'s 16 factors as plain Rust, the same values: the reference's.
-    fn factors(b: &[u8]) -> [f32; 16];
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &Self::Head) -> [__m512; 4];
+    /// `head`'s factors as plain Rust, the same values: the reference's.
+    fn factors(b: &[u8]) -> Self::Head;
     /// `factors` on the AVX2 path, the same values. Safety: p points to a block, and the CPU has
     /// AVX2 and F16C.
     #[inline(always)]
-    unsafe fn head8(p: *const u8) -> [f32; 16] {
+    unsafe fn head8(p: *const u8) -> Self::Head {
         Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
     }
     /// Weights 64C + 16V to 64C + 16V + 15 of the block at p, `chunk`'s vector V, as two vectors of
     /// 8, each weight the value `block` gives: the AVX2 path's. Safety: p points to a block, and
     /// the CPU has AVX2, FMA and F16C.
-    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2];
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &Self::Head) -> [__m256; 2];
 }
 
 struct Four; // Q4_K
 struct Five; // Q5_K
 struct Six; // Q6_K
 struct Xs; // IQ4_XS
+struct Two; // Q2_K
+struct Three; // Q3_K
+struct Twos; // Q2_0, four blocks of 64 weights
+struct S3; // IQ3_S
+struct Xxs3; // IQ3_XXS
+struct Xxs2; // IQ2_XXS
+struct Xs2; // IQ2_XS
+struct S2; // IQ2_S
+struct S1; // IQ1_S
+struct M1; // IQ1_M
 
 /// IQ4_NL's levels (ggml-quants.c `kvalues_iq4nl`), which IQ4_XS's codes take.
 const LEVELS: [f32; 16] = [-127.0, -104.0, -83.0, -65.0, -49.0, -35.0, -22.0, -10.0, 1.0, 13.0, 25.0, 38.0, 53.0, 69.0, 89.0, 113.0];
@@ -251,6 +375,7 @@ fn fp16(b: &[u8]) -> f32 {
 
 impl Decode for Four {
     const BYTES: usize = 144;
+    type Head = [f32; 16];
 
     fn block(b: &[u8], y: &mut [f32; 256]) {
         let (d, min) = (fp16(&b[0..2]), fp16(&b[2..4]));
@@ -340,6 +465,7 @@ impl Decode for Four {
 
 impl Decode for Five {
     const BYTES: usize = 176;
+    type Head = [f32; 16];
 
     fn block(b: &[u8], y: &mut [f32; 256]) {
         let (d, min) = (fp16(&b[0..2]), fp16(&b[2..4]));
@@ -418,6 +544,7 @@ fn xs_scale(b: &[u8], s: usize) -> i32 {
 
 impl Decode for Xs {
     const BYTES: usize = 136;
+    type Head = [f32; 16];
 
     fn block(b: &[u8], y: &mut [f32; 256]) {
         let d = fp16(&b[0..2]);
@@ -490,6 +617,7 @@ impl Decode for Xs {
 
 impl Decode for Six {
     const BYTES: usize = 210;
+    type Head = [f32; 16];
 
     fn block(b: &[u8], y: &mut [f32; 256]) {
         let d = fp16(&b[208..210]);
@@ -574,8 +702,694 @@ impl Decode for Six {
     }
 }
 
-/// The first 8 of 16 codes as bytes, d * code - m each by a fused multiply-subtract (Q4_K's and
-/// Q5_K's weights on the AVX2 path).
+impl Decode for Two {
+    const BYTES: usize = 84;
+    /// d * scale of the sixteen sub-blocks, then dmin * min of the same.
+    type Head = [f32; 32];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let (d, min) = (fp16(&b[80..82]), fp16(&b[82..84]));
+        for n in 0..2 {
+            let q = &b[16 + 32 * n..48 + 32 * n];
+            for j in 0..4 {
+                for half in 0..2 {
+                    let sc = b[8 * n + 2 * j + half];
+                    let (dl, ml) = (d * (sc & 0xF) as f32, min * (sc >> 4) as f32);
+                    for l in 16 * half..16 * half + 16 {
+                        y[128 * n + 32 * j + l] = dl * ((q[l] >> (2 * j)) & 3) as f32 - ml;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The 16 bytes' low nibbles times d, their high ones times dmin: each product exact.
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 32] {
+        let dm = _mm_cvtph_ps(_mm_cvtsi32_si128((p.add(80) as *const i32).read_unaligned())); // d, dmin, 0, 0
+        let bytes = _mm_loadu_si128(p as *const __m128i);
+        let nibbles = _mm_set1_epi8(0x0f);
+        let scales = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(bytes, nibbles)));
+        let mins = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_and_si128(_mm_srli_epi16::<4>(bytes), nibbles)));
+        let mut head = [0f32; 32];
+        _mm512_storeu_ps(head.as_mut_ptr(), _mm512_mul_ps(scales, _mm512_set1_ps(_mm_cvtss_f32(dm))));
+        _mm512_storeu_ps(head.as_mut_ptr().add(16), _mm512_mul_ps(mins, _mm512_set1_ps(_mm_cvtss_f32(_mm_movehdup_ps(dm)))));
+        head
+    }
+
+    /// Chunk C is the two bits 4 (C % 2) and the two above them of the 32 code bytes of half
+    /// C / 2: vector V the lower pair of bits for V < 2 and the upper for 2 and 3, of the bytes 16
+    /// (V % 2) on, which is sub-block 4C + V. Each weight by a fused multiply-subtract, the value
+    /// `block`'s is (its product is exact).
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 32]) -> [__m512; 4] {
+        let q = p.add(16 + 32 * (C / 2));
+        let qa = _mm512_cvtepu8_epi32(_mm_loadu_si128(q as *const __m128i));
+        let qb = _mm512_cvtepu8_epi32(_mm_loadu_si128(q.add(16) as *const __m128i));
+        let three = _mm512_set1_epi32(3);
+        let weights = |codes: __m512i, j: usize, v: usize| {
+            let code = _mm512_cvtepi32_ps(_mm512_and_si512(_mm512_srl_epi32(codes, _mm_cvtsi32_si128(2 * j as i32)), three));
+            _mm512_fmsub_ps(_mm512_set1_ps(head[4 * C + v]), code, _mm512_set1_ps(head[16 + 4 * C + v]))
+        };
+        let j = 2 * (C % 2);
+        [weights(qa, j, 0), weights(qb, j, 1), weights(qa, j + 1, 2), weights(qb, j + 1, 3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 32] {
+        let (d, min) = (fp16(&b[80..82]), fp16(&b[82..84]));
+        std::array::from_fn(|g| if g < 16 { d * (b[g] & 0xF) as f32 } else { min * (b[g - 16] >> 4) as f32 })
+    }
+
+    /// `chunk`'s vector V: its 16 bytes' two bits (a shift of 16-bit words brings no other byte's
+    /// bits to the two kept), then the fused multiply-subtract.
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 32]) -> [__m256; 2] {
+        let q = _mm_loadu_si128(p.add(16 + 32 * (C / 2) + 16 * (V % 2)) as *const __m128i);
+        let j = 2 * (C % 2) + V / 2;
+        let codes = _mm_and_si128(_mm_srl_epi16(q, _mm_cvtsi32_si128(2 * j as i32)), _mm_set1_epi8(3));
+        let (d, m) = (_mm256_set1_ps(head[4 * C + V]), _mm256_set1_ps(head[16 + 4 * C + V]));
+        [less_min(codes, d, m), less_min(_mm_unpackhi_epi64(codes, codes), d, m)]
+    }
+}
+
+/// Q3_K's sixteen 6-bit scales as its 12 bytes hold them (ggml-quants.c dequantize_row_q3_K's
+/// `aux`): scale g's low four bits are the low nibble of byte g for g < 8 and the high nibble of
+/// byte g - 8 from there, its top two bits are bits 2 (g / 4) and the next of byte 8 + g % 4.
+fn q3_scales(s: &[u8]) -> [u8; 16] {
+    std::array::from_fn(|g| {
+        let low = if g < 8 { s[g] & 0xF } else { s[g - 8] >> 4 };
+        low | ((s[8 + g % 4] >> (2 * (g / 4))) & 3) << 4
+    })
+}
+
+/// `q3_scales` four bytes to a word, as ggml unpacks them: the block's bytes 96 to 107 into the
+/// sixteen scales, a byte each, in their order. Safety: p points to a block of Q3_K.
+#[inline(always)]
+unsafe fn q3_aux(p: *const u8) -> [u32; 4] {
+    let word = |at: usize| (p.add(96 + at) as *const u32).read_unaligned();
+    let (a, b, t) = (word(0), word(4), word(8));
+    let (low, top) = (0x0f0f_0f0fu32, 0x0303_0303u32);
+    [(a & low) | (t & top) << 4, (b & low) | ((t >> 2) & top) << 4, ((a >> 4) & low) | ((t >> 4) & top) << 4, ((b >> 4) & low) | ((t >> 6) & top) << 4]
+}
+
+impl Decode for Three {
+    const BYTES: usize = 110;
+    /// d * (scale - 32) of the sixteen sub-blocks.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[108..110]);
+        let scales = q3_scales(&b[96..108]);
+        let hm = &b[0..32];
+        for n in 0..2 {
+            let q = &b[32 + 32 * n..64 + 32 * n];
+            for j in 0..4 {
+                let m = 1u8 << (4 * n + j);
+                for half in 0..2 {
+                    let dl = d * (scales[8 * n + 2 * j + half] as i32 - 32) as f32;
+                    for l in 16 * half..16 * half + 16 {
+                        let code = ((q[l] >> (2 * j)) & 3) as i32 - if hm[l] & m != 0 { 0 } else { 4 };
+                        y[128 * n + 32 * j + l] = dl * code as f32;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        let d = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((p.add(108) as *const u16).read_unaligned() as i32)));
+        let aux = q3_aux(p);
+        let scales = _mm512_sub_epi32(_mm512_cvtepu8_epi32(_mm_loadu_si128(aux.as_ptr() as *const __m128i)), _mm512_set1_epi32(32));
+        let mut head = [0f32; 16];
+        _mm512_storeu_ps(head.as_mut_ptr(), _mm512_mul_ps(_mm512_cvtepi32_ps(scales), _mm512_set1_ps(d)));
+        head
+    }
+
+    /// Q2_K's chunk with the third bits: vector V's codes are their two bits and, at bit 2, bit
+    /// 4 (C / 2) + 2 (C % 2) + V / 2 of the 16 bytes of hmask at 16 (V % 2); less 4, then times
+    /// the sub-block's factor, exact.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let n = C / 2;
+        let wide = |at: *const u8| _mm512_cvtepu8_epi32(_mm_loadu_si128(at as *const __m128i));
+        let (qa, qb, ha, hb) = (wide(p.add(32 + 32 * n)), wide(p.add(48 + 32 * n)), wide(p), wide(p.add(16)));
+        let (three, one, four) = (_mm512_set1_epi32(3), _mm512_set1_epi32(1), _mm512_set1_epi32(4));
+        let weights = |codes: __m512i, thirds: __m512i, j: usize, v: usize| {
+            let low = _mm512_and_si512(_mm512_srl_epi32(codes, _mm_cvtsi32_si128(2 * j as i32)), three);
+            let third = _mm512_and_si512(_mm512_srl_epi32(thirds, _mm_cvtsi32_si128((4 * n + j) as i32)), one);
+            let code = _mm512_sub_epi32(_mm512_or_si512(low, _mm512_slli_epi32::<2>(third)), four);
+            _mm512_mul_ps(_mm512_cvtepi32_ps(code), _mm512_set1_ps(head[4 * C + v]))
+        };
+        let j = 2 * (C % 2);
+        [weights(qa, ha, j, 0), weights(qb, hb, j, 1), weights(qa, ha, j + 1, 2), weights(qb, hb, j + 1, 3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[108..110]);
+        q3_scales(&b[96..108]).map(|s| d * (s as i32 - 32) as f32)
+    }
+
+    /// `head` eight sub-blocks at a time.
+    #[inline(always)]
+    unsafe fn head8(p: *const u8) -> [f32; 16] {
+        let d = _mm256_set1_ps(_mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((p.add(108) as *const u16).read_unaligned() as i32))));
+        let aux = q3_aux(p);
+        let bytes = _mm_loadu_si128(aux.as_ptr() as *const __m128i);
+        let eight = |q: __m128i| _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_sub_epi32(_mm256_cvtepu8_epi32(q), _mm256_set1_epi32(32))), d);
+        let mut head = [0f32; 16];
+        _mm256_storeu_ps(head.as_mut_ptr(), eight(bytes));
+        _mm256_storeu_ps(head.as_mut_ptr().add(8), eight(_mm_unpackhi_epi64(bytes, bytes)));
+        head
+    }
+
+    /// `chunk`'s vector V put together as bytes: the two bits, the third bit at bit 2, less 4.
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let (n, j) = (C / 2, 2 * (C % 2) + V / 2);
+        let q = _mm_loadu_si128(p.add(32 + 32 * n + 16 * (V % 2)) as *const __m128i);
+        let h = _mm_loadu_si128(p.add(16 * (V % 2)) as *const __m128i);
+        let low = _mm_and_si128(_mm_srl_epi16(q, _mm_cvtsi32_si128(2 * j as i32)), _mm_set1_epi8(3));
+        let third = _mm_and_si128(_mm_srl_epi16(h, _mm_cvtsi32_si128((4 * n + j) as i32)), _mm_set1_epi8(1));
+        let code = _mm_sub_epi8(_mm_or_si128(low, _mm_slli_epi16::<2>(third)), _mm_set1_epi8(4));
+        let factor = _mm256_set1_ps(head[4 * C + V]);
+        [signed8(code, factor), signed8(_mm_unpackhi_epi64(code, code), factor)]
+    }
+}
+
+impl Decode for Twos {
+    const BYTES: usize = 72;
+    /// The four blocks' d, in its first four places.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        for k in 0..4 {
+            let (d, qs) = (fp16(&b[18 * k..18 * k + 2]), &b[18 * k + 2..18 * k + 18]);
+            for j in 0..64 {
+                y[64 * k + j] = (((qs[j / 4] >> (2 * (j % 4))) & 3) as i32 - 1) as f32 * d;
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Chunk C is block C of 64 weights: vector V is word V of its 16 code bytes, weight i of the
+    /// vector at bits 2i and 2i + 1; less 1, then times d, exact.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let q = p.add(18 * C + 2);
+        let shifts = _mm512_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+        let d = _mm512_set1_ps(head[C]);
+        let weights = |v: usize| {
+            let word = _mm512_set1_epi32((q.add(4 * v) as *const i32).read_unaligned());
+            let code = _mm512_sub_epi32(_mm512_and_si512(_mm512_srlv_epi32(word, shifts), _mm512_set1_epi32(3)), _mm512_set1_epi32(1));
+            _mm512_mul_ps(_mm512_cvtepi32_ps(code), d)
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        std::array::from_fn(|k| if k < 4 { fp16(&b[18 * k..18 * k + 2]) } else { 0.0 })
+    }
+
+    /// `chunk`'s vector V, its word's low 16 bits and its high 16.
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let word = _mm256_set1_epi32((p.add(18 * C + 2 + 4 * V) as *const i32).read_unaligned());
+        let d = _mm256_set1_ps(head[C]);
+        let part = |shifts: __m256i| {
+            let code = _mm256_sub_epi32(_mm256_and_si256(_mm256_srlv_epi32(word, shifts), _mm256_set1_epi32(3)), _mm256_set1_epi32(1));
+            _mm256_mul_ps(_mm256_cvtepi32_ps(code), d)
+        };
+        [part(_mm256_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14)), part(_mm256_setr_epi32(16, 18, 20, 22, 24, 26, 28, 30))]
+    }
+}
+
+/// Sixteen magnitudes, a byte each, times a factor, each negated where its bit of `signs` is set: the weights of
+/// the IQ packings whose grids hold magnitudes, as ggml's product of the factor, the magnitude and -1 or 1.
+#[inline(always)]
+unsafe fn with_signs16(magnitudes: __m128i, factor: f32, signs: u16) -> __m512 {
+    let x = _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(magnitudes)), _mm512_set1_ps(factor));
+    _mm512_castsi512_ps(_mm512_mask_xor_epi32(_mm512_castps_si512(x), signs, _mm512_castps_si512(x), _mm512_set1_epi32(i32::MIN)))
+}
+
+/// `with_signs16` on the AVX2 path, eight weights at a time: a byte of signs spread over its eight weights by a test
+/// of each one's bit.
+#[inline(always)]
+unsafe fn with_signs8(magnitudes: __m128i, factor: f32, signs: u16) -> [__m256; 2] {
+    let (factor, bits) = (_mm256_set1_ps(factor), _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128));
+    let part = |q: __m128i, signs: i32| {
+        let x = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(q)), factor);
+        let set = _mm256_cmpeq_epi32(_mm256_and_si256(_mm256_set1_epi32(signs), bits), bits);
+        _mm256_xor_ps(x, _mm256_castsi256_ps(_mm256_and_si256(set, _mm256_set1_epi32(i32::MIN))))
+    };
+    [part(magnitudes, signs as i32 & 255), part(_mm_unpackhi_epi64(magnitudes, magnitudes), signs as i32 >> 8)]
+}
+
+/// The eight signs of two 7-bit indices, the low 14 bits of `seven`, a bit a weight (ggml's ksigns_iq2xs: the
+/// index and, as its eighth bit, what makes the count of its bits even).
+#[inline(always)]
+fn ksigns16(seven: u32) -> u16 {
+    KSIGNS_IQ2XS[(seven & 127) as usize] as u16 | (KSIGNS_IQ2XS[(seven >> 7 & 127) as usize] as u16) << 8
+}
+
+/// A sub-block's 4-bit scale of IQ3_S, sub-block `s` of 32 weights (0 to 7), as its factor 1 + 2 scale.
+fn iq3s_scale(b: &[u8], s: usize) -> f32 {
+    (1 + 2 * ((b[106 + s / 2] >> (4 * (s % 2))) & 0xf)) as f32
+}
+
+/// The grid's entries of four codes of IQ3_S, the codes of weights 16 `v` on of sub-block `s` (v 0 or 1): each
+/// code its byte of qs and, as its ninth bit, its bit of the sub-block's byte of qh. Sixteen magnitudes, a byte
+/// each, in their order. Safety: p points to a block of IQ3_S.
+#[inline(always)]
+unsafe fn iq3s_codes(p: *const u8, s: usize, v: usize) -> __m128i {
+    let (qs, qh) = (p.add(2 + 8 * s + 4 * v), *p.add(66 + s) as usize >> (4 * v));
+    let grid: [u32; 4] = std::array::from_fn(|g| IQ3S_GRID[*qs.add(g) as usize | (qh >> g & 1) << 8]);
+    _mm_loadu_si128(grid.as_ptr() as *const __m128i)
+}
+
+impl Decode for S3 {
+    const BYTES: usize = 110;
+    /// d * (1 + 2 scale) of the eight sub-blocks of 32 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[0..2]);
+        let (qs, qh, signs) = (&b[2..66], &b[66..74], &b[74..106]);
+        for s in 0..8 {
+            let db = d * iq3s_scale(b, s);
+            for g in 0..8 {
+                let grid = IQ3S_GRID[qs[8 * s + g] as usize | (qh[s] as usize >> g & 1) << 8].to_le_bytes();
+                let sign = signs[4 * s + g / 2] >> (4 * (g % 2));
+                for j in 0..4 {
+                    y[32 * s + 4 * g + j] = db * grid[j] as f32 * if sign >> j & 1 != 0 { -1.0 } else { 1.0 };
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Chunk C is sub-blocks 2C and 2C + 1, vector V weights 16 (V % 2) on of sub-block 2C + V / 2: four codes'
+    /// magnitudes out of the grid, times the sub-block's factor (exact), then each weight's sign from its bit
+    /// of the vector's two bytes of signs: the value `block`'s product with -1 or 1 has.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let (s, half) = (2 * C + v / 2, v % 2);
+            with_signs16(iq3s_codes(p, s, half), head[s], (p.add(74 + 4 * s + 2 * half) as *const u16).read_unaligned())
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|s| if s < 8 { d * iq3s_scale(b, s) } else { 0.0 })
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let (s, half) = (2 * C + V / 2, V % 2);
+        with_signs8(iq3s_codes(p, s, half), head[s], (p.add(74 + 4 * s + 2 * half) as *const u16).read_unaligned())
+    }
+}
+
+/// A sub-block's word of IQ3_XXS's signs and scale, or of IQ2_XXS's (its second word): four 7-bit indices of
+/// signs, a pair of codes' each, then the 4-bit scale.
+#[inline(always)]
+fn word(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+impl Decode for Xxs3 {
+    const BYTES: usize = 98;
+    /// d * (0.5 + scale) * 0.5 of the eight sub-blocks of 32 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[0..2]);
+        let qs = &b[2..66];
+        for s in 0..8 {
+            let aux = word(b, 66 + 4 * s);
+            let db = d * (0.5 + (aux >> 28) as f32) * 0.5;
+            for g in 0..8 {
+                let grid = IQ3XXS_GRID[qs[8 * s + g] as usize].to_le_bytes();
+                let sign = KSIGNS_IQ2XS[(aux >> (7 * (g / 2)) & 127) as usize] >> (4 * (g % 2));
+                for j in 0..4 {
+                    y[32 * s + 4 * g + j] = db * grid[j] as f32 * if sign >> j & 1 != 0 { -1.0 } else { 1.0 };
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// IQ3_S's chunk with this packing's grid, a code a byte, and its signs out of the sub-block's word: vector V's
+    /// two indices of seven bits are 14 (V % 2) bits up.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let (s, half) = (2 * C + v / 2, v % 2);
+            let q = p.add(2 + 8 * s + 4 * half);
+            let grid: [u32; 4] = std::array::from_fn(|g| IQ3XXS_GRID[*q.add(g) as usize]);
+            let signs = ksigns16((p.add(66 + 4 * s) as *const u32).read_unaligned() >> (14 * half));
+            with_signs16(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[s], signs)
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|s| if s < 8 { d * (0.5 + (word(b, 66 + 4 * s) >> 28) as f32) * 0.5 } else { 0.0 })
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let (s, half) = (2 * C + V / 2, V % 2);
+        let q = p.add(2 + 8 * s + 4 * half);
+        let grid: [u32; 4] = std::array::from_fn(|g| IQ3XXS_GRID[*q.add(g) as usize]);
+        let signs = ksigns16((p.add(66 + 4 * s) as *const u32).read_unaligned() >> (14 * half));
+        with_signs8(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[s], signs)
+    }
+}
+
+impl Decode for Xxs2 {
+    const BYTES: usize = 66;
+    /// d * (0.5 + scale) * 0.25 of the eight sub-blocks of 32 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[0..2]);
+        for s in 0..8 {
+            let (codes, aux) = (&b[2 + 8 * s..6 + 8 * s], word(b, 6 + 8 * s));
+            let db = d * (0.5 + (aux >> 28) as f32) * 0.25;
+            for l in 0..4 {
+                let grid = IQ2XXS_GRID[codes[l] as usize].to_le_bytes();
+                let sign = KSIGNS_IQ2XS[(aux >> (7 * l) & 127) as usize];
+                for j in 0..8 {
+                    y[32 * s + 8 * l + j] = db * grid[j] as f32 * if sign >> j & 1 != 0 { -1.0 } else { 1.0 };
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Vector V of chunk C is two codes of eight weights of sub-block 2C + V / 2: bytes 2 (V % 2) and the next
+    /// of its first word, each an entry of the grid of eight magnitudes; their signs as IQ3_XXS's.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let (s, half) = (2 * C + v / 2, v % 2);
+            let q = p.add(2 + 8 * s + 2 * half);
+            let grid = [IQ2XXS_GRID[*q as usize], IQ2XXS_GRID[*q.add(1) as usize]];
+            let signs = ksigns16((p.add(6 + 8 * s) as *const u32).read_unaligned() >> (14 * half));
+            with_signs16(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[s], signs)
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|s| if s < 8 { d * (0.5 + (word(b, 6 + 8 * s) >> 28) as f32) * 0.25 } else { 0.0 })
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let (s, half) = (2 * C + V / 2, V % 2);
+        let q = p.add(2 + 8 * s + 2 * half);
+        let grid = [IQ2XXS_GRID[*q as usize], IQ2XXS_GRID[*q.add(1) as usize]];
+        let signs = ksigns16((p.add(6 + 8 * s) as *const u32).read_unaligned() >> (14 * half));
+        with_signs8(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[s], signs)
+    }
+}
+
+/// The 4-bit scale of run `g` of 16 weights (0 to 15) of IQ2_XS's and IQ2_S's eight bytes of scales at `at`, as its
+/// factor 0.5 + scale.
+fn iq2_scale(b: &[u8], at: usize, g: usize) -> f32 {
+    0.5 + ((b[at + g / 2] >> (4 * (g % 2))) & 0xf) as f32
+}
+
+impl Decode for Xs2 {
+    const BYTES: usize = 74;
+    /// d * (0.5 + scale) * 0.25 of the sixteen runs of 16 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[0..2]);
+        for l in 0..32 {
+            let q = u16::from_le_bytes([b[2 + 2 * l], b[3 + 2 * l]]);
+            let db = d * iq2_scale(b, 66, l / 2) * 0.25;
+            let grid = IQ2XS_GRID[(q & 511) as usize].to_le_bytes();
+            let sign = KSIGNS_IQ2XS[(q >> 9) as usize];
+            for j in 0..8 {
+                y[8 * l + j] = db * grid[j] as f32 * if sign >> j & 1 != 0 { -1.0 } else { 1.0 };
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Vector V of chunk C is run 4C + V of 16 weights: two 16-bit words, each a code of nine bits into the
+    /// grid of eight magnitudes and, above it, the 7-bit index of its eight signs.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let g = 4 * C + v;
+            let q = (p.add(2 + 4 * g) as *const [u16; 2]).read_unaligned();
+            let grid = [IQ2XS_GRID[(q[0] & 511) as usize], IQ2XS_GRID[(q[1] & 511) as usize]];
+            let signs = KSIGNS_IQ2XS[(q[0] >> 9) as usize] as u16 | (KSIGNS_IQ2XS[(q[1] >> 9) as usize] as u16) << 8;
+            with_signs16(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[g], signs)
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|g| d * iq2_scale(b, 66, g) * 0.25)
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let g = 4 * C + V;
+        let q = (p.add(2 + 4 * g) as *const [u16; 2]).read_unaligned();
+        let grid = [IQ2XS_GRID[(q[0] & 511) as usize], IQ2XS_GRID[(q[1] & 511) as usize]];
+        let signs = KSIGNS_IQ2XS[(q[0] >> 9) as usize] as u16 | (KSIGNS_IQ2XS[(q[1] >> 9) as usize] as u16) << 8;
+        with_signs8(_mm_loadu_si128(grid.as_ptr() as *const __m128i), head[g], signs)
+    }
+}
+
+/// The grid's entries of the two codes of run `g` of 16 weights of IQ2_S: each code its byte of qs and, as its
+/// bits 8 and 9, its two bits of the sub-block's byte of qh. Safety: p points to a block of IQ2_S.
+#[inline(always)]
+unsafe fn iq2s_codes(p: *const u8, g: usize) -> __m128i {
+    let (q, qh) = (p.add(2 + 2 * g), *p.add(66 + g / 2) as usize >> (4 * (g % 2)));
+    let grid = [IQ2S_GRID[*q as usize | (qh & 3) << 8], IQ2S_GRID[*q.add(1) as usize | (qh >> 2 & 3) << 8]];
+    _mm_loadu_si128(grid.as_ptr() as *const __m128i)
+}
+
+impl Decode for S2 {
+    const BYTES: usize = 82;
+    /// d * (0.5 + scale) * 0.25 of the sixteen runs of 16 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let d = fp16(&b[0..2]);
+        for l in 0..32 {
+            let code = b[2 + l] as usize | (b[66 + l / 4] as usize >> (2 * (l % 4)) & 3) << 8;
+            let db = d * iq2_scale(b, 74, l / 2) * 0.25;
+            let (grid, sign) = (IQ2S_GRID[code].to_le_bytes(), b[34 + l]);
+            for j in 0..8 {
+                y[8 * l + j] = db * grid[j] as f32 * if sign >> j & 1 != 0 { -1.0 } else { 1.0 };
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Vector V of chunk C is run 4C + V of 16 weights: two codes of ten bits, and a byte of signs each.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let g = 4 * C + v;
+            with_signs16(iq2s_codes(p, g), head[g], (p.add(34 + 2 * g) as *const u16).read_unaligned())
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|g| d * iq2_scale(b, 74, g) * 0.25)
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let g = 4 * C + V;
+        with_signs8(iq2s_codes(p, g), head[g], (p.add(34 + 2 * g) as *const u16).read_unaligned())
+    }
+}
+
+/// Sixteen values of IQ1_S's grid (-1, 0 or 1, a signed byte each), each with its delta, times a factor: ggml's
+/// dl * (grid + delta), the sum and the product both exact.
+#[inline(always)]
+unsafe fn with_delta16(values: __m128i, dl: f32, delta: __m512) -> __m512 {
+    _mm512_mul_ps(_mm512_set1_ps(dl), _mm512_add_ps(_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(values)), delta))
+}
+
+/// `with_delta16` on the AVX2 path: the first eight values with the delta `first`, the last eight with `last`.
+#[inline(always)]
+unsafe fn with_delta8(values: __m128i, dl: f32, first: f32, last: f32) -> [__m256; 2] {
+    let part = |q: __m128i, delta: f32| _mm256_mul_ps(_mm256_set1_ps(dl), _mm256_add_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q)), _mm256_set1_ps(delta)));
+    [part(values, first), part(_mm_unpackhi_epi64(values, values), last)]
+}
+
+/// IQ1_S's delta of a sub-block from the top bit of its word of qh, or IQ1_M's of a code from bit 3 of its nibble.
+#[inline(always)]
+fn iq1_delta(minus: bool) -> f32 {
+    if minus { -IQ1S_DELTA } else { IQ1S_DELTA }
+}
+
+/// The grid's entries of the two codes of run `g` of 16 weights of IQ1_S: each code its byte of qs and, as its
+/// bits 8 to 10, its three bits of the sub-block's word of qh. Safety: p points to a block of IQ1_S.
+#[inline(always)]
+unsafe fn iq1s_codes(p: *const u8, g: usize) -> __m128i {
+    let (q, qh) = (p.add(2 + 2 * g), (p.add(34 + 2 * (g / 2)) as *const u16).read_unaligned() as usize >> (6 * (g % 2)));
+    let grid = [IQ1S_GRID[*q as usize | (qh & 7) << 8], IQ1S_GRID[*q.add(1) as usize | (qh >> 3 & 7) << 8]];
+    _mm_loadu_si128(grid.as_ptr() as *const __m128i)
+}
+
+impl Decode for S1 {
+    const BYTES: usize = 50;
+    /// d * (2 scale + 1) of the eight sub-blocks of 32 weights, then their eight deltas.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let head = Self::factors(b);
+        for l in 0..32 {
+            let qh = u16::from_le_bytes([b[34 + 2 * (l / 4)], b[35 + 2 * (l / 4)]]);
+            let grid = IQ1S_GRID[b[2 + l] as usize | (qh as usize >> (3 * (l % 4)) & 7) << 8].to_le_bytes();
+            for j in 0..8 {
+                y[8 * l + j] = head[l / 4] * (grid[j] as i8 as f32 + head[8 + l / 4]);
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Vector V of chunk C is run 4C + V of 16 weights, two codes of eleven bits into the grid of eight values.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let s = 2 * C + v / 2;
+            with_delta16(iq1s_codes(p, 4 * C + v), head[s], _mm512_set1_ps(head[8 + s]))
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = fp16(&b[0..2]);
+        std::array::from_fn(|i| {
+            let qh = u16::from_le_bytes([b[34 + 2 * (i % 8)], b[35 + 2 * (i % 8)]]);
+            if i < 8 { d * (2 * ((qh >> 12) & 7) + 1) as f32 } else { iq1_delta(qh & 0x8000 != 0) }
+        })
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let s = 2 * C + V / 2;
+        with_delta8(iq1s_codes(p, 4 * C + V), head[s], head[8 + s], head[8 + s])
+    }
+}
+
+/// IQ1_M's d: an fp16 whose four nibbles are the top four bits of the block's four 16-bit words of scales.
+fn iq1m_d(b: &[u8]) -> f32 {
+    let sc = |k: usize| u16::from_le_bytes([b[48 + 2 * k], b[49 + 2 * k]]);
+    half((sc(0) >> 12) | ((sc(1) >> 8) & 0x00f0) | ((sc(2) >> 4) & 0x0f00) | (sc(3) & 0xf000))
+}
+
+/// The grid's entries of the two codes of run `g` of 16 weights of IQ1_M, and the two codes' deltas: each code its
+/// byte of qs and, as its bits 8 to 10, the low three bits of its nibble of the run's byte of qh, whose fourth bit
+/// is the sign of the code's delta. Safety: p points to a block of IQ1_M.
+#[inline(always)]
+unsafe fn iq1m_codes(p: *const u8, g: usize) -> (__m128i, [f32; 2]) {
+    let (q, qh) = (p.add(2 * g), *p.add(32 + g) as usize);
+    let grid = [IQ1S_GRID[*q as usize | (qh & 7) << 8], IQ1S_GRID[*q.add(1) as usize | (qh >> 4 & 7) << 8]];
+    (_mm_loadu_si128(grid.as_ptr() as *const __m128i), [iq1_delta(qh & 0x08 != 0), iq1_delta(qh & 0x80 != 0)])
+}
+
+impl Decode for M1 {
+    const BYTES: usize = 56;
+    /// d * (2 scale + 1) of the sixteen runs of 16 weights.
+    type Head = [f32; 16];
+
+    fn block(b: &[u8], y: &mut [f32; 256]) {
+        let head = Self::factors(b);
+        for l in 0..32 {
+            let nibble = (b[32 + l / 2] >> (4 * (l % 2))) & 0xf;
+            let grid = IQ1S_GRID[b[l] as usize | (nibble as usize & 7) << 8].to_le_bytes();
+            for j in 0..8 {
+                y[8 * l + j] = head[l / 2] * (grid[j] as i8 as f32 + iq1_delta(nibble & 8 != 0));
+            }
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn head(p: *const u8) -> [f32; 16] {
+        Self::factors(std::slice::from_raw_parts(p, Self::BYTES))
+    }
+
+    /// Vector V of chunk C is run 4C + V of 16 weights: IQ1_S's, each of its two codes with a delta of its own.
+    #[inline(always)]
+    unsafe fn chunk<const C: usize>(p: *const u8, head: &[f32; 16]) -> [__m512; 4] {
+        let weights = |v: usize| {
+            let g = 4 * C + v;
+            let (values, delta) = iq1m_codes(p, g);
+            with_delta16(values, head[g], _mm512_mask_blend_ps(0xff00, _mm512_set1_ps(delta[0]), _mm512_set1_ps(delta[1])))
+        };
+        [weights(0), weights(1), weights(2), weights(3)]
+    }
+
+    /// Run g's 3-bit scale: bits 6 (s % 2) + 3 (g % 2) on of word s / 2 of the scales, s = g / 2 its sub-block.
+    fn factors(b: &[u8]) -> [f32; 16] {
+        let d = iq1m_d(b);
+        std::array::from_fn(|g| {
+            let s = g / 2;
+            let sc = u16::from_le_bytes([b[48 + 2 * (s / 2)], b[49 + 2 * (s / 2)]]);
+            d * (2 * ((sc >> (6 * (s % 2) + 3 * (g % 2))) & 7) + 1) as f32
+        })
+    }
+
+    #[inline(always)]
+    unsafe fn eight<const C: usize, const V: usize>(p: *const u8, head: &[f32; 16]) -> [__m256; 2] {
+        let g = 4 * C + V;
+        let (values, delta) = iq1m_codes(p, g);
+        with_delta8(values, head[g], delta[0], delta[1])
+    }
+}
+
+/// The first 8 of 16 codes as bytes, d * code - m each by a fused multiply-subtract (Q2_K's, Q4_K's
+/// and Q5_K's weights on the AVX2 path).
 #[inline(always)]
 unsafe fn less_min(codes: __m128i, d: __m256, m: __m256) -> __m256 {
     _mm256_fmsub_ps(d, _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(codes)), m)
@@ -640,7 +1454,7 @@ fn plain<K: Decode>(w: &[u8], x: &[f32], y: &mut [f32]) {
 /// Chunk C of a block of each of R rows into each vector's 16 partial sums of that row, in order;
 /// each piece of a vector loaded once for the R rows.
 #[inline(always)]
-unsafe fn add<K: Decode, const C: usize, const G: usize, const R: usize>(acc: &mut [[__m512; G]; R], p: &[*const u8; R], head: &[[f32; 16]; R], x: &[*const f32; G], at: usize) {
+unsafe fn add<K: Decode, const C: usize, const G: usize, const R: usize>(acc: &mut [[__m512; G]; R], p: &[*const u8; R], head: &[K::Head; R], x: &[*const f32; G], at: usize) {
     let mut w = [[_mm512_setzero_ps(); 4]; R];
     for k in 0..R {
         w[k] = K::chunk::<C>(p[k], &head[k]);
@@ -676,7 +1490,7 @@ unsafe fn rows<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f32]
                     _mm_prefetch::<_MM_HINT_T0>(next.wrapping_add(b * R * K::BYTES + line) as *const i8);
                 }
             }
-            let (mut p, mut head) = ([std::ptr::null(); R], [[0f32; 16]; R]);
+            let (mut p, mut head) = ([std::ptr::null(); R], [K::Head::default(); R]);
             for k in 0..R {
                 p[k] = w.as_ptr().add((r + k) * row + b * K::BYTES);
                 head[k] = K::head(p[k]);
@@ -706,7 +1520,7 @@ unsafe fn by<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f32]],
 /// The AVX2 path's `add`: `chunk`'s vector V of a block of each of R rows into each vector's 16
 /// partial sums of that row, held as two vectors of 8 (partial sums 0 to 7, and 8 to 15).
 #[inline(always)]
-unsafe fn add8<K: Decode, const C: usize, const V: usize, const G: usize, const R: usize>(acc: &mut [[[__m256; 2]; G]; R], p: &[*const u8; R], head: &[[f32; 16]; R], x: &[*const f32; G], at: usize) {
+unsafe fn add8<K: Decode, const C: usize, const V: usize, const G: usize, const R: usize>(acc: &mut [[[__m256; 2]; G]; R], p: &[*const u8; R], head: &[K::Head; R], x: &[*const f32; G], at: usize) {
     let mut w = [[_mm256_setzero_ps(); 2]; R];
     for k in 0..R {
         w[k] = K::eight::<C, V>(p[k], &head[k]);
@@ -723,7 +1537,7 @@ unsafe fn add8<K: Decode, const C: usize, const V: usize, const G: usize, const 
 
 /// `add8` for the four vectors of chunk C.
 #[inline(always)]
-unsafe fn chunk8<K: Decode, const C: usize, const G: usize, const R: usize>(acc: &mut [[[__m256; 2]; G]; R], p: &[*const u8; R], head: &[[f32; 16]; R], x: &[*const f32; G], at: usize) {
+unsafe fn chunk8<K: Decode, const C: usize, const G: usize, const R: usize>(acc: &mut [[[__m256; 2]; G]; R], p: &[*const u8; R], head: &[K::Head; R], x: &[*const f32; G], at: usize) {
     add8::<K, C, 0, G, R>(acc, p, head, x, at);
     add8::<K, C, 1, G, R>(acc, p, head, x, at);
     add8::<K, C, 2, G, R>(acc, p, head, x, at);
@@ -756,7 +1570,7 @@ unsafe fn rows8<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f32
                     _mm_prefetch::<_MM_HINT_T0>(next.wrapping_add(b * R * K::BYTES + line) as *const i8);
                 }
             }
-            let (mut p, mut head) = ([std::ptr::null(); R], [[0f32; 16]; R]);
+            let (mut p, mut head) = ([std::ptr::null(); R], [K::Head::default(); R]);
             for k in 0..R {
                 let at = (r + k) * row + b * K::BYTES;
                 p[k] = w.as_ptr().add(at);
@@ -823,7 +1637,7 @@ macro_rules! by_vectors {
 unsafe fn span<K: Decode, const G: usize, const R: usize>(acc: &mut [[__m512; G]], w: *const u8, row: usize, r: usize, blocks: std::ops::Range<usize>, ahead: usize, x: &[*const f32; G]) {
     let mut a: [[__m512; G]; R] = std::array::from_fn(|k| acc[k]);
     for b in blocks {
-        let (mut p, mut head) = ([std::ptr::null(); R], [[0f32; 16]; R]);
+        let (mut p, mut head) = ([std::ptr::null(); R], [K::Head::default(); R]);
         for k in 0..R {
             p[k] = w.add((r + k) * row + b * K::BYTES);
             for line in (0..K::BYTES).step_by(64) {
@@ -912,7 +1726,7 @@ unsafe fn tiled<K: Decode, const G: usize, const R: usize>(w: &[u8], xs: &[&[f32
 unsafe fn span8<K: Decode, const G: usize, const R: usize>(acc: &mut [[[__m256; 2]; G]], w: &[u8], row: usize, r: usize, blocks: std::ops::Range<usize>, ahead: usize, x: &[*const f32; G]) {
     let mut a: [[[__m256; 2]; G]; R] = std::array::from_fn(|k| acc[k]);
     for b in blocks {
-        let (mut p, mut head) = ([std::ptr::null(); R], [[0f32; 16]; R]);
+        let (mut p, mut head) = ([std::ptr::null(); R], [K::Head::default(); R]);
         for k in 0..R {
             let at = (r + k) * row + b * K::BYTES;
             p[k] = w.as_ptr().add(at);
@@ -1234,12 +2048,7 @@ pub(crate) mod tests {
 
     /// `gemv_many` on a path.
     fn many_on(kq: Kq, path: Simd, w: &[u8], xs: &[&[f32]], ys: &mut [&mut [f32]]) {
-        match kq {
-            Q4k => on::<Four>(path, w, xs, ys),
-            Q5k => on::<Five>(path, w, xs, ys),
-            Q6k => on::<Six>(path, w, xs, ys),
-            Iq4xs => on::<Xs>(path, w, xs, ys),
-        }
+        by_kind!(kq, K => on::<K>(path, w, xs, ys))
     }
 
     pub(crate) fn random(seed: u64) -> impl FnMut() -> u64 {
@@ -1267,7 +2076,8 @@ pub(crate) mod tests {
     /// `blocks` random blocks of `kq` as a file holds them: random codes, scales and minimums,
     /// with the edge cases mixed in (scale_bits; Q4_K's and Q5_K's 6-bit scales and minimums of 0
     /// and 63, a block with every scale zero; Q6_K's scales of -128, 0 and 127; IQ4_XS's scales of
-    /// 0 and 63, a factor of -32 and of 31).
+    /// 0 and 63, a factor of -32 and of 31; Q2_K's scales and minimums all 0 and all 15; Q3_K's
+    /// scales all 0 and all 63, its codes all -4 and all 3; Q2_0's codes all of one value).
     pub(crate) fn random_blocks(kq: Kq, blocks: usize, seed: u64) -> Vec<u8> {
         let mut next = random(seed);
         let mut w: Vec<u8> = (0..blocks * kq.block_bytes()).map(|_| next() as u8).collect();
@@ -1298,6 +2108,84 @@ pub(crate) mod tests {
                         3 => b[2..8].fill(0),    // every sub-block's factor d * -32
                         5 => b[2..8].fill(0xff), // d * 31
                         _ => {}
+                    }
+                }
+                Q2k => {
+                    let (d, dmin) = (scale_bits(&mut next, i), scale_bits(&mut next, i + 7));
+                    b[80..82].copy_from_slice(&d.to_le_bytes());
+                    b[82..84].copy_from_slice(&dmin.to_le_bytes());
+                    match i % 11 {
+                        3 => b[0..16].fill(0),
+                        5 => b[0..16].fill(0xff),
+                        _ => {}
+                    }
+                }
+                Q3k => {
+                    b[108..110].copy_from_slice(&scale_bits(&mut next, i).to_le_bytes());
+                    match i % 11 {
+                        3 => b[96..108].fill(0),    // every sub-block's factor d * -32
+                        5 => b[96..108].fill(0xff), // d * 31
+                        7 => b[0..96].fill(0),      // every code -4
+                        9 => b[0..96].fill(0xff),   // every code 3
+                        _ => {}
+                    }
+                }
+                Iq3xxs | Iq2xxs => {
+                    // The scales are the top four bits of each sub-block's last word: all 0 and all 15 among them.
+                    b[0..2].copy_from_slice(&scale_bits(&mut next, i).to_le_bytes());
+                    let last = if kq == Iq3xxs { 69 } else { 9 };
+                    let step = if kq == Iq3xxs { 4 } else { 8 };
+                    match i % 11 {
+                        3 => (0..8).for_each(|s| b[last + step * s] &= 0x0f),
+                        5 => (0..8).for_each(|s| b[last + step * s] |= 0xf0),
+                        _ => {}
+                    }
+                }
+                Iq2xs | Iq2s | Iq1s => {
+                    // Their d; every 11th block's scales all 0, and every 11th's all ones (IQ1_S's word of a
+                    // sub-block: the largest scale and a negative delta).
+                    b[0..2].copy_from_slice(&scale_bits(&mut next, i).to_le_bytes());
+                    let scales = match kq {
+                        Iq2xs => 66..74,
+                        Iq2s => 74..82,
+                        _ => 34..50,
+                    };
+                    match i % 11 {
+                        3 if kq == Iq1s => (0..8).for_each(|s| b[35 + 2 * s] &= 0x0f),
+                        3 => b[scales].fill(0),
+                        5 if kq == Iq1s => (0..8).for_each(|s| b[35 + 2 * s] |= 0xf0),
+                        5 => b[scales].fill(0xff),
+                        _ => {}
+                    }
+                }
+                Iq1m => {
+                    // Its d's four nibbles are the top four bits of the four words of scales.
+                    let d = scale_bits(&mut next, i);
+                    for k in 0..4 {
+                        b[49 + 2 * k] = (b[49 + 2 * k] & 0x0f) | (((d >> (4 * k)) & 0xf) as u8) << 4;
+                    }
+                    match i % 11 {
+                        3 => (0..4).for_each(|k| (b[48 + 2 * k], b[49 + 2 * k]) = (0, b[49 + 2 * k] & 0xf0)),
+                        5 => (0..4).for_each(|k| (b[48 + 2 * k], b[49 + 2 * k]) = (0xff, b[49 + 2 * k] | 0x0f)),
+                        _ => {}
+                    }
+                }
+                Iq3s => {
+                    b[0..2].copy_from_slice(&scale_bits(&mut next, i).to_le_bytes());
+                    match i % 11 {
+                        3 => b[106..110].fill(0),    // every sub-block's factor d
+                        5 => b[106..110].fill(0xff), // 31 d
+                        7 => b[74..106].fill(0xff),  // every weight negated
+                        9 => b[66..74].fill(0xff),   // every code in the grid's upper half
+                        _ => {}
+                    }
+                }
+                Q20 => {
+                    for k in 0..4 {
+                        b[18 * k..18 * k + 2].copy_from_slice(&scale_bits(&mut next, 4 * i + k).to_le_bytes());
+                        if (4 * i + k) % 13 < 4 {
+                            b[18 * k + 2..18 * k + 18].fill([0x00, 0x55, 0xaa, 0xff][(4 * i + k) % 13]); // every code -1, 0, 1 or 2
+                        }
                     }
                 }
             }
@@ -1382,6 +2270,180 @@ pub(crate) mod tests {
         for j in 0..256 {
             assert_eq!(y[j], 0.25 * ((j / 16) as f32 - 8.0) * ((j % 64) as f32 - 32.0), "Q6_K weight {j}");
         }
+        // Q2_K: d = 0.5 (0x3800), dmin = 0.25 (0x3400); sub-block g's scale g and minimum 15 - g.
+        // Weight j's code: (j + j / 16) % 4, written where the layout puts weight j: half j / 128,
+        // byte j % 32 of its 32, bits 2 (j % 128 / 32) and the next.
+        let code2 = |j: usize| ((j + j / 16) % 4) as u8;
+        let mut b = vec![0u8; 84];
+        for g in 0..16 {
+            b[g] = g as u8 | ((15 - g) as u8) << 4;
+        }
+        for j in 0..256 {
+            b[16 + 32 * (j / 128) + j % 32] |= code2(j) << (2 * (j % 128 / 32));
+        }
+        b[80..84].copy_from_slice(&[0x00, 0x38, 0x00, 0x34]);
+        Q2k.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let g = j / 16;
+            assert_eq!(y[j], 0.5 * g as f32 * code2(j) as f32 - 0.25 * (15 - g) as f32, "Q2_K weight {j}");
+        }
+        // Q3_K: d = 0.25; sub-block g's 6-bit scale 4g + 1 (factor 0.25 (4g - 31)). Weight j's code
+        // (j + j / 16) % 8 - 4: its low two bits where Q2_K's are (the code bytes begin at byte
+        // 32), its third bit at bit 4 (j / 128) + j % 128 / 32 of hmask[j % 32].
+        let code3 = |j: usize| ((j + j / 16) % 8) as u8;
+        let mut b = vec![0u8; 110];
+        for j in 0..256 {
+            let (n, q, l) = (j / 128, j % 128 / 32, j % 32);
+            b[32 + 32 * n + l] |= (code3(j) & 3) << (2 * q);
+            b[l] |= (code3(j) >> 2) << (4 * n + q);
+        }
+        for g in 0..16 {
+            let scale = (4 * g + 1) as u8;
+            match g < 8 {
+                true => b[96 + g] |= scale & 15,
+                false => b[96 + g - 8] |= (scale & 15) << 4,
+            }
+            b[104 + g % 4] |= (scale >> 4) << (2 * (g / 4));
+        }
+        b[108..110].copy_from_slice(&0x3400u16.to_le_bytes());
+        Q3k.dequantize(&b, &mut y);
+        for j in 0..256 {
+            assert_eq!(y[j], 0.25 * (4 * (j / 16) as i32 - 31) as f32 * (code3(j) as i32 - 4) as f32, "Q3_K weight {j}");
+        }
+        // Q2_0: block k's d is 2^(k - 2); weight j of a block has the code (j + j / 4) % 4.
+        let mut b = vec![0u8; 72];
+        for k in 0..4 {
+            b[18 * k..18 * k + 2].copy_from_slice(&[0x3400u16, 0x3800, 0x3c00, 0x4000][k].to_le_bytes());
+            for j in 0..64 {
+                b[18 * k + 2 + j / 4] |= (((j + j / 4) % 4) as u8) << (2 * (j % 4));
+            }
+        }
+        Q20.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let (k, l) = (j / 64, j % 64);
+            assert_eq!(y[j], ((l + l / 4) % 4) as f32 * [0.25, 0.5, 1.0, 2.0][k] - [0.25, 0.5, 1.0, 2.0][k], "Q2_0 weight {j}");
+        }
+        // IQ3_S: d = 0.5; sub-block s's scale 2s + 1 (factor 0.5 (4s + 3)); the code of group g of four weights
+        // (0 to 63) is 9 g + 5 (mod 512), its ninth bit in qh; weight j is negative where j % 3 is 0.
+        let code = |g: usize| (9 * g + 5) % 512;
+        let mut b = vec![0u8; 110];
+        b[0..2].copy_from_slice(&0x3800u16.to_le_bytes());
+        for g in 0..64 {
+            b[2 + g] = code(g) as u8;
+            b[66 + g / 8] |= ((code(g) >> 8) as u8) << (g % 8);
+        }
+        for j in (0..256).step_by(3) {
+            b[74 + j / 8] |= 1 << (j % 8);
+        }
+        for s in 0..8 {
+            b[106 + s / 2] |= ((2 * s + 1) as u8) << (4 * (s % 2));
+        }
+        Iq3s.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let magnitude = crate::kquant_grids::IQ3S_GRID[code(j / 4)].to_le_bytes()[j % 4] as f32;
+            assert_eq!(y[j], 0.5 * (4 * (j / 32) + 3) as f32 * magnitude * if j % 3 == 0 { -1.0 } else { 1.0 }, "IQ3_S weight {j}");
+        }
+        // The signs of a 7-bit index, as the packings below hold them: the index and the bit that makes its count even.
+        let signs = |seven: usize| seven | (seven.count_ones() as usize & 1) << 7;
+        assert!((0..128).all(|i| crate::kquant_grids::KSIGNS_IQ2XS[i] as usize == signs(i)));
+        // IQ3_XXS: d = 2; sub-block s's scale 15 - 2s (factor 2 (15.5 - 2s) / 2); the code of group g of four
+        // weights is 7 g + 3 (mod 256); pair p of groups (0 to 31) has the 7-bit index of signs 5 p + 1 (mod 128).
+        let (code, seven) = (|g: usize| (7 * g + 3) % 256, |p: usize| (5 * p + 1) % 128);
+        let mut b = vec![0u8; 98];
+        b[0..2].copy_from_slice(&0x4000u16.to_le_bytes());
+        for g in 0..64 {
+            b[2 + g] = code(g) as u8;
+        }
+        for s in 0..8 {
+            let word = (0..4).fold(((15 - 2 * s) as u32) << 28, |w, l| w | (seven(4 * s + l) as u32) << (7 * l));
+            b[66 + 4 * s..70 + 4 * s].copy_from_slice(&word.to_le_bytes());
+        }
+        Iq3xxs.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let magnitude = crate::kquant_grids::IQ3XXS_GRID[code(j / 4)].to_le_bytes()[j % 4] as f32;
+            let minus = signs(seven(j / 8)) >> (j % 8) & 1 != 0;
+            assert_eq!(y[j], (15.5 - 2.0 * (j / 32) as f32) * magnitude * if minus { -1.0 } else { 1.0 }, "IQ3_XXS weight {j}");
+        }
+        // IQ2_XXS: d = 2; sub-block s's scale s + 4 (factor 2 (s + 4.5) / 4); group l of eight weights (0 to 31)
+        // has the code 11 l + 2 (mod 256) and the index of signs 9 l + 7 (mod 128).
+        let (code, seven) = (|l: usize| (11 * l + 2) % 256, |l: usize| (9 * l + 7) % 128);
+        let mut b = vec![0u8; 66];
+        b[0..2].copy_from_slice(&0x4000u16.to_le_bytes());
+        for s in 0..8 {
+            let word = (0..4).fold(((s + 4) as u32) << 28, |w, l| w | (seven(4 * s + l) as u32) << (7 * l));
+            (0..4).for_each(|l| b[2 + 8 * s + l] = code(4 * s + l) as u8);
+            b[6 + 8 * s..10 + 8 * s].copy_from_slice(&word.to_le_bytes());
+        }
+        Iq2xxs.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let magnitude = crate::kquant_grids::IQ2XXS_GRID[code(j / 8)].to_le_bytes()[j % 8] as f32;
+            let minus = signs(seven(j / 8)) >> (j % 8) & 1 != 0;
+            assert_eq!(y[j], ((j / 32) as f32 + 4.5) / 2.0 * magnitude * if minus { -1.0 } else { 1.0 }, "IQ2_XXS weight {j}");
+        }
+        // IQ2_XS: d = 4; run g of 16 weights has the scale g (factor 4 (g + 0.5) / 4); group l of eight weights
+        // (0 to 31) has the code 37 l + 9 (mod 512) and the index of signs 3 l + 2 (mod 128).
+        let (code, seven) = (|l: usize| (37 * l + 9) % 512, |l: usize| (3 * l + 2) % 128);
+        let mut b = vec![0u8; 74];
+        b[0..2].copy_from_slice(&0x4400u16.to_le_bytes());
+        for l in 0..32 {
+            b[2 + 2 * l..4 + 2 * l].copy_from_slice(&((code(l) | seven(l) << 9) as u16).to_le_bytes());
+        }
+        (0..16).for_each(|g| b[66 + g / 2] |= (g as u8) << (4 * (g % 2)));
+        Iq2xs.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let magnitude = crate::kquant_grids::IQ2XS_GRID[code(j / 8)].to_le_bytes()[j % 8] as f32;
+            let minus = signs(seven(j / 8)) >> (j % 8) & 1 != 0;
+            assert_eq!(y[j], ((j / 16) as f32 + 0.5) * magnitude * if minus { -1.0 } else { 1.0 }, "IQ2_XS weight {j}");
+        }
+        // IQ2_S: d = 4; run g's scale 15 - g; group l's code 131 l + 7 (mod 1024), its bits 8 and 9 in qh; weight j
+        // is negative where j % 5 is 0.
+        let code = |l: usize| (131 * l + 7) % 1024;
+        let mut b = vec![0u8; 82];
+        b[0..2].copy_from_slice(&0x4400u16.to_le_bytes());
+        for l in 0..32 {
+            b[2 + l] = code(l) as u8;
+            b[66 + l / 4] |= ((code(l) >> 8) as u8) << (2 * (l % 4));
+        }
+        (0..256).step_by(5).for_each(|j| b[34 + j / 8] |= 1 << (j % 8));
+        (0..16).for_each(|g| b[74 + g / 2] |= ((15 - g) as u8) << (4 * (g % 2)));
+        Iq2s.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let magnitude = crate::kquant_grids::IQ2S_GRID[code(j / 8)].to_le_bytes()[j % 8] as f32;
+            assert_eq!(y[j], (15.5 - (j / 16) as f32) * magnitude * if j % 5 == 0 { -1.0 } else { 1.0 }, "IQ2_S weight {j}");
+        }
+        // IQ1_S: d = 2; sub-block s's scale 7 - s (factor 2 (15 - 2s)), its delta negative for odd s; group l's code
+        // 211 l + 30 (mod 2048), its bits 8 to 10 in the sub-block's word.
+        let code = |l: usize| (211 * l + 30) % 2048;
+        let mut b = vec![0u8; 50];
+        b[0..2].copy_from_slice(&0x4000u16.to_le_bytes());
+        for s in 0..8 {
+            let word = (0..4).fold(((7 - s) << 12 | (s % 2) << 15) as u16, |w, l| w | ((code(4 * s + l) >> 8) as u16) << (3 * l));
+            b[34 + 2 * s..36 + 2 * s].copy_from_slice(&word.to_le_bytes());
+            (0..4).for_each(|l| b[2 + 4 * s + l] = code(4 * s + l) as u8);
+        }
+        Iq1s.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let (s, value) = (j / 32, crate::kquant_grids::IQ1S_GRID[code(j / 8)].to_le_bytes()[j % 8] as i8 as f32);
+            assert_eq!(y[j], 2.0 * (15 - 2 * s) as f32 * (value + if s % 2 == 1 { -0.125 } else { 0.125 }), "IQ1_S weight {j}");
+        }
+        // IQ1_M: d = 0.5 (0x3800, a nibble in the top of each word of scales); run g's scale g % 8 (factor
+        // 0.5 (2 (g % 8) + 1)); group l's code 97 l + 1000 (mod 2048) and a negative delta where l % 3 is 0.
+        let code = |l: usize| (97 * l + 1000) % 2048;
+        let mut b = vec![0u8; 56];
+        for l in 0..32 {
+            b[l] = code(l) as u8;
+            b[32 + l / 2] |= ((code(l) >> 8) as u8 | if l % 3 == 0 { 8 } else { 0 }) << (4 * (l % 2));
+        }
+        for k in 0..4 {
+            let word = (0..4).fold(((0x3800u16 >> (4 * k)) & 0xf) << 12, |w, i| w | (((4 * k + i) % 8) as u16) << (3 * i));
+            b[48 + 2 * k..50 + 2 * k].copy_from_slice(&word.to_le_bytes());
+        }
+        Iq1m.dequantize(&b, &mut y);
+        for j in 0..256 {
+            let (g, l) = (j / 16, j / 8);
+            let value = crate::kquant_grids::IQ1S_GRID[code(l)].to_le_bytes()[j % 8] as i8 as f32;
+            assert_eq!(y[j], 0.5 * (2 * (g % 8) + 1) as f32 * (value + if l % 3 == 0 { -0.125 } else { 0.125 }), "IQ1_M weight {j}");
+        }
     }
 
     #[test]
@@ -1450,12 +2512,7 @@ pub(crate) mod tests {
 
     /// `tiled_on` on a path.
     fn tiled_on_kq(kq: Kq, path: Simd, w: &[u8], xs: &[&[f32]], ys: &mut [&mut [f32]], plan: Tiles) {
-        match kq {
-            Q4k => tiled_on::<Four>(path, w, xs, ys, plan),
-            Q5k => tiled_on::<Five>(path, w, xs, ys, plan),
-            Q6k => tiled_on::<Six>(path, w, xs, ys, plan),
-            Iq4xs => tiled_on::<Xs>(path, w, xs, ys, plan),
-        }
+        by_kind!(kq, K => tiled_on::<K>(path, w, xs, ys, plan))
     }
 
     /// The columns in tiles on each path, by plans whose groups divide neither the rows nor
@@ -1513,18 +2570,46 @@ pub(crate) mod tests {
     /// to the bit: a call, then a smaller one and a larger one with the same buffers (which keep
     /// the first call's plan), an expert of 11 inputs among them (a task's rows of its pairs in a
     /// Vec, where up to 8 are on the stack).
+    /// A matrix that ends with its last page and has no memory after it, as RAM keeps an expert of a file with a
+    /// packing under 4 bits (store.rs, `rooms`): no path of any packing reads past its last byte, with one input
+    /// or several, nor the plain path, nor a row's weights taken out. A read past it would end the test's process.
+    #[test]
+    fn no_path_reads_past_its_matrix() {
+        let (rows, cols) = (3, 2048);
+        let xs: Vec<Vec<f32>> = (0..9).map(|i| input(cols, 90 + i)).collect();
+        for kq in Kq::ALL {
+            let blocks = random_blocks(kq, rows * cols / 256, 77);
+            let w = crate::store::ending_its_page(blocks.len());
+            w.copy_from_slice(&blocks);
+            for path in paths() {
+                for count in [1, 2, 3, 5, 8, 9] {
+                    let mut ys = vec![vec![0f32; rows]; count];
+                    many_on(kq, path, w, &xs[..count].iter().map(|x| &x[..]).collect::<Vec<_>>(), &mut ys.iter_mut().map(|y| &mut y[..]).collect::<Vec<_>>());
+                }
+            }
+            let (mut y, mut out) = (vec![0f32; rows], vec![0f32; cols]);
+            kq.gemv_plain(w, &xs[0], &mut y);
+            kq.dequantize(&w[w.len() - kq.row_bytes(cols)..], &mut out);
+        }
+    }
+
     #[test]
     fn experts_compute_their_three_products() {
         let (cols, ff) = (512, 256);
         let x: Vec<f32> = (0..3).flat_map(|r| input(cols, 40 + r)).collect();
-        let kinds = [(Q4k, Q4k), (Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Iq4xs, Q4k), (Q4k, Q5k), (Q6k, Q6k)];
+        let kinds = [(Q4k, Q4k), (Q4k, Q6k), (Iq4xs, Q5k), (Q5k, Q6k), (Iq4xs, Q4k), (Q4k, Q5k), (Q6k, Q6k), (Q20, Q3k), (Q2k, Iq3s), (Iq3s, Q20), (Iq3xxs, Iq2xxs), (Iq2xxs, Iq3xxs), (Iq2xs, Iq2s), (Iq2s, Iq1s), (Iq1s, Iq1m), (Iq1m, Iq2xs)];
         let matrices: Vec<[(Vec<u8>, Kq); 3]> = kinds
             .iter()
             .enumerate()
             .map(|(e, &(gate, down))| [(random_blocks(gate, ff * cols / 256, 50 + 3 * e as u64), gate), (random_blocks(gate, ff * cols / 256, 51 + 3 * e as u64), gate), (random_blocks(down, cols * ff / 256, 52 + 3 * e as u64), down)])
             .collect();
         let eleven: Vec<usize> = (0..11).map(|i| (i * 2) % 3).collect();
-        let calls = [vec![vec![0, 2], vec![1], vec![2, 0, 1], vec![1, 2], vec![0], vec![2, 1, 0], vec![1, 0]], vec![vec![1], vec![], vec![0, 2]], vec![vec![2], eleven.clone(), vec![0, 1], eleven, vec![1, 0, 2], vec![2, 2], vec![0]]];
+        let calls = [
+            vec![vec![0, 2], vec![1], vec![2, 0, 1], vec![1, 2], vec![0], vec![2, 1, 0], vec![1, 0]],
+            vec![vec![1], vec![], vec![0, 2]],
+            vec![vec![2], eleven.clone(), vec![0, 1], eleven.clone(), vec![1, 0, 2], vec![2, 2], vec![0]],
+            vec![vec![], vec![1], vec![], vec![], vec![2], vec![], vec![0], vec![1, 0, 2], eleven, vec![2, 1], vec![0, 1], vec![2], vec![1, 2], vec![0], vec![2, 0], vec![1]],
+        ];
         let mut work = Many::default();
         for rows in &calls {
             let used: Vec<usize> = (0..rows.len()).filter(|&e| !rows[e].is_empty()).collect();

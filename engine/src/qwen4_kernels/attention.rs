@@ -251,6 +251,17 @@ pub fn attend_scores() -> String {
     [POS, &ATT_SCORES.replace("THE_SCORE_FUNCTIONS", ATT_SCORE)].concat()
 }
 
+/// What the kernels of shaped.rs take of ATT_SCORES: its constants, and ATT_SCORE's `place`.
+pub(super) fn score_parts() -> (&'static str, &'static str) {
+    const START: &str = "
+override HEADS: u32;
+override KV: u32;
+override BUDGET: u32;   // complete blocks of 4 the indexer keeps
+const D4 = 64u;   // a head's 256 dims, four at a time
+override MOST: u32 = 4u * BUDGET + 3u;   // positions a query reads at most";
+    (START, ATT_SCORE.split("// q of the head").next().expect("ATT_SCORE's place before its score"))
+}
+
 /// ATT_SCORES's workgroups in x for a run's position: enough for all a query reads at most.
 pub fn attend_groups(heads: usize, kv: usize, budget: usize) -> usize {
     (4 * budget + 3).div_ceil(64 / (heads / kv))

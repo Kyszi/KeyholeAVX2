@@ -149,10 +149,10 @@ fn a_spare_slot_below_the_keys_end_costs_nothing() {
     assert_eq!(spare_slots(&held, &first, 48, 65536 * 2048, &ones, (taken - 1) as f64), 0); // no room for the experts themselves: none to spare
 }
 
-/// Slots of each layer's size (`slot_sizes`): where layers differ and each size fills whole
-/// buffers, each layer gets its own; otherwise every layer the largest. And each buffer then
-/// holds layers of one size, the one with most experts beside the one with fewest, as when all
-/// are of one size (`deal_by_size`).
+/// Slots of each layer's size (`slot_sizes`): where layers differ, each layer gets its own, but
+/// for a size's layers over a whole number of buffers, which take the next size up. And each
+/// buffer then holds layers of one size, the one with most experts beside the one with fewest,
+/// as when all are of one size (`deal_by_size`).
 #[test]
 fn slots_by_layer_where_each_size_fills_whole_buffers() {
     use super::{below, deal_by_size, slot_sizes};
@@ -162,8 +162,18 @@ fn slots_by_layer_where_each_size_fills_whole_buffers() {
     assert_eq!(slot_sizes(&own, c, 20, false), own);
     assert_eq!(slot_sizes(&own, c, 20, true), vec![c; 40]); // the rows lent
     assert_eq!(slot_sizes(&vec![c; 40], c, 20, false), vec![c; 40]); // one size
+    // A size with a layer over a whole number of buffers: its last layer takes the next size's slots.
     let odd: Vec<usize> = (0..40).map(|l| if l < 7 { a } else { c }).collect();
-    assert_eq!(slot_sizes(&odd, c, 20, false), vec![c; 40]); // a buffer would hold two sizes
+    assert_eq!(slot_sizes(&odd, c, 20, false), (0..40).map(|l| if l < 6 { a } else { c }).collect::<Vec<_>>());
+    // Sizes scattered over the layers, four of the five odd in number (1, 15, 16, 1 and 7 layers): every size of the
+    // result fills whole buffers, no layer's slot is smaller than its expert, and all but the two single layers keep
+    // their own (each takes the next size up, which makes that size's layers even).
+    let scattered: Vec<usize> = (0..40).map(|l| [a, c, b, a, b][l % 5] - if l == 11 || l == 30 { 1024 } else { 0 }).collect();
+    let dealt = slot_sizes(&scattered, c, 20, false);
+    assert!(dealt.iter().zip(&scattered).all(|(slot, own)| slot >= own));
+    assert!(dealt.iter().all(|&size| dealt.iter().filter(|&&other| other == size).count() % 2 == 0), "{dealt:?}");
+    assert_eq!(dealt.iter().zip(&scattered).filter(|(slot, own)| slot == own).count(), 38);
+    assert_eq!((dealt[30], dealt[11]), (a, c));
     // Dealt: the layers by their counts, the fewest first (here the layer's number backwards).
     let order: Vec<usize> = (0..40).rev().collect();
     let mut home = vec![0; 40];
@@ -574,6 +584,17 @@ fn a_lone_piece_and_a_short_last_one_go_as_two_even_pieces() {
     assert!(lengths(0, 1_024).is_empty());
     // Pieces too short to pair once cut: as before.
     assert_eq!(lengths(700, 650), [650, 50]);
+}
+
+/// Where a prompt goes on from a sequence that shares its start: the sequence's end, or the latest checkpoint where the
+/// two part, or nowhere. The places are a served session's (VS Code's side requests, results/park.md).
+#[test]
+fn a_prompt_goes_on_from_the_end_or_a_checkpoint() {
+    use super::keep::goes_on_from;
+    let from = |shared| goes_on_from([13, 2061, 4109, 6028].into_iter(), 6079, shared);
+    assert_eq!([7000, 6079, 6078, 4139, 4109, 4102, 12].map(from), [6079, 6079, 6028, 4109, 4109, 2061, 0]);
+    // Parked for a prompt that kept 4,496 of its tokens, it has the checkpoints after them alone.
+    assert_eq!([6079, 6078, 4496, 4139].map(|shared| goes_on_from([6028].into_iter(), 6079, shared)), [6079, 6028, 0, 0]);
 }
 
 /// Parking refuses every engine state it cannot copy whole (`park::refused`): KEYHOLE_KVRAM, a picture

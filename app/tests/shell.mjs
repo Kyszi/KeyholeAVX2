@@ -2,11 +2,14 @@
 // `node app/main.mjs --app --shell` with settings and conversations of a scratch folder says its page's address on its
 // standard output; the page's claim works once; a folder and a file asked for by the page's calls come to the standard
 // output as dialogs, whose answers on the standard input are what the calls give (a cancel gives none); and when the
-// standard input ends, the host ends by itself.
+// standard input ends, the host ends by itself. The host is the app's own, given the network's fetch as Keyhole.exe gives
+// it: its settings turn off the check for a newer release, and it makes no request outside this PC. Its requests go
+// through a stand-in proxy of the check's own (Node.js's NODE_USE_ENV_PROXY), which refuses each and says what was asked.
 //
 //   node app/tests/shell.mjs
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { APP } from "../common.mjs";
@@ -15,11 +18,20 @@ import { removed } from "./scratch.mjs";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "keyhole-shell-")), work = path.join(home, "work"), adapter = path.join(home, "adapter.gguf");
 fs.mkdirSync(work);
 fs.writeFileSync(adapter, "");
-fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ v: 1, folder: work }));
+fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ v: 1, folder: work, updates: false }));
 let failed = 0;
 const check = (ok, words) => { failed += !ok; console.log(`${ok ? "ok  " : "FAIL"} ${words}`); };
+// The stand-in proxy: every request through it is refused, and kept here.
+const outside = [], proxy = http.createServer((req, res) => { outside.push(`${req.method} ${req.url}`); res.writeHead(403).end(); });
+proxy.on("connect", (req, socket) => { outside.push(`CONNECT ${req.url}`); socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); });
+await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
+const through = `http://127.0.0.1:${proxy.address().port}`;
+const proxied = { ...process.env, NODE_USE_ENV_PROXY: "1", HTTPS_PROXY: through, HTTP_PROXY: through, NO_PROXY: "127.0.0.1,localhost,::1" };
+// The proxy sees what this Node.js asks for outside, or the check of none would prove nothing.
+await new Promise(resolve => spawn(process.execPath, ["-e", "fetch('https://example.invalid/').catch(() => {})"], { env: proxied, stdio: "ignore" }).on("exit", resolve).on("error", resolve));
+const sees = outside.splice(0).some(asked => asked.includes("example.invalid"));
 const t0 = Date.now();
-const host = spawn(process.execPath, [path.join(APP, "main.mjs"), "--app", "--shell", "--settings", path.join(home, "settings.json"), "--chats", path.join(home, "chats")], { stdio: ["pipe", "pipe", "ignore"] });
+const host = spawn(process.execPath, [path.join(APP, "main.mjs"), "--app", "--shell", "--settings", path.join(home, "settings.json"), "--chats", path.join(home, "chats")], { stdio: ["pipe", "pipe", "ignore"], env: proxied });
 const said = [], answers = [];
 let rest = "";
 host.stdout.setEncoding("utf8").on("data", chunk => {
@@ -52,8 +64,11 @@ try {
     host.stdin.end();
     const end = await Promise.race([ended, new Promise(resolve => setTimeout(() => resolve(null), 15000))]);
     check(end?.code === 0, end ? `the host ended ${end.at - released} ms after its standard input did, code ${end.code}` : "the host did NOT end within 15 s of its standard input");
+    if (!sees) console.log(`skip the outside requests: this Node.js (${process.version}) sends none through a proxy named in its environment (NODE_USE_ENV_PROXY needs 22.21 or 24.5 and later)`);
+    else check(!outside.length, outside.length ? `the host asked outside this PC: ${outside.join("; ")}` : "no request outside this PC");
 } finally {
     host.kill();
+    proxy.close();
     await removed(home);
 }
 console.log(failed ? `${failed} FAILED` : "all ok");

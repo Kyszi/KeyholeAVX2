@@ -6,6 +6,9 @@
 //! qwen4_kernels.rs's, built with qwen4.rs's constants and dispatched as qwen4.rs's `dispatch`
 //! does. So the GPU does a step's work on other numbers: the same bytes, the same grids.
 //!
+//! On Linux it runs five of these, those that find a card's fastest kernel shapes: `card`, `mma wide`,
+//! `kqwide`, `reads` and `writes`. The others are Windows' only yet (kernel32, a completion port).
+//!
 //!   kbench mem                          the memory's rate: copies, sums and Q8_0 products, 100 MB to 4 GB
 //!   kbench chains                       its last part alone: 4 GB of the step's Q8_0 matrices, shape by shape
 //!   kbench gaps                         what a dispatch, a barrier and the step's hand-off cost alone
@@ -15,7 +18,7 @@
 //!   kbench context | ramp               why a product was slower in a step than alone (what ran before it)
 //!   kbench engine POS [COUNT] [RUNS] [CPU_US]  the step as qwen4.rs submits it, its hand-off included,
 //!                                       the CPU's part of a layer taking CPU_US: KEYHOLE_TIMES's parts
-//!   kbench rewrites [routed|attention|products|picks|select|experts|mixer|delta|writes|nl|group|class]   each rewrite's bits against the kernel it replaced
+//!   kbench rewrites [routed|attention|products|picks|select|experts|mixer|delta|conv|writes|nl|group|class]   each rewrite's bits against the kernel it replaced
 //!   kbench ram | kernel | pool          the CPU's side: this PC's RAM, the experts' kernel, a call's cost (cpu.rs)
 //!   kbench drift [SECONDS] [GB] [WINDOW] [GAP] [THREADS]   the RAM's rate and an expert's time, again and again over a sitting (cpu.rs)
 //!   kbench experts | cached MODEL       the engine's own experts' call on the model's experts, from RAM and from the cache (cpu.rs)
@@ -33,6 +36,19 @@
 //!   kbench kqgpu MODEL                  the same file's experts on the GPU from VRAM, and the products of its dense matrices (kq.rs)
 //!   kbench kqnarrow MODEL [ROUNDS]       the file's dense K-quant products of rows of fewer than 32 units, as built and in shapes (kq.rs)
 //!   kbench kqruns MODEL TRACE [LAYER] [ROUNDS]   a short run's VRAM experts on real routing, read cold: as built, the positions together, each expert once, at random (kq.rs)
+//!   kbench card                         what a card's own operations cost, each alone: its clock, reads by their pattern, lookups,
+//!                                       workgroups, experts read all over VRAM; no model file (card.rs)
+//!   kbench watch [EVERY_MS] [SECONDS]   beside another run: who holds the card's memory and who keeps it busy, the engine and
+//!                                       all other programs, a line a time by Windows' counters (watch.rs)
+//!   kbench kqwide MODEL [ROUNDS] [in:SHAPE ...] [out:SHAPE ...]   the VRAM experts' kernels that read each input once for several
+//!                                       rows (kquant_wide.rs), beside those as built, for 1 and 8 positions (wide.rs)
+//!   kbench reads MODEL [ROUNDS] [KIND=SHAPE ...]   the kernels of a read that compute several rows from each fetch of the
+//!                                       input (kquant_reads.rs) beside those as built, for pieces of 64, 150, 300 and
+//!                                       1,024 positions, and the KEYHOLE_READ_SHAPES that reads fastest on this card (reads.rs)
+//!   kbench writes MODEL [HEAD] [ROUNDS] [only=NAMES]   a written pass's kernels as built and in the shapes KEYHOLE_STEP_SHAPES
+//!                                       takes, for runs of 1 to 8, and that variable's value for the fastest (writes.rs)
+//!   kbench search MODEL [HEAD] [ROUNDS] [neighbours]   the search the engine runs for a card (keyhole_engine::search),
+//!                                       against this card maker's sets, AMD's and NVIDIA's as the known ones (search.rs)
 //!   kbench kqstep | kqshort | kqlong | kqbatch | kqmany MODEL ...   the K-quant kernels' second pass: a step's,
 //!                                       a short run's, a piece's, the ceiling, the experts by expert (kq.rs)
 //!   kbench qlong [COUNT] [ROUNDS]       a piece's dense products of this model by candidate, the halving
@@ -41,6 +57,7 @@
 //!                                       candidate shape of the kernel, each checked for the positions' sums (qread.rs)
 //!   kbench qshapes [COUNT] [ROUNDS] [flash]   a piece's dense products at Qwen4-35B-A3B's shapes (or Flash-Next's)
 //!                                       by rows x positions a workgroup, each checked for the step kernel's bits (qread.rs)
+//!   kbench qshort [ROUNDS]              a step's and short runs' dense products at those shapes by rows x positions a workgroup (qread.rs)
 //!   kbench qtiles MODEL                 an IQ4_NL expert's gate on the CPU for 4 to 16 vectors: the kernel that
 //!                                       passes over every vector a row, against the columns in tiles (qread.rs)
 //!   kbench pages FILE [READS] [THREADS...]   random reads of a row of the n-gram table, unbuffered, by threads
@@ -56,7 +73,20 @@
 //!   kbench indexerlong [COUNT] [ROUNDS] a long run's scores and choice deep in a context: IDX_SCORES against IDX_SCORES_LONG, their words and time (idx.rs)
 //!   kbench bar [MOVES] [ROUNDS]         a pass's moves packed into RAM for the copy engine, or into VRAM through the BAR (bar.rs)
 //!   kbench outputs [ROWS] [q4]          the output matrix (or in Q4_0, the head's) for runs of 1 to 8 positions, by each short run's kernel (fuse.rs)
+//!   kbench mma probe | wide | rate | q8 | kq | short | isa   the card's matrix units (mma.rs)
+//!   kbench mma exact [COUNT]            every kind of the units' kernel against the CPU's arithmetic, bit for bit (units.rs, mma/check.rs)
+//!   kbench mma read MODEL [ROUNDS]      the model's long products on the units against the kernels a read takes now (units.rs)
+//!   kbench mma shapes MODEL [ROUNDS]    the units' kernels of those products in every shape, and the fastest (units.rs)
+//!   kbench mma parts MODEL [ROUNDS]     where the units' time goes in those products: limbs made ahead, parts cut out (units.rs)
+//!   kbench xpeak | xtile                the card's pace of fused multiply-adds in the experts' form (xmany.rs)
+//!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
+//!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
+//!   kbench attnscores DIR [ROUNDS] [FORMS...]   that attention's scores alone, into a buffer, by form: each, keyUxW (attn.rs)
+//!   kbench uplong MODEL [ROUNDS] [SHAPE ...]   a long piece's up product of a mixer and its output in one kernel against the two it stands for (uplong.rs)
+//!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
+//!   kbench walk [COUNT] [ROUNDS] [FORMS...]   a long piece's delta rule by chunks, the prep and the walk by form, every word against main's (walk.rs)
 //!   kbench isa KERNEL [CONSTANT=VALUE ...]   a kernel's machine code as the driver compiles it, through VK_AMD_shader_info (isa.rs)
+//!   kbench stats                        what the driver counts of the K-quants' and Q8_0's kernels as it compiled them (isa.rs)
 //!
 //! Switches for the model the step commands build (the kernels before a rewrite are kept here,
 //! verbatim, so that both can be timed in one job): KBENCH_ROUTED=old, KBENCH_ATTEND=old,
@@ -130,49 +160,92 @@ use gaps::{gaps, race, ramp};
 use mem::{chains, mem};
 #[cfg(windows)]
 use step::{context, engine, kinds, profile};
+#[cfg(any(windows, target_os = "linux"))]
+use keyhole_engine::gpu::bytes;
 #[cfg(windows)]
-use keyhole_engine::gpu::{bytes, Gpu};
+use keyhole_engine::gpu::Gpu;
 
 #[cfg(windows)]
+mod attn;
+#[cfg(windows)]
+mod walk;
+#[cfg(windows)]
 mod bar;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod card;
 #[cfg(windows)]
 mod cmdmem;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod cpu;
 #[cfg(windows)]
 mod dmashare;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod fuse;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod gaps;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod gpu2;
 #[cfg(windows)]
 mod idx;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod isa;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod kq;
 #[cfg(windows)]
 mod kvroom;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod linux;
 #[cfg(windows)]
 mod mem;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod mma;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod model;
 #[cfg(windows)]
 mod qread;
 #[cfg(windows)]
 mod ramgpu;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod reads;
 #[cfg(windows)]
 mod request;
 #[cfg(windows)]
+mod units;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod rewrites;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+mod search;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod step;
 #[cfg(windows)]
 mod warm;
+#[cfg(windows)]
+mod bfrows;
+#[cfg(windows)]
+mod uplong;
+#[cfg(windows)]
+mod xmany;
+#[cfg(windows)]
+mod watch;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod wide;
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod writes;
 
 #[cfg(windows)]
 fn main() {
@@ -181,6 +254,12 @@ fn main() {
     let float = |i: usize, default: f64| args.get(i).map_or(default, |a| a.parse().expect("a number"));
     match args.first().map(|s| s.as_str()) {
         Some("mem") => mem(),
+        Some("card") => card::card(),
+        Some("watch") => watch::watch(num(1, 500) as u64, float(2, 3600.0)),
+        Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
+        Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("writes") => writes::writes(&args[1..]),
+        Some("search") => search::search(&args[1..]),
         Some("chains") => {
             let gpu = Gpu::new().expect("a GPU");
             let pool = gpu.stamps(2);
@@ -221,13 +300,14 @@ fn main() {
         Some("kqgpu") => kq::gpu(std::path::Path::new(&args[1])),
         Some("kqnarrow") => kq::narrow(std::path::Path::new(&args[1]), num(2, 9)),
         Some("kqruns") => kq::runs(std::path::Path::new(&args[1]), std::path::Path::new(&args[2]), num(3, 20), num(4, 9)),
-        Some("kqstep") => kq::step(std::path::Path::new(&args[1]), num(2, 15), args.get(3).map_or(true, |a| a != "experts")),
+        Some("kqstep") => kq::step(std::path::Path::new(&args[1]), num(2, 15), args.get(3).map_or(true, |a| a != "experts"), args.get(3).map_or(true, |a| a != "dense")),
         Some("kqbatch") => kq::batch(std::path::Path::new(&args[1]), num(2, 1354), num(3, 5)),
         Some("kqshort") => kq::short(std::path::Path::new(&args[1]), num(2, 7), &args.get(3).map_or(vec![2, 3, 4, 8], |c| c.split(',').map(|n| n.parse().expect("COUNTS: numbers by commas")).collect::<Vec<usize>>())),
         Some("kqlong") => kq::long(std::path::Path::new(&args[1]), num(2, 1354), num(3, 5)),
         Some("kqmany") => kq::many(std::path::Path::new(&args[1]), num(2, 1354), num(3, 5)),
         Some("qlong") => qread::long(num(1, 1024), num(2, 5)),
         Some("qmany") => qread::many(num(1, 1024), num(2, 5), num(3, 136)),
+        Some("qshort") => qread::short(num(1, 5)),
         Some("qshapes") => qread::shapes(num(1, 1024), num(2, 5), args.get(3).is_some_and(|a| a == "flash")),
         Some("qforms") => qread::forms(num(1, 1024), num(2, 5)),
         Some("qtiles") => qread::tiles(std::path::Path::new(&args[1])),
@@ -244,12 +324,29 @@ fn main() {
         Some("bar") => bar::bar(num(1, 26), num(2, 9)),
         Some("outputs") => fuse::outputs(num(1, 248_320), args.get(2).is_some_and(|a| a == "q4")),
         Some("mma") if args.get(1).is_some_and(|a| a == "probe") => mma::probe(),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide") => mma::wide(),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide-alone") => mma::wide_alone(),
         Some("mma") if args.get(1).is_some_and(|a| a == "rate") => mma::rate(num(2, 2000), num(3, 8)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "mix") => mma::mix(num(2, 3)),
         Some("mma") if args.get(1).is_some_and(|a| a == "isa") => mma::isa(args.get(2).map(|s| s.as_str()), args.get(3).map(|s| s.as_str()), args.get(4).map(|s| s.as_str())),
         Some("mma") if args.get(1).is_some_and(|a| a == "q8") => mma::q8(num(2, 1024), num(3, 5), args.get(4).is_some_and(|a| a == "all")),
         Some("mma") if args.get(1).is_some_and(|a| a == "kq") => mma::kq(&args[2], num(3, 1024), num(4, 5), args.get(5).is_some_and(|a| a == "all")),
         Some("mma") if args.get(1).is_some_and(|a| a == "short") => mma::short(num(2, 12352), num(3, 2048), num(4, 9)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "exact") => units::exact(num(2, 150)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "read") => units::read(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "shapes") => units::shapes(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("mma") if args.get(1).is_some_and(|a| a == "parts") => units::parts(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("xpeak") => xmany::peak(),
+        Some("xtile") => xmany::tile(),
+        Some("xmany") => xmany::many(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("mma") if args.get(1).is_some_and(|a| a == "placed") => units::placed(std::path::Path::new(&args[2]), num(3, 5)),
+        Some("walk") => walk::walk(num(1, 2048), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("attn") => attn::attn(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("attnscores") => attn::scores(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("uplong") => uplong::uplong(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("bfrows") => bfrows::bfrows(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("isa") => isa::isa(&args[1..]),
+        Some("stats") => isa::stats(),
         Some("isascan") => isa::scan(std::path::Path::new(&args[1])),
         Some("scratchring") => cmdmem::scratch_ring(),
         Some("cmdkinds") => cmdmem::kinds(num(1, 200)),
@@ -261,11 +358,31 @@ fn main() {
     }
 }
 
-/// The benchmarks are Windows' yet: cpu.rs and kq.rs link kernel32, qread.rs reads through a
-/// completion port, and the other modules take their helpers from those, so the binary is gated
-/// whole rather than half ported. The engine itself runs on Linux.
-#[cfg(not(windows))]
+/// On Linux, the five benchmarks a card's test runs to find its fastest kernel shapes: `card`,
+/// `mma wide`, `kqwide`, `reads` and `writes`. The modules they take helpers from build there too
+/// (cpu.rs's and kq.rs's kernel32 calls through linux.rs), the rest of their benchmarks unreached.
+#[cfg(target_os = "linux")]
 fn main() {
-    eprintln!("kbench is Windows only yet: its benchmarks use kernel32 and a completion port. The engine itself runs on Linux.");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let num = |i: usize, default: usize| args.get(i).map_or(default, |a| a.parse().expect("a number"));
+    match args.first().map(|s| s.as_str()) {
+        Some("card") => card::card(),
+        Some("kqwide") => wide::wide(std::path::Path::new(&args[1]), num(2, 9), args.get(3..).unwrap_or(&[])),
+        Some("reads") => reads::reads(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
+        Some("writes") => writes::writes(&args[1..]),
+        Some("search") => search::search(&args[1..]),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide") => mma::wide(),
+        Some("mma") if args.get(1).is_some_and(|a| a == "wide-alone") => mma::wide_alone(), // `mma wide`'s probe, in a process of its own
+        _ => {
+            eprintln!("usage on Linux: kbench card | mma wide | kqwide MODEL [ROUNDS] | reads MODEL [ROUNDS] | writes MODEL [HEAD] [ROUNDS] | search MODEL [HEAD] [ROUNDS] [neighbours]. The other benchmarks are Windows only yet: they use kernel32 and a completion port.");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Elsewhere none: cpu.rs's kernels are x86's and its RAM calls Windows' or Linux's.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn main() {
+    eprintln!("kbench runs on Windows, and in part on Linux. The engine itself runs on Linux.");
     std::process::exit(2);
 }

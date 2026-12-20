@@ -1,11 +1,11 @@
 //! A reply written, for every API (`Server::generate`), and the chat-completions API's handler.
 
 use super::conversation::{Call, Event};
-use super::http::{error, event, gone, now, reply};
+use super::http::{alive, error, event, gone, now, reply, PING};
 use super::repeats::{markup, Repeats, Turn, LOOP_REPLY, LOOP_THINKING};
-use super::request::{closing, ending, feed, prompt, system_end, think_cap, Request};
+use super::request::{closing, ending, feed, prompt, system_end, think_cap, unrendered, Refused, Request};
 use super::shed::{mark, noted, Made, HELD, HELD_LINE};
-use super::Server;
+use super::{call_id, Api, Server};
 use crate::gguf;
 use crate::json::{object, Json};
 use crate::qwen;
@@ -211,7 +211,7 @@ impl Server {
         let looping = || (!std::env::var("KEYHOLE_LOOP_GUARD").is_ok_and(|v| v == "0")).then(Repeats::new);
         let mut repeats = looping();
         let t1 = Instant::now();
-        let mut told = t1; // when a "now" line last said how far the reply is
+        let mut told = t1; // when a "now" line last said how far the reply is: twice a second, the app's panels' pace
         let (vocab, tok) = (&self.vocab, &self.tok);
         let mut guard = Guard { off: self.shed.is_none(), ..Guard::default() };
         // Each token is said, then run: by a step, or with the head by a pass (`Qwen4::write`),
@@ -317,8 +317,8 @@ impl Server {
                     likely[kind][0] += 1;
                     likely[kind][1] += first as usize;
                     these[kind] += 1;
-                    if told.elapsed() >= Duration::from_secs(1) {
-                        eprintln!("now {id}: written {written} in {:.1} s", t1.elapsed().as_secs_f64());
+                    if told.elapsed() >= Duration::from_millis(500) {
+                        eprintln!("now {id}: written {written} in {:.2} s", t1.elapsed().as_secs_f64());
                         told = Instant::now();
                     }
                     let best;
@@ -419,21 +419,36 @@ impl Server {
 
     pub(super) fn chat(&mut self, s: &TcpStream, body: &[u8]) -> io::Result<()> {
         let ctx = self.m.ctx;
-        let read = self.looked(body).and_then(|(b, looks)| Ok((self.read(&b, prompt)?, looks)));
-        let (mut r, looks) = match read {
-            Ok((r, _)) if r.prompt.len() >= ctx => {
+        // The log says why a request was refused, as for the Messages API: the refusal's kind and its counts (`Refused`),
+        // never text from the request; the client's reply has the message. Before, no refusal of this API was in the log.
+        let refuse = |kind: Refused, message: &str, code: Option<&str>| {
+            eprintln!("a request refused: {}", kind.line());
+            reply(s, 400, &error(message, "invalid_request_error", code))
+        };
+        let (b, looks) = match self.looked(s, body) {
+            Ok(looked) => looked,
+            Err(Some((kind, message))) => return refuse(kind, &message, None),
+            Err(None) => return Ok(()), // the client has gone
+        };
+        let messages = match b.get("messages") {
+            Some(Json::Array(list)) => list.len(),
+            _ => 0,
+        };
+        let mut r = match self.read(&b, prompt) {
+            Ok(r) if r.prompt.len() >= ctx => {
                 let message = format!("The conversation is {} tokens: more than a context of {ctx} holds with room for an answer (engine serve --ctx).", r.prompt.len());
-                return reply(s, 400, &error(&message, "invalid_request_error", Some("context_length_exceeded")));
+                return refuse(Refused::Context { prompt: r.prompt.len(), asked: None, ctx }, &message, Some("context_length_exceeded"));
             }
-            Ok(read) => read,
-            Err(message) => return reply(s, 400, &error(&message, "invalid_request_error", None)),
+            Ok(r) => r,
+            Err(message) => return refuse(unrendered(&message, messages, ctx), &message, None),
         };
         self.served += 1;
-        let (id, created, name, served, stream, size, made) = (format!("chatcmpl-{}", self.served), now(), self.name.clone(), self.served, r.stream, r.prompt.len(), r.made);
+        let (id, created, name, served, start, stream, size, made) = (format!("chatcmpl-{}", self.served), now(), self.name.clone(), self.served, self.start, r.stream, r.prompt.len(), r.made);
         let looks = self.accept(&r, looks);
+        let pictures = looks.len();
         match self.see(&id, looks, &r.prompt) {
             Ok(seen) => (r.pictures, r.marks) = seen,
-            Err(message) => return reply(s, 400, &error(&message, "invalid_request_error", None)),
+            Err(message) => return refuse(Refused::Pictures { pictures }, &message, None),
         }
         let chunk = |delta: Json, finish: Json| {
             let choice = object([("index", 0usize.into()), ("delta", delta), ("finish_reason", finish)]);
@@ -445,20 +460,32 @@ impl Server {
                 return Ok(()); // the client has gone already
             }
         }
-        let Reply { answer, finish, kept: same, written } = self.generate(s, r, &id, &mut |piece, calls| {
-            let Some(piece) = piece else { return true }; // this API has no ping
+        let mut sent = Instant::now(); // when anything last went out
+        let replied = self.generate(s, r, &id, &mut |piece, calls| {
+            let Some(piece) = piece else {
+                if !stream || sent.elapsed() < PING {
+                    return true;
+                }
+                sent = Instant::now();
+                return alive(s).is_ok(); // this API has no ping
+            };
+            sent = Instant::now();
             let k = calls.saturating_sub(1); // the call an Event::Call begins or Event::Arguments continues
             let delta = match piece {
                 Event::Reasoning(t) => object([("reasoning_content", t.as_str().into())]),
                 Event::Content(t) => object([("content", t.as_str().into())]),
                 Event::Call(function) => {
                     let f = object([("name", function.as_str().into()), ("arguments", "".into())]);
-                    object([("tool_calls", Json::Array(vec![object([("index", k.into()), ("id", format!("call_{served}_{k}").into()), ("type", "function".into()), ("function", f)])]))])
+                    object([("tool_calls", Json::Array(vec![object([("index", k.into()), ("id", call_id(Api::Chat, start, served, k).into()), ("type", "function".into()), ("function", f)])]))])
                 }
                 Event::Arguments(t) => object([("tool_calls", Json::Array(vec![object([("index", k.into()), ("function", object([("arguments", t.as_str().into())]))])]))]),
             };
             !stream || event(s, &chunk(delta, Json::Null).to_string()).is_ok()
-        })?;
+        });
+        let Reply { answer, finish, kept: same, written } = match replied {
+            Ok(reply) => reply,
+            Err(e) => return self.failed(s, &id, Api::Chat, stream, e),
+        };
         if finish == "gone" {
             return Ok(());
         }
@@ -483,7 +510,7 @@ impl Server {
             return (&mut &*s).write_all(b"0\r\n\r\n");
         }
         let calls: Vec<Json> = answer.calls.into_iter().enumerate().map(|(k, c)| {
-            object([("id", format!("call_{served}_{k}").into()), ("type", "function".into()), ("function", object([("name", c.name.into()), ("arguments", c.arguments.into())]))])
+            object([("id", call_id(Api::Chat, start, served, k).into()), ("type", "function".into()), ("function", object([("name", c.name.into()), ("arguments", c.arguments.into())]))])
         }).collect();
         let mut message = vec![("role".to_string(), Json::from("assistant"))];
         message.push(("content".into(), if answer.content.is_empty() && !calls.is_empty() { Json::Null } else { answer.content.into() }));

@@ -2,8 +2,8 @@
 // sends it to the engine's Messages API, runs the tools the model calls in the working folder (the directory it is
 // started in), asks the person before anything that could do harm, and streams it all to the page (app/web).
 //
-// What the model may do, and what the person is asked first, is in allow.mjs. The app's setting "MCP server" adds the
-// tools of one server of Claude Code's configuration (mcp-link.mjs), each call asked as a command is. What is written to
+// What the model may do, and what the person is asked first, is in allow.mjs. The app's setting "MCP servers" adds the
+// tools of the servers it switches on (mcp-link.mjs), each call asked as a command is. What is written to
 // the terminal is counts and seconds, never what was said, a command or a path. Conversations are files under
 // the app data directory's chats, written by the host alone (chats.mjs).
 //
@@ -28,7 +28,7 @@ import { previewServer } from "./preview.mjs";
 import { routes } from "./routes.mjs";
 import { serve } from "./server.mjs";
 import { serversOf } from "./servers.mjs";
-import { shellClose } from "./shell.mjs";
+import { shellClose, shellWaits } from "./shell.mjs";
 import { listed, sent, skills } from "./skills.mjs";
 import { reader } from "./status.mjs";
 import { tell as pageEvents } from "./tell.mjs";
@@ -157,7 +157,7 @@ export async function start(opts) {
     // tools then work there, what the session allowed is forgotten, and a conversation of the old folder is kept
     // and a new one begun. A new engine's log is read from its start; when the engine is gone, the host waits for
     // the next one to answer.
-    h.app = opts.app && owner({ ...opts.app, updates, claudeConfig: opts.claudeConfig, log: opts.log, hooks: {
+    h.app = opts.app && owner({ ...opts.app, updates, log: opts.log, hooks: {
         emit(e) { tell.emit(e); tell.status(); }, // and the status with it, which follows the app's state: the page never shows the one without the other
         move(dir) {
             if (fold(dir) === fold(h.root)) return;
@@ -168,14 +168,14 @@ export async function start(opts) {
             watch.follow();
             Object.assign(h.allowed, { write: false, commands: new Set(), sites: new Set(), folders: [], calls: new Set(), wide: wide(h.root) });
             h.env.ceiling = ceiling(h.root);
-            mcp.unserve(); // the MCP server runs in the working folder: the next turn starts it in this one
+            mcp.sync(); // the MCP servers run in the working folder, and the folder's own may be others: they start anew here
             if (h.chat.items.length) Object.assign(h, { chat: fresh(h.root), used: 0, notes: [], tally: null });
             else h.chat.folder = h.root; // one with nothing said yet moves with the tools: it is held where its first message is sent
             tell.emit(tell.snapshot());
         },
         effort(word) { if (opts.effort !== word) { opts.effort = word; tell.emit(tell.snapshot()); } },
         settings(now) {
-            if (h.mcp && now.mcp !== h.mcp.name) mcp.unserve(); // another MCP server, or none: this one ends now
+            mcp.sync(); // the MCP servers switched on start now, those switched off end now
             h.resystem(now.showPreview !== false, now.pickSkills === true); // the tool Show, and the skills' list
             updates?.changed(); // "Check for updates" turned on asks now if this launch has not, off takes the notice away
         },
@@ -187,10 +187,12 @@ export async function start(opts) {
         wide: dir => wide(dir),
         note() { try { h.status.poll(); } catch {} return h.status.view().note; },
         say: line => h.log(line),
+        mcp: () => mcp.view(), // the MCP servers as the page shows them
     } });
+    if (h.app) mcp.sync(); // the MCP servers switched on start with the app, so that the first message finds them ready
 
     h.system = instructions(root, undefined, h.showing());
-    const server = await serve(h.token, routes(h, { tell, chats, turns, changes: files }), h.preview.origin);
+    const server = await serve(h.token, routes(h, { tell, chats, turns, changes: files, mcp }), h.preview.origin);
     h.allowed.ports.push(server.address().port);
     h.appOrigin = `http://127.0.0.1:${server.address().port}`;
 
@@ -200,18 +202,21 @@ export async function start(opts) {
         const app = h.app;
         if (!h.ready && (!app || app.looking())) {
             // The engine answers: it says how long its context is and whether the model sees pictures, and its model's id,
-            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js).
+            // which the Engine screen gives other programs with the engine's address (web/screens/connect.js); and the
+            // kernel shapes its load took (`tune`: tuned, checked, built-in, unverified or none; null from an engine of a
+            // release before it), which the Start page and the Settings screen say (web/screens/tune.js).
             const models = await fetch(new URL("/v1/models", h.engine), { signal: AbortSignal.timeout(1000) }).then(res => (res.ok ? res.json() : null), () => null);
             const says = models?.data?.[0]?.keyhole ?? {};
             if (models && (!app || app.looking())) {
                 Object.assign(h, { ready: true, ctx: Math.min(opts.ctx || says.context || 32768, says.context || Infinity),
-                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0 } });
+                    served: { id: String(models.data?.[0]?.id ?? ""), ctx: Number(says.context) || 0, tune: typeof says.tune === "string" ? says.tune : null } });
                 h.env.sees = says.pictures === true;
             }
             if (h.ready) app?.answered();
         }
         tell.status();
         tell.told(); // the log's count of the reply being written, or of the prompt being read
+        tell.nudge();
     };
     await tick();
     const ticking = setInterval(tick, 500);
@@ -234,12 +239,19 @@ export async function start(opts) {
         h.preview.close();
         watch.stop();
         looks?.end(); // the host's own browser, if it runs
-        h.dev.end(); // the dev servers started from the pane, where no job ends them
-        h.jobs.end(); // the background commands, as every command ends with the app
+        const trees = [h.dev.end(), h.jobs.end()]; // the dev servers started from the pane, and the background commands, as every command ends with the app
         h.env.job?.end(); // what the commands left running ends now (tools/job.mjs)
+        // While Claude Code's terminal is open, the engine stays for it (app.mjs, `end`): Keyhole.exe, whose window has
+        // closed, is told so, and waits for this host for as long as that terminal is open (docs/app.md, "Claude Code").
+        let claude = null;
+        if (h.app?.claudeOpen()) {
+            shellWaits(true);
+            claude = setInterval(() => { if (!h.app.claudeOpen()) { clearInterval(claude); shellWaits(false); } }, 250);
+            claude.unref();
+        }
         // The app's engine is stopped and the rig free before the host ends (after Claude Code's terminal, if one is open),
-        // and the MCP server has ended.
-        Promise.all([h.app?.end(), h.mcp?.kept.close()]).then(() => ended());
+        // the MCP servers have ended, and so have the dev servers and the background commands with all they started.
+        Promise.all([h.app?.end(), mcp.close(), ...trees]).then(() => { clearInterval(claude); ended(); });
     }
     h.log(`chat host: listening on 127.0.0.1:${server.address().port}; effort ${opts.effort}; ${h.chats.length} conversations kept`);
     return { url: `http://127.0.0.1:${server.address().port}`, token: h.token, quit, ended: whenEnded };

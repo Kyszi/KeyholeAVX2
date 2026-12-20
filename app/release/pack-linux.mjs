@@ -52,9 +52,9 @@ for (const f of listed.split("\0").filter(f => f && !/^app\/(tests|native|releas
 copy(`${built}/keyhole-engine`, "bin/keyhole-engine");
 copy(`${built}/Keyhole`, "Keyhole");
 copy("app/native/icons/keyhole.png", "keyhole.png");
-for (const f of ["qwen-warm-wiki-1200.bin", "qwen4-35b-warm-wiki-1200.bin"]) copy(`engine/fixtures/${f}`);
+for (const f of ["qwen-warm-wiki-1200.bin", "qwen4-35b-warm-wiki-1200.bin", "qwen-code-prompt.bin", "qwen4-35b-wiki-1200.bin", "qwen-long-16k.bin"]) copy(`engine/fixtures/${f}`); // as pack.mjs: the warm-ups; the code prompt, a tool's result and the long read for "Measure this PC"
 for (const f of ["keyhole-cli", "code.sh", "code-mcp.json", "README.md", "LICENSE", "NOTICE", "CREDITS.md", "SECURITY.md", "CHANGELOG.md"]) copy(f);
-for (const f of ["app.md", "setup.md", "modes.md", "limits.md", "linux-app.md"]) copy(`docs/${f}`);
+for (const f of ["app.md", "setup.md", "modes.md", "limits.md", "other-tools.md", "linux-app.md"]) copy(`docs/${f}`);
 fs.mkdirSync(path.join(out, "runtime"), { recursive: true });
 run("tar", ["-x", "-J", "-f", nodeTar, "-C", path.join(out, "runtime"), "--strip-components", "1", `node-v${NODE.version}-linux-x64/bin/node`, `node-v${NODE.version}-linux-x64/LICENSE`]);
 fs.mkdirSync(path.join(out, "models"));

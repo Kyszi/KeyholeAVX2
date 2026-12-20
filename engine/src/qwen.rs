@@ -28,4 +28,4 @@ mod tests;
 
 pub use markup::{Markup, Shape};
 pub use reader::{Reader, CUT};
-pub use template::{effort, effort_in, qwen4exp, render, Template, CLOSE};
+pub use template::{effort, effort_in, qwen4exp, render, Template, CLOSE, TOO_LONG};

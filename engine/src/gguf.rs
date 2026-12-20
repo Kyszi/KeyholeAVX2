@@ -20,6 +20,16 @@ pub const Q4_K: u32 = crate::kquants::Q4_K;
 pub const Q5_K: u32 = crate::kquants::Q5_K;
 pub const Q6_K: u32 = crate::kquants::Q6_K;
 pub const IQ4_XS: u32 = crate::kquants::IQ4_XS;
+pub const Q2_K: u32 = crate::kquants::Q2_K;
+pub const Q3_K: u32 = crate::kquants::Q3_K;
+pub const Q2_0: u32 = crate::kquants::Q2_0;
+pub const IQ3_S: u32 = crate::kquants::IQ3_S;
+pub const IQ3_XXS: u32 = crate::kquants::IQ3_XXS;
+pub const IQ2_XXS: u32 = crate::kquants::IQ2_XXS;
+pub const IQ2_XS: u32 = crate::kquants::IQ2_XS;
+pub const IQ2_S: u32 = crate::kquants::IQ2_S;
+pub const IQ1_S: u32 = crate::kquants::IQ1_S;
+pub const IQ1_M: u32 = crate::kquants::IQ1_M;
 
 pub struct Tensor {
     pub dims: Vec<u64>, // innermost first, as stored
@@ -30,7 +40,7 @@ pub struct Tensor {
 
 /// ggml's tensor types, each with its number, its name and its block: weights, and the bytes they take.
 /// Numbers ggml no longer gives a type are not here.
-const TYPES: [(u32, &str, u64, u64); 32] = [
+const TYPES: [(u32, &str, u64, u64); 34] = [
     (0, "F32", 1, 4),
     (1, "F16", 1, 2),
     (2, "Q4_0", 32, 18),
@@ -63,11 +73,13 @@ const TYPES: [(u32, &str, u64, u64); 32] = [
     (34, "TQ1_0", 256, 54),
     (35, "TQ2_0", 256, 66),
     (39, "MXFP4", 32, 17),
+    (41, "Q1_0", 128, 18),
+    (42, "Q2_0", 64, 18),
 ];
 
 /// The types the engine reads, of the files it runs: their fixed weights, experts, drafting heads, vision parts
 /// and LoRA adapters.
-pub const READ: [u32; 11] = [F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS];
+pub const READ: [u32; 21] = [F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S];
 
 /// The weights of a block of ggml type `typ` and the bytes it takes, if ggml has the type.
 fn block(typ: u32) -> Option<(u64, u64)> {
@@ -138,13 +150,24 @@ impl Gguf {
     }
 
     pub fn tensor(&self, name: &str, typ: u32) -> &Tensor {
-        let t = self.tensors.get(name).unwrap_or_else(|| panic!("the model file has no tensor {name}"));
-        assert_eq!(t.typ, typ, "{name} is stored as {}, where the engine reads {}", type_name(t.typ), type_name(typ));
-        t
+        self.stored(name, typ).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Tensor `name`, which the engine reads in packing `typ`; an error that names the file where it has no such tensor
+    /// or holds it in another packing.
+    pub fn stored(&self, name: &str, typ: u32) -> io::Result<&Tensor> {
+        let Some(t) = self.tensors.get(name) else {
+            let file = self.tensors.get("token_embd.weight").or_else(|| self.tensors.values().next()).map_or(String::new(), |t| format!("{}: ", t.file.display()));
+            return Err(invalid(format!("{file}the file has no tensor {name}")));
+        };
+        if t.typ != typ {
+            return Err(invalid(format!("{}: tensor {name} is {}, where the engine reads it in {}", t.file.display(), type_name(t.typ), type_name(typ))));
+        }
+        Ok(t)
     }
 
     /// Refuses a file that holds a tensor of a type the engine does not read (READ), naming the first such
-    /// tensor by name, its type, and how many others there are: a file of another quantization (Q3_K, IQ3_S, ...)
+    /// tensor by name, its type, and how many others there are: a file of another quantization (TQ1_0, TQ2_0, ...)
     /// is refused at the load and not part way through it.
     pub fn readable(&self) -> io::Result<()> {
         let mut others: Vec<(&String, &Tensor)> = self.tensors.iter().filter(|(_, t)| !READ.contains(&t.typ)).collect();
@@ -161,7 +184,7 @@ impl Gguf {
     /// A whole tensor, packed as stored (with an adapter's pair merged into it, if `lora` has one); one that
     /// `as_q8_0` converted, read as stored and repacked in Q8_0 first.
     pub fn bytes(&self, file: &mut File, name: &str, typ: u32) -> io::Result<Vec<u8>> {
-        let t = self.tensor(name, typ);
+        let t = self.stored(name, typ)?;
         if let Some(stored) = self.converted.get(name) {
             let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: tensor {name}: {e}", stored.file.display()));
             let mut raw = vec![0; stored.bytes()];
@@ -659,19 +682,19 @@ mod tests {
     /// `readable` with the tensor and the type named; the experts' store names an expert matrix of such a type.
     #[test]
     fn a_type_the_engine_does_not_read_is_named() {
-        let tensors = [entry("a.weight", &[256], 11, 0), entry("b.weight", &[32], Q8_0, 128), entry("c.weight", &[256], 16, 192)];
-        let g = read_bytes("q3k", &file(3, &[], &tensors, 320)).unwrap();
+        let tensors = [entry("a.weight", &[256], 35, 0), entry("b.weight", &[32], Q8_0, 128), entry("c.weight", &[256], 34, 192)];
+        let g = read_bytes("tq2", &file(3, &[], &tensors, 320)).unwrap();
         let said = g.readable().err().unwrap().to_string();
-        assert!(said.contains("tensor a.weight is Q3_K (and 1 more tensors") && said.contains("reads F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS"), "{said}");
+        assert!(said.contains("tensor a.weight is TQ2_0 (and 1 more tensors") && said.contains("reads F32, F16, BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, Q4_K, Q5_K, Q6_K, IQ4_XS, Q2_K, Q3_K, Q2_0, IQ3_S, IQ3_XXS, IQ2_S, IQ2_XS, IQ2_XXS, IQ1_M, IQ1_S"), "{said}");
         let all = read_bytes("read-types", &file(3, &[], &[entry("b.weight", &[32, 4], Q8_0, 0), entry("k.weight", &[256], Q5_K, 160)], 352)).unwrap();
         assert!(all.readable().is_ok());
-        // The store's own refusal, for a file whose experts are Q3_K.
+        // The store's own refusal, for a file whose experts are TQ2_0.
         let settings = [setting("general.architecture", STRING, &text("qwen4exp")), setting("qwen4exp.block_count", U32, &1u32.to_le_bytes()), setting("qwen4exp.expert_used_count", U32, &1u32.to_le_bytes()), setting("qwen4exp.embedding_length", U32, &256u32.to_le_bytes())];
-        let experts = ["gate", "up", "down"].map(|part| entry(&format!("blk.0.ffn_{part}_exps.weight"), &[256, 256, 2], 11, 0));
-        let path = std::env::temp_dir().join(format!("keyhole-gguf-{}", std::process::id())).join("q3k-experts.gguf");
-        std::fs::write(&path, file(3, &settings, &experts, 2 * 256 * 110)).unwrap();
+        let experts = ["gate", "up", "down"].map(|part| entry(&format!("blk.0.ffn_{part}_exps.weight"), &[256, 256, 2], 35, 0));
+        let path = std::env::temp_dir().join(format!("keyhole-gguf-{}", std::process::id())).join("tq2-experts.gguf");
+        std::fs::write(&path, file(3, &settings, &experts, 2 * 256 * 66)).unwrap();
         let said = crate::store::Store::open(&path, 1 << 30, None).err().unwrap().to_string();
-        assert!(said.contains("blk.0.ffn_gate_exps.weight is Q3_K"), "{said}");
+        assert!(said.contains("blk.0.ffn_gate_exps.weight is TQ2_0"), "{said}");
     }
 
     /// RAM that holds no more experts than a token uses a layer (`--ram-gb 0`) is an error that says so, where it was an
@@ -685,6 +708,33 @@ mod tests {
         std::fs::write(&path, file(3, &settings, &experts, 2 * 256 * 256 / 32 * 18)).unwrap();
         let said = crate::store::Store::open(&path, 0, None).err().unwrap().to_string();
         assert!(said.contains("hold 0, and a token uses 1 a layer: --ram-gb takes more"), "{said}");
+    }
+
+    /// The experts' tensors that a file lacks, or holds in another shape, are errors that name the file and the tensor,
+    /// before any RAM is taken, where they were assertions; and a tensor the load reads in a packing the file has not.
+    #[test]
+    fn experts_a_file_lacks_are_named() {
+        let settings = |blocks: u32| [setting("general.architecture", STRING, &text("qwen4exp")), setting("qwen4exp.block_count", U32, &blocks.to_le_bytes()), setting("qwen4exp.expert_used_count", U32, &1u32.to_le_bytes()), setting("qwen4exp.embedding_length", U32, &256u32.to_le_bytes())];
+        let layer = |l: usize, down: [u64; 3]| ["gate", "up", "down"].map(|part| entry(&format!("blk.{l}.ffn_{part}_exps.weight"), if part == "down" { &down } else { &[256, 256, 2] }, IQ4_NL, 0));
+        let dir = std::env::temp_dir().join(format!("keyhole-gguf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let open = |name: &str, blocks: u32, tensors: &[Vec<u8>]| {
+            let path = dir.join(format!("{name}.gguf"));
+            std::fs::write(&path, file(3, &settings(blocks), tensors, 2 * 256 * 256 / 32 * 18)).unwrap();
+            crate::store::Store::open(&path, 1 << 30, None).err().map_or_else(|| "opened".to_string(), |e| e.to_string())
+        };
+        // Two blocks, the experts of the first alone.
+        let said = open("one-layer", 2, &layer(0, [256, 256, 2]));
+        assert!(said.contains("one-layer.gguf: the model file has no tensor blk.1.ffn_gate_exps.weight: it is not a complete"), "{said}");
+        // A down matrix of another shape than layer 0's gate says.
+        let said = open("bad-down", 1, &layer(0, [256, 128, 2]));
+        assert!(said.contains("blk.0.ffn_down_exps.weight is IQ4_NL [256, 128, 2]"), "{said}");
+        // A tensor the load reads as F32 that the file holds in F16 (`Gguf::bytes`), named with its file.
+        let g = read_bytes("f16-norm", &file(3, &[], &[entry("blk.0.ssm_a", &[32], F16, 0)], 64)).unwrap();
+        let said = g.bytes(&mut File::open(&g.tensors["blk.0.ssm_a"].file).unwrap(), "blk.0.ssm_a", F32).err().unwrap().to_string();
+        assert!(said.contains("f16-norm.gguf: tensor blk.0.ssm_a is F16, where the engine reads it in F32"), "{said}");
+        let said = g.bytes(&mut File::open(&g.tensors["blk.0.ssm_a"].file).unwrap(), "blk.0.ssm_out.weight", Q8_0).err().unwrap().to_string();
+        assert!(said.contains("f16-norm.gguf: the file has no tensor blk.0.ssm_out.weight"), "{said}");
     }
 
     /// A header longer than HEADER is refused, even where the file holds it: its strings would be allocated.

@@ -1,7 +1,8 @@
 /* The preview pane (pane/pane.js): the frame with the pane open, the left bar folded to its signs and the right bar to a
    strip, the divider, the files' tabs, the bar of views, and the views themselves: Code (read, and edited) and Changes.
    While a screen of the app is shown the pane steps aside and the frame is as it was. The top bar's folds (ui/top.js,
-   body.fold-rail and body.fold-side) fold each bar the same way without the pane. */
+   body.fold-rail and body.fold-side) fold each bar the same way without the pane, over the chat and every screen alike:
+   the pane is shown where the body is .pane-open but not .on-screen. */
 
 /* The frame with the pane open: the left bar's signs, the chat, the divider, the pane, the strip. The parts are placed
    by column, so that a bar brought over the rest (position: fixed) leaves its column as it was. */
@@ -14,22 +15,26 @@ body.pane-open:not(.on-screen) .pane { display: flex; grid-column: 4; grid-row: 
 body.pane-open:not(.on-screen) .side-strip { display: flex; grid-column: 5; grid-row: 1; }
 body.pane-open:not(.on-screen) .side { display: none; }
 body.pane-open:not(.on-screen).show-side .side { display: flex; position: fixed; top: var(--top); right: 0; bottom: 0; width: var(--side); z-index: 6; box-shadow: var(--shadow); }
-/* Folded by the top bar's folds, the pane closed: the left bar to its signs (body.fold-rail) where it is beside the chat,
-   from 761 pixels on, and the right bar to its strip (body.fold-side) where it is, from 1,101 on; each part in its
-   column, so that a bar brought over the chat leaves its column as it was. */
+/* Folded by the top bar's folds, the pane not shown: the left bar to its signs (body.fold-rail) where it is beside the
+   chat or a screen, from 761 pixels on, and the right bar to its strip (body.fold-side) where it is, from 1,101 on; each
+   part in its column, so that a bar brought over the chat leaves its column as it was. A screen without the right bar
+   (body.no-side) has no column for it, nor its strip. */
 @media (min-width: 761px) {
-    body:is(.fold-rail, .fold-side):not(.pane-open):not(.on-screen) .rail { grid-column: 1; grid-row: 1; }
-    body:is(.fold-rail, .fold-side):not(.pane-open):not(.on-screen) .main { grid-column: 2; grid-row: 1; }
-    body.fold-rail:not(.pane-open):not(.on-screen) .frame { grid-template-columns: 56px minmax(0, 1fr); }
+    body:is(.fold-rail, .fold-side):not(.pane-open:not(.on-screen)) .rail { grid-column: 1; grid-row: 1; }
+    body:is(.fold-rail, .fold-side):not(.pane-open:not(.on-screen)) .main { grid-column: 2; grid-row: 1; }
+    body.fold-rail:not(.pane-open:not(.on-screen)) .frame { grid-template-columns: 56px minmax(0, 1fr); }
 }
 @media (min-width: 1101px) {
-    body:is(.fold-rail, .fold-side):not(.pane-open):not(.on-screen) :is(.side, .side-strip) { grid-column: 3; grid-row: 1; }
-    body.fold-rail:not(.pane-open):not(.on-screen) .frame { grid-template-columns: 56px minmax(0, 1fr) var(--side); }
-    body.fold-side:not(.pane-open):not(.on-screen) .frame { grid-template-columns: var(--rail) minmax(0, 1fr) 48px; }
-    body.fold-rail.fold-side:not(.pane-open):not(.on-screen) .frame { grid-template-columns: 56px minmax(0, 1fr) 48px; }
-    body.fold-side:not(.pane-open):not(.on-screen) .side-strip { display: flex; }
-    body.fold-side:not(.pane-open):not(.on-screen) .side { display: none; }
-    body.fold-side:not(.pane-open):not(.on-screen).show-side .side { display: flex; position: fixed; top: var(--top); right: 0; bottom: 0; width: var(--side); z-index: 6; box-shadow: var(--shadow); }
+    body:is(.fold-rail, .fold-side):not(.pane-open:not(.on-screen)) :is(.side, .side-strip) { grid-column: 3; grid-row: 1; }
+    body.fold-rail:not(.pane-open:not(.on-screen)) .frame { grid-template-columns: 56px minmax(0, 1fr) var(--side); }
+    body.fold-side:not(.pane-open:not(.on-screen)) .frame { grid-template-columns: var(--rail) minmax(0, 1fr) 48px; }
+    body.fold-rail.fold-side:not(.pane-open:not(.on-screen)) .frame { grid-template-columns: 56px minmax(0, 1fr) 48px; }
+    body.fold-side:not(.pane-open:not(.on-screen)) .side-strip { display: flex; }
+    body.fold-side:not(.pane-open:not(.on-screen)) .side { display: none; }
+    body.fold-side:not(.pane-open:not(.on-screen)).show-side .side { display: flex; position: fixed; top: var(--top); right: 0; bottom: 0; width: var(--side); z-index: 6; box-shadow: var(--shadow); }
+    body.no-side:is(.fold-rail, .fold-side):not(.pane-open:not(.on-screen)) .frame { grid-template-columns: var(--rail) minmax(0, 1fr); }
+    body.no-side.fold-rail:not(.pane-open:not(.on-screen)) .frame { grid-template-columns: 56px minmax(0, 1fr); }
+    body.no-side.fold-side:not(.pane-open:not(.on-screen)) :is(.side, .side-strip) { display: none; }
 }
 @media (max-width: 1100px) {
     body.pane-open:not(.on-screen) .frame { grid-template-columns: 56px minmax(0, 1fr) 9px var(--pane-w, 620px); }
@@ -46,21 +51,18 @@ body.pane-open:not(.on-screen).show-side .side { display: flex; position: fixed;
     body.pane-open:not(.on-screen) .main, body.pane-open:not(.on-screen) .pane { grid-column: 1; }
 }
 
-/* The left bar folded: the places' signs, New chat's sign, and at its foot the button that brings the whole bar back
-   over the pane. */
-.place-sign, .rail .unfold { display: none; }
+/* The left bar folded, beside the pane or by the top bar's fold, over the chat or a screen: the mark, New chat's sign,
+   and at its foot the button that brings the whole bar back over the rest. */
+.rail .unfold { display: none; }
 @media (min-width: 761px) {
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .rail { align-items: center; gap: 8px; padding: 12px 0; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .places { display: flex; flex-direction: column; gap: 6px; padding: 0 0 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .place { position: relative; width: 40px; height: 36px; padding: 0; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .place-sign { display: inline-flex; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .place .lamp { position: absolute; top: 6px; right: 6px; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) :is(.place-name, .new-words) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) .new { width: 40px; height: 36px; padding: 0; }
-    body:is(.pane-open, .fold-rail):not(.on-screen):not(.show-rail) :is(.rail .search, .rail .chats) { display: none; }
-    body:is(.pane-open, .fold-rail):not(.on-screen) .rail .unfold { display: inline-flex; margin-top: auto; }
-    body:is(.pane-open, .fold-rail):not(.on-screen).show-rail .rail { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--rail); z-index: 6; box-shadow: var(--shadow); }
-    body:is(.pane-open, .fold-rail):not(.on-screen).show-rail .rail .unfold svg { transform: scaleX(-1); }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .rail { align-items: center; gap: 8px; padding: 12px 0; }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .brand { justify-content: center; width: 40px; padding: 0 0 10px; height: auto; border-bottom: 1px solid var(--line); }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .brand-name, .rail .brand-version, .new-words) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .new { width: 40px; height: 36px; padding: 0; }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .search, .rail .chats) { display: none; }
+    body:is(.pane-open:not(.on-screen), .fold-rail) .rail .unfold { display: inline-flex; margin-top: auto; }
+    body:is(.pane-open:not(.on-screen), .fold-rail).show-rail .rail { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--rail); z-index: 6; box-shadow: var(--shadow); }
+    body:is(.pane-open:not(.on-screen), .fold-rail).show-rail .rail .unfold svg { transform: scaleX(-1); }
 }
 
 /* The right bar folded: the engine's lamp and speed, and the Files with their count. */

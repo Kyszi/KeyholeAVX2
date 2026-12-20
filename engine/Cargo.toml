@@ -1,11 +1,16 @@
 [package]
 name = "keyhole-engine"
-version = "0.1.16"
+version = "0.1.21"
 edition = "2021"
 description = "An engine that runs a large mixture-of-experts language model on one consumer PC, its experts in VRAM, in RAM and on the SSD"
 license = "Apache-2.0"
 authors = ["iTroy0"]
 publish = false
+
+[features]
+# A test seam of `engine tune` (engine/src/tune.rs `seam`): KEYHOLE_TEST_CARD, KEYHOLE_TEST_LIMITS and KEYHOLE_TEST_FREE_MB
+# make a build with it take this PC's card for another. No release is built with it.
+tune-test = []
 
 [dependencies]
 wgpu = "24" # Vulkan, as rigprobe uses it

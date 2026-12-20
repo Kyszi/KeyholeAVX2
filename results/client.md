@@ -3176,6 +3176,87 @@ pane.
 **Not checked:** the folder named after a failed command in a session (no command failed in that turn; it has the
 check named above). Another model, another task.
 
+## Requests the server should not hold whole, calls and pictures sent back oddly, and a reply that fails (2026-12-18)
+
+Seven weak spots of the server under unlucky or hostile input, each fixed where it was made, on Qwen4-35B-A3B's
+UD-IQ4_XS with its vision part and `--ram-gb 8`, the build before the changes and the one after them back to back, with
+`lab/bounds.py` (one rig job each, about 60 s), at a context of 8,192 and again at 131,072 (`--ctx 131072` after the
+command):
+
+```
+python -I lab/bounds.py $E $MUX $F/qwen4-35b-warm-wiki-1200.bin $MAIN/models/Qwen4-35B-A3B-GGUF/mmproj-F16.gguf
+```
+
+"Held" is the most RAM the engine's process held while the request was served, over what it held before it: its private
+bytes, read every 10 ms.
+
+| Request, at a context of 8,192 | Before | After |
+|---|---|---|
+| a conversation whose call has arguments of `""` | 400, "the arguments of a call to ping are not a JSON object" | 200 |
+| the same with arguments cut off (`{"path": "a.md", "content": "half a fi`) | 400 | 200 |
+| a GIF whose screen is 0 by 5 around a frame of 1 by 1 | 200 (Windows' decoder reads the frame) | 200 |
+| a count of tokens of 10 MB of digits | 200 in 1.28 s, `{"input_tokens":10485782}`, held +811 MB | 400 in 0.04 s, "prompt is too long: its text of 10485816 bytes ...", held +26 MB |
+| "hi" with an ignored member of 16 million zeros (32 MB) | 200 in 1.19 s, held +944 MB | 400 in 0.10 s, "more than 1048576 JSON values", held +110 MB |
+| six connections that announce 500,000,000 bytes and send 1 MB, held 6 s | held +2,867 MB | held +4 MB; four of the six refused with 503 |
+| one picture of 1,600 x 1,200 four times in a request | 4.65 s; "pictures new to the server: 4", encoded in 1.79 s | 3.25 s; 1, encoded in 0.43 s |
+| four pictures of that size | 4.65 s; 4, encoded in 1.76 s | 4.65 s; 4, encoded in 1.77 s |
+| **at a context of 131,072:** the count of 10 MB of digits, which that context's bound takes | 200 in 1.25 s, 10,485,782 tokens, held +810 MB | 200 in 0.75 s, 10,485,782 tokens, held +200 MB |
+
+What changed, and why:
+
+- **A call whose arguments are not a JSON object is rendered, as a call with no parameters.** Such arguments come from a
+  call the reply's limit cut, sent back as it was written, or from a client that keeps a call's arguments as the
+  string `""`. The server renders the model's own tokens for its turns only while it holds them; after an engine's
+  start, or once another conversation took the context, the template's rendering was refused, and so was every later
+  request of the conversation, which a client sends whole each time. Both models' templates render arguments of `""`
+  as a call with no parameters, and raise an error for other arguments that are no object; the server renders those as
+  no parameters too (`engine/src/qwen/template.rs`, `parameters`). The app sends `{}` for such a call and Claude Code
+  `{"__unparsedToolInput": ...}`, so neither met it; a client of OpenAI's API that keeps the string as it came did.
+- **A body grows as it comes, and the server holds a bounded amount of them.** Room for a whole body was made as soon as
+  its head announced it, and every byte of it written, before a byte had come. Now it grows with what comes, to at most
+  twice that and 1 MiB (`engine/src/server/http.rs`, `grow`). The bodies being read, waiting in the model's line and with
+  the model may hold 1 GiB at once by what their heads announce (twice the largest body), and eight of them are read at
+  once; a request past either is read to its end, dropped and refused with 503, which a client may send again
+  (`HELD_MOST`, `READ_AT_ONCE`). A web page's request, or another device's without the key, takes no place in either.
+- **A body is refused before it is held whole where it holds more JSON values than eight for each of the context's
+  tokens** (and never fewer than for 131,072: 1,048,576 here, 2,097,152 at 262,144). A value took some 50 bytes once
+  parsed, so a list of zeros took 25 times its text (`engine/src/json.rs`, `parse_within`; `server/request.rs`,
+  `most_values`). A conversation's value is a token of its prompt or more, but for a few that no template writes (a
+  block's type, a call's id), so eight leave that room several times over, and the longer history a shedding server
+  is sent.
+- **A render tokenizes no more text than a prompt of the context could hold**: the context's tokens times the
+  vocabulary's longest token (128 bytes in Qwen's), 1 MB here and 32 MB at 262,144. A request of more is refused in
+  Anthropic's words for a prompt too long ("prompt is too long: its text of N bytes ..."), on which Claude Code
+  shortens a conversation (`engine/src/tokenizer.rs`, `bound`; `qwen/template.rs`, `Prompt`). And the pre-tokenizer no
+  longer holds each piece of a text as a string of its own (`qwen_pieces_each`), which a text of digits has for each of
+  its bytes: a count within the bound (the table's last row) held a quarter of the RAM, in 60% of the time, with the
+  same count.
+- **A picture sent several times in one request is decoded and encoded once**, by the hash of its bytes; its copies
+  take its grid (`server/pictures.rs`, `look` and `Server::see`). The time of the read is the same, since the copies'
+  tokens are read as before. Between decodes the server asks whether the client has gone, and stops if it has.
+- **A picture with a side of 0 is one that could not be read.** Windows' decoder refuses such a file, but the `image`
+  crate takes a GIF's size from its screen; the size rule then made a side of 0 by 5 into 0 by 2^64 - 32 and the
+  resize asked for that much memory (`qwen4_vision.rs`, `decode` and `target_size`). Not run on Linux.
+- **An error of the engine in the middle of a reply ends it in the API's words**, and the server forgets its context,
+  which the error may have left otherwise than it counts: a stream gets an error event and its end (OpenAI's API:
+  `data: {"error": ...}` and `data: [DONE]`; Anthropic's: `event: error`), a reply that does not stream a 500
+  (`engine/src/server.rs`, `Server::failed`). Before, a stream stopped in the middle of its events and a request that
+  did not stream got no answer. No such error was made to happen in a served run: the unit test
+  `a_reply_that_fails_ends_in_its_apis_words` checks what goes out.
+- **A call's id holds a number drawn at the engine's start** (`call_3f9a1c2b_1_0`, `toolu_3f9a1c2b_1_0`): the ids began
+  again at `toolu_1_0` with every start, and a conversation that went on after one held two calls of one id
+  (`server.rs`, `call_id`).
+- **The log has a line for every refusal of chat completions and of counts**, a kind and its counts as for the
+  Messages API, never the request's text; before, they left none. A vision file given as the model is said to be one,
+  to be given after `--vision`, with the file named; a drafting head given as the model is said to be one, to be given
+  after `--head`; `engine inspect` on a file it cannot read no longer heads its lines with "(,  GB)".
+
+Exact mode's bits did not move: the six 46-token gates of unsloth's files printed their hashes (`ccedd55e2892fec9`,
+`60a33d67c58763ac`, `bca5f6ec7b18dfa3`, `381635b3faf68f69`, `5cf04e8ebdc5db2d`, `0327825f23a1ce3d`, all 1,840 picks), the
+tokenizer gave 329 of 329 texts and the chat format 27 of 27 requests as llama.cpp does, and the unit tests passed (278,
+0 failed, 1 ignored; 5 of `main.rs`). Not checked: a body read through the network from another device, the `image`
+crate's decoder on Linux, and an error of the engine in the middle of a served reply.
+
 ## What follows
 
 1. **A longer context** (built the same day for gpt-oss-120b: 16,384 tokens,

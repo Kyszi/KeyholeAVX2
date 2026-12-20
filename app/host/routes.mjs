@@ -10,9 +10,9 @@ import { serversOf } from "./servers.mjs";
 import { sent, skills, wanted } from "./skills.mjs";
 import { shellClose } from "./shell.mjs";
 
-/** The calls of the host's state `h` (start.mjs), with its parts: the page's events, the conversations' files, the turns
- *  and the record of what the calls did to files. */
-export function routes(h, { tell, chats, turns, changes }) {
+/** The calls of the host's state `h` (start.mjs), with its parts: the page's events, the conversations' files, the turns,
+ *  the record of what the calls did to files, and the MCP servers. */
+export function routes(h, { tell, chats, turns, changes, mcp }) {
     const idle = () => { if (h.busy) throw fail(409, "a reply is being written: stop it first"); };
     // A turn is a conversation's: with another conversation the status line starts quiet.
     const begin = chat => { Object.assign(h, { chat, used: 0, notes: [], tally: null }); tell.emit(tell.snapshot()); };
@@ -28,6 +28,7 @@ export function routes(h, { tell, chats, turns, changes }) {
             res.writeHead(200, { ...HEADERS, "content-type": "application/x-ndjson" });
             res.write(JSON.stringify(tell.snapshot()) + "\n");
             h.pages.add(res);
+            tell.soon();
             clearTimeout(h.leaving);
             // The window is gone when its page's stream has been gone for some seconds (a reload comes back sooner).
             req.on("close", () => { h.pages.delete(res); if (!h.pages.size && h.opts.window) h.leaving = setTimeout(h.quit, 5000); });
@@ -42,19 +43,21 @@ export function routes(h, { tell, chats, turns, changes }) {
             if (images.some(i => !Object.values(PICTURES).includes(i?.media_type) || typeof i.data !== "string" || !/^[A-Za-z0-9+/]*=*$/.test(i.data))) throw fail(400, "a picture is png, jpeg, gif or bmp, in base64");
             if (images.length && !h.env.sees) throw fail(400, "this model does not see pictures");
             const pictures = images.map(i => ({ media_type: i.media_type, data: i.data }));
-            h.chat.title ||= (words.trim().replace(/\s+/g, " ") || "A picture").slice(0, 60);
             // The skills this message asks for (skills.mjs): "/NAME" at its start, sent each time; a skill named in it,
             // once a conversation. Their instructions go before the person's words.
             const taken = wanted(words, skills(h.root)).filter(w => w.how === "slash" || !(h.chat.skills ?? []).includes(w.skill.name)).flatMap(w => {
                 try { return [{ name: w.skill.name, text: sent(w.skill) }]; } catch { return []; }
             });
-            h.chat.skills = [...new Set([...(h.chat.skills ?? []), ...taken.map(s => s.name)])];
-            tell.add({ t: "user", text: words, at: Date.now(), ...(pictures.length && { pictures }) }); // `at`: when it was sent, in ms
-            for (const s of taken) tell.add({ t: "note", kind: "skill", text: `The skill ${s.name} goes to the model with this message.` });
             const ended = h.jobs?.told(h.chat.id); // background jobs that ended since the model was last told (jobs.mjs)
+            // The message goes to what the model is sent first, and to the page only once it is there: the page never
+            // shows a message the model was not sent.
             turns.push("user", [...[...h.notes, ...(ended ? [ended] : [])].map(note => ({ type: "text", text: note })), ...pictures.map(source => ({ type: "image", source: { type: "base64", ...source } })),
                 ...taken.map(s => ({ type: "text", text: s.text })), ...(words.trim() ? [{ type: "text", text: words }] : [])]);
             h.notes = [];
+            h.chat.title ||= (words.trim().replace(/\s+/g, " ") || "A picture").slice(0, 60);
+            h.chat.skills = [...new Set([...(h.chat.skills ?? []), ...taken.map(s => s.name)])];
+            tell.add({ t: "user", text: words, at: Date.now(), ...(pictures.length && { pictures }) }); // `at`: when it was sent, in ms
+            for (const s of taken) tell.add({ t: "note", kind: "skill", text: `The skill ${s.name} goes to the model with this message.` });
             chats.save();
             turns.turn().catch(() => h.log("a turn ended with a failure of the host's own"));
             return {};
@@ -87,7 +90,9 @@ export function routes(h, { tell, chats, turns, changes }) {
         // Keyhole.exe's window may close: the page has asked about an edit not saved (app/web/main.js, `keyholeClosing`).
         "POST /api/close": b => ({ closed: shellClose(b.asking === true) }),
         "POST /api/answer": b => {
-            if (!["once", "session", "all", "deny"].includes(b.choice) || !h.asks.has(b.id)) throw fail(400, "no such question");
+            // "chat" and "always" allow an MCP server's tool, in this conversation or in every one (allow.mjs).
+            const tool = h.chat.items.find(i => i.id === b.id)?.ask?.kind === "tool";
+            if (!(["once", "session", "all", "deny"].includes(b.choice) || (tool && ["chat", "always"].includes(b.choice))) || !h.asks.has(b.id)) throw fail(400, "no such question");
             h.asks.get(b.id)(b.choice);
             return {};
         },
@@ -102,10 +107,12 @@ export function routes(h, { tell, chats, turns, changes }) {
         "POST /api/skills": () => ({ skills: skills(h.root).map(({ name, description }) => ({ name, description })) }),
         "POST /api/allow": b => { turns.allow(b.all === true); return {}; },
         // OpenCode set up for the running engine at the person's word, or that taken out again (opencode.mjs): each call
-        // answered with whether it is set up, for the card "Use it from other programs" (web/screens/connect.js).
+        // answered with whether it is set up, for the card "Use it from other programs" (web/screens/connect.js). `there`: the
+        // lines alone, for OpenCode on another device.
         "POST /api/opencode": b => {
             if (!h.ready || !h.served?.ctx) throw fail(409, "the engine is not running");
-            const served = { url: h.engine.origin, ...h.served, sees: h.env.sees === true };
+            const served = { url: h.engine.origin, ...h.served, sees: h.env.sees === true }, lan = h.app?.lan();
+            if (b.there === true && lan) return { text: opencodeState({ ...served, ...lan }).text };
             try {
                 if (b.do === "set") setUp(served);
                 else if (b.do === "undo") undo();
@@ -129,5 +136,5 @@ export function routes(h, { tell, chats, turns, changes }) {
             return {};
         },
     };
-    return h.app ? { ...api, ...h.app.routes } : api;
+    return h.app ? { ...api, ...mcp?.routes, ...h.app.routes } : api;
 }

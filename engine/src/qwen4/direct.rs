@@ -237,6 +237,7 @@ impl KqLayer {
             Kq::Iq4xs => Some(34 | 1 << 16),
             Kq::Q4k | Kq::Q5k => Some(kq.block_bytes() as u32 / 4),
             Kq::Q6k => (q6k && blocks % 8 == 0).then_some(105 | 2 << 16),
+            _ => None, // the kernel does not lay these out: their experts are packed as before
         };
         let [gate, up, down] = [form(kinds[0])?, form(kinds[1])?, form(kinds[2])?];
         let layout = crate::kquant_kernels::Layout::new(cols, ff, kinds);
@@ -922,7 +923,7 @@ mod tests {
     /// them out, to the byte: what `pack` gives the scratch.
     #[test]
     fn the_kernel_lays_out_what_split_does() {
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let Some(importer) = gpu.importer() else { return }; // a device that cannot take RAM: nothing to check
         // Three matrices of 64 rows of 256 IQ4_NL weights (18 bytes a block of 32), after a page's
         // first 640 bytes, in RAM of whole pages.
@@ -982,7 +983,7 @@ mod tests {
     #[test]
     fn the_kq_kernel_lays_out_what_pack_expert_does() {
         use crate::kquants::Kq;
-        let gpu = Gpu::new().unwrap();
+        let Some(gpu) = Gpu::of_a_test() else { return };
         let (cols, ff) = (512, 256);
         for kinds in [[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k], [Kq::Q5k, Kq::Q5k, Kq::Q4k], [Kq::Q5k, Kq::Q5k, Kq::Q6k], [Kq::Q6k, Kq::Q6k, Kq::Q6k], [Kq::Iq4xs, Kq::Iq4xs, Kq::Q6k]] {
             let sizes = kinds.map(|kq| ff * cols / 256 * kq.block_bytes());

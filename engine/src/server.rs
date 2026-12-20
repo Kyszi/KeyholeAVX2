@@ -1,4 +1,4 @@
-//! `engine serve`: OpenAI's chat-completions API over HTTP/1.1, on 127.0.0.1 only, one request at a time;
+//! `engine serve`: OpenAI's chat-completions API over HTTP/1.1, on 127.0.0.1 unless told, one request at a time;
 //! beside it Anthropic's Messages API, for Claude Code (`server/messages.rs`).
 //!
 //!   POST /v1/chat/completions   messages (roles system, developer, user, assistant with tool_calls, tool
@@ -8,7 +8,7 @@
 //!                               (`context_length`, `context_window`, `max_model_len`: clients that plan a
 //!                               conversation by its window read one of them), and with `keyhole`: {context: the
 //!                               same, pictures: whether pictures are seen, ...}
-//!   GET  /health                 whether the model is loaded and whether a request is with it
+//!   GET  /health                 whether the model is loaded and whether a request is with it, and where its kernel shapes came from
 //!   POST /v1/messages, /v1/messages/count_tokens   (messages.rs)
 //!
 //! The two GETs are answered while a reply is written too, and while the model loads `/health` says so (`door.rs`).
@@ -18,14 +18,17 @@
 //! deltas, then `data: [DONE]`. The server runs no tools and reads no files but the model's own: it reports
 //! the model's calls, and the client runs them and sends the results back as messages.
 //!
-//! Programs on this PC only, never a web page. The listener is 127.0.0.1's, but a page open in a browser on
+//! Programs on this PC only unless told, never a web page. The listener is 127.0.0.1's, but a page open in a browser on
 //! this PC can send to that address too: answered, it could take the model and the kept context from the
 //! program that uses them, and under a name made to point at this PC (DNS rebinding) read the answers and,
 //! in `cached_tokens`, how far a guess agrees with the conversation the context holds. So a request with an
 //! `Origin` header (a browser sends one with every POST to another site) or with a `Host` that is not
 //! 127.0.0.1, localhost or [::1] is refused with 403 (`foreign`). Programs send no `Origin` and name the
 //! address they connect to. Both attacks and the check of `Host` are known from other local servers
-//! (docs/prior-art.md).
+//! (docs/prior-art.md). With `KEYHOLE_LAN_KEY` set (cli/serve.rs) the listener is every address's of this PC (other
+//! devices reach those `KEYHOLE_LAN_AT` names alone, where it is set: server/door.rs), and the
+//! programs of the network's other devices are answered if they send that key (`refused`), else with 401; this PC's
+//! need none, as before. The connection is plain HTTP: the key and the conversation cross the network as they are.
 //!
 //! The model's context keeps the tokens of the last request. A new request is rendered whole, and only
 //! what follows the longest start it shares with them is run (`Qwen4::rewind`), so a client that sends
@@ -121,10 +124,10 @@
 //! `--picture-tokens N`), at which size it is held until it is encoded. The vision part's weights are read when
 //! a picture comes that the server has no rows of, and kept from then on (`Eyes`): a session without pictures
 //! holds none of them. Rows are kept by the hash of the picture's bytes for as long as the conversation sends
-//! the picture. What the context keeps of
-//! a prompt counts a picture by that hash, since every picture of one size is the same tokens (`until`). A
-//! picture's tokens are tokens of the prompt in `usage`, in the limits and in the refusals. The log says how
-//! many pictures a prompt holds, how many of its tokens they are, and the seconds and VRAM a new one cost.
+//! the picture, and a picture sent several times in one request is decoded and encoded once (`look`). What the
+//! context keeps of a prompt counts a picture by that hash, since every picture of one size is the same tokens
+//! (`until`). A picture's tokens are tokens of the prompt in `usage`, in the limits and in the refusals. The log says
+//! how many pictures a prompt holds, how many of its tokens they are, and the seconds and VRAM a new one cost.
 //! Without the vision part a picture is a line of text in the prompt (`PICTURE`), as is one
 //! that cannot be read (`UNREAD`): a request is never refused for a picture, but for holding more than 256 of them
 //! with the vision part (`MOST_PICTURES`), each of which would be decoded; the refusal says so.
@@ -140,9 +143,16 @@
 //! (0, 1] and a max_tokens below 1 are refused with a message that names the field and its range (`request`).
 //! A conversation that does not leave room for a
 //! token in the context (--ctx) is refused with the API's `context_length_exceeded`; a reply that
-//! reaches the end of the context stops there with finish_reason "length". Not understood: `n`, `stop`,
-//! `response_format`, `logprobs`, parts of content that are neither text nor pictures, and a conversation that ends with
-//! an assistant message (llama.cpp continues that message; here it is a finished message like any other).
+//! reaches the end of the context stops there with finish_reason "length". What a request makes the server hold is
+//! bounded before it is held: a body grows as it comes, the bodies held at once and those read at once have bounds of
+//! their own past which a request gets 503 (`http::HELD_MOST`, `http::READ_AT_ONCE`), a body of more JSON values than a
+//! conversation of the context could hold is refused as the parser reaches the bound (`request::most_values`), and a
+//! conversation of more text than a prompt of the context could hold before it is tokenized (`Tokenizer::bound`). A call
+//! whose arguments are not a JSON object is a call with no parameters (`qwen::template`, `parameters`). An error of the
+//! engine in the middle of a reply ends it in the API's words, and the context is forgotten (`Server::failed`). Not
+//! understood: `n`, `stop`, `response_format`, `logprobs`, parts of content that are neither text nor pictures, and a
+//! conversation that ends with an assistant message (llama.cpp continues that message; here it is a finished message
+//! like any other).
 //!
 //! The chat format is the model's: Qwen3.8-Flash-Next's ChatML with tags (`qwen.rs`), or the same format with
 //! Qwen4-35B-A3B's template, which its file's template text selects (`format.rs`, `qwen::qwen4exp`). Above it
@@ -203,8 +213,9 @@ use crate::gguf::Gguf;
 use crate::json::{object, Json};
 use crate::qwen4::Qwen4;
 use crate::tokenizer::Tokenizer;
-use std::io;
-use std::time::Instant;
+use std::io::{self, Write};
+use std::net::TcpStream;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub mod conversation;
 mod door;
@@ -221,11 +232,12 @@ mod shed;
 mod tests;
 
 pub use door::Door;
-pub use format::Format;
+pub use format::{not_served, Format};
 pub use pictures::{picture_costs, PICTURE_TOKENS};
 pub use request::{model_sampling, prompt, prompt_seen, sampling, Own};
 pub use shed::{Cut, Rendered, Shed, WHOLE, WHOLE_TOKENS};
 use door::To;
+use http::{error, event, reply};
 use pictures::{Eyes, Look};
 use repeats::Turn;
 use request::{request, Render, Request};
@@ -246,9 +258,59 @@ pub struct Server {
     shed: Option<Shed>, // when stale parts of a history leave (`sheds`); without, none do
     edge: Edge,         // how far the conversation the server holds is shed
     served: usize,
+    start: u32,         // drawn at the engine's start, in every call's id (`call_id`)
     moments: Moments, // with KEYHOLE_TIMES, a request's moments for its line of parts (`Moments::line`)
     files: Vec<(&'static str, Json)>, // what /v1/models says of the files the model came from (`files`)
     parked: Vec<park::Slot>, // conversations parked in RAM (KEYHOLE_PARK, server/park.rs)
+}
+
+/// The API a request came by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Api {
+    Chat,     // OpenAI's chat completions
+    Messages, // Anthropic's Messages API
+}
+
+/// A number drawn at each start of the engine (`Server::start`), from the system's randomness and the clock.
+fn drawn() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos()));
+    h.write_u32(std::process::id());
+    h.finish() as u32
+}
+
+/// The id of the `k`-th call of the reply to the `served`-th request, by `api`: `call_...` as OpenAI's API names a call,
+/// `toolu_...` as Anthropic's does, with `start`, the number drawn at the engine's start. The requests are counted from 1
+/// at every start, and before the number the ids began again with them: a conversation that went on after a start held
+/// two calls of one id, and a client that pairs a call's result with its call by id (Claude Code's record of its tools,
+/// an OpenAI client's map of calls) could take one for the other.
+pub(super) fn call_id(api: Api, start: u32, served: usize, k: usize) -> String {
+    let kind = match api {
+        Api::Chat => "call",
+        Api::Messages => "toolu",
+    };
+    format!("{kind}_{start:08x}_{served}_{k}")
+}
+
+/// The end of a reply that failed (`Server::failed`), with `message`, in the words of `api`: a stream gets an error event
+/// and its end (chat completions: `data: {"error": ...}` and `data: [DONE]`; the Messages API: `event: error`, as that
+/// API ends a stream that fails), and a request that does not stream a 500 with the error.
+pub(super) fn failure(s: &TcpStream, api: Api, stream: bool, message: &str) -> io::Result<()> {
+    let anthropic = || object([("type", "error".into()), ("error", object([("type", "api_error".into()), ("message", message.into())]))]);
+    match (api, stream) {
+        (Api::Chat, true) => {
+            event(s, &error(message, "server_error", None))?;
+            event(s, "[DONE]")?;
+            (&mut &*s).write_all(b"0\r\n\r\n")
+        }
+        (Api::Chat, false) => reply(s, 500, &error(message, "server_error", None)),
+        (Api::Messages, true) => {
+            messages::send(s, &anthropic())?;
+            (&mut &*s).write_all(b"0\r\n\r\n")
+        }
+        (Api::Messages, false) => reply(s, 500, &anthropic().to_string()),
+    }
 }
 
 /// A request's moments, for the line of its parts that the server prints with KEYHOLE_TIMES after its stream's
@@ -289,7 +351,22 @@ impl Moments {
 
 impl Server {
     pub fn new(m: Qwen4, g: &Gguf, format: Format, name: String) -> Server {
-        Server { m, tok: Tokenizer::new(g), format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, moments: Moments::default(), parked: vec![], files: vec![] }
+        // A render tokenizes no more text than a prompt of the context could hold (`Tokenizer::bound`).
+        let mut tok = Tokenizer::new(g);
+        tok.bound(m.ctx);
+        Server { m, tok, format, sampling: sampling(g), model_sampling: model_sampling(), vocab: g.tokens.clone(), name, held: vec![], turns: vec![], eyes: None, pictured: vec![], shed: None, edge: Edge::default(), served: 0, start: drawn(), moments: Moments::default(), parked: vec![], files: vec![] }
+    }
+
+    /// The engine failed while it wrote the reply to `id`, of `api`, streamed or not (a read of the drive, the GPU, a
+    /// parked conversation taken back: `Server::generate`'s errors). The client is told so in its API's words (`failure`),
+    /// and the server forgets what its context holds, which the failure may have left otherwise than the server counts
+    /// it: the next request is read whole. Before, the error ended the request where it stood: a stream stopped in the
+    /// middle of its events with no end, and a request that does not stream had no answer at all, so a client saw a
+    /// broken connection, and some sent the same request again into the same error.
+    pub(super) fn failed(&mut self, s: &TcpStream, id: &str, api: Api, stream: bool, e: io::Error) -> io::Result<()> {
+        eprintln!("{id}: the engine failed while it wrote the reply ({e}); the client is told so, and the context is forgotten: the next request is read whole");
+        (self.held.clear(), self.pictured.clear(), self.turns.clear());
+        failure(s, api, stream, &format!("the engine failed while it wrote the reply: {e}"))
     }
 
     /// What /v1/models says, under `keyhole`, of the files the model came from (serve.rs): the model's, the n-gram
@@ -304,9 +381,20 @@ impl Server {
         request(&self.tok, self.format, self.sampling, self.model_sampling, self.m.vocab, body, prompt, &mut |before, m| self.own_turn(before, m), (self.shed, self.edge))
     }
 
-    /// The pictures of a request that its prompt holds (`see`): not those that the short form no longer shows.
+    /// The pictures of a request that its prompt holds (`see`): not those that the short form no longer shows. A picture
+    /// new to the server is decoded once a request, at its first copy (`look`), and its other copies carry no pixels:
+    /// where the short form leaves that copy out, the first copy the prompt holds takes its pixels.
     fn accept(&self, r: &Request, looks: Vec<Look>) -> Vec<Look> {
-        looks.into_iter().enumerate().filter(|(k, _)| !r.unseen.contains(k)).map(|(_, look)| look).collect()
+        let (mut kept, mut left) = (vec![], vec![]);
+        for (k, look) in looks.into_iter().enumerate() {
+            if r.unseen.contains(&k) { left.push(look) } else { kept.push(look) }
+        }
+        for gone in left.into_iter().filter(|l| l.pixels.is_some()) {
+            if let Some(first) = kept.iter_mut().find(|l| l.hash == gone.hash) {
+                first.pixels = gone.pixels;
+            }
+        }
+        kept
     }
 
     /// Answers the requests for the model that come through `door`, one at a time, until the process is stopped.
@@ -322,8 +410,11 @@ impl Server {
         eprintln!("serving {} on http://{}/v1, a context of {} tokens; {whose}, temperature {t}, top_p {p:.2}, top_k {k:?}", self.name, door.at, self.m.ctx);
         // Where other programs reach it, and where the settings of some coding tools are written down.
         eprintln!("  other programs: OpenAI's API at http://{0}/v1, Anthropic's at http://{0}, no API key needed; the settings for VS Code, Cline, Continue, Aider, OpenCode and Claude Code are in docs/other-tools.md", door.at);
+        if door.lan {
+            eprintln!("  other devices of the network: the same under this PC's address there, port {}, with the key of KEYHOLE_LAN_KEY as the API key", door.at.port());
+        }
         self.park_said();
-        door.loaded(self.models());
+        door.loaded(self.models(), self.m.tune.word());
         while let Some(asked) = door.next() {
             self.moments.accepted = Some(self.moments.ended.map_or(asked.taken, |ended| ended.max(asked.taken)));
             self.moments.handled = Some(Instant::now());
@@ -344,7 +435,8 @@ impl Server {
     /// The answer to GET /v1/models, the same for as long as the model is served.
     fn models(&self) -> String {
         // `keyhole` is this server's own: what a client must know to plan a conversation, and cannot ask the model.
-        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head()))]);
+        // `tune`: where the load's kernel shapes came from (crate::tune::State: tuned, checked, built-in, unverified, none).
+        let mut own = object([("context", self.m.ctx.into()), ("pictures", Json::Bool(self.eyes.is_some())), ("drafting", Json::Bool(self.m.has_head())), ("tune", self.m.tune.word().into())]);
         if let Json::Object(fields) = &mut own {
             fields.extend(self.files.iter().map(|(k, v)| (k.to_string(), v.clone())));
         }

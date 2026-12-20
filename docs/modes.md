@@ -38,7 +38,9 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b-exact` | Qwen4-35B-A3B, the 8-bit file | exact, with the head | yes |
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
-| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 151 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products, `ssm_beta_alpha`) load repacked in Q8_0, and the load says so | yes |
+| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 121 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products) load repacked in Q8_0, and the load says so; its BF16 `ssm_beta_alpha` is computed in BF16 | yes |
+| `qwen4-35b-swift`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5km`, `-swift-q5kxl`, `-swift-q6kxl` | Swift-Qwen4-35B-A3B, ukisai's fine-tune, its files in unsloth's recipes (IQ4_XS, Q4_K_M, ...) | exact, with the stock model's head, as `qwen4-35b-iq4xs`, `-q4km`, ... | yes |
+| `qwen4-35b-swift-exact` | Swift-Qwen4-35B-A3B, its 8-bit file | exact, with the stock model's head, as `qwen4-35b-exact` | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
 | `qwen-exact` | the same | exact, with the head where its file is | yes |
 | `qwen-q8` (experimental) | Qwen3.8-Flash-Next, the 8-bit file | exact, without the head | yes, among the experimental files |
@@ -53,7 +55,9 @@ RAM (but some 180 of UD-Q5_K_XL's and UD-Q6_K_XL's, which leave 0.2 to 0.3% of a
 files have an exact word only. The speeds are the code prompt's reply of 3,000 tokens on release 0.1.8, the most likely
 token, as the app starts each file ([results/now.md](../results/now.md)); the distance is each file's exact output
 from the 8-bit file's on the kept code and prose replies ([results/quants.md](../results/quants.md); the files in
-[quants.md](quants.md)).
+[quants.md](quants.md)). The words of the files with packings under 4 bits (`qwen4-35b-q3kxl`, `qwen4-35b-q2kxl`,
+`qwen4-35b-iq2xxs` and the `qwen4-35b-gsq-` ones) are exact to their files, their fixed weights in BF16 and the
+K-quants computed in those packings ([quants.md](quants.md), "The files with packings under 4 bits").
 
 | Word | Written, tok/s | KL from the 8-bit file: code; prose |
 |---|---|---|
@@ -63,11 +67,23 @@ from the 8-bit file's on the kept code and prose replies ([results/quants.md](..
 | `qwen4-35b-q4km` (UD-Q4_K_M) | not measured on 0.1.8 | 1.20e-2; 3.41e-2 |
 | `qwen4-35b-q5km` (UD-Q5_K_M) | not measured on 0.1.8 | 5.90e-3; 2.01e-2 |
 | `qwen4-35b-q5kxl` (UD-Q5_K_XL) | not measured on 0.1.8 | 4.70e-3; 1.16e-2 |
+| `qwen4-35b-q3kxl` (UD-Q3_K_XL) | 192.07, 195.59 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.53e-2; 3.03e-2 |
+| `qwen4-35b-q2kxl` (UD-Q2_K_XL) | 202.51, 204.91 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 2.93e-2; 5.58e-2 |
+| `qwen4-35b-iq2xxs` (UD-IQ2_XXS) | 221.21, 223.26 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 6.78e-2; 1.12e-1 |
+| `qwen4-35b-gsq-q4ks` (GSQ-RCO Q4_K_S) | 195.06, 199.42 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.55e-2; 3.66e-2 |
+| `qwen4-35b-gsq-q3kxl` (GSQ-RCO Q3_K_XL) | 204.38, 206.53 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 2.14e-2; 2.54e-2 |
+| `qwen4-35b-gsq-q3k` (GSQ-RCO Q3_K) | 203.77, 212.59 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 5.16e-2; 3.66e-2 |
+| `qwen4-35b-gsq-q3kxxs` (GSQ-RCO Q3_K_XXS) | 224.57, 224.26 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 9.02e-2; 1.13e-1 |
+| `qwen4-35b-gsq-iq3s` (GSQ-RCO IQ3_S) | 194.57, 193.09 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 3.21e-2; 2.80e-2 |
+| `qwen4-35b-gsq-iq3xxs` (GSQ-RCO IQ3_XXS) | 198.78, 200.77 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 3.84e-2; 4.05e-2 |
+| `qwen4-35b-gsq-q2kxl` (GSQ-RCO Q2_K_XL) | 200.72, 202.54 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 5.73e-2; 6.06e-2 |
+| `qwen4-35b-gsq-iq2s` (GSQ-RCO IQ2_S) | 217.23, 217.85 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.06e-1; 9.24e-2 |
 | `qwen4-35b-q4` (IQ4_NL experts) | not measured on 0.1.8; 129.86 on 600 tokens on 2026-12-04 | 1.37e-2; 3.86e-2 |
 | `qwen4-35b-exact` (8 bits) | not measured on 0.1.8; 103.73 on 600 tokens on 2026-12-04 | it is the reference |
 | `qwen4-35b` (8 bits, never waiting) | 73.1 to 77.0 on 250 tokens, where exact wrote 77.8 to 80.3 in the same rounds | another reply than exact's |
 | `qwen4-35b-unc` | 138.5 and 139.9 on 600 tokens on 2026-12-04, where `qwen4-35b-q4` wrote 129.4 in the same sitting (another reply) | another model |
 | `qwen4-35b-unc-q8` | not measured | another model |
+| `qwen4-35b-swift` (IQ4_XS; the other Swift words not measured) | 321.84 and 323.71 on 3,000 tokens on 0.1.20's engine, where `qwen4-35b-iq4xs` wrote 263.62 and 265.12 in the same sitting, each its own text ([results/swift.md](../results/swift.md)); 223.3 and 223.5 on its own reply's first 290 tokens, where UD-IQ4_XS wrote 220.4 and 221.1 | another model |
 
 (The older rows: [results/qwen4-35b.md](../results/qwen4-35b.md), "After the ninth kernel pass", "Speeds" and "An
 uncensored copy in the 4-bit-experts layout".) The larger a file's experts, the fewer VRAM holds and the more
@@ -247,10 +263,13 @@ The choices are 32,768 tokens (the scripts' default), 49,152, 65,536, 98,304 and
 words 262,144, and for its exact words of the files in 4 to 6 bits 524,288: past 262,144 the old positions' keys and
 values go to RAM (9.06 GB of the RAM for experts at 524,288 in 16 bits; [results/kv-ram.md](../results/kv-ram.md),
 "Past 262,144 in the engine"), so that RAM holds fewer experts; the 8-bit files and the never-waiting mode do not offer
-it. In the app the context is "auto" unless chosen: the longest whose keys and values, full and in 32 bits,
-fit in 45% of the card, and Qwen4-35B-A3B's within what the driver's budget leaves beside its other parts (49,152 on
-an 8 GB card), never past 131,072 ([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code
-may ask for is a quarter of the context.
+it. A longer context also takes VRAM from the experts whether or not it fills: UD-IQ4_XS 85,000 tokens deep wrote
+248 tok/s with a context of 524,288 and 277 with 262,144 ([results/qwen4-35b.md](../results/qwen4-35b.md), "A longer
+context deep in a conversation"), and a recorded coding session's replies from 80,000 tokens on 189 and 200 (the
+section after it), so the shortest context that holds the work is the fastest one. In the app the context is "auto"
+unless chosen: the longest whose keys and values, full and in 32 bits, fit in 45% of the card, and Qwen4-35B-A3B's
+within what the driver's budget leaves beside its other parts (49,152 on an 8 GB card), never past 131,072
+([app.md](app.md), "Defaults from this PC"). The longest reply Claude Code may ask for is a quarter of the context.
 
 **A context costs VRAM only as it fills.** A position's keys take their room from the experts in VRAM only once the
 context reaches it, so a load holds as many experts at any size ([architecture.md](architecture.md), "The context").
