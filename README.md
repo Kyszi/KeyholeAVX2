@@ -93,6 +93,7 @@ WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself i
 | Model | Files |
 |---|---|
 | **Qwen4-35B-A3B** | unsloth's UD-IQ4_XS, UD-Q4_K_M, UD-Q4_K_XL, UD-Q5_K_M, UD-Q5_K_XL and UD-Q6_K_XL (32 to 52 GB); the 8-bit Q8_0 (60 GB), and a file with 4-bit experts made from it |
+| **Qwen4-35B-A3B under 4 bits** | for a PC that holds no 4-bit file: unsloth's UD-Q3_K_XL, UD-Q2_K_XL and UD-IQ2_XXS (23 to 31 GB), and ISTA-DASLab's eight GSQ-RCO builds of 2.75 to 4.5 bits a weight (35 to 43 GB with their 8-bit n-gram table) |
 | **Qwen4-35B-A3B-Uncensored** | an 8-bit download, and a file with 4-bit experts made from it |
 | **Qwen3.8-Flash-Next** | IQ4_NL (102 GB), with its drafting head and vision file |
 

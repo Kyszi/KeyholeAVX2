@@ -698,7 +698,9 @@ impl Qwen4 {
         // Qwen4-35B-A3B's 512: Flash-Next's, 640 wide, took 1.50 and 1.91 us a pair on the units for the
         // batch kernel's 1.12 and 1.15 in pieces of 2,048, and 3.13 for 1.54 in pieces of 677 (not understood).
         let row_kernel = kq_experts.is_some() && super::quants::by_rows(&store);
-        let many_units: Option<Vec<[usize; 3]>> = (matrix_units && crate::mma::experts() && (!row_kernel || crate::mma::over_rows()) && ff <= 512).then(|| {
+        // The matrix units take a long piece's experts by expert where they have codes for every layer's packings.
+        let coded = store.kinds.iter().flatten().all(|&kq| crate::mma::Codes::has(kq));
+        let many_units: Option<Vec<[usize; 3]>> = (matrix_units && crate::mma::experts() && (!row_kernel || crate::mma::over_rows()) && ff <= 512 && coded).then(|| {
             let mut made: Vec<(String, usize)> = vec![];
             let mut unit = |source: String| match made.iter().find(|m| m.0 == source) {
                 Some(m) => m.1,

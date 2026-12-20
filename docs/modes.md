@@ -55,7 +55,10 @@ RAM (but some 180 of UD-Q5_K_XL's and UD-Q6_K_XL's, which leave 0.2 to 0.3% of a
 files have an exact word only. The speeds are the code prompt's reply of 3,000 tokens on release 0.1.8, the most likely
 token, as the app starts each file ([results/now.md](../results/now.md)); the distance is each file's exact output
 from the 8-bit file's on the kept code and prose replies ([results/quants.md](../results/quants.md); the files in
-[quants.md](quants.md)).
+[quants.md](quants.md)). The words of the files with packings under 4 bits (`qwen4-35b-q3kxl`, `qwen4-35b-q2kxl`,
+`qwen4-35b-iq2xxs` and the `qwen4-35b-gsq-` ones) are exact to their files as the load takes them: all but
+`qwen4-35b-q3kxl` have some fixed weights computed in Q8_0, which the load says
+([quants.md](quants.md), "The files with packings under 4 bits").
 
 | Word | Written, tok/s | KL from the 8-bit file: code; prose |
 |---|---|---|
@@ -65,6 +68,17 @@ from the 8-bit file's on the kept code and prose replies ([results/quants.md](..
 | `qwen4-35b-q4km` (UD-Q4_K_M) | not measured on 0.1.8 | 1.20e-2; 3.41e-2 |
 | `qwen4-35b-q5km` (UD-Q5_K_M) | not measured on 0.1.8 | 5.90e-3; 2.01e-2 |
 | `qwen4-35b-q5kxl` (UD-Q5_K_XL) | not measured on 0.1.8 | 4.70e-3; 1.16e-2 |
+| `qwen4-35b-q3kxl` (UD-Q3_K_XL) | 192.07, 195.59 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.53e-2; 3.03e-2 |
+| `qwen4-35b-q2kxl` (UD-Q2_K_XL) | 202.51, 204.91 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 2.93e-2; 5.58e-2 |
+| `qwen4-35b-iq2xxs` (UD-IQ2_XXS) | 221.21, 223.26 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 6.78e-2; 1.12e-1 |
+| `qwen4-35b-gsq-q4ks` (GSQ-RCO Q4_K_S) | 195.06, 199.42 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.55e-2; 3.66e-2 |
+| `qwen4-35b-gsq-q3kxl` (GSQ-RCO Q3_K_XL) | 204.38, 206.53 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 2.14e-2; 2.54e-2 |
+| `qwen4-35b-gsq-q3k` (GSQ-RCO Q3_K) | 203.77, 212.59 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 5.16e-2; 3.66e-2 |
+| `qwen4-35b-gsq-q3kxxs` (GSQ-RCO Q3_K_XXS) | 224.57, 224.26 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 9.02e-2; 1.13e-1 |
+| `qwen4-35b-gsq-iq3s` (GSQ-RCO IQ3_S) | 194.57, 193.09 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 3.21e-2; 2.80e-2 |
+| `qwen4-35b-gsq-iq3xxs` (GSQ-RCO IQ3_XXS) | 198.78, 200.77 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 3.84e-2; 4.05e-2 |
+| `qwen4-35b-gsq-q2kxl` (GSQ-RCO Q2_K_XL) | 200.72, 202.54 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 5.73e-2; 6.06e-2 |
+| `qwen4-35b-gsq-iq2s` (GSQ-RCO IQ2_S) | 217.23, 217.85 on 600 tokens like for like on 2026-12-20, where `qwen4-35b-iq4xs` wrote 196.56, 199.86 | 1.06e-1; 9.24e-2 |
 | `qwen4-35b-q4` (IQ4_NL experts) | not measured on 0.1.8; 129.86 on 600 tokens on 2026-12-04 | 1.37e-2; 3.86e-2 |
 | `qwen4-35b-exact` (8 bits) | not measured on 0.1.8; 103.73 on 600 tokens on 2026-12-04 | it is the reference |
 | `qwen4-35b` (8 bits, never waiting) | 73.1 to 77.0 on 250 tokens, where exact wrote 77.8 to 80.3 in the same rounds | another reply than exact's |

@@ -133,10 +133,16 @@ impl std::fmt::Display for Many {
 /// pieces take the matrix units, kbench's kernels alone were faster (`amd`'s numbers) but the engine's short pieces
 /// slower than with the kernels before: UD-Q5_K_M in pieces of 150 768.1 and 765.5 tok/s for 845.6 and 846.0, in pieces
 /// of 300 919.27 for 977.69; UD-Q4_K_XL in pieces of 150 788.19 for 868.70 (in 8 parts throughout 830.86 and 943.18).
+/// AMD's too where a layer's experts are in a packing below 4 bits (ISTA-DASLab's GSQ-RCO files, unsloth's of 1 to 3
+/// bits), which the matrix units have no codes for: on GSQ-RCO-IQ2_S's twelve pairs of packings a pair of a piece of
+/// 2,048 took 0.32 to 0.42 us in them for 0.96 to 1.13 in the kernels as built and 1.19 to 1.46 in the read's
+/// (`kbench xmany`, KBENCH_GROUP, the same bits), and on GSQ-RCO-Q3_K's Q2_0 and Q3_K 0.31 for 0.82 and 0.77.
 /// Elsewhere none, the kernels they took before (NVIDIA's cards not measured). KEYHOLE_KQ_MANY gives them itself
 /// (`Asked::switch`).
 pub fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Asked {
-    match vendor == 0x1002 && !kinds.is_empty() && kinds.iter().all(|k| k[0] == Kq::Iq4xs && k[1] == Kq::Iq4xs) {
+    let all_xs = kinds.iter().all(|k| k[0] == Kq::Iq4xs && k[1] == Kq::Iq4xs);
+    let low = kinds.iter().flatten().any(|&kq| !crate::mma::Codes::has(kq));
+    match vendor == 0x1002 && !kinds.is_empty() && (all_xs || low) {
         true => Asked { gate: Some(AMD), down: Some(AMD) },
         false => Asked::default(),
     }
@@ -256,13 +262,7 @@ pub const PAIR_MS: f64 = 0.0004;
 /// The kernel's text for spec "KQ@COLS@SHAPE" (kbench isa xmany_...): iq4xs, q4k, q5k or q6k, rows of COLS inputs.
 pub fn source_of(spec: &str) -> Option<String> {
     let mut it = spec.split('@');
-    let kq = match it.next()? {
-        "iq4xs" => Kq::Iq4xs,
-        "q4k" => Kq::Q4k,
-        "q5k" => Kq::Q5k,
-        "q6k" => Kq::Q6k,
-        _ => return None,
-    };
+    let kq = crate::kquant_reads::kind_named(it.next()?)?;
     let cols: usize = it.next()?.parse().ok()?;
     let shape: Many = it.next()?.parse().ok()?;
     Some(kernel(kq, cols, shape))
@@ -291,11 +291,7 @@ fn add(a: f32, b: f32, zero: u32) -> f32 {
 
 /// Vec4 v of a unit's input from its first one's, as the packings' `place` has it.
 fn from(kq: Kq, v: usize) -> usize {
-    match kq {
-        Kq::Q4k | Kq::Q5k => v / 4 * 8 + v % 4,
-        Kq::Q6k => v / 4 * 16 + v % 4,
-        Kq::Iq4xs => v,
-    }
+    kk::from_first(kq, v)
 }
 
 /// The kernel of a matrix in `kq` with rows of `cols` inputs in shape `s`: kquant_rows' bindings and constants (with

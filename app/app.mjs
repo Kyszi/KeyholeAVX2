@@ -22,7 +22,7 @@ import path from "node:path";
 import { CTX as BENCH_CTX, OWN_PREFIX, bencher } from "./bench.mjs";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
-import { earlierFigures, fit, fits, fitsAt } from "./fit.mjs";
+import { earlierFigures, fit, fits, fitsAt, ramVars } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { advice } from "./engine/advice.mjs";
 import { address, addresses } from "./engine/lan.mjs";
@@ -430,10 +430,10 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json). A file of
     // one's own ("own:ID") takes the settings a start of one takes (OWN), and its family's RAM where none is set, as a start.
     const measured = word => {
-        const own = String(word).startsWith(OWN_PREFIX), given = launch(settings.get(), own ? OWN : word), auto = fit(own ? null : STARTS.find(s => s.word === word)?.file, pc, BENCH_CTX);
+        const own = String(word).startsWith(OWN_PREFIX), given = launch(settings.get(), own ? OWN : word), file = own ? null : STARTS.find(s => s.word === word)?.file, auto = fit(file, pc, BENCH_CTX);
         delete given.env.KEYHOLE_LORA;
         const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
-        return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) }, flags: given.flags, extra,
+        return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...ramVars(file, pc, BENCH_CTX, given.env) }, flags: given.flags, extra,
             ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
     };
     const bench = bencher({ root: repo, engine, folder: modelsFolder, owns: () => settings.get().own ?? [], env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
@@ -567,7 +567,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         const port = +(given.env.KEYHOLE_PORT ?? 8080), key = given.env.KEYHOLE_LAN_KEY;
         hooks.port(port);
         const lanAt = await lanStart(port, key);
-        const vars = { ...given.env, ...lanAt, KEYHOLE_CTX: String(choice.context), ...(given.env.KEYHOLE_RAM_GB == null && auto.ram != null && { KEYHOLE_RAM_GB: String(auto.ram) }) };
+        const vars = { ...given.env, ...lanAt, KEYHOLE_CTX: String(choice.context), ...ramVars(STARTS.find(s => s.word === choice.mode)?.file, pc, choice.context, given.env) };
         hooks.say(`app: a start for a context of ${choice.context}`);
         tell();
         // A model of one's own is checked again first (its files may have changed since it was saved): a start that would

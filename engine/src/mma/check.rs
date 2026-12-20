@@ -290,6 +290,7 @@ pub fn random(codes: Codes, rows: usize, cols: usize, seed: u64, tiny: bool) -> 
                     }
                     Kq::Q6k => block[208..210].copy_from_slice(&scale()),
                     Kq::Iq4xs => block[..2].copy_from_slice(&scale()),
+                    _ => unreachable!("the matrix units have codes for the four packings above"),
                 }
             }
             let mut packed = vec![0u8; kk::vram_bytes(kq, rows, cols)];

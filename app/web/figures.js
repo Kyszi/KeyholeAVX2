@@ -13,6 +13,33 @@ export const startOf = (app, word) => app?.modes?.find(m => m.word === word) ?? 
  *  (Qwen4-35B-A3B-UD-IQ4_XS: UD-IQ4_XS; Qwen3.8-Flash-Next-IQ4_NL: IQ4_NL). Empty without a start. */
 export const typeOf = start => (start?.file.startsWith(`${start.model}-`) ? start.file.slice(start.model.length + 1) : "");
 
+/** How many of a file's experts RAM of `bytes` holds whichever they are, by the catalog's `fit` of it: slots of one
+ *  size (`slot`); or, where RAM keeps each expert at its own size (`own`, of a file with `sizes`: [bytes, layers] from
+ *  the largest; a file with a packing under 4 bits started with KEYHOLE_RAM_ROOMS=1, engine/src/store.rs), the largest
+ *  counted first and, past every expert, slots of the largest's size. */
+export function ramHolds(fit, bytes, own) {
+    if (!own || !fit.sizes) return Math.max(0, Math.floor(bytes / fit.slot));
+    const per = fit.experts / fit.sizes.reduce((sum, [, layers]) => sum + layers, 0);
+    let left = Math.max(0, bytes), count = 0;
+    for (const [size, layers] of fit.sizes) {
+        const n = Math.min(Math.floor(left / size), layers * per);
+        [left, count] = [left - n * size, count + n];
+        if (n < layers * per) return count;
+    }
+    return count + Math.floor(left / fit.slot);
+}
+/** The bytes of RAM that hold `n` of a file's experts whichever they are: what `ramHolds` counts, the other way. */
+export function ramTakes(fit, n, own) {
+    if (!own || !fit.sizes) return n * fit.slot;
+    const per = fit.experts / fit.sizes.reduce((sum, [, layers]) => sum + layers, 0);
+    let left = n, bytes = 0;
+    for (const [size, layers] of fit.sizes) {
+        const k = Math.min(left, layers * per);
+        [left, bytes] = [left - k, bytes + k * size];
+    }
+    return bytes + left * fit.slot;
+}
+
 /** All the experts there are: 48 layers of 512 (docs/architecture.md). The SSD holds every one. */
 export const EXPERTS = 48 * 512;
 

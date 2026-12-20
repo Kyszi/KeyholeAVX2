@@ -237,6 +237,7 @@ impl KqLayer {
             Kq::Iq4xs => Some(34 | 1 << 16),
             Kq::Q4k | Kq::Q5k => Some(kq.block_bytes() as u32 / 4),
             Kq::Q6k => (q6k && blocks % 8 == 0).then_some(105 | 2 << 16),
+            _ => None, // the kernel does not lay these out: their experts are packed as before
         };
         let [gate, up, down] = [form(kinds[0])?, form(kinds[1])?, form(kinds[2])?];
         let layout = crate::kquant_kernels::Layout::new(cols, ff, kinds);

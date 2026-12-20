@@ -4,6 +4,7 @@
 // catalog carries (a file's experts, the bytes of a slot, the experts a 16 GB card held at the load); a setting set by
 // hand is used as it is. docs/app.md, "Defaults from this PC", says the same in words.
 import { FILES } from "./models/catalog.mjs";
+import { ramHolds, ramTakes } from "./web/figures.js";
 
 const GB = 1e9, GIB = 2 ** 30;
 /** What Windows and the other programs keep of RAM: about 12 GB of a 32 GB PC was used by everything but the engine in a
@@ -48,7 +49,8 @@ const BESIDE = 5248;
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
  *  engine less than the 8 GB it locks at least), `context` the longest context, `vram` the GB the engine takes (all but
  *  the 0.6 GB left to other programs), `pool` the GB of the RAM locked that the old positions' keys and values take past
- *  131,072 (0 below). The experts in VRAM are the load's; as the context fills, its keys and values take
+ *  131,072 (0 below), `lacks` the experts VRAM does not hold once the context is full, `rooms` whether RAM keeps each of
+ *  them at its own size (below). The experts in VRAM are the load's; as the context fills, its keys and values take
  *  the room of experts, which then need RAM: a full 262,144 of Qwen4-35B-A3B's 16-bit keys took 3,020 of a load's 4,934
  *  (results/qwen4-35b.md, "What a long context costs a token"). Null figures where the file or the PC gives none. */
 export function fit(file, pc, ctx = 0) {
@@ -62,20 +64,36 @@ export function fit(file, pc, ctx = 0) {
     const keys = pooled ? Math.min(full, CACHE) * KV16 + Math.max(0, full - 262144) * BESIDE : full * kv, pool = pooled ? Math.max(full - CACHE, CACHE) * KV16 : 0;
     // An integrated GPU's memory is the PC's RAM: what the engine takes of it (every expert, the keys, and what the records'
     // card held beside its experts) is no longer there to lock.
-    const taken = pc.gpu?.integrated ? Math.min(card * BUDGET, f.experts * f.slot + keys + CARD - f.vram * f.slot) : 0;
+    // Where a file's layers differ in size, an expert takes `mean` bytes of VRAM on average (app/models/catalog.mjs).
+    const inCard = f.mean ?? f.slot;
+    const taken = pc.gpu?.integrated ? Math.min(card * BUDGET, f.experts * inCard + keys + CARD - f.vram * inCard) : 0;
     const free = Math.floor((total - reserve(total) - taken) / GB), room = Math.max(8, Math.min(ramMost(total), free));
-    const loaded = Math.max(0, Math.round(f.vram + (card ? (card - CARD) / f.slot : 0)));
-    const inVram = Math.max(0, loaded - Math.ceil(keys / f.slot)), left = Math.max(0, f.experts - inVram) * f.slot + pool;
-    const need = Math.ceil(left / GB + 1); // and 1 GB more: the slots' pages, and a few experts more than a load's count
+    const loaded = Math.max(0, Math.round(f.vram + (card ? (card - CARD) / inCard : 0)));
+    const inVram = Math.max(0, loaded - Math.ceil(keys / inCard)), lacks = Math.max(0, f.experts - inVram);
+    // RAM holds the experts VRAM lacks in slots of the largest one's size. A file whose layers' experts differ (`sizes`)
+    // can have each kept at its own size instead (KEYHOLE_RAM_ROOMS=1: `ramVars`), which takes up to a third less RAM
+    // and a little time at each expert that enters: so only where whole slots do not fit this PC.
+    const gbOf = bytes => Math.ceil(bytes / GB + 1); // and 1 GB more: the slots' pages, and a few experts more than a load's count
+    const rooms = !!f.sizes && gbOf(ramTakes(f, lacks, false) + pool) > room, left = ramTakes(f, lacks, rooms) + pool, need = gbOf(left);
     // An integrated GPU whose memory holds every expert, a full context's keys beside them: RAM's copies of experts would
     // serve nothing, so a start asks only for what the load needs of RAM whatever VRAM holds, the old positions' keys and
     // values past 131,072 (`pool`) and two layers' experts (a batch's layer and the next one's, read ahead:
     // engine/src/qwen4/open.rs refuses less), and 1 GB more. Not run on such a PC: a figure too small is refused at the
     // load in words (the engine's "RAM for N experts is too little"), not a crash.
     const layer = f.experts / (flash ? 48 : 40), all = pc.gpu?.integrated && inVram >= f.experts;
-    const ram = all ? Math.min(room, Math.max(need, Math.ceil((pool + 2 * layer * f.slot) / GB) + 1)) : Math.max(8, Math.min(room, need));
+    const ram = all ? Math.min(room, Math.max(need, Math.ceil((pool + ramTakes(f, 2 * layer, rooms)) / GB) + 1)) : Math.max(8, Math.min(room, need));
     return { ram, need, room, fits: !f.drive && need <= room, more: Math.max(0, 8 - free), drive: !f.drive && need <= room ? 0 : Math.max(1, Math.round((left - ram * GB) / GB)),
-        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100 };
+        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100, lacks, rooms };
+}
+
+/** A start's RAM as the engine's variables, for `file` at a context of `ctx` on this PC: KEYHOLE_RAM_GB, the one `env`
+ *  holds (the settings', a flag's) else this PC's own default where there is one; and KEYHOLE_RAM_ROOMS=1 for a file
+ *  whose layers' experts differ in size, where whole slots of that RAM do not hold the experts VRAM lacks: RAM then
+ *  keeps each expert at its own size (engine/src/store.rs, `own_rooms`). One that `env` holds stays as it is. */
+export function ramVars(file, pc, ctx, env = {}) {
+    const auto = fit(file, pc, ctx), gb = env.KEYHOLE_RAM_GB ?? auto.ram;
+    const own = env.KEYHOLE_RAM_ROOMS == null && gb != null && !!file?.fit?.sizes && auto.lacks != null && ramHolds(file.fit, (+gb - auto.pool) * GB, false) < auto.lacks;
+    return { ...(gb != null && { KEYHOLE_RAM_GB: String(gb) }), ...(own && { KEYHOLE_RAM_ROOMS: "1" }) };
 }
 
 /** The context and the RAM that the app's first open settled into the settings before this version, from the file of the
@@ -90,8 +108,13 @@ export function earlierFigures(s, pc) {
     return { context: 0, ramGb: null };
 }
 
-/** Of Qwen4-35B-A3B's files that fit this PC at a context of `ctx` (0: auto), the one that `better` puts first. */
-const best = (pc, ctx, has, better) => FILES.filter(f => f.model === "qwen4-35b" && !f.checking && has(f.fit) && fit(f, pc, ctx).fits).sort((a, b) => better(a.fit, b.fit))[0]?.id ?? null;
+/** Of Qwen4-35B-A3B's files that fit this PC at a context of `ctx` (0: auto), the one that `better` puts first: of its
+ *  files of 4 bits and more where one fits, else of its files under 4 bits (the catalog's `low`), which are for a PC
+ *  that holds no other. */
+const best = (pc, ctx, has, better) => {
+    const fitting = FILES.filter(f => f.model === "qwen4-35b" && !f.checking && has(f.fit) && fit(f, pc, ctx).fits), full = fitting.filter(f => !f.low);
+    return (full.length ? full : fitting).sort((a, b) => better(a.fit, b.fit))[0]?.id ?? null;
+};
 /** The page's two tags, each a fact of the records: "fastest", the file that wrote the same reply fastest (results/quants.md,
  *  like for like: each file following the IQ4_NL-experts file's reply), and "nearest the 8-bit file", the lowest KL from the
  *  8-bit file's output on the code reply; each among the files that fit this PC. */

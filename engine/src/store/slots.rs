@@ -3,7 +3,7 @@
 
 use super::copy::{ns, Copy, Form};
 use super::readers::WAITED;
-use super::{Store, NONE, PAGE};
+use super::{room_of, Store, VirtualAlloc, VirtualFree, VirtualLock, VirtualUnlock, NONE, PAGE};
 use crate::mxfp4::join_streamed;
 use crate::tiers::Worth;
 use std::io::{self, Write as _};
@@ -23,6 +23,7 @@ impl Store {
         // Its last read may still be on its way: wait rather than take another slot, so that
         // which expert makes room does not depend on how fast the SSD is.
         self.empty(slot)?;
+        self.settle(slot, Some(id as usize / self.experts))?;
         (self.used[slot], self.ahead[slot]) = (self.now, ahead);
         match from {
             // An expert the token needs now goes to the front of the line; one read ahead waits its turn.
@@ -45,6 +46,52 @@ impl Store {
             None => {}
         }
         Ok(())
+    }
+
+    /// Where a slot keeps only its expert's pages (`rooms`): makes `slot`, which holds no expert and has no read on
+    /// its way, keep what an expert of `layer` takes of its three regions, or nothing. Pages it lacks are taken
+    /// (and locked by what fills them: the thread that reads them, `carry_out`, or `copy_kq` before its copy);
+    /// those past the expert's are given back. So RAM's pages are those of the experts it holds, never more than
+    /// the room it was opened with (`held`), and those of a slot whose expert left for VRAM (`give`) until the
+    /// next expert in takes it, which is the first that comes.
+    fn settle(&mut self, slot: usize, layer: Option<usize>) -> io::Result<()> {
+        if self.rooms.is_empty() {
+            return Ok(());
+        }
+        for part in 0..3 {
+            let (have, want) = (self.rooms[slot][part], layer.map_or(0, |l| room_of(self.sizes[l][part])));
+            // Safety: pages of this slot's region, inside the store's reservation.
+            let at = |bytes: usize| unsafe { self.ram.add(self.region_at(slot, part) + bytes) };
+            if want > have {
+                if unsafe { VirtualAlloc(at(have), want - have, 0x1000, 4) }.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+            } else if want < have {
+                unsafe {
+                    VirtualUnlock(at(want), have - want);
+                    VirtualFree(at(want), have - want, 0x4000); // decommit: the pages go back, the addresses stay
+                }
+            }
+            self.rooms[slot][part] = want;
+        }
+        if self.locked && super::LOCK_LOST.load(std::sync::atomic::Ordering::Relaxed) {
+            self.locked = false; // said once: the pages that come from here on can be paged out
+            eprintln!("  RAM: the experts' pages are no longer locked: the PC has less free than at the load");
+        }
+        Ok(())
+    }
+
+    /// Locks the pages `slot` keeps, before a copy from VRAM fills them (`copy_kq`), where the store is locked.
+    fn hold(&mut self, slot: usize) {
+        if self.rooms.is_empty() || !self.locked {
+            return;
+        }
+        for part in 0..3 {
+            // Safety: the slot's own pages, taken by `settle`.
+            if unsafe { VirtualLock(self.ram.add(self.region_at(slot, part)), self.rooms[slot][part]) } == 0 {
+                super::LOCK_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 
     /// Waits for the reads into `slot`, and for the GPU if it may still read the slot's bytes
@@ -175,6 +222,9 @@ impl Store {
     /// 32 weights, as for the other formats (COPY_BLOCKS's bytes): an eighth as many of 256.
     fn copy_kq(&mut self, at: usize, most: usize) {
         let (slot, from, done) = (self.copies[at].slot, self.copies[at].from, self.copies[at].done);
+        if done == 0 {
+            self.hold(slot as usize);
+        }
         let (id, kq) = (self.owner[slot as usize], crate::kquant_kernels::vram_bytes);
         let (l, per) = (id as usize / self.experts, self.cols * self.ff / 256); // blocks of 256 in each of the three matrices
         let (kinds, gate) = (self.kinds[l], crate::kquant_kernels::Layout::new(self.cols, self.ff, self.kinds[l]).gate);
@@ -501,6 +551,8 @@ impl Store {
     /// `id`, pinned, leaves RAM: its slot is left empty, to be filled before any other.
     pub fn give(&mut self, id: u32) {
         let slot = self.slot_of[id as usize] as usize;
+        // Its pages stay (`rooms`): the GPU may still read them, as `empty` knows; the next expert in takes this
+        // slot, and `settle` then makes its pages that expert's.
         (self.pinned[slot], self.ahead[slot], self.slot_of[id as usize], self.owner[slot], self.used[slot]) = (false, false, NONE, NONE, 0);
     }
 
@@ -517,11 +569,13 @@ impl Store {
         let differ: Vec<usize> = (0..self.slots).filter(|&s| self.owner[s] != self.kept.0[s]).collect();
         for &slot in &differ {
             self.empty(slot)?;
+            self.settle(slot, None)?;
         }
         let mut read = 0;
         for &slot in &differ {
             let id = self.kept.0[slot];
             if id != NONE {
+                self.settle(slot, Some(id as usize / self.experts))?;
                 self.load(slot, id, false);
                 read += 1;
             }

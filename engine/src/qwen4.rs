@@ -1312,7 +1312,7 @@ pub struct Qwen4 {
     pub vram: Option<(u64, u64)>,
     many: Vec<cpu::Many>, // the CPU's experts: a batch's that RAM holds, then each CHUNK it reads; a step's that are there, then those it waits for
     embedding: u64,       // file offset of token_embd
-    embed_typ: u32,       // its ggml type: Q8_0, or in unsloth's files a K-quant or IQ4_NL (docs/quants.md)
+    embed_typ: u32,       // its ggml type: Q8_0, in unsloth's files a K-quant or IQ4_NL (docs/quants.md), or BF16
     row_reads: RowReads, // the readers of the embedding and n-gram tables' rows (`rows_ask`)
     ngram_reads: Option<RowReads>, // the n-gram table's own, where it is in another file than the embedding (`ngram_reader`)
     rows_waited: f64,    // seconds the last step waited for its n-gram rows, at the layer before the one that needs them

@@ -4,6 +4,18 @@
 
 ### The app (`app/`)
 
+- **Eleven files of Qwen4-35B-A3B with packings under 4 bits, for a PC that holds no 4-bit file.** The Models page, the
+  Start page and `keyhole-cli` list three more of unsloth's files (UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS: 19.4, 16.2 and
+  11.9 GB with the n-gram table UD-IQ4_XS has) and, as a model of their own, the eight builds of ISTA-DASLab's GSQ-RCO
+  (2.75 to 4.5 bits a weight, 13.4 to 20.9 GB with the 8-bit file's n-gram table, which a download links where it is
+  here). Each has a launcher word (`qwen4-35b-q3kxl`, `qwen4-35b-gsq-q3k`, ...), in `chat.sh` too, and runs as
+  UD-IQ4_XS runs, with the stock model's drafting head and vision file. UD-IQ4_XS stays the file the app starts with:
+  the page's "nearest the 8-bit file" goes to one of these only where no file of 4 bits fits the PC. Measure this PC
+  takes them, without a reference yet.
+- **A start reckons such a file's RAM at each expert's own size where the PC needs it.** Their layers' experts differ
+  by half their bytes; where whole slots of the start's RAM would not hold the experts VRAM lacks, the app and
+  `keyhole-cli` ask the engine to keep each at its own size (`KEYHOLE_RAM_ROOMS=1`): GSQ-RCO Q3_K then fits a PC of
+  24 GB with an 8 GB card in 14 GB of RAM, where 4 GB of its experts were left to the drive.
 - **Measure this PC reads a long prompt too.** A third run reads the first 16,384 tokens of the README's long prompt as
   the app reads a long prompt, where the card's matrix units take the pieces, so the report shows a long read beside
   the reference PC's (1,880.87 tok/s on UD-IQ4_XS, the engine of 2026-12-20). The card's numbers have a comma at each
@@ -15,6 +27,29 @@
 
 ### The engine (`engine/`)
 
+- **Ten more packings of experts: Q2_0, Q2_K, Q3_K, IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S.** Each
+  weight is ggml's own f32 value, held to ggml's C decoders to the bit on real rows of eleven files, on the CPU
+  (AVX-512, AVX2 and one weight at a time give the same bits) and on the GPU, where the IQ packings' tables are
+  constants of the kernel's text. A step and a batch of 46 print the same hash on each of the eleven files, and
+  unsloth's UD-Q3_K_XL is the lab's reference of its own weights (every pick, KL -7.0e-10). The other ten hold fixed
+  weights in BF16 or a K-quant where the engine has a product in Q8_0 alone (attn_k and attn_v, ssm_beta_alpha, the
+  shared expert, ...): the load computes those in Q8_0 and says so, 102 to 365 of 1,840 picks and a KL of 2.3e-4 to
+  2.6e-3 from the file as stored, the same on every run. Written like for like on an RX 7900 GRE they are from 2%
+  under UD-IQ4_XS to 13% over it; a read of 16,384 tokens ran at 1,836 to 1,903 tok/s on the three measured for its
+  1,902, their experts by expert in the shape a tune finds for AMD's cards (1,896 tok/s on GSQ-RCO Q3_K for 1,211 as
+  built). The files the engine ran before keep their hashes ([results/quants.md](results/quants.md#the-files-with-packings-under-4-bits-2026-12-20)).
+- **RAM can keep each expert at its own size (`KEYHOLE_RAM_ROOMS=1`), for a file with a packing under 4 bits whose
+  layers differ.** A slot of RAM sets aside room for the largest expert of any layer: 19.5 GB for GSQ-RCO Q3_K's
+  12.8 GB of experts. Asked, the store reserves its slots' addresses and a slot takes only its own expert's pages,
+  which the thread that reads the expert locks; RAM of some GB holds as many experts as fit it whichever they are.
+  With 5 GB of RAM and 2 GB of VRAM GSQ-RCO Q3_K kept 3,584 experts in RAM for 2,625 and wrote a fifth faster, the
+  same bits as whole slots of the same count. It is asked for, not the default: the first read after a load is 15
+  to 23% slower with it (each expert's pages are made as it comes from the drive), a load takes 3 s longer, and the
+  GPU cannot take such RAM as its own.
+- **`engine tune` on a file whose attention holds BF16 tensors.** The search read the file's header as stored and
+  stopped ("not a whole number of blocks"); it reads it as the load fits it.
+- **VRAM's slots by layer where the layers' sizes do not fill whole buffers.** A size's layers past its last whole
+  buffer take the next size up: 8,186 of GSQ-RCO Q3_K's experts in VRAM at a context of 32,768 for 5,696.
 - **A prompt's read waits less beside its kernels.** After each pair of pieces the engine counted the experts every
   position used, a position at a time on one thread, the card idle: 18 to 20 ms of a pair's 2.16 s. Each layer's
   experts are now counted by a task of the pool's (2.6 to 2.8 ms, every number the same). A read's first pieces move

@@ -508,13 +508,13 @@ try {
     await lookAgain();
     // The models' screen: no word of the drive over the models, and Qwen3.8-Flash-Next's files all there.
     const looked = `[...document.querySelectorAll(".pc-sum .link")].some(b => b.textContent.startsWith("look again"))`;
-    await page.until(`document.querySelectorAll(".model h2").length === 4 && ${SWIFT}?.classList.contains("here") && ${looked}`, "the models' screen");
+    await page.until(`document.querySelectorAll(".model h2").length === 5 && ${SWIFT}?.classList.contains("here") && ${looked}`, "the models' screen");
     // A card a model under its name, in the catalog's order, a row a file or an extra: Qwen4-35B-A3B's UD-IQ4_XS here,
     // Swift's IQ4_XS, and Qwen3.8-Flash-Next's 4-bit file and its two extras, with what can be done to each.
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".screen .notice")].filter(n => !n.closest(".model")).length, [...document.querySelectorAll(".model h2")].map(h => h.textContent), [...document.querySelectorAll(".model .file.here b")].map(b => b.textContent),
         [...document.querySelector(".model .file.here .file-do").querySelectorAll(".btn")].map(b => b.textContent), document.querySelectorAll(".model .file").length]`),
-        [0, ["Qwen4-35B-A3B", "Qwen4-35B-A3B-Uncensored", "Swift-Qwen4-35B-A3B", "Qwen3.8-Flash-Next"],
-            ["Qwen4-35B-A3B-UD-IQ4_XS", "Swift-Qwen4-35B-A3B-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Delete"], 24]);
+        [0, ["Qwen4-35B-A3B", "Qwen4-35B-A3B-GSQ-RCO", "Qwen4-35B-A3B-Uncensored", "Swift-Qwen4-35B-A3B", "Qwen3.8-Flash-Next"],
+            ["Qwen4-35B-A3B-UD-IQ4_XS", "Swift-Qwen4-35B-A3B-IQ4_XS", "Qwen3.8-Flash-Next-IQ4_NL", "the drafting head", "the vision file"], ["Check", "Delete"], 35]);
     // Under an extra's row, what it gives; under a file made on this PC from another, how it is made, and in its row what
     // it is made from while that is not here; under a file here that shares a part with another file here, which part,
     // with which, and what a delete frees (Delete's title too), and the folder's total counts that part once (155 GB, not
@@ -531,7 +531,7 @@ try {
             "· 3 files here, 155 GB"]);
     const without = "Without Qwen4-35B-A3B's drafting head, replies come slower; without Qwen4-35B-A3B's vision file, the model does not see pictures. Download them, 2.9 GB";
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".model-extras")].map(p => p.textContent), ["mtp-Qwen4-35B-A3B-Q4_0", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL"].map(id => document.querySelector("[data-file='" + id + "'] .file-state").textContent)]`),
-        [["Without the drafting head, replies come slower; without the vision file, the model does not see pictures. Download them, 2.9 GB", "Its starts use Qwen4-35B-A3B's drafting head and vision file, above.", without],
+        [["Without the drafting head, replies come slower; without the vision file, the model does not see pictures. Download them, 2.9 GB", "Its starts use Qwen4-35B-A3B's drafting head and vision file, above.", "Its starts use Qwen4-35B-A3B's drafting head and vision file, above.", without],
             ["needs the drafting head first", "needs Qwen4-35B-A3B-Q8_0 first"]]);
     // A download that came in part (a part of its first shard here): how much came, Resume and Cancel; Cancel deletes it.
     const part = path.join(ud, "Qwen4-35B-A3B-UD-Q5_K_M-00001-of-00002.gguf.part");

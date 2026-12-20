@@ -61,7 +61,7 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     let drafting = g.ints.get(&key("nextn_predict_layers")).map_or(0, |&n| n as usize);
     let layers = blocks.checked_sub(drafting).filter(|&l| l > 0).ok_or_else(|| shape(format!("{blocks} blocks, of which {drafting} drafting layers")))?;
     let embd = tensor("token_embd.weight")?;
-    packed("token_embd.weight", &[gguf::Q8_0, gguf::IQ4_NL, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS])?;
+    packed("token_embd.weight", &[gguf::Q8_0, gguf::IQ4_NL, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS, gguf::BF16])?;
     let [d, _] = embd.dims[..] else { return Err(shape(format!("token_embd.weight is {:?}", embd.dims))) };
     let d = d as usize;
     if int("embedding_length")? != d {
@@ -107,7 +107,7 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     let (f32, q8) = (&[gguf::F32][..], &[gguf::Q8_0][..]);
     let q8_or_k = &[gguf::Q8_0, gguf::Q4_K, gguf::Q5_K, gguf::Q6_K, gguf::IQ4_XS][..];
     let typ = |name: &str| tensor(name).map(|t| t.typ);
-    let kq = |t: u32| Kq::of(t).is_some();
+    let kq = |t: u32| Kq::dense(t).is_some();
     let attn_up = typ("blk.0.hc_attn_up.weight")?;
     let attn_up = if kq(attn_up) { attn_up } else { gguf::Q8_0 };
     let ple_key = format!("blk.{ple_layer}.ple_key.weight");
@@ -205,7 +205,7 @@ pub fn runs(path: &Path) -> io::Result<Vec<Run>> {
     let (dd, inject) = (streams * d, streams);
     let qkvz = (2 * keys + 2 * values) * dk;
     let typ = |name: &str| g.tensors.get(name).map(|t| t.typ);
-    let kind = |name: &str| typ(name).and_then(Kq::of);
+    let kind = |name: &str| typ(name).and_then(Kq::dense);
     let mut all: Vec<Run> = vec![];
     let mut add = |codes: crate::mma::Codes, rows: usize, cols: usize, times: usize| match all.iter_mut().find(|r| (r.codes, r.rows, r.cols) == (codes, rows, cols)) {
         Some(r) => r.times += times,

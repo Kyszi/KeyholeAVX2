@@ -406,7 +406,11 @@ the model's calls.
 
 - **Unsloth's files** hold experts and some fixed weights in ggml's Q4_K, Q5_K, Q6_K and IQ4_XS, which the load reads
   by tensor and layer (`qwen4/quants.rs`) and the engine computes on the CPU (`engine/src/kquants.rs`) and the GPU
-  (`engine/src/kquant_kernels.rs`); the store keeps each layer's packings and sizes, a slot holding the largest. Each
+  (`engine/src/kquant_kernels.rs`); the store keeps each layer's packings and sizes, a slot holding the largest. The
+  files with packings under 4 bits (unsloth's UD-Q3_K_XL, UD-Q2_K_XL and UD-IQ2_XXS, ISTA-DASLab's GSQ-RCO builds) add
+  Q2_0, Q2_K, Q3_K and the IQ packings from IQ1_S to IQ3_S among the experts, a decode step each (the IQ packings'
+  lookup tables in `engine/src/kquant_grids.rs`); where a start asks (`KEYHOLE_RAM_ROOMS=1`), RAM keeps each of their
+  experts at its own size, a slot taking only its expert's pages (`store.rs`, `own_rooms`). Each
   weight is ggml's f32 value; the CPU kernel gives its scalar reference's bits and a batch a step's. The rows' loop, the
   batch, the threads and the reductions are written once, and only the step that decodes a block differs by format. In
   VRAM a Q4_K or Q5_K matrix is as stored, a Q6_K one with its blocks' scales in an array of their own
@@ -446,13 +450,14 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
 | `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes: the card's maker's (`of_card`), its tune's, or KEYHOLE_READ_SHAPES'; and a piece's up product of a mixer with the mixer's output in one kernel (`mixer_up`) |
 | `engine/src/kquant_wide.rs` | the K-quants' VRAM experts with each input read once for several rows, in shapes; the shapes of a load by packing (`Asked`: the card's maker's, its tune's, or `KEYHOLE_KQ_SHAPE`'s) |
-| `engine/src/kquants.rs`, `kquant_kernels.rs`, `kquant_rows.rs` | the K-quants and IQ4_XS on the CPU (AVX-512 or AVX2), on the GPU with their VRAM layout, and a long piece's by expert a thread a row |
-| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: UD-IQ4_XS's on AMD's cards in AMD's shape, or a tune's (`KEYHOLE_KQ_MANY`) |
+| `engine/src/kquants.rs`, `kquant_kernels.rs`, `kquant_rows.rs` | the K-quants, IQ4_XS and, of the experts, Q2_0 and the IQ packings from IQ1_S to IQ3_S on the CPU (AVX-512 or AVX2), on the GPU with their VRAM layout, and a long piece's by expert a thread a row |
+| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: on AMD's cards in AMD's shape UD-IQ4_XS's and those of a file with a packing the matrix units have no codes for, or a tune's (`KEYHOLE_KQ_MANY`) |
+| `engine/src/kquant_grids.rs` | the lookup tables of ggml's IQ packings, generated from llama.cpp's ggml-common.h by `lab/make_grids.py`, with a test that pins a hash of each |
 | `engine/src/mxfp4.rs` | IQ4_NL and Q8_0 experts and their products on the CPU (AVX-512 or AVX2); the small RAM's 3-bit form |
 | `engine/src/simd.rs` | which vector instructions the CPU's kernels use; `KEYHOLE_SIMD` lowers the choice |
 | `engine/src/unroll.rs` | constant loops written out, for drivers that compute a kernel's arrays wrong where a loop indexes them |
 | `engine/src/cpu.rs` | the CPU's share of a layer, and the thread pool |
-| `engine/src/store.rs` and `store/` | experts in locked RAM, reads from the drive, kept by worth: `slots.rs`, `readers.rs` (the reader threads), `copy.rs` (one read of a matrix) |
+| `engine/src/store.rs` and `store/` | experts in locked RAM, in whole slots or each at its own size (`KEYHOLE_RAM_ROOMS`), reads from the drive, kept by worth: `slots.rs`, `readers.rs` (the reader threads), `copy.rs` (one read of a matrix) |
 | `engine/src/tiers.rs` | which experts start where, and which trade places later |
 | `engine/src/gpu.rs` | the Vulkan device through wgpu, the raw Vulkan beside it (events, mapped and imported memory, the copy engine, SPIR-V), the stop `KEYHOLE_STOP` asks for |
 | `engine/src/pdh.rs` | a few of Windows' performance counters, by their English names: what all programs hold of a card's memory (`Gpu::vram` on NVIDIA's cards), the lines of `engine watch` (the app's panels), and those of `vramtake` and `kbench watch` |

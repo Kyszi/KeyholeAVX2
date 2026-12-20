@@ -40,7 +40,7 @@ pub fn fit(g: &mut Gguf, layers: usize) -> io::Result<Fitted> {
     let mut fitted = Fitted::default();
     let layers = layers.min(g.tensors.len()); // a header may state any count of blocks: no more layers than it has tensors
     let typ = |g: &Gguf, name: &str| g.tensors.get(name).map(|t| t.typ);
-    let kq = |t: u32| Kq::of(t).is_some();
+    let kq = |t: u32| Kq::dense(t).is_some(); // the packings a fixed weight has a product in (the experts have more)
     let names = |part: &str| (0..layers).map(|l| format!("blk.{l}.{part}")).collect::<Vec<_>>();
     // `group` is repacked whole unless `fits` takes the packings its tensors have (in its order; absent tensors left out).
     let mut repack = |g: &mut Gguf, what: &str, group: Vec<String>, fits: &dyn Fn(&[u32]) -> bool| -> io::Result<()> {

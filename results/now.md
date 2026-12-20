@@ -110,6 +110,14 @@ likely token at 46 of 46, KL −1.2e-9, hash `c01cb1a95f03ab1d`; the 4-bit-exper
 [qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.15's own engine printed
 every one of them, and Flash-Next's ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15").
 
+**The files with packings under 4 bits** (2026-12-20, not in a release yet): the same command against each file's own
+reference, a step and a batch the same hash. UD-Q3_K_XL `daf2f2585054ae49`, every pick the lab's and KL −7.0e-10;
+the other ten have fixed weights the load computes in Q8_0, so 102 to 365 of their 1,840 picks differ from the lab's
+and the KL is 2.3e-4 to 2.6e-3: UD-Q2_K_XL `613093c230bdf562`, UD-IQ2_XXS `a75d8f01bc03468f`, and of GSQ-RCO Q4_K_S
+`d9506f954c5212fe`, Q3_K_XL `daa9ba18d34a8e21`, Q3_K `5173a54e56540389`, Q3_K_XXS `cc9bd5c5079f4ee4`, IQ3_S
+`2d4ed39d6f7f58fc`, IQ3_XXS `86b6f2111492ea9e`, Q2_K_XL `84c2d9dcc518733d`, IQ2_S `637cc460e5637a9f`
+([quants.md](quants.md), "The files with packings under 4 bits").
+
 ### Where a pass's time goes
 
 UD-IQ4_XS, the code reply ([qwen4-35b.md](qwen4-35b.md), "Where a written pass's time goes on release 0.1.8"): 711

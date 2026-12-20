@@ -23,14 +23,16 @@ pub struct Model {
 }
 
 impl Model {
-    /// The model whose first file (or any file of a split) is `path`.
+    /// The model whose first file (or any file of a split) is `path`, its fixed weights in the packings the load
+    /// computes them in: one it repacks in Q8_0 (qwen4/fit.rs) is Q8_0 here too, and `packed` reads it so.
     pub fn open(path: &Path) -> Result<Model, String> {
-        let g = crate::sources::read_model(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut g = crate::sources::read_model(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // A file that holds its drafting layer as a last block counts it among its blocks: not a layer of the model.
+        let int = |g: &Gguf, key: &str| g.ints.get(&format!("qwen4exp.{key}")).map_or(0, |&n| n as usize);
+        let layers = int(&g, "block_count") - int(&g, "nextn_predict_layers");
+        crate::qwen4::fit::fit(&mut g, layers).map_err(|e| format!("{}: {e}", path.display()))?;
         let gate = g.tensors.get("blk.0.ffn_gate_exps.weight").ok_or("a model with no experts")?;
         let (cols, ff, experts) = (gate.dims[0] as usize, gate.dims[1] as usize, gate.dims[2] as usize);
-        // A file that holds its drafting layer as a last block counts it among its blocks: not a layer of the model.
-        let int = |key: &str| g.ints.get(&format!("qwen4exp.{key}")).map_or(0, |&n| n as usize);
-        let layers = int("block_count") - int("nextn_predict_layers");
         let mut groups: Vec<([Kq; 3], Vec<usize>)> = vec![];
         for l in 0..layers {
             let kind = |p: &str| g.tensors.get(&format!("blk.{l}.ffn_{p}_exps.weight")).and_then(|t| Kq::of(t.typ));
@@ -100,18 +102,19 @@ impl Model {
     pub fn packed(&mut self, name: &str) -> Vec<u8> {
         let t = &self.g.tensors[name];
         let (kq, typ, cols, rows) = (Kq::of(t.typ), t.typ, t.dims[0] as usize, t.dims[1] as usize);
+        assert!(kq.is_some() || typ == gguf::Q8_0, "{name}: a K-quant, IQ4_XS or Q8_0");
+        // Through the header's own read, which repacks a tensor the load repacks (`Gguf::as_q8_0`).
+        let handle = self.files.entry(t.file.clone()).or_insert_with(|| File::open(&t.file).expect("the model's file"));
+        let file = self.g.bytes(handle, name, typ).expect("a tensor of the model");
         match kq {
             Some(kq) => {
-                let mut file = vec![0u8; rows * kq.row_bytes(cols)];
-                self.bytes_of(name, 0, &mut file);
+                assert_eq!(file.len(), rows * kq.row_bytes(cols), "{name}");
                 let mut packed = vec![0u8; kk::vram_bytes(kq, rows, cols)];
                 kk::pack(kq, &file, &mut packed);
                 packed
             }
             None => {
-                assert!(typ == gguf::Q8_0, "{name}: a K-quant, IQ4_XS or Q8_0");
-                let mut file = vec![0u8; rows * (cols / 32 * 34)];
-                self.bytes_of(name, 0, &mut file);
+                assert_eq!(file.len(), rows * (cols / 32 * 34), "{name}");
                 let mut packed = vec![0u8; file.len()];
                 crate::mxfp4::split(&file, &mut packed, 2, 32);
                 packed.resize(packed.len().next_multiple_of(4), 0);

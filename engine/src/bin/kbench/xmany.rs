@@ -12,7 +12,8 @@
 //!                                         shapes measured by packing; fused:SHAPE gate and up in one with the activation,
 //!                                         against the read's gate, up and many_act), every output of the piece of 2,048
 //!                                         held against the read's kernel's. 8 picks at random, or with
-//!                                         KBENCH_TRACE=FILE:LAYER a routing trace's
+//!                                         KBENCH_TRACE=FILE:LAYER a routing trace's; KBENCH_GROUP=N takes the
+//!                                         model's N-th group of layers of the same packings, not its first
 
 use crate::kq::{read_back, Model, USED};
 use crate::step::timed;
@@ -217,7 +218,9 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
     let gpu = Gpu::new().expect("a GPU");
     let mut model = Model::open(path);
     let (cols, ff, count_of) = (model.cols, model.ff, model.experts);
-    let (kinds, layers) = model.groups[0].clone();
+    // KBENCH_GROUP=N: the model's N-th group of layers of the same packings (the head's line lists them), not its first.
+    let group = std::env::var("KBENCH_GROUP").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+    let (kinds, layers) = model.groups.get(group).unwrap_or_else(|| panic!("KBENCH_GROUP={group}: the model has {} groups", model.groups.len())).clone();
     let all_kinds: Vec<[Kq; 3]> = model.groups.iter().flat_map(|(kinds, layers)| layers.iter().map(move |_| *kinds)).collect();
     let asked = match std::env::var("KEYHOLE_READ_SHAPES") {
         Ok(v) if v.is_empty() || v == "0" => None,

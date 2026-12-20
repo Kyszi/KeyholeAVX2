@@ -15,7 +15,7 @@ import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { began, take } from "../engine/rig.mjs";
-import { earlierFigures, fit, ramMost } from "../fit.mjs";
+import { earlierFigures, fastest, fit, nearest, ramMost, ramVars } from "../fit.mjs";
 import { advice } from "../engine/advice.mjs";
 import { memlock } from "../checks.mjs";
 import { closed as runClosed, lastRun, tilde } from "../logs.mjs";
@@ -29,7 +29,7 @@ import { scratch } from "./scratch.mjs";
 import { address, addresses } from "../engine/lan.mjs";
 import { launch, store } from "../settings.mjs";
 import { apply, call, empty, listen } from "../web/state.js";
-import { typeOf } from "../web/figures.js";
+import { ramHolds, ramTakes, typeOf } from "../web/figures.js";
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const { home, repo, work, other, port: free, log, lock, starts, alive, engine } = await scratch("keyhole-app-");
@@ -159,13 +159,15 @@ try {
 
     // 1. Nothing runs before a start; the scripts' words are the modes; every call of the app's needs the token.
     await until(s => s.app?.modes, "the launch script's modes");
-    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8"]]);
+    assert.deepStrictEqual([state.app.phase, state.status.state, state.status.ready, state.app.modes.map(m => m.word)], ["idle", "Not started", false, ["qwen4-35b-iq4xs", "qwen4-35b-exact", "qwen4-35b", "qwen4-35b-q5km", "qwen4-35b-q4km", "qwen4-35b-q4", "qwen4-35b-q4kxl", "qwen4-35b-q5kxl", "qwen4-35b-q6kxl", "qwen4-35b-q3kxl", "qwen4-35b-q2kxl", "qwen4-35b-iq2xxs",
+        "qwen4-35b-gsq-q3k", "qwen4-35b-gsq-q3kxl", "qwen4-35b-gsq-q4ks", "qwen4-35b-gsq-q3kxxs", "qwen4-35b-gsq-iq3xxs", "qwen4-35b-gsq-iq3s", "qwen4-35b-gsq-q2kxl", "qwen4-35b-gsq-iq2s", "qwen4-35b-unc-q8", "qwen4-35b-unc", "qwen4-35b-swift", "qwen4-35b-swift-exact", "qwen4-35b-swift-q5km", "qwen4-35b-swift-q4km", "qwen4-35b-swift-q4kxl", "qwen4-35b-swift-q5kxl", "qwen4-35b-swift-q6kxl", "qwen", "qwen-exact", "qwen-q8"]]);
     // A start is a file and a mode, each pair a word: a kept word (the settings' mode) is the same file and mode. The UD
     // files run as the 4-bit-experts file does (results/quants.md); the files being checked have no start yet.
     assert.deepStrictEqual([wordOf({ file: "Qwen4-35B-A3B-UD-Q5_K_M", mode: "Exact" }), wordOf({ file: "Qwen4-35B-A3B-Q8_0", mode: "Never waiting" }), wordOf("qwen4-35b-q4"), STARTS.find(s => s.word === "qwen4-35b-q4").file.id,
         STARTS.some(s => s.file.checking), plan("qwen4-35b-q6kxl", {}, repo).args.slice(2, 6).join(" ")], ["qwen4-35b-q5km", "qwen4-35b", "qwen4-35b-q4", "Qwen4-35B-A3B-Q8_0-experts-IQ4_NL", false, "--ctx 32768 --ram-gb 17"]);
     // The side bar's File of each start: the catalog's name of the file after its model's, unsloth's files included.
     assert.deepStrictEqual(state.app.modes.map(m => typeOf(m)), ["UD-IQ4_XS", "Q8_0", "Q8_0", "UD-Q5_K_M", "UD-Q4_K_M", "Q8_0-experts-IQ4_NL", "UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL",
+        "UD-Q3_K_XL", "UD-Q2_K_XL", "UD-IQ2_XXS", "Q3_K", "Q3_K_XL", "Q4_K_S", "Q3_K_XXS", "IQ3_XXS", "IQ3_S", "Q2_K_XL", "IQ2_S",
         "Q8_0", "Q8_0-experts-IQ4_NL", "IQ4_XS", "Q8_0", "Q5_K_M", "Q4_K_M", "Q4_K_XL", "Q5_K_XL", "Q6_K_XL", "IQ4_NL", "IQ4_NL", "Q8_0"]);
     const ud = plan({ file: "Qwen4-35B-A3B-UD-IQ4_XS", mode: "Exact" }, { KEYHOLE_CTX: "262144" }, repo);
     // Each of Swift's files starts as unsloth's file of its packing does, flag for flag and variable for variable, its own
@@ -177,6 +179,34 @@ try {
         const [a, b] = [stock, word].map(w => plan(w, { KEYHOLE_CTX: ctx }, repo));
         assert.deepStrictEqual([b.args[0].replaceAll("\\", "/"), b.args.slice(1), b.env], [`models/Swift-Qwen4-35B-A3B-GGUF/Swift-Qwen4-35B-A3B-${quant}-00001-of-00002.gguf`, a.args.slice(1), a.env], `${word} ${ctx}`);
     }
+    // The files with packings under 4 bits (unsloth's three, and ISTA-DASLab's GSQ-RCO builds, a model of their own on
+    // the page) start as UD-IQ4_XS does, flag for flag and variable for variable, each its own file in its place.
+    const lows = { "qwen4-35b-q3kxl": "UD-GGUF/Qwen4-35B-A3B-UD-Q3_K_XL", "qwen4-35b-q2kxl": "UD-GGUF/Qwen4-35B-A3B-UD-Q2_K_XL", "qwen4-35b-iq2xxs": "UD-GGUF/Qwen4-35B-A3B-UD-IQ2_XXS",
+        ...Object.fromEntries(Object.entries({ q3k: "Q3_K", q3kxl: "Q3_K_XL", q4ks: "Q4_K_S", q3kxxs: "Q3_K_XXS", iq3xxs: "IQ3_XXS", iq3s: "IQ3_S", q2kxl: "Q2_K_XL", iq2s: "IQ2_S" })
+            .map(([word, name]) => [`qwen4-35b-gsq-${word}`, `GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-${name}`])) };
+    assert.deepStrictEqual(STARTS.filter(s => s.file.model === "qwen4-35b-gsq" || s.file.low).map(s => s.word), Object.keys(lows));
+    for (const [word, file] of Object.entries(lows)) for (const ctx of ["32768", "262144"]) {
+        const [a, b] = ["qwen4-35b-iq4xs", word].map(w => plan(w, { KEYHOLE_CTX: ctx }, repo));
+        assert.deepStrictEqual([b.args[0].replaceAll("\\", "/"), b.args.slice(1), b.env], [`models/Qwen4-35B-A3B-${file}-00001-of-00002.gguf`, a.args.slice(1), a.env], `${word} ${ctx}`);
+    }
+    // A GSQ-RCO build's second part is the 8-bit file's, by its makers' own path in their repository.
+    const q3k = FILES.find(f => f.id === "Qwen4-35B-A3B-GSQ-RCO-Q3_K"), q8 = FILES.find(f => f.id === "Qwen4-35B-A3B-Q8_0");
+    assert.deepStrictEqual([q3k.shards[1].sha256, q3k.shards[1].size, q3k.shards[1].at, q3k.family], [q8.shards[1].sha256, q8.shards[1].size, "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", "Qwen4-35B-A3B-GSQ-RCO"]);
+    // What fits a PC that holds no file of 4 bits (24 GB of RAM, an 8 GB card): RAM keeps each expert of such a file
+    // at its own size, so the GSQ-RCO Q3_K build's 12.8 GB of experts fit where slots of its largest expert's size
+    // would take 19.5 GB; and the page's tag goes to the nearest of the stock model's files under 4 bits there, to
+    // none of them where a file of 4 bits fits (this test's PC of 32 GB with a 16 GB card, below).
+    const smallPc = { ram: 24e9, gpu: { bytes: 8 * 2 ** 30 } }, fitsOn = id => fit(FILES.find(f => f.id === id), smallPc).fits;
+    assert.deepStrictEqual([fitsOn("Qwen4-35B-A3B-UD-IQ4_XS"), fitsOn("Qwen4-35B-A3B-GSQ-RCO-Q3_K"), fitsOn("Qwen4-35B-A3B-UD-Q2_K_XL"), fastest(smallPc), nearest(smallPc)], [false, true, true, null, "Qwen4-35B-A3B-UD-Q2_K_XL"]);
+    assert.deepStrictEqual([ramHolds(q3k.fit, 5e9, true), ramHolds(q3k.fit, ramTakes(q3k.fit, 10240, true), true), ramTakes(q3k.fit, 256, true), ramHolds(q3k.fit, 5e9, false), ramHolds(q8.fit, 5e9, true)],
+        [3584, 10240, 256 * 1798144, 2625, Math.floor(5e9 / q8.fit.slot)]); // the engine's own counts of GSQ-RCO Q3_K at 5 GB, each way (results/quants.md)
+    // The engine is asked for that (KEYHOLE_RAM_ROOMS=1) only where whole slots of the start's RAM do not hold the experts
+    // VRAM lacks: on the small PC, and with RAM set under what whole slots need; not on a PC of 32 GB with a 16 GB card,
+    // nor for a file of 4 bits anywhere. A choice of one's own stays.
+    const bigPc = { ram: 32e9, gpu: { bytes: 16 * 2 ** 30 } }, xs = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ4_XS");
+    assert.deepStrictEqual([ramVars(q3k, smallPc, 0), ramVars(q3k, bigPc, 0), ramVars(q3k, bigPc, 0, { KEYHOLE_RAM_GB: "3" }), ramVars(xs, smallPc, 0), ramVars(q3k, smallPc, 0, { KEYHOLE_RAM_ROOMS: "0" })],
+        [{ KEYHOLE_RAM_GB: "14", KEYHOLE_RAM_ROOMS: "1" }, { KEYHOLE_RAM_GB: "14" }, { KEYHOLE_RAM_GB: "3", KEYHOLE_RAM_ROOMS: "1" }, { KEYHOLE_RAM_GB: String(fit(xs, smallPc).ram) }, { KEYHOLE_RAM_GB: "14" }]);
+    assert.deepStrictEqual([fit(q3k, smallPc).rooms, fit(q3k, bigPc).rooms], [true, false]);
     assert.deepStrictEqual([ud.args[0].replaceAll("\\", "/"), ud.args.slice(2).join(" "), ud.env.KEYHOLE_HALVES, ud.env.KEYHOLE_KV16, ud.env.KEYHOLE_WARM],
         ["models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "--ctx 262144 --ram-gb 16", "0", "1", "share"]);
     // This PC's defaults (app/fit.mjs): what a start that names no RAM locks, and the recommended file.

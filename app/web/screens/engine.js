@@ -111,7 +111,11 @@ function shelf(app) {
     const filling = app.phase === "loading" && !app.load && app.ran?.mode === draft.mode && app.ran?.context === ctx;
     const part = filling ? Math.min(1, (Date.now() - app.since) / expected(app).ms) : 1;
     // Past 131,072 a 35B start's old keys and values take `pool` GB of the RAM locked before any expert (app/fit.mjs).
-    const gbRam = app.settings.ramGb ?? auto.ram, byRam = gbRam && file?.fit ? Math.max(0, Math.floor((gbRam - (auto.pool ?? 0)) * 1e9 / file.fit.slot)) : null;
+    const gbRam = app.settings.ramGb ?? auto.ram, bytesRam = gbRam ? (gbRam - (auto.pool ?? 0)) * 1e9 : 0;
+    // A file whose layers' experts differ is started with each kept in RAM at its own size where whole slots of this RAM
+    // do not hold the experts VRAM lacks (app/fit.mjs, `ramVars`).
+    const own = !!(gbRam && file?.fit?.sizes && auto.lacks != null && F.ramHolds(file.fit, bytesRam, false) < auto.lacks);
+    const byRam = gbRam && file?.fit ? F.ramHolds(file.fit, bytesRam, own) : null;
     const ram = Math.min(seen ? seen.ram : byRam ?? F.MODES[draft.mode]?.ram ?? F.ramExperts(24), total - low), ssd = total - low - ram; // RAM holds no more than VRAM leaves
     const row = (name, cls, n, count, word, more) => el("div", { class: "tier-row " + cls }, el("b", {}, name),
         el("div", { class: "track", "aria-hidden": "true" }, n != null && el("i", { class: "fill", style: `width: ${share(n * part)}` }), more),
@@ -123,7 +127,7 @@ function shelf(app) {
         row("RAM", "ram", ram, number(ram), seen && !seen.locked ? "not locked" : "locked"),
         row("SSD", "ssd", ssd > 0 ? ssd : null, vram ? number(ssd) : "the rest", "on the drive")),
         full && el("p", { class: "expect muted small" }, `A full context leaves ${number(full[0])} in VRAM.`),
-        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
+        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `${own ? `each expert at its own size, ${(file.fit.sizes.at(-1)[0] / 1e6).toFixed(2)} to ${(file.fit.sizes[0][0] / 1e6).toFixed(2)} MB` : `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB`}${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
 }
 
 async function check(dir) {

@@ -269,6 +269,7 @@ pub fn kq(kind: &str, count: usize, rounds: usize, all: bool) {
                 }
                 Kq::Q6k => block[208..210].copy_from_slice(&sane()),
                 Kq::Iq4xs => block[..2].copy_from_slice(&sane()),
+                _ => unreachable!("the matrix units have codes for the four packings above"),
             }
         }
         let mut packed = vec![0u8; kk::vram_bytes(kq, rows, cols)];

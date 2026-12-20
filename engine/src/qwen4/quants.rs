@@ -21,6 +21,16 @@ fn products_of(kind: Kq) -> &'static str {
         Kq::Q5k => "Q5_K products",
         Kq::Q6k => "Q6_K products",
         Kq::Iq4xs => "IQ4_XS products",
+        Kq::Q2k => "Q2_K products",
+        Kq::Q3k => "Q3_K products",
+        Kq::Q20 => "Q2_0 products",
+        Kq::Iq3s => "IQ3_S products",
+        Kq::Iq3xxs => "IQ3_XXS products",
+        Kq::Iq2xxs => "IQ2_XXS products",
+        Kq::Iq2xs => "IQ2_XS products",
+        Kq::Iq2s => "IQ2_S products",
+        Kq::Iq1s => "IQ1_S products",
+        Kq::Iq1m => "IQ1_M products",
     }
 }
 
@@ -176,10 +186,11 @@ pub(super) fn kmixer_long(make: &mut impl FnMut(&'static str, (String, Vec<(&'st
     KMixed { batch, units }
 }
 
-/// The packing of a tensor of the model's file, if it is one of these. Such a tensor loads as
+/// The packing of a fixed weight of the model's file, if it is one a product is written for
+/// (`Kq::DENSE`; fit.rs gives a tensor of another one Q8_0). Such a tensor loads as
 /// kquant_kernels::pack lays it out (open.rs `load`).
 pub(super) fn kind_of(g: &Gguf, name: &str) -> Option<Kq> {
-    g.tensors.get(name).and_then(|t| Kq::of(t.typ))
+    g.tensors.get(name).and_then(|t| Kq::dense(t.typ))
 }
 
 /// The VRAM experts' kernels of a store of these packings, each layer's by its own

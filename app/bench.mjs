@@ -28,7 +28,7 @@ import { history, since } from "./bench/history.mjs";
 import { detail } from "./bench/lines.mjs";
 import { verdict } from "./bench/verdict.mjs";
 import { where } from "./bench/where.mjs";
-import { fit } from "./fit.mjs";
+import { fit, ramVars } from "./fit.mjs";
 import { shapesOf } from "./tune/shapes.mjs";
 import { STARTS } from "./models/catalog.mjs";
 import { present } from "./models/download.mjs";
@@ -61,8 +61,9 @@ export const REFERENCE = {
     },
 };
 
-/** The starts that can be measured: Qwen4-35B-A3B's files in exact mode, those with a reference first. */
-const MEASURED = [...Object.keys(REFERENCE.words), ...STARTS.filter(s => s.file.family === "Qwen4-35B-A3B" && s.mode.name === "Exact").map(s => s.word)]
+/** The starts that can be measured: the files of Qwen4-35B-A3B's own weights in exact mode (unsloth's, the one made
+ *  here, ISTA-DASLab's GSQ-RCO builds), those with a reference first. */
+const MEASURED = [...Object.keys(REFERENCE.words), ...STARTS.filter(s => ["qwen4-35b", "qwen4-35b-gsq"].includes(s.file.model) && s.mode.name === "Exact").map(s => s.word)]
     .filter((w, i, all) => all.indexOf(w) === i).map(w => STARTS.find(s => s.word === w)).filter(Boolean);
 /** A file of one's own as a word of a measurement: "own:" and its id in the settings (`own`). */
 export const OWN_PREFIX = "own:";
@@ -322,9 +323,9 @@ if (process.argv[1] && fold(fs.realpathSync(process.argv[1])) === fold(fileURLTo
     const args = process.argv.slice(2), at = args.indexOf("--models"), models = at >= 0 ? path.resolve(args[at + 1]) : path.join(KEYHOLE, "models");
     const word = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--models") ?? "qwen4-35b-iq4xs";
     const { parts } = await import("./pc.mjs"), found = await parts().catch(() => null);
-    const file = STARTS.find(s => s.word === word)?.file, ram = fit(file, found, CTX).ram;
+    const file = STARTS.find(s => s.word === word)?.file, ram = fit(file, found, CTX).ram, sized = ramVars(file, found, CTX);
     const b = bencher({ folder: () => models, pc: () => found, say: line => console.error(line), kept: path.join(DATA, "benchmarks.json"),
-        vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: String(CTX), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }) }, flags: [], extra: [], ramDefault: ram, ramSet: false }) });
+        vars: () => ({ env: { KEYHOLE_MODELS: models, KEYHOLE_CTX: String(CTX), ...sized }, flags: [], extra: [], ramDefault: ram, ramSet: false }) });
     try {
         await b.start(word);
     } catch (e) {

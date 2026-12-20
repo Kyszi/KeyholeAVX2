@@ -19,7 +19,7 @@ export const CAUSES = [
         says: ({ settings, pc, file, load }) => {
             // 1 GB under what the experts took of VRAM: this load's count where it got that far, else the records' load on a
             // 16 GB card scaled to this card, else the cap set.
-            const card = pc?.gpu?.integrated ? null : pc?.gpu?.bytes, slot = file?.fit?.slot;
+            const card = pc?.gpu?.integrated ? null : pc?.gpu?.bytes, slot = file?.fit?.mean ?? file?.fit?.slot; // an expert's bytes in VRAM
             const took = settings?.vramGb ?? (load?.vram && slot ? (load.vram * slot) / GB : card && slot && file.fit.vram ? (file.fit.vram * slot + card - 16 * GIB) / GB : null);
             const to = took ? Math.max(1, half(took - 1)) : null;
             return "The GPU ran out of memory. "

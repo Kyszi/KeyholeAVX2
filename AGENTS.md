@@ -7,7 +7,7 @@ says where things are, which page to read next for a task, and the rules every c
 
 An engine, written from scratch in Rust, that runs two families of mixture-of-experts models on one
 gaming PC with a 16 GB GPU and 32 GB of RAM. Qwen4-35B-A3B (35 billion weights, 40 layers of 256
-experts; the 8-bit file, unsloth's UD files, an IQ4_NL-experts file made locally, and the uncensored
+experts; the 8-bit file, unsloth's UD files, ISTA-DASLab's GSQ-RCO files, an IQ4_NL-experts file made locally, and the uncensored
 copy) is the fast and exact one: in 4 or 5 bits all its experts fit VRAM and RAM, so no token reads
 the drive. Qwen3.8-Flash-Next (125 billion weights, 48 layers of 512 experts, 102 GB in 4 bits, and an
 8-bit file) is the big one. The GPU (Vulkan, through wgpu) holds the fixed weights and the most used

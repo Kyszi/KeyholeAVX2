@@ -20,7 +20,11 @@
 // 8-bit file (the KL on the code reply, results/quants.md), and `tps` the tok/s it wrote the IQ4_NL-experts file's own
 // reply at, each file following that reply with the 4-bit word's settings (results/quants.md, "The CPU's experts of
 // several inputs, and an AVX2 path", the latest such table). A file's `ram` is its word's RAM in chat.sh where it is not its kind's. Each mode is a word of
-// chat.sh's.
+// chat.sh's. A file with a packing under 4 bits has layers whose experts differ in size: it names the bytes one takes
+// in VRAM on average (`mean`; VRAM's slots are each layer's own) and what an expert of each layer takes in RAM (`sizes`:
+// [bytes, layers], from the largest), since RAM keeps each at its own size and holds as many as fit it whichever they
+// are (engine/src/store.rs, `held`; app/web/figures.js, `ramHolds`); its `slot` is RAM's largest. `low`: a file of the
+// stock model under 4 bits, which takes the page's tags only where no other fits (app/fit.mjs).
 import path from "node:path";
 
 const UNSLOTH = { repo: "unsloth/Qwen4-35B-A3B-GGUF", revision: "85a51187d937d87d799be9a10fa30732ee31432c" };
@@ -30,6 +34,15 @@ const UNSLOTH = { repo: "unsloth/Qwen4-35B-A3B-GGUF", revision: "85a51187d937d87
  *  file. So the model files stay at the revision above (results/qwen4-35b.md, "The drafting head of 2026-12-07"). */
 const UNSLOTH_HEAD = { ...UNSLOTH, revision: "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c" };
 const HEAD_NEWS = "A newer drafting head is out (unsloth's, of 7 December): replies come 7 to 14% faster";
+/** unsloth's files under 4 bits, at the revision of its repository their bytes were checked at: each in its folder there, in two parts as
+ *  the others, the second UD-IQ4_XS's n-gram table byte for byte. */
+const UNSLOTH_LOW = { ...UNSLOTH, revision: "3260a77d6f04ad2a5b227b1915b6a1d148140fad" };
+/** ISTA-DASLab's GSQ-RCO files of Qwen4-35B-A3B at the revision they were read at (results/quants.md, "The files with
+ *  packings under 4 bits"), and a build of them: its first part at the repository's root, and as its second the n-gram table in Q8_0
+ *  that the repository keeps once for every build (`ngram/`), which is the stock 8-bit file's second part byte for byte. */
+const GSQ = { repo: "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", revision: "38e9fe264223145a2c0b52e77d569da0a1161e9f" };
+const gsq = (name, size, sum) => [{ name: `Qwen4-35B-A3B-GSQ-RCO-${name}-00001-of-00002.gguf`, size, sha256: sum },
+    { name: `Qwen4-35B-A3B-GSQ-RCO-${name}-00002-of-00002.gguf`, at: "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", size: 21760487616, sha256: "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e" }];
 const N35 = 40 * 256, NFLASH = 48 * 512;
 /** A file of unsloth's Qwen4-35B-A3B repository in two parts, in its folder there. */
 const ud = (name, sizes, sums) => sizes.map((size, i) => ({ name: `Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, at: `${name}/Qwen4-35B-A3B-${name}-0000${i + 1}-of-00002.gguf`, size, sha256: sums[i] }));
@@ -91,6 +104,64 @@ export const MODELS = [
             { id: "Qwen4-35B-A3B-UD-Q6_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH, kind: "q35-4bit", ram: 17, quant: "experts Q6_K, the rest Q8_0",
                 shards: ud("UD-Q6_K_XL", [30450999392, 21760487616], ["078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
                 modes: [EXACT("qwen4-35b-q6kxl")], fit: { experts: N35, slot: 2592768, vram: 3885, kl: 5.38e-3, tps: 103.76 } },
+            // unsloth's files under 4 bits (results/quants.md, "The files with packings under 4 bits"): smaller, and further from the 8-bit file. For a
+            // PC whose VRAM and RAM do not hold a 4-bit file's experts (`low`: app/fit.mjs's tags go to such a file only where no
+            // other fits). Each second part is UD-IQ4_XS's.
+            { id: "Qwen4-35B-A3B-UD-Q3_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH_LOW, kind: "q35-4bit", low: true, quant: "experts IQ3_S, IQ4_XS and Q4_K, the rest Q8_0",
+                shards: ud("UD-Q3_K_XL", [19360743520, 11520258240], ["8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-q3kxl")], fit: { experts: N35, slot: 1716224, mean: 1585971, vram: 6422, kl: 1.53e-2,
+                    sizes: [[1716224, 16], [1503232, 24]] } },
+            { id: "Qwen4-35B-A3B-UD-Q2_K_XL", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH_LOW, kind: "q35-4bit", low: true, quant: "experts IQ3_XXS, IQ3_S and IQ4_XS, the rest Q8_0 and Q5_K",
+                shards: ud("UD-Q2_K_XL", [16161538144, 11520258240], ["f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-q2kxl")], fit: { experts: N35, slot: 1372160, mean: 1300889, vram: 8046, kl: 2.93e-2,
+                    sizes: [[1372160, 16], [1265664, 24]] } },
+            { id: "Qwen4-35B-A3B-UD-IQ2_XXS", folder: "Qwen4-35B-A3B-UD-GGUF", ...UNSLOTH_LOW, kind: "q35-4bit", low: true, quant: "experts IQ2_XXS to IQ3_XXS by layer, the rest Q8_0, Q6_K and Q4_K",
+                shards: ud("UD-IQ2_XXS", [11876524128, 11520258240], ["a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
+                modes: [EXACT("qwen4-35b-iq2xxs")], fit: { experts: N35, slot: 1085440, mean: 909312, vram: 10240, kl: 6.78e-2,
+                    sizes: [[1085440, 8], [954368, 8], [856064, 24]] } },
+        ],
+    },
+    {
+        id: "qwen4-35b-gsq", name: "Qwen4-35B-A3B-GSQ-RCO",
+        about: "ISTA-DASLab's files of Qwen4-35B-A3B in 2.75 to 4.5 bits a weight: a search (RCO) gives each tensor a packing of its own, and the codes are fitted to the model (GSQ). Its makers' own tests, against the model at full precision: Q3_K 99.8% and Q3_K_XXS 96.9% of its average over AIME25, GPQA-Diamond, LiveCodeBench v6 and DeepSWE 1.1; IQ3_XXS 100.2% and IQ2_S 95.3% with Terminal-Bench 2.1 too. Smaller than a 4-bit file: for a PC whose VRAM and RAM do not hold one's experts. Its drafting head and vision file are the stock model's.",
+        extras: [], uses: "qwen4-35b",
+        files: [
+            // Its makers' recommended build first, then their other builds of scalar packings ("K builds"), then those with the IQ
+            // packings in their experts. In every build attn_k, attn_v, ssm_beta_alpha, the output mixer and the embedding are
+            // BF16, and in the IQ builds attn_q, attn_output and ssm_out are K-quants by layer: the load computes those the
+            // engine has no product for in Q8_0 (51 tensors of a K build, 95 to 101 of an IQ build), and says so.
+            { id: "Qwen4-35B-A3B-GSQ-RCO-Q3_K", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts Q2_0, Q2_K, Q3_K and Q5_K by layer, the rest Q8_0 and BF16",
+                shards: gsq("Q3_K", 16614736160, "9dfb9b4696d471f16497e8053fd209550858f3dd64ebee7e2572a6e76cfc54f5"),
+                modes: [EXACT("qwen4-35b-gsq-q3k")], fit: { experts: N35, slot: 1904640, mean: 1248460, vram: 8187, kl: 5.16e-2,
+                    sizes: [[1798144, 1], [1363968, 17], [1257472, 2], [1208320, 1], [1150976, 13], [1052672, 1], [1044480, 4], [946176, 1]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-Q3_K_XL", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts Q2_K, Q3_K, IQ4_XS and Q4_K by layer, the rest Q8_0 and BF16",
+                shards: gsq("Q3_K_XL", 18772705568, "4e2eb154f46317735a9d6ab93e6dc20526b648d2e3840ce6e8e543e8dbd735ad"),
+                modes: [EXACT("qwen4-35b-gsq-q3kxl")], fit: { experts: N35, slot: 1716224, mean: 1458995, vram: 6976, kl: 2.14e-2,
+                    sizes: [[1683456, 6], [1576960, 1], [1503232, 3], [1470464, 18], [1363968, 8], [1257472, 1], [1150976, 3]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-Q4_K_S", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts IQ4_XS and Q4_K, a few layers Q2_K and Q3_K, the rest Q8_0 and BF16",
+                shards: gsq("Q4_K_S", 20924383520, "1176f80cdc04a581ce8490405217ee98112fd96fec488d02d8bd6d4f4390f374"),
+                modes: [EXACT("qwen4-35b-gsq-q4ks")], fit: { experts: N35, slot: 1781760, mean: 1656422, vram: 6095, kl: 1.55e-2,
+                    sizes: [[1781760, 2], [1748992, 1], [1716224, 10], [1683456, 22], [1503232, 1], [1470464, 3], [1257472, 1]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-Q3_K_XXS", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts Q2_0, Q2_K, Q3_K and Q4_K by layer, the rest Q8_0 and BF16",
+                shards: gsq("Q3_K_XXS", 14460526880, "34b840dd43e0fe8a261718571c7e0d114a201cdf2369e2bdbe492ee292d1a6fe"),
+                modes: [EXACT("qwen4-35b-gsq-q3kxxs")], fit: { experts: N35, slot: 1503232, mean: 1031782, vram: 9845, kl: 9.02e-2,
+                    sizes: [[1363968, 1], [1191936, 1], [1150976, 5], [1044480, 23], [946176, 8], [897024, 2]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts IQ1_M and IQ2_XXS to IQ3_S by layer, the rest IQ4_XS to Q6_K and BF16",
+                shards: gsq("IQ3_XXS", 15537914144, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
+                modes: [EXACT("qwen4-35b-gsq-iq3xxs")], fit: { experts: N35, slot: 1363968, mean: 1196032, vram: 8815, kl: 3.84e-2,
+                    sizes: [[1363968, 17], [1265664, 2], [1249280, 1], [1216512, 1], [1134592, 5], [1085440, 2], [1069056, 2], [1019904, 3], [1003520, 4], [954368, 1], [856064, 1], [741376, 1]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-IQ3_S", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts IQ1_M and IQ2_XXS to IQ3_S by layer, the rest IQ4_XS to Q6_K and BF16",
+                shards: gsq("IQ3_S", 16613949728, "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6"),
+                modes: [EXACT("qwen4-35b-gsq-iq3s")], fit: { experts: N35, slot: 1363968, mean: 1299865, vram: 8097, kl: 3.21e-2,
+                    sizes: [[1363968, 25], [1314816, 2], [1265664, 7], [1134592, 2], [1069056, 1], [1003520, 1], [921600, 1], [888832, 1]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts IQ1_S and IQ2_XXS to IQ3_S by layer, the rest IQ4_XS to Q6_K and BF16",
+                shards: gsq("Q2_K_XL", 14462927136, "a8b4b6a39d44fb17547b1fecf2882d59cd9b49de3c2c67ac666c2cbccfc28de8"),
+                modes: [EXACT("qwen4-35b-gsq-q2kxl")], fit: { experts: N35, slot: 1363968, mean: 1091174, vram: 9584, kl: 5.73e-2,
+                    sizes: [[1363968, 7], [1249280, 1], [1216512, 1], [1183744, 1], [1134592, 8], [1118208, 1], [1085440, 2], [1069056, 4], [1019904, 1], [1003520, 5], [954368, 4], [921600, 1], [888832, 1], [823296, 1], [757760, 1], [692224, 1]] } },
+            { id: "Qwen4-35B-A3B-GSQ-RCO-IQ2_S", folder: "Qwen4-35B-A3B-GSQ-RCO-GGUF", ...GSQ, kind: "q35-4bit", quant: "experts IQ1_S to IQ3_S by layer, the rest IQ4_XS to Q6_K and BF16",
+                shards: gsq("IQ2_S", 13386391840, "d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11"),
+                modes: [EXACT("qwen4-35b-gsq-iq2s")], fit: { experts: N35, slot: 1363968, mean: 990412, vram: 10240, kl: 1.06e-1,
+                    sizes: [[1363968, 3], [1314816, 1], [1249280, 1], [1216512, 2], [1134592, 2], [1069056, 6], [1019904, 2], [1003520, 5], [921600, 2], [888832, 5], [856064, 5], [806912, 1], [774144, 1], [757760, 1], [741376, 1], [692224, 2]] } },
         ],
     },
     {

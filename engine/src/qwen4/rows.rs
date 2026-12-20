@@ -42,6 +42,8 @@ fn embed_row_of(typ: u32, d: usize, row: &[u8]) -> Vec<f32> {
             weights
         }
         None if typ == gguf::IQ4_NL => cpu::iq4nl_row(row),
+        // A bf16 is the high half of its f32 (ggml's GGML_BF16_TO_FP32).
+        None if typ == gguf::BF16 => row.chunks_exact(2).map(|h| f32::from_bits((u16::from_le_bytes([h[0], h[1]]) as u32) << 16)).collect(),
         None => cpu::q8_row(row),
     }
 }
@@ -560,10 +562,11 @@ impl Qwen4 {
     }
 
     /// Bytes of a row of the embedding table as the file stores it: Q8_0, or in unsloth's files a
-    /// K-quant or IQ4_NL (docs/quants.md).
+    /// K-quant or IQ4_NL (docs/quants.md), or BF16 (ISTA-DASLab's files).
     pub(super) fn embed_len(&self) -> usize {
         match crate::kquants::Kq::of(self.embed_typ) {
             Some(kq) => kq.row_bytes(self.d),
+            None if self.embed_typ == gguf::BF16 => 2 * self.d,
             None => self.d / 32 * if self.embed_typ == gguf::IQ4_NL { 18 } else { 34 },
         }
     }

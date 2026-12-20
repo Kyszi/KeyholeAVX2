@@ -4,6 +4,7 @@
 //! - `lora`: with KEYHOLE_LORA, a LoRA adapter merged into the tensors it names as they load
 //! - `mxfp4`: the CPU kernels that turn packed IQ4_NL and Q8_0 experts into dot products, the 3-bit form `--small-ram` keeps 4-bit experts in, and the layout the GPU reads packed weights in
 //! - `kquants`: ggml's K-quants Q4_K, Q5_K and Q6_K, and IQ4_XS, and their products on the CPU; their GPU kernels and VRAM layout in `kquant_kernels`
+//! - `kquant_grids`: the lookup tables of ggml's IQ packings, generated from llama.cpp's ggml-common.h by lab/make_grids.py
 //! - `store`: experts in RAM, backed by the model file on the SSD
 //! - `cpu`: the CPU's share of a layer
 //! - `gpu`: the Vulkan device
@@ -33,6 +34,7 @@ pub mod gguf;
 pub mod gpu;
 pub mod json;
 pub mod kernels;
+pub mod kquant_grids;
 pub mod kquant_kernels;
 pub mod kquant_many;
 pub mod kquant_reads;

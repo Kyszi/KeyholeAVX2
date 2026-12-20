@@ -129,7 +129,7 @@ pub struct Asked {
 
 /// A packing by its word in the list.
 fn kind_named(word: &str) -> Option<Kq> {
-    [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs].into_iter().find(|&kq| crate::kquant_reads::name_of(kq) == word)
+    crate::kquant_reads::kind_named(word)
 }
 
 impl std::str::FromStr for Asked {

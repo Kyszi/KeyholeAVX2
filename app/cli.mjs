@@ -37,7 +37,7 @@ import { shared, take } from "./engine/rig.mjs";
 import { address } from "./engine/lan.mjs";
 import { launch as launchEngine } from "./engine/serve.mjs";
 import { errorLine, tuneCommand } from "./tune/command.mjs";
-import { earlierFigures, fit } from "./fit.mjs";
+import { earlierFigures, fit, ramVars } from "./fit.mjs";
 import { FILES, ITEMS, STARTS, bytes, where } from "./models/catalog.mjs";
 import { downloads, present } from "./models/download.mjs";
 import { maker } from "./models/make.mjs";
@@ -83,10 +83,10 @@ export function choices(start, { flags = {}, env = process.env, settings: kept, 
     const vars = { ...set.env, ...own, ...flags }, longest = contexts(start.word).at(-1);
     const ctx = +(vars.KEYHOLE_CTX ?? (contexts(start.word).includes(settings.context) ? settings.context : fit(start.file, pc).context ?? 32768));
     if (!Number.isInteger(ctx) || ctx < LEAST || ctx > longest) throw new Error(`the context of ${start.file.id} is a whole number of tokens from ${LEAST} to ${longest}`);
-    const ram = vars.KEYHOLE_RAM_GB ?? fit(start.file, pc, ctx).ram;
+    const { KEYHOLE_RAM_GB: ram, KEYHOLE_RAM_ROOMS: rooms } = ramVars(start.file, pc, ctx, vars);
     if (vars.KEYHOLE_RAM_GB != null) ADVANCED.ramGb.check(+ram); // a figure given; this PC's own may be less (an integrated GPU that holds every expert)
     ADVANCED.port.check(+(vars.KEYHOLE_PORT ?? 8080));
-    Object.assign(vars, { KEYHOLE_MODELS: path.resolve(KEYHOLE, vars.KEYHOLE_MODELS || "models"), KEYHOLE_CTX: String(ctx), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }) });
+    Object.assign(vars, { KEYHOLE_MODELS: path.resolve(KEYHOLE, vars.KEYHOLE_MODELS || "models"), KEYHOLE_CTX: String(ctx), ...(ram != null && { KEYHOLE_RAM_GB: String(ram) }), ...(rooms && { KEYHOLE_RAM_ROOMS: rooms }) });
     return { vars, flags: set.flags };
 }
 

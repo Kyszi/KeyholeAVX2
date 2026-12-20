@@ -271,7 +271,22 @@ pub fn name_of(kind: Kq) -> &'static str {
         Kq::Q5k => "q5k",
         Kq::Q6k => "q6k",
         Kq::Iq4xs => "iq4xs",
+        Kq::Q2k => "q2k",
+        Kq::Q3k => "q3k",
+        Kq::Q20 => "q20",
+        Kq::Iq3s => "iq3s",
+        Kq::Iq3xxs => "iq3xxs",
+        Kq::Iq2xxs => "iq2xxs",
+        Kq::Iq2xs => "iq2xs",
+        Kq::Iq2s => "iq2s",
+        Kq::Iq1s => "iq1s",
+        Kq::Iq1m => "iq1m",
     }
+}
+
+/// The packing of a name `name_of` gives.
+pub fn kind_named(word: &str) -> Option<Kq> {
+    Kq::ALL.into_iter().find(|&kq| name_of(kq) == word)
 }
 
 /// The shape `asked` has for a fixed product in `kind` (`name_of`, or "q8") of rows of `cols`, if it serves them.
@@ -450,11 +465,7 @@ fn laid(kq: Kq, cols: usize, s: &Reads, bindings: &str, place: &str, xb: impl Fn
     let (own, reps, p) = (units.min(32) / s.threads, units.div_ceil(32), s.threads);
     let staged = s.share == Share::Staged;
     // Vec4 v of a unit's input from its first one's, as the packings' `place` has it.
-    let from = |v: usize| match kq {
-        Kq::Q4k | Kq::Q5k => v / 4 * 8 + v % 4,
-        Kq::Q6k => v / 4 * 16 + v % 4,
-        Kq::Iq4xs => v,
-    };
+    let from = |v: usize| kk::from_first(kq, v);
     let unit = |r: usize, u: &str| format!("unit(m, ROWS, BLOCKS, row{r}, {u})");
     let (mut before, mut sum) = (String::new(), String::new());
     before += rows;

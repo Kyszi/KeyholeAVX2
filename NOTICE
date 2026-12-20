@@ -54,6 +54,14 @@ functions step for step, or hold its declarations, and are covered by llama.cpp'
   leaves them. Each is written to give llama-quantize's bytes.
 - engine/src/lora.rs: `f16_bits`, after ggml-impl.h's `ggml_compute_fp32_to_fp16`, and the Q8_0 rounding
   of its merge, after `quantize_row_q8_0_ref`.
+- engine/src/kquant_grids.rs and lab/kquant_grids.py hold the lookup tables of ggml/src/ggml-common.h
+  (`iq2xxs_grid`, `iq2xs_grid`, `iq2s_grid`, `iq3xxs_grid`, `iq3s_grid`, `iq1s_grid`, `ksigns_iq2xs`,
+  `kmask_iq2xs`) at commit cd2112da81ab533ee19315bb1dc94c128f368a44, copied by lab/make_grids.py; each
+  file carries llama.cpp's license. lab/kquants.py's decoders of Q2_0, Q2_K, Q3_K, IQ1_S, IQ1_M,
+  IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S are written after the `dequantize_row_*` functions of
+  ggml/src/ggml-quants.c at that commit. lab/ggml_rows.c copies nothing of llama.cpp's: it is built
+  with llama.cpp's headers and linked with its ggml-quants.c, which are fetched from llama.cpp, not
+  kept here (lab/ggml_rows.sh says which and from where).
 
 llama.cpp's license, from its LICENSE file at tag b12675:
 

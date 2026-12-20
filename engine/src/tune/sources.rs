@@ -31,10 +31,12 @@ impl Dims {
     }
 }
 
+/// The packings an entry that names none stands for: those the tunes written so far were hashed over. A packing added
+/// since is hashed where an entry names it, so that the entries of those tunes keep their hashes.
 const KINDS: [Kq; 4] = [Kq::Q4k, Kq::Q5k, Kq::Q6k, Kq::Iq4xs];
 
 fn kind_named(word: &str) -> Option<Kq> {
-    KINDS.into_iter().find(|&kq| kr::name_of(kq) == word)
+    kr::kind_named(word)
 }
 
 /// Rows and columns from "ROWSxCOLS".

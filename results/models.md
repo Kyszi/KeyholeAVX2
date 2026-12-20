@@ -18,7 +18,15 @@ Flash-Next's architecture smaller: 40 layers of 256 experts, 35 billion weights 
 | `Qwen4-35B-A3B-UD-Q5_K_XL` | 27,838,636,640, `763bd7a23d043d632ed6b98554fd29d9dfd9d2e89634c6bb805ddf1a3a4c954a` | 15,360,344,256, `936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e` |
 | `Qwen4-35B-A3B-UD-Q6_K_XL` | 30,450,999,392, `078773c03d4bbedf5461189204de507bb064c3b6e4cfab6b5b3a24a6d53e7b8d` | 21,760,487,616, `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e` |
 
-What each file packs its experts in, and how each reads and speeds: [results/quants.md](quants.md) ([docs/quants.md](../docs/quants.md)). The two extras, from the same repository and revision:
+Three more of its files, under 4 bits, from the same repository at revision `3260a77d6f04ad2a5b227b1915b6a1d148140fad`, each second part UD-IQ4_XS's ([results/quants.md](quants.md), "The files with packings under 4 bits"):
+
+| File | Part 1: bytes, SHA-256 | Part 2: bytes, SHA-256 |
+|---|---|---|
+| `Qwen4-35B-A3B-UD-Q3_K_XL` | 19,360,743,520, `8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810` | 11,520,258,240, `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+| `Qwen4-35B-A3B-UD-Q2_K_XL` | 16,161,538,144, `f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406` | 11,520,258,240, `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+| `Qwen4-35B-A3B-UD-IQ2_XXS` | 11,876,524,128, `a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b` | 11,520,258,240, `419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4` |
+
+What each file packs its experts in, and how each reads and speeds: [results/quants.md](quants.md) ([docs/quants.md](../docs/quants.md)). The two extras, from the repository at the first revision:
 
 | Extra | Path | Bytes | SHA-256 |
 |---|---|---|---|
@@ -31,6 +39,21 @@ What each file packs its experts in, and how each reads and speeds: [results/qua
 |---|---|---|
 | `Qwen4-35B-A3B-Q8_0-experts-IQ4_NL-00001-of-00002.gguf`, the 8-bit file with its routed experts in IQ4_NL | 21,723,963,232; SHA-256 `216a378946c5bd49c14f0da25df02e9c0d517d7b6b2e49779d7366453b8ad145`; its second part is the 8-bit file's, 21,760,487,616 | `llama-quantize --allow-requantize --keep-split --tensor-type ffn_gate_exps=iq4_nl --tensor-type ffn_up_exps=iq4_nl --tensor-type ffn_down_exps=iq4_nl Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf Qwen4-35B-A3B-Q8_0-experts-IQ4_NL Q8_0 16`, 445 s the first time (about 7 minutes) ([results/qwen4-35b.md](qwen4-35b.md), "The experts in 4 bits"; [docs/qwen4-35b.md](../docs/qwen4-35b.md), section 9) |
 | `mtp-Qwen4-35B-A3B-Q4_0.gguf`, the head in 4 bits | 1,069,870,560 | `llama-quantize --allow-requantize --output-tensor-type q4_0 --token-embedding-type q4_0 mtp-Qwen4-35B-A3B-Q8_0.gguf mtp-Qwen4-35B-A3B-Q4_0.gguf Q4_0 16`, about 3 seconds |
+
+## Qwen4-35B-A3B-GSQ-RCO
+
+ISTA-DASLab's files of the same model in 2.75 to 4.5 bits a weight ([results/quants.md](quants.md), "The files with packings under 4 bits"). Repository `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`, revision `38e9fe264223145a2c0b52e77d569da0a1161e9f`, license tag `apache-2.0`. A build is one file at the repository's root, `Qwen4-35B-A3B-GSQ-RCO-NAME-00001-of-00002.gguf`; its second part is the n-gram table the repository keeps once for every build, `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf` (21,760,487,616 bytes, `537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e`), which is the stock 8-bit file's second part byte for byte and is put, or linked, in `models/Qwen4-35B-A3B-GSQ-RCO-GGUF/` under the build's name with `-00002-of-00002`. The repository's table in BF16 (`ngram/Qwen4-35B-A3B-ngram-BF16.gguf`, 40.96 GB by its card) is not downloaded: the engine does not read it. The drafting head and the vision file are the stock model's.
+
+| File | Part 1: bytes, SHA-256 |
+|---|---|
+| `Qwen4-35B-A3B-GSQ-RCO-Q4_K_S` | 20,924,383,520, `1176f80cdc04a581ce8490405217ee98112fd96fec488d02d8bd6d4f4390f374` |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K_XL` | 18,772,705,568, `4e2eb154f46317735a9d6ab93e6dc20526b648d2e3840ce6e8e543e8dbd735ad` |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K` | 16,614,736,160, `9dfb9b4696d471f16497e8053fd209550858f3dd64ebee7e2572a6e76cfc54f5` |
+| `Qwen4-35B-A3B-GSQ-RCO-Q3_K_XXS` | 14,460,526,880, `34b840dd43e0fe8a261718571c7e0d114a201cdf2369e2bdbe492ee292d1a6fe` |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ3_S` | 16,613,949,728, `4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6` |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS` | 15,537,914,144, `6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033` |
+| `Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL` | 14,462,927,136, `a8b4b6a39d44fb17547b1fecf2882d59cd9b49de3c2c67ac666c2cbccfc28de8` |
+| `Qwen4-35B-A3B-GSQ-RCO-IQ2_S` | 13,386,391,840, `d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11` |
 
 ## Qwen4-35B-A3B-Uncensored
 
@@ -97,6 +120,7 @@ uncensored copy's were not read for this page.
 | the LoRA adapter (read 2026-11-28, from the card downloaded with it) | `huggingface.co/nazeshinjite/Qwen3.8-Flash-Next-Abliterated-LoRA` | license `other`, `license_name: qwen-community-1.0` |
 | Pillow | `raw.githubusercontent.com/python-pillow/Pillow/main/LICENSE` (1,457 bytes, SHA-256 `15181e7363dca9aed78b79bebebc7fde7f1814b8bd311ea3b87ae8ccadfc185b`) | "Like PIL, Pillow is licensed under the open source MIT-CMU License"; copyright Secret Labs AB, Fredrik Lundh and contributors, Jeffrey 'Alex' Clark and contributors |
 | Unicode's data | `www.unicode.org/license.txt` (1,995 bytes, SHA-256 `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96`) | "UNICODE LICENSE V3"; "Copyright © 1991-2026 Unicode, Inc." |
+| Qwen4-35B-A3B's GSQ-RCO files (read 2026-12-20, from the card downloaded with them) | `huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` | license `apache-2.0`; `base_model: Qwen/Qwen4-35B-A3B`, `base_model_relation: quantized`; "We mainly recommend **Q3_K** for a good balance between speed and quality"; "We recommend the BF16 table, the precision of the checkpoint: all results in this card were measured with it. If the 41 GB download or the disk space is a problem, download the Q8_0 table (21.76 GB) instead" |
 | the Apache License 2.0 | `www.apache.org/licenses/LICENSE-2.0.txt` (SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`) | this repository's `LICENSE`, unchanged |
 
 Not read: poppler's own license (its repository's page refused the request, its mirror's file is gone, and

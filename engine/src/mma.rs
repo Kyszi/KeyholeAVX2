@@ -1444,7 +1444,13 @@ pub enum Codes {
 }
 
 impl Codes {
-    /// A K-quant packing's codes.
+    /// Whether the units have codes for a packing: the four a fixed weight may be in (`Kq::DENSE`). The others are
+    /// packings of the routed experts alone, which the shader's kernels compute.
+    pub fn has(kind: crate::kquants::Kq) -> bool {
+        crate::kquants::Kq::DENSE.contains(&kind)
+    }
+
+    /// A K-quant packing's codes (`has`).
     pub fn of(kind: crate::kquants::Kq) -> Codes {
         use crate::kquants::Kq;
         match kind {
@@ -1452,6 +1458,7 @@ impl Codes {
             Kq::Q5k => Codes::Q5k,
             Kq::Q6k => Codes::Q6k,
             Kq::Iq4xs => Codes::Iq4xs,
+            _ => panic!("{} is a packing of the routed experts alone: no product of a fixed weight, so none on the matrix units", kind.name()),
         }
     }
 }
