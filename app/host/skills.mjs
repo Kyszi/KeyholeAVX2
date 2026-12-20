@@ -71,6 +71,24 @@ const stays = (file, within) => {
     try { return under(fs.realpathSync.native(file), within); } catch { return false; }
 };
 
+/** What was read of each SKILL.md, by its path: { stamp, name, description }. A file whose size and modification time are
+ *  those of the last read is not read or parsed again (mcpfs keeps a bounded cache of skill files too, 256 entries; its
+ *  30-second lifetime is replaced here by a check of the file itself, a `stat`, so that an edited skill is seen at once
+ *  and nothing is ever stale). Discovery ran on every message and read all of the skills' files each time: 65 skills,
+ *  37 ms and 27 MB of transient reads a message (results/lean-skills-fs.md). */
+const CACHED = 256, heads = new Map();
+const head = (file, folder) => {
+    const st = fs.statSync(file), stamp = `${st.size}:${st.mtimeMs}:${st.ino}`, hit = heads.get(file);
+    if (hit?.stamp === stamp) { heads.delete(file); heads.set(file, hit); return hit; } // least recently used goes last
+    const fd = fs.openSync(file, "r");
+    let text;
+    try { const buf = Buffer.alloc(Math.min(st.size, 16384)); text = buf.toString("utf8", 0, fs.readSync(fd, buf, 0, buf.length, 0)); } finally { fs.closeSync(fd); }
+    const { name, description } = parse(text, folder), made = { stamp, name, description };
+    heads.set(file, made);
+    if (heads.size > CACHED) heads.delete(heads.keys().next().value);
+    return made;
+};
+
 /** The skills of working folder `root`, sorted by name: { name, description, dir, file, within }: the enabled plugins',
  *  the person's, then the folder's, each taking the place of one of the same name before it. A folder without a
  *  SKILL.md, or whose name is not one a "/" can start, is passed over; so is a folder's own skill whose SKILL.md
@@ -86,9 +104,9 @@ export function skills(root, home = os.homedir()) {
         for (const folder of folders) {
             const dir = path.join(top, folder), file = path.join(dir, "SKILL.md");
             if (!stays(file, within)) continue;
-            let text;
-            try { text = fs.readFileSync(file, "utf8").slice(0, 16384); } catch { continue; }
-            const { name, description } = parse(text, folder);
+            let made;
+            try { made = head(file, folder); } catch { continue; }
+            const { name, description } = made;
             if (NAME.test(name)) found.set(name.toLowerCase(), { name, description, dir, file, within });
         }
     }

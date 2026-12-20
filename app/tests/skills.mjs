@@ -75,6 +75,23 @@ try {
     fs.rmSync(path.join(root, ".claude", "skills", "shared"), { recursive: true });
     fs.symlinkSync(away, path.join(root, ".claude", "skills", "shared"), "junction");
     assert.throws(() => sent(later, "model"), /is a link to a file outside .+: it is not read/);
+    // The cache of heads (skills.mjs `head`): an edited SKILL.md, a new one and a removed one are seen on the next call.
+    const dir = path.join(home, ".claude", "skills", "cached");
+    put(dir, "---\nname: cached\ndescription: First.\n---\nB\n");
+    assert.equal(skills(root, home).find(s => s.name === "cached").description, "First.");
+    fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: cached\ndescription: Second one.\n---\nB\n"); // another size: seen even in the same millisecond
+    assert.equal(skills(root, home).find(s => s.name === "cached").description, "Second one.", "an edited skill is read again");
+    fs.rmSync(dir, { recursive: true });
+    assert.ok(!skills(root, home).some(s => s.name === "cached"), "a removed skill is gone");
+    // The atomic write (tools/files.mjs): the whole text or none of it, the file's permissions kept, no temporary file left.
+    const { atomic } = await import("../tools/files.mjs");
+    const f = path.join(top, "atomic.txt");
+    fs.writeFileSync(f, "old", { mode: 0o640 }); fs.chmodSync(f, 0o640);
+    atomic(f, "new text");
+    assert.equal(fs.readFileSync(f, "utf8"), "new text");
+    if (process.platform !== "win32") assert.equal(fs.statSync(f).mode & 0o777, 0o640, "permissions kept");
+    assert.deepEqual(fs.readdirSync(top).filter(n => n.endsWith(".tmp")), [], "no temporary file left");
+    assert.throws(() => atomic(path.join(top, "no-such-folder", "x.txt"), "t"));
     console.log(`ok: skills read, asked for, sent and listed; links out of the folder's .claude/skills passed over${fileLink ? "" : " (a file link could not be made here: only folder links checked)"}`);
 } finally {
     fs.rmSync(top, { recursive: true, force: true });
