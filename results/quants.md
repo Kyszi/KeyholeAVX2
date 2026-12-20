@@ -1338,8 +1338,60 @@ a pass on a GSQ-RCO build (its 10 attention layers and 30 linear ones), most of 
 MB more of VRAM than in Q8_0 (54 MB for 28.7). On the IQ builds and UD-IQ2_XXS the K-quant tensors take less than in
 Q8_0 (IQ3_S: 112 experts more in VRAM), and their products take longer a byte in a step than Q8_0's; the shared
 expert in Q5_K runs two kernels where Q8_0's runs one. The reads are the same within the spread of two runs, but
-UD-Q2_K_XL's, 1.4% slower. Not tried: one kernel for a projection's two packings; `engine tune`'s shapes for the
-new products (none was searched: they take the whole projection's or the defaults).
+UD-Q2_K_XL's, 1.4% slower. One kernel for a projection's two packings is the next section. Not tried: `engine tune`'s
+shapes for the new products (none was searched: they take the whole projection's or the defaults).
+
+### A projection in two packings as one kernel
+
+A projection whose parts a file holds in two packings was two kernels, so two dispatches of every step and of every
+short run, and wgpu puts a barrier between two dispatches that write one buffer, here the projection's row: the card
+ends the first before it starts the second. Those are the 40 dispatches more a pass of the section above. Some of
+unsloth's files have had them since they ran: UD-IQ4_XS holds attn_qkv_gate in Q5_K and UD-Q5_K_M in Q6_K, each
+beside a Q8_0 ssm_beta_alpha, two products in each of the 30 linear layers (UD-Q4_K_M and UD-Q3_K_XL hold both in
+Q8_0, one product).
+
+`k::joined` (`qwen4_kernels/joined.rs`) makes one kernel of the two parts' kernels, for a step and for each length of
+short run (up to 8 positions): the first kernel's source as it is, the second's with the names it declares renamed and
+its matrix at a fifth binding, and an entry point that gives the grid's first layers of z to the first kernel's code
+and the rest to the second's, each workgroup at the place it has in a dispatch of its own. Each part's rows are
+computed by the code that computed them, in the shape chosen for the part, so the bits are the same. Two kernels join
+where their workgroups have the same number of threads; a length of run whose two do not join keeps its two kernels.
+A batch's pieces (a prompt's read) keep the two kernels, whose dispatches are few and large there. The load says what
+it joined ("a projection in two packings as one kernel for a step and a short run: the attention's for 6 of 6 lengths
+of run; the linear attention's for 6 of 6 lengths of run", a count for each pair of packings its layers hold), and
+`KEYHOLE_JOINED=0` gives each part its kernel, as before.
+
+The gate's command, a step and `--batch` 2, 4, 5, 6 and 8 (UD-IQ4_XS and GSQ-RCO Q3_K also 46), each the file's hash:
+UD-IQ4_XS `ccedd55e2892fec9` (its linear layers' projection joined at 6 of 6 lengths), UD-Q5_K_M `bca5f6ec7b18dfa3`
+(5 of 6), GSQ-RCO Q3_K `4adf4dfd6a50d748` (the attention's and the linear attention's, 6 of 6 each), UD-IQ2_XXS
+`acb35a8928417615` (6 of 6 each), GSQ-RCO IQ3_S `45d7fa331a63d7af` (its layers hold the parts in four pairs of
+packings a projection: 6 of 6 for each but one of the linear attention's, 5). The other files a step each, their
+hashes of the tables above: UD-Q2_K_XL and GSQ-RCO Q4_K_S, Q3_K_XL, Q3_K_XXS, IQ3_XXS, Q2_K_XL and IQ2_S (6 of 6 for
+every pair of packings), and the files with nothing to join, UD-Q4_K_M, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q3_K_XL, the 8-bit
+file and the IQ4_NL-experts file. `cargo test`: 323 and 13 passed.
+
+Written, with the head: the app's Measure's writing run (`app/bench.mjs`: the code prompt's reply of 3,000 tokens, the
+most likely token, the file as the app starts it at a context of 32,768), the build before, this one twice, the one
+before. The bits are the same, so both builds write the same reply:
+
+| file | written, tok/s: before | now | ms a pass: before; now | tokens a pass |
+|---|---|---|---|---|
+| UD-IQ4_XS | 264.29, 264.26 | 267.43, 267.66 (+1.2%) | 15.97; 15.77 | 4.22 |
+| GSQ-RCO Q3_K | 349.79, 350.57 | 355.84, 356.05 (+1.6%) | 16.41; 16.15 | 5.75 |
+
+**Measure's writing does not compare two builds whose bits differ**, as it does not compare two files: each writes
+its own reply, and the head's drafts stay more in one text than in another. GSQ-RCO Q3_K with its fixed weights in
+Q8_0 (`KEYHOLE_FIT_Q8=1`) wrote Measure's reply at 394.18 and 392.64 tok/s, 6.56 tokens a pass, and with them in their
+packings at 354.40 and 353.82, 5.75 tokens a pass (both before the joined kernels): 10% apart. Each build was then made
+to write the other's reply (`--save` and `--follow`, which keep every token's logits and are slower for it): the Q8_0
+build's reply went at 344.03 tok/s from the Q8_0 build and 339.24 from the other (6.56 and 6.61 tokens a pass), the
+other build's reply at 321.21 and 314.47 (5.78 and 5.75). On the same text the fixed weights in their packings cost
+1.4 and 2.1%, about what the joined kernels give back; the rest of the 10% is the reply each build writes.
+
+Not checked: another card than the RX 7900 GRE (the joined kernel calls each part's code as a function, and a
+compiler that gave a function other bits than an entry point would show at the gate); Linux; which lengths of run do
+not join and why (one of UD-Q5_K_M's, one of GSQ-RCO IQ3_S's); the other files at the short runs' lengths; the reads,
+which keep their kernels.
 
 ### How far from the 8-bit file, and how fast, like for like
 

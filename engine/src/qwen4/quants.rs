@@ -55,6 +55,14 @@ pub(super) struct KProduct {
     pub(super) mma: Option<(usize, [u32; 3])>,
 }
 
+impl KProduct {
+    /// Its kernels for a step and the short runs, as open.rs `kjob_one` gives them to a job: for runs of up to 1, 2, 4,
+    /// 5, 6 and SHORT positions, each with its grid (x: the positions a workgroup takes).
+    pub(super) fn short_runs(&self) -> Vec<(usize, usize, [u32; 3])> {
+        [(1, self.step, [1, self.grid[0], self.grid[1]])].into_iter().chain(self.runs.into_iter().filter(|run| run.0 > 0 && run.0 <= SHORT)).collect()
+    }
+}
+
 /// The kernels of a product of `rows` rows of `cols` weights in `kind`, writing its rows from
 /// element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
 pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {

@@ -344,6 +344,7 @@ impl Qwen4 {
         let raw_chain = head.is_some() && set.step.raw_chain();
         let mut sources: Vec<(String, Vec<(&'static str, f64)>)> = vec![]; // [pipeline], for a chain's calls (calls.rs)
         let mut known: std::collections::HashMap<(&'static str, String, String), usize> = Default::default(); // a kernel asked for twice is one
+        let texts: std::cell::RefCell<Vec<(String, Vec<(&'static str, f64)>)>> = Default::default(); // [pipeline]: each kernel's source and constants, for the kernels made of two (`joined_runs`)
         let mut make = |kind: &'static str, (source, constants): (String, Vec<(&'static str, f64)>)| {
             let key = (kind, source.clone(), format!("{constants:?}"));
             if let Some(&kernel) = known.get(&key) {
@@ -357,6 +358,7 @@ impl Qwen4 {
                 None => gpu.kernel(&source, &constants),
             };
             (pipes.push(pipe), kinds.push(kind), labels.push(format!("{constants:?}")));
+            texts.borrow_mut().push((source.clone(), constants.clone()));
             if raw_chain {
                 sources.push((source, constants));
             }
@@ -672,6 +674,39 @@ impl Qwen4 {
         let split_linear = |l: usize| packing_of(l, "attn_qkv_gate.weight") != packing_of(l, "ssm_beta_alpha.weight");
         let linear_qkvz_by = ByPacking { q8: q8_part(&linear, &split_linear, "attn_qkv_gate.weight").then(|| q8_in(&mut make, qkvz, d, row, 0)), bf16: None, k: qkvz_k };
         let linear_ba_by = ByPacking { q8: ba8, bf16: in_bf16(&linear, "ssm_beta_alpha.weight").then(|| bf16_in(&mut make, "BF16 products", row - qkvz, d, row, qkvz)), k: vec![] };
+        // A projection in two packings as one kernel for a step and a short run (qwen4.rs `joined_runs`), by its parts'
+        // packings: as kernels of their own the two are two dispatches with a barrier between them. Each part's rows keep
+        // their kernel's code, so their bits. KEYHOLE_JOINED=0: a kernel each, as before. Not with KEYHOLE_IQ4's copies.
+        let joined_on = lean.is_none() && std::env::var_os("KEYHOLE_JOINED").is_none_or(|v| v != "0");
+        let short_of = |by: &ByPacking, t: u32, i: usize| -> Vec<(usize, usize, [u32; 3])> {
+            match crate::kquants::Kq::dense(t) {
+                Some(kind) => by.k.iter().find(|p| p.0 == kind).expect("a product for every K-quant of the tensor").1[i].short_runs(),
+                None if t == gguf::BF16 => by.bf16.expect("a product of the tensor in BF16")[i].short_runs().to_vec(),
+                None => by.q8.expect("a product of the tensor in Q8_0")[i].short_runs().to_vec(),
+            }
+        };
+        let mut joined_of = |among: &[usize], parts: [&str; 2], bys: [&ByPacking; 2]| -> Vec<([u32; 2], Two<Option<Vec<(usize, usize, [u32; 3])>>>)> {
+            let mut found: Vec<([u32; 2], Two<Option<Vec<(usize, usize, [u32; 3])>>>)> = vec![];
+            for &l in among {
+                let ts = parts.map(|part| packing_of(l, part).expect("a layer's projection has both its parts"));
+                if joined_on && ts != [gguf::Q8_0; 2] && !found.iter().any(|f| f.0 == ts) {
+                    found.push((ts, both(two, |i| joined_runs(&mut make, &texts, &short_of(bys[0], ts[0], i), &short_of(bys[1], ts[1], i)))));
+                }
+            }
+            found
+        };
+        let attn_joined = joined_of(&attention, ["attn_q.weight", "attn_k.weight"], [&attn_q_by, &attn_kv_by]);
+        let linear_joined = joined_of(&linear, ["attn_qkv_gate.weight", "ssm_beta_alpha.weight"], [&linear_qkvz_by, &linear_ba_by]);
+        if !attn_joined.is_empty() || !linear_joined.is_empty() {
+            let lengths = |runs: &Two<Option<Vec<(usize, usize, [u32; 3])>>>| runs[0].as_ref().map_or(0, |r| r.iter().filter(|r| r.2[1] > 0).count());
+            // A projection's layers may hold their parts in several pairs of packings: a count for each pair.
+            let said: Vec<String> = [("the attention's", &attn_joined), ("the linear attention's", &linear_joined)]
+                .iter()
+                .filter(|(_, joined)| !joined.is_empty())
+                .map(|(name, joined)| format!("{name} for {} of 6 lengths of run", joined.iter().map(|(_, runs)| lengths(runs).to_string()).collect::<Vec<_>>().join(", ")))
+                .collect();
+            println!("  a projection in two packings as one kernel for a step and a short run (KEYHOLE_JOINED=0: a kernel each): {}", said.join("; "));
+        }
         let linear_out_by = ByPacking {
             q8: Some(linear_out),
             bf16: None,
@@ -1017,6 +1052,23 @@ impl Qwen4 {
         };
         // The same of an up product in a K-quant, in the shapes chosen for the card (quants.rs `kmixer_up`).
         let mixed_k = |pp: &Buffer, runs: &[(usize, usize, [u32; 3])], w: &Buffer, inject_w: &Buffer, out: &Buffer| fused_job(runs, w, &|kernel: usize| bind(kernel, &[pp, w, &c, out, &n, inject_w]));
+        // A projection's two parts, each in its packing (`fixed`'s jobs, for each set of shapes); with a kernel of the two in
+        // one among `joined` (`joined_runs`) that kernel's job for the runs it has, and the parts' own for the others.
+        let fixed_one = |by: &ByPacking, t: u32, i: usize, w: &Buffer, x: &Buffer, y: &Buffer| match crate::kquants::Kq::dense(t) {
+            Some(kind) => kjob_one(by.k.iter().find(|p| p.0 == kind).expect("a product for every K-quant of the tensor").1[i], w, x, y),
+            None if t == gguf::BF16 => prod_one(&params, by.bf16.expect("a product of the tensor in BF16")[i], w, x, y),
+            None => prod_one(&params, by.q8.expect("a product of the tensor in Q8_0")[i], w, x, y),
+        };
+        let two_parts = |bys: [&ByPacking; 2], ts: [u32; 2], joined: &[([u32; 2], Two<Option<Vec<(usize, usize, [u32; 3])>>>)], ws: [&Buffer; 2], x: &Buffer, y: &Buffer| -> Vec<Job> {
+            let runs = joined.iter().find(|j| j.0 == ts).map(|j| &j.1);
+            twice(&|i| {
+                let parts = [0, 1].map(|part| fixed_one(bys[part], ts[part], i, ws[part], x, y));
+                match runs.and_then(|runs| runs[i].as_ref()) {
+                    Some(runs) => parts.into_iter().map(|j| j.but(runs)).chain([fused_job(runs, ws[0], &|kernel: usize| bind(kernel, &[&params, ws[0], x, y, ws[1]]))]).collect(),
+                    None => parts.into(),
+                }
+            })
+        };
         // A batch's pieces' job of a mixer's up product (weights `w`) and its output into `out` in one kernel (quants.rs
         // `kmixer_long`), for the runs of more than `least` positions and up to `most`: no workgroups for any other.
         let long_up = |(kernel, grid): (usize, [u32; 3]), least: usize, most: usize, w: &Buffer, out: &Buffer| {
@@ -1198,6 +1250,11 @@ impl Qwen4 {
                     w_in.push((job, w));
                 }
                 let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
+                // The two parts in one kernel where the load has one (`two_parts`).
+                let in_jobs = match in_w.len() == 2 && lean_kv8.is_none() {
+                    true => two_parts([&attn_q_by, &attn_kv_by], [q_t, kv_t], &attn_joined, [&in_w[0], &in_w[1]], &h, &qkv),
+                    false => in_jobs,
+                };
                 let (q_norm, k_norm) = (weights(&["attn_q_norm.weight"], gguf::F32)?, weights(&["attn_k_norm.weight"], gguf::F32)?);
                 let w_out = weights(&["attn_output.weight"], out_t)?;
                 // The indexer: its pooled keys are kept for every block, though it chooses nothing
@@ -1262,6 +1319,10 @@ impl Qwen4 {
                     w_in.push((job, w));
                 }
                 let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
+                let in_jobs = match in_w.len() == 2 && lean_ba8.is_none() {
+                    true => two_parts([&linear_qkvz_by, &linear_ba_by], [qkvz_t, ba_t], &linear_joined, [&in_w[0], &in_w[1]], &h, &p),
+                    false => in_jobs,
+                };
                 let w_conv = weights(&["ssm_conv1d.weight"], gguf::F32)?;
                 let (a_neg, dt, norm) = (weights(&["ssm_a"], gguf::F32)?, weights(&["ssm_dt.bias"], gguf::F32)?, weights(&["ssm_norm.weight"], gguf::F32)?);
                 let w_out = weights(&["ssm_out.weight"], out_t)?;

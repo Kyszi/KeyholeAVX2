@@ -51,6 +51,12 @@
   slower on the four files measured (GSQ-RCO Q3_K 211.5 tok/s for 215.8; one more small product a layer), the reads
   the same but UD-Q2_K_XL's (1.4% slower). `KEYHOLE_FIT_Q8=1` repacks them as before, and the files the engine ran
   before keep their hashes. OpenUncensored's 8-bit file computes its BF16 ssm_beta_alpha in BF16 too.
+- **A projection in two packings as one kernel for a written token.** UD-IQ4_XS and UD-Q5_K_M hold attn_qkv_gate in
+  a K-quant beside a Q8_0 ssm_beta_alpha, and the files under 4 bits their BF16 or K-quant tensors beside others: two
+  products of every such layer, with a barrier between two dispatches that write one row. One kernel now runs both
+  parts' code for a step and a short run, the same bits (`KEYHOLE_JOINED=0`: a kernel each, as before). The code reply
+  of 3,000 tokens: UD-IQ4_XS 267.5 tok/s for 264.3, GSQ-RCO Q3_K 355.9 for 350.2, which takes back what its fixed
+  weights in their packings cost.
 - **`engine tune` on a file whose attention holds BF16 tensors.** The search read the file's header as stored and
   stopped ("not a whole number of blocks"); it reads it as the load fits it, and searches a projection in two
   packings by part.
