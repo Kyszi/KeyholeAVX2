@@ -834,7 +834,11 @@ struct Product {
 
 /// The shapes `set` has for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
 /// (`Product::shapes`).
-fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize) -> [Option<(usize, [u32; 3])>; 5] {
+/// The kernels of a product of `rows` rows by `cols` in `format` in the step's shapes chosen for it, by length of run,
+/// writing its rows from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
+/// A part of a row takes the shapes chosen for it, or where the set has none those of the whole row's product: of the
+/// projection it is a part of, as the set had it before the projection had parts (`engine tune` searches each part).
+fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, format: &str, rows: usize, cols: usize, row: usize, at: usize) -> [Option<(usize, [u32; 3])>; 5] {
     let (source, period): (fn(k::Tile) -> String, usize) = match format {
         "q8" => (k::q8_as, k::period(cols / 4)),
         "q4" => (k::q4_as, k::period(cols / 8)),
@@ -842,11 +846,12 @@ fn product_shapes(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str
     };
     let mut made: Vec<(k::Tile, usize)> = vec![];
     crate::step_shapes::LENGTHS.map(|length| {
-        let tile: k::Tile = set.step.shape(&format!("{format}:{rows}x{cols}"), length)?;
+        let tile: k::Tile = set.step.shape(&format!("{format}:{rows}x{cols}"), length).or_else(|| set.step.shape(&format!("{format}:{row}x{cols}"), length).filter(|_| row != rows))?;
         let kernel = match made.iter().find(|m| m.0 == tile) {
             Some(m) => m.1,
             None => {
-                let kernel = make(kind, (source(tile), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+                let source = if row == rows { source(tile) } else { k::into(source(tile), row, at) };
+                let kernel = make(kind, (source, vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
                 made.push((tile, kernel));
                 kernel
             }
@@ -902,20 +907,37 @@ fn run_rows() -> usize {
 /// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel on the
 /// card's matrix units (crate::mma) as well; with a shape for such rows among `set`'s read shapes the
 /// batch's in that shape, where the units do not take the piece: the same bits (crate::kquant_reads).
-fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, units: bool, rows: usize, cols: usize) -> Product {
+/// Its rows go from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the
+/// whole row), as a K-quant's do (quants.rs `kproduct`): a projection whose tensors are in two packings,
+/// ISTA-DASLab's files' BF16 attn_k and attn_v beside a Q8_0 attn_q, is a product of each into the one row.
+fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, units: bool, rows: usize, cols: usize, row: usize, at: usize) -> Product {
     use crate::kquant_reads as reads;
     let period = k::period(cols / 4);
-    let shapes = product_shapes(make, set, "Q8_0 products", "q8", rows, cols);
-    let mut p = product_in(make, "Q8_0 products", k::q8, rows, cols, period, shapes);
+    let shapes = product_shapes(make, set, "Q8_0 products", "q8", rows, cols, row, at);
+    let mut p = match row == rows {
+        true => product_in(make, "Q8_0 products", k::q8, rows, cols, period, shapes),
+        false => product_in(make, "Q8_0 products", move |r, t| k::into(k::q8(r, t), row, at), rows, cols, period, shapes),
+    };
     if let Some(shape) = reads::product_shape(set.read.as_ref(), "q8", cols) {
-        let batch = make("Q8_0 products", (reads::product_q8(cols, shape), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
+        let batch = make("Q8_0 products", (reads::product_q8_in(cols, shape, (row != rows).then_some((row, at))), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)]));
         p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
     }
     let mma = units.then(|| {
-        let (marker, shape) = crate::mma::run_in(&set.placed, crate::mma::Codes::Q8, rows, cols, rows, 0);
+        let (marker, shape) = crate::mma::run_in(&set.placed, crate::mma::Codes::Q8, rows, cols, row, at);
         (make("Q8_0 products", (marker, vec![])), shape)
     });
     Product { mma, ..p }
+}
+
+/// A BF16 product's kernels (k::bf16s) in the step's shapes chosen for it, its rows from element `at` on of a position's
+/// row of `row` elements, as `q8_product`'s. No matrix units: their int8 codes cannot hold a BF16 weight, and a long
+/// piece takes the batch's kernel, with a step's bits.
+fn bf16_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: &'static str, rows: usize, cols: usize, row: usize, at: usize) -> Product {
+    let shapes = product_shapes(make, set, kind, "bf", rows, cols, row, at);
+    match row == rows {
+        true => product_in(make, kind, k::bf16s, rows, cols, 1, shapes),
+        false => product_in(make, kind, move |r, t| k::into(k::bf16s(r, t), row, at), rows, cols, 1, shapes),
+    }
 }
 
 /// A product of this many rows or fewer (the mixers' down products, 260 rows of 8,192 at
@@ -958,18 +980,24 @@ const FETCH_CLS: usize = 4 << 20;
 
 /// Makes the kernel of a mixer's low-rank step, up product and output in one (k::mixer_up), for
 /// a stream of `d`, `low` low rows and `inject` rows after them (none at the output), the up
-/// product's weights in Q8_0, IQ4_NL or (`q4`) Q4_0: one position a workgroup, for a short run a
-/// workgroup a position. At Qwen4-35B-A3B's shapes kbench took the layers up to their picks from
+/// product's weights in `format`: "q8" (Q8_0), "iq4" (IQ4_NL), "q4" (Q4_0) or "bf" (BF16): one position a
+/// workgroup, for a short run a workgroup a position. At Qwen4-35B-A3B's shapes kbench took the layers up to their picks from
 /// 6.62 and 6.65 ms to 6.46 and 6.50 a step, from 7.07 and 7.10 to 6.97 and 7.01 a run of 2, and
 /// from 8.57 and 8.59 to 8.49 and 8.49 a run of 4. Of two positions a workgroup it was no faster
 /// than the three kernels it stands for (7.02 and 7.15, 8.61 and 8.61), and of four it gave other
 /// bits (`kbench rewrites mixer`; results/qwen-kernels.md, the tenth pass).
-fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, iq4: bool, q4: bool, d: usize, low: usize, inject: usize) -> usize {
+fn mixer_up(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, kind: &'static str, format: &str, d: usize, low: usize, inject: usize) -> usize {
+    let iq4 = matches!(format, "iq4" | "q4");
+    // BF16's walk starts every row at word 0 (k::mixer_up_bf16); the others' start by row.
     let words = low / 32 * if iq4 { 4 } else { 8 };
-    assert!(d % k::period(words) == 0, "the up product's rows of the four streams of an element do not start their walks at the same word");
+    assert!(format == "bf" || d % k::period(words) == 0, "the up product's rows of the four streams of an element do not start their walks at the same word");
     let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 32) as f64), ("PERIOD", d as f64), ("D", d as f64), ("CROW", (low + inject) as f64), ("INJECT", inject as f64)];
-    let source = k::mixer_up(iq4, 1);
-    make(kind, (if q4 { k::q4_0(source) } else { source }, constants))
+    let source = match format {
+        "bf" => k::mixer_up_bf16(1),
+        "q4" => k::q4_0(k::mixer_up(true, 1)),
+        _ => k::mixer_up(iq4, 1),
+    };
+    make(kind, (source, constants))
 }
 
 impl Job {

@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// A fixed weight's products by packing, for a part of a projection or a whole matrix: Q8_0's, BF16's and each of the
+/// K-quants a file has there (`open`'s `fixed` picks a layer's).
+struct ByPacking {
+    q8: Option<Two<Product>>,
+    bf16: Option<Two<Product>>,
+    k: Vec<(crate::kquants::Kq, Two<super::quants::KProduct>)>,
+}
+
 /// The tokens the head drafts over with KEYHOLE_HEAD_LIST=K (`k`): the first K of the vocabulary by number and every
 /// control and user-defined token (the chat format's, the tool calls', the thinking tags); none for 0, which is all of
 /// the vocabulary, as the launchers take it. A token outside the list is never drafted; the model checks every draft,
@@ -358,10 +366,12 @@ impl Qwen4 {
         // A product's kernels, as product() makes them: a Q8_0 row of `cols` is cols / 4 words, an IQ4_NL one cols / 8.
         let (q8_, iq4_, small) = ("Q8_0 products", "IQ4_NL products", "norms and gates");
         // With the card's matrix units, a Q8_0 product has a long piece's kernel on them as well (crate::mma).
-        let q8 = |make: &mut _, rows: usize, cols: usize| -> Two<Product> {
-            let first = q8_product(make, sets[0], matrix_units, rows, cols);
-            [first, if two { q8_product(make, sets[1], matrix_units, rows, cols) } else { first }]
+        // `q8_in`: its rows from element `at` on of a position's row of `row` elements (qwen4.rs `q8_product`).
+        let q8_in = |make: &mut _, rows: usize, cols: usize, row: usize, at: usize| -> Two<Product> {
+            let first = q8_product(make, sets[0], matrix_units, rows, cols, row, at);
+            [first, if two { q8_product(make, sets[1], matrix_units, rows, cols, row, at) } else { first }]
         };
+        let q8 = |make: &mut _, rows: usize, cols: usize| q8_in(make, rows, cols, rows, 0);
         let iq4 = |make: &mut _, rows: usize, cols: usize| -> Two<Product> { [product(make, iq4_, k::iq4, rows, cols, k::period(cols / 8)); 2] };
         let qkvz = (2 * keys + 2 * values) * dk; // the rows of attn_qkv_gate: q, k, v, z
         let row = qkvz + 2 * values; // the linear attention's projection of a position: q, k, v, z, b, a
@@ -412,17 +422,13 @@ impl Qwen4 {
         });
         let logits_k = kq_of("output.weight").map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, vocab, d, vocab, 0, false, None))));
         let out_up_t = typ("output_hc_up.weight");
-        assert!(out_up_t == ffn_up_t || ffn_up_k.is_some(), "output_hc_up is of another type than hc_ffn_up, and one product serves both");
+        assert!(out_up_t == ffn_up_t || ffn_up_k.is_some() || out_up_t == gguf::BF16, "output_hc_up is of another type than hc_ffn_up, and one product serves both");
         assert!(kq_of("output_hc_up.weight").is_none(), "output_hc_up in a K-quant, whose output mixer has no fused kernel");
-        let bf16 = |make: &mut _, kind: &'static str, rows: usize, cols: usize| -> Two<Product> {
-            let shapes = product_shapes(make, sets[0], kind, "bf", rows, cols);
-            let first = product_in(make, kind, k::bf16s, rows, cols, 1, shapes);
-            if !two {
-                return [first; 2];
-            }
-            let shapes = product_shapes(make, sets[1], kind, "bf", rows, cols);
-            [first, product_in(make, kind, k::bf16s, rows, cols, 1, shapes)]
+        let bf16_in = |make: &mut _, kind: &'static str, rows: usize, cols: usize, row: usize, at: usize| -> Two<Product> {
+            let first = bf16_product(make, sets[0], kind, rows, cols, row, at);
+            [first, if two { bf16_product(make, sets[1], kind, rows, cols, row, at) } else { first }]
         };
+        let bf16 = |make: &mut _, kind: &'static str, rows: usize, cols: usize| bf16_in(make, kind, rows, cols, rows, 0);
         let by_type = |make: &mut _, typ: u32, rows: usize, cols: usize| match typ {
             gguf::Q8_0 => q8(make, rows, cols),
             gguf::IQ4_NL => iq4(make, rows, cols),
@@ -438,10 +444,15 @@ impl Qwen4 {
         // (k::mixer_up, `mixed` below), by the up product's format: hc_attn_up's, hc_ffn_up's, and
         // output_hc_up's (the same format but in unsloth's files, no inject rows). A batch's piece
         // keeps the three kernels.
-        let up_four = ffn_up_t == gguf::IQ4_NL;
-        let up_kind = if up_four { iq4_ } else { q8_ };
-        let out_four = out_up_t == gguf::IQ4_NL;
-        let [fused_attn, fused_ffn, fused_out] = [(false, q8_, inject), (up_four, up_kind, inject), (out_four, if out_four { iq4_ } else { q8_ }, 0)].map(|(four, kind, inject)| mixer_up(&mut make, kind, four, false, d, low, inject));
+        let up_format = |t: u32| match t {
+            gguf::IQ4_NL => ("iq4", iq4_),
+            gguf::BF16 => ("bf", "BF16 products"), // output_hc_up in ISTA-DASLab's files
+            _ => ("q8", q8_),
+        };
+        let [fused_attn, fused_ffn, fused_out] = [(gguf::Q8_0, inject), (ffn_up_t, inject), (out_up_t, 0)].map(|(t, inject)| {
+            let (form, kind) = up_format(t);
+            mixer_up(&mut make, kind, form, d, low, inject)
+        });
         let linear_in = q8(&mut make, row, d);
         // The recurrent layers' state in as many copies as a pass has positions to take back to (k::RING).
         let draft = head.map_or(0, |(_, draft, _)| draft.min(SHORT - 1));
@@ -619,6 +630,53 @@ impl Qwen4 {
         // reads and workgroups. KEYHOLE_LONG_SCORES=0: IDX_SCORES for every run, as before.
         let idx_scores_long = (std::env::var("KEYHOLE_LONG_SCORES").as_deref() != Ok("0")).then(|| make("indexer", (k::idx_scores_long(), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))])));
         let attn_out = q8(&mut make, d, heads * dim);
+        // The fixed weights a file holds in other packings than Q8_0 there (ISTA-DASLab's BF16 attn_k, attn_v and
+        // ssm_beta_alpha, and their K-quants by layer; unsloth's UD-IQ2_XXS's Q6_K attention): a layer's projection whose
+        // parts are in two packings is a product of each part into its one row (k::into), as with KEYHOLE_IQ4's copies,
+        // a Q8_0 part in the shapes chosen for the whole projection; an output product is one of its own packing. The
+        // products of each such place by packing (`ByPacking`); a layer picks its tensor's (`fixed`, below). A layer
+        // whose tensors are all Q8_0 keeps its products, and its bits.
+        let packing_of = |l: usize, part: &str| g.tensors.get(&format!("blk.{l}.{part}")).map(|t| t.typ);
+        let kq_kinds = |part: &str| {
+            let mut found: Vec<crate::kquants::Kq> = vec![];
+            for kind in (0..layers).filter_map(|l| kq_of(&format!("blk.{l}.{part}"))) {
+                if !found.contains(&kind) {
+                    found.push(kind);
+                }
+            }
+            found
+        };
+        let attention: Vec<usize> = (0..layers).filter(|&l| packing_of(l, "attn_q.weight").is_some()).collect();
+        let linear: Vec<usize> = (0..layers).filter(|&l| packing_of(l, "attn_qkv_gate.weight").is_some()).collect();
+        let (q_rows, kv_rows) = (2 * heads * dim, 2 * kv * dim);
+        // A Q8_0 part of a projection is needed where a layer's other part is in another packing.
+        let split_attn = |l: usize| packing_of(l, "attn_q.weight") != packing_of(l, "attn_k.weight");
+        let q8_part = |layers: &[usize], split: &dyn Fn(usize) -> bool, part: &str| layers.iter().any(|&l| split(l) && packing_of(l, part) == Some(gguf::Q8_0));
+        let in_bf16 = |layers: &[usize], part: &str| layers.iter().any(|&l| packing_of(l, part) == Some(gguf::BF16));
+        let attn_q_by = ByPacking {
+            q8: q8_part(&attention, &split_attn, "attn_q.weight").then(|| q8_in(&mut make, q_rows, d, qkv_row, 0)),
+            bf16: None,
+            k: kq_kinds("attn_q.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, q_rows, d, qkv_row, 0, matrix_units, None)))).collect(),
+        };
+        let attn_kv_by = ByPacking {
+            q8: q8_part(&attention, &split_attn, "attn_k.weight").then(|| q8_in(&mut make, kv_rows, d, qkv_row, q_rows)),
+            bf16: in_bf16(&attention, "attn_k.weight").then(|| bf16_in(&mut make, "BF16 products", kv_rows, d, qkv_row, q_rows)),
+            k: kq_kinds("attn_k.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, kv_rows, d, qkv_row, q_rows, matrix_units, None)))).collect(),
+        };
+        let attn_out_by = ByPacking {
+            q8: Some(attn_out),
+            bf16: None,
+            k: kq_kinds("attn_output.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, d, heads * dim, d, 0, matrix_units, None)))).collect(),
+        };
+        // attn_qkv_gate's K-quants (unsloth's files) and ssm_beta_alpha's Q8_0 beside them, as before (`qkvz_k`, `ba8`).
+        let split_linear = |l: usize| packing_of(l, "attn_qkv_gate.weight") != packing_of(l, "ssm_beta_alpha.weight");
+        let linear_qkvz_by = ByPacking { q8: q8_part(&linear, &split_linear, "attn_qkv_gate.weight").then(|| q8_in(&mut make, qkvz, d, row, 0)), bf16: None, k: qkvz_k };
+        let linear_ba_by = ByPacking { q8: ba8, bf16: in_bf16(&linear, "ssm_beta_alpha.weight").then(|| bf16_in(&mut make, "BF16 products", row - qkvz, d, row, qkvz)), k: vec![] };
+        let linear_out_by = ByPacking {
+            q8: Some(linear_out),
+            bf16: None,
+            k: kq_kinds("ssm_out.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, d, values * dk, d, 0, matrix_units, None)))).collect(),
+        };
         // The router, with the shared expert's gate as its last row: f32 in the file, read as bf16 where every weight is one (`load_halved`).
         let route = [[product(&mut make, "router", k::f32s, experts + 1, d, 1); 2], bf16(&mut make, "router", experts + 1, d)];
         let pick = make("router's picks", (k::pick(), vec![("EXPERTS", f(experts)), ("USED", f(used)), ("SIZE", f(k::pick_size(experts)))]));
@@ -671,6 +729,17 @@ impl Qwen4 {
         let swiglu = make(small, (k::swiglu(), vec![("N", f(ff))]));
         let shared_out = q8(&mut make, d, ff);
         let shared_glu = both(two, |i| glu(&mut make, sets[i], q8_, true, d, ff)); // the activation and that product in one (step_shapes.rs)
+        // The shared expert in a K-quant (unsloth's UD-Q2_K_XL: Q5_K): gate with up, and down, each a product of its packing.
+        let shared_in_by = ByPacking {
+            q8: Some(shared_in),
+            bf16: None,
+            k: kq_kinds("ffn_gate_shexp.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, 2 * ff, d, 2 * ff, 0, matrix_units, None)))).collect(),
+        };
+        let shared_out_by = ByPacking {
+            q8: Some(shared_out),
+            bf16: None,
+            k: kq_kinds("ffn_down_shexp.weight").into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, d, ff, d, 0, matrix_units, None)))).collect(),
+        };
         let ple_kv = by_type(&mut make, ple_t, dd + d, d);
         let ple_c = make(small, (k::ple_c(), vec![("D", f(d)), ("EPS", eps), ("ROOT", (d as f64).sqrt() as f32 as f64)]));
         let ple_x = make(small, (k::ple_x(), vec![("D", f(d)), ("EPS", eps)]));
@@ -761,11 +830,11 @@ impl Qwen4 {
             let shapes = [(d, d), (low + inject, dd), (dd, low), (low, dd), (qkv_row, d), (d, heads * dim), (2 * ff, d), (d, ff), (head_rows, d)];
             let products = shapes.map(|(rows, cols)| match head_q8 {
                 true => both(two, |i| {
-                    let shapes = product_shapes(&mut make, sets[i], q8_, "q8", rows, cols);
+                    let shapes = product_shapes(&mut make, sets[i], q8_, "q8", rows, cols, rows, 0);
                     product_in(&mut make, q8_, k::q8, rows, cols, k::period(cols / 4), shapes)
                 }),
                 false => both(two, |i| {
-                    let shapes = product_shapes(&mut make, sets[i], "Q4_0 products", "q4", rows, cols);
+                    let shapes = product_shapes(&mut make, sets[i], "Q4_0 products", "q4", rows, cols, rows, 0);
                     product_in(&mut make, "Q4_0 products", k::q4, rows, cols, k::period(cols / 8), shapes)
                 }),
             });
@@ -782,7 +851,7 @@ impl Qwen4 {
                 false => (k::q4_0(iq4_in.clone()), k::q4_0(iq4_out.clone())),
             };
             // Its mixers' low-rank step, up product and output in one (k::mixer_up): with the inject rows, and its output mixer's without.
-            let fused = [inject, 0].map(|inject| mixer_up(&mut make, if head_q8 { q8_ } else { "Q4_0 products" }, !head_q8, !head_q8, d, low, inject));
+            let fused = [inject, 0].map(|inject| mixer_up(&mut make, if head_q8 { q8_ } else { "Q4_0 products" }, if head_q8 { "q8" } else { "q4" }, d, low, inject));
             let glu = both(two, |i| glu(&mut make, sets[i], if head_q8 { q8_ } else { "Q4_0 products" }, head_q8, d, ff));
             (products, [input, make("VRAM experts", (experts_in, expert_constants())), make("VRAM experts", (experts_out, expert_constants()))], top10, fused, best, next, glu)
         });
@@ -919,6 +988,12 @@ impl Qwen4 {
             alt: None,
         };
         let kjob = |p: Two<super::quants::KProduct>, w: &Buffer, x: &Buffer, y: &Buffer| kjob_one(p[0], w, x, y).or((p[1] != p[0]).then(|| kjob_one(p[1], w, x, y)));
+        // A fixed weight's job in the packing `t` it has (`ByPacking`): a K-quant's product, BF16's or Q8_0's.
+        let fixed = |by: &ByPacking, t: u32, w: &Buffer, x: &Buffer, y: &Buffer| match crate::kquants::Kq::dense(t) {
+            Some(kind) => kjob(by.k.iter().find(|p| p.0 == kind).expect("a product for every K-quant of the tensor").1, w, x, y),
+            None if t == gguf::BF16 => prod(by.bf16.expect("a product of the tensor in BF16"), w, x, y),
+            None => prod(by.q8.expect("a product of the tensor in Q8_0"), w, x, y),
+        };
         let (moe_gpu, act_experts) = (rows_of(d), rows_of(SLOTS * ff)); // the VRAM experts' weighted sum, and their activations
         let routed = gpu.storage((max * 112) as u64); // [position] kernels::ROUTED: written by `pick`
         let mask = gpu.weights(&vec![0xff; layers * MASKS as usize]); // every layer's router may pick every expert: exact
@@ -1098,13 +1173,33 @@ impl Qwen4 {
                     Some((dir, [.., q4, kv8])) => load_copy(&gpu, dir, &format!("blk.{l}.attn_q.weight"), 2 * heads * dim * d / 32)?.map(|copy| (copy, *q4, *kv8)),
                     None => None,
                 };
-                let w_in = match copy {
-                    None => vec![(attn_in, weights(&["attn_q.weight", "attn_k.weight", "attn_v.weight"], gguf::Q8_0)?)],
-                    Some((copy, q4, kv8)) => vec![(q4, copy), (kv8, weights(&["attn_k.weight", "attn_v.weight"], gguf::Q8_0)?)],
-                };
-                lighter += w_in.len() - 1;
+                // The projection: one product of attn_q, attn_k and attn_v where the three are Q8_0; else one of each part
+                // into the row, the query's (KEYHOLE_IQ4's copy, or attn_q in its packing), then the keys' and values'.
+                let (q_t, kv_t, out_t) = (packing_of(l, "attn_q.weight").unwrap(), packing_of(l, "attn_k.weight").unwrap(), packing_of(l, "attn_output.weight").unwrap());
+                let lean_kv8 = copy.as_ref().map(|c| c.2);
+                lighter += copy.is_some() as usize;
+                let mut w_in: Vec<(Job, Buffer)> = vec![];
+                if copy.is_none() && q_t == gguf::Q8_0 && kv_t == gguf::Q8_0 {
+                    let w = weights(&["attn_q.weight", "attn_k.weight", "attn_v.weight"], gguf::Q8_0)?;
+                    w_in.push((prod(attn_in, &w, &h, &qkv), w));
+                } else {
+                    w_in.push(match copy {
+                        Some((copy, q4, _)) => (prod(q4, &copy, &h, &qkv), copy),
+                        None => {
+                            let w = weights(&["attn_q.weight"], q_t)?;
+                            (fixed(&attn_q_by, q_t, &w, &h, &qkv), w)
+                        }
+                    });
+                    let w = weights(&["attn_k.weight", "attn_v.weight"], kv_t)?;
+                    let job = match lean_kv8 {
+                        Some(kv8) if kv_t == gguf::Q8_0 => prod(kv8, &w, &h, &qkv),
+                        _ => fixed(&attn_kv_by, kv_t, &w, &h, &qkv),
+                    };
+                    w_in.push((job, w));
+                }
+                let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
                 let (q_norm, k_norm) = (weights(&["attn_q_norm.weight"], gguf::F32)?, weights(&["attn_k_norm.weight"], gguf::F32)?);
-                let w_out = weights(&["attn_output.weight"], gguf::Q8_0)?;
+                let w_out = weights(&["attn_output.weight"], out_t)?;
                 // The indexer: its pooled keys are kept for every block, though it chooses nothing
                 // until a position sees more blocks than it keeps; its raw keys in their ring.
                 let idx_w = weights(&["indexer.q_proj.weight", "indexer.k_proj.weight"], gguf::BF16)?;
@@ -1115,7 +1210,7 @@ impl Qwen4 {
                 let (raw, pooled) = (floats(raw_ring * 128), floats(ctx.div_ceil(4) * 128));
                 raws.push(raw.clone());
                 pooleds.push(pooled.clone());
-                rest.extend(w_in.iter().map(|(part, w)| prod(*part, w, &h, &qkv)));
+                rest.extend(in_jobs);
                 // The keys and values share their buffers with the VRAM experts, which are sized
                 // once all else is loaded: the runs on them join then, at these places (below).
                 let at_prep = rest.len();
@@ -1134,35 +1229,44 @@ impl Qwen4 {
                     rest.push(fetch_job(fetch_sel, &w_out, FETCH_SEL));
                 }
                 late.push((l, at_prep, rest.len(), q_norm, k_norm, w_out.clone()));
-                rest.push(prod(attn_out, &w_out, &att, &y));
-                read.extend(w_in.into_iter().map(|(_, w)| w).chain([idx_w, w_out]));
+                rest.push(fixed(&attn_out_by, out_t, &w_out, &att, &y));
+                read.extend(in_w.into_iter().chain([idx_w, w_out]));
             } else {
                 let copy = match &lean {
                     Some((dir, [qkvz4, ba8, ..])) => load_copy(&gpu, dir, &format!("blk.{l}.attn_qkv_gate.weight"), qkvz * d / 32)?.map(|copy| (copy, *qkvz4, *ba8)),
                     None => None,
                 };
-                // attn_qkv_gate in a K-quant (unsloth's files): its own product, then ssm_beta_alpha's.
-                let mut kq_in = None;
-                let w_in = match (copy, kq_of(&format!("blk.{l}.attn_qkv_gate.weight"))) {
-                    (None, None) => vec![(linear_in, weights(&["attn_qkv_gate.weight", "ssm_beta_alpha.weight"], gguf::Q8_0)?)],
-                    (None, Some(kind)) => {
-                        let w = weights(&["attn_qkv_gate.weight"], kind.typ())?;
-                        let pr = qkvz_k.iter().find(|q| q.0 == kind).expect("a product for every packing of attn_qkv_gate").1;
-                        kq_in = Some((kjob(pr, &w, &h, &p), w));
-                        vec![(ba8.expect("ssm_beta_alpha's product beside attn_qkv_gate's"), weights(&["ssm_beta_alpha.weight"], gguf::Q8_0)?)]
-                    }
-                    (Some((copy, qkvz4, ba8)), _) => vec![(qkvz4, copy), (ba8, weights(&["ssm_beta_alpha.weight"], gguf::Q8_0)?)],
-                };
-                lighter += w_in.len() - 1;
+                // The projection: one product of attn_qkv_gate and ssm_beta_alpha where the two are Q8_0; else one of each
+                // part into the row, attn_qkv_gate's (KEYHOLE_IQ4's copy, or in its packing: a K-quant in unsloth's files),
+                // then ssm_beta_alpha's (BF16 in ISTA-DASLab's files).
+                let (qkvz_t, ba_t, out_t) = (packing_of(l, "attn_qkv_gate.weight").unwrap(), packing_of(l, "ssm_beta_alpha.weight").unwrap(), packing_of(l, "ssm_out.weight").unwrap());
+                let lean_ba8 = copy.as_ref().map(|c| c.2);
+                lighter += copy.is_some() as usize;
+                let mut w_in: Vec<(Job, Buffer)> = vec![];
+                if copy.is_none() && qkvz_t == gguf::Q8_0 && ba_t == gguf::Q8_0 {
+                    let w = weights(&["attn_qkv_gate.weight", "ssm_beta_alpha.weight"], gguf::Q8_0)?;
+                    w_in.push((prod(linear_in, &w, &h, &p), w));
+                } else {
+                    w_in.push(match copy {
+                        Some((copy, qkvz4, _)) => (prod(qkvz4, &copy, &h, &p), copy),
+                        None => {
+                            let w = weights(&["attn_qkv_gate.weight"], qkvz_t)?;
+                            (fixed(&linear_qkvz_by, qkvz_t, &w, &h, &p), w)
+                        }
+                    });
+                    let w = weights(&["ssm_beta_alpha.weight"], ba_t)?;
+                    let job = match lean_ba8 {
+                        Some(ba8) if ba_t == gguf::Q8_0 => prod(ba8, &w, &h, &p),
+                        _ => fixed(&linear_ba_by, ba_t, &w, &h, &p),
+                    };
+                    w_in.push((job, w));
+                }
+                let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
                 let w_conv = weights(&["ssm_conv1d.weight"], gguf::F32)?;
                 let (a_neg, dt, norm) = (weights(&["ssm_a"], gguf::F32)?, weights(&["ssm_dt.bias"], gguf::F32)?, weights(&["ssm_norm.weight"], gguf::F32)?);
-                let w_out = weights(&["ssm_out.weight"], gguf::Q8_0)?;
+                let w_out = weights(&["ssm_out.weight"], out_t)?;
                 let (window, s) = (floats(copies * 3 * channels), floats(held * values * dk * dk));
-                let kq_w = kq_in.map(|(job, w)| {
-                    rest.push(job);
-                    w
-                });
-                rest.extend(w_in.iter().map(|(part, w)| prod(*part, w, &h, &p)));
+                rest.extend(in_jobs);
                 match conv_long {
                     None => rest.push(job(conv, &[&params, &p, &w_conv, &window, &u], threads(channels), Per::None)),
                     Some((from, long, ring)) => {
@@ -1195,17 +1299,18 @@ impl Qwen4 {
                 if fetches() {
                     rest.push(fetch_job(fetch_out, &w_out, FETCH_OUT));
                 }
-                rest.push(prod(linear_out, &w_out, &o, &y));
+                rest.push(fixed(&linear_out_by, out_t, &w_out, &o, &y));
                 state.extend([window, s]);
                 // The delta rule's state is left out: which of its copies a run reads is known only when it runs.
-                read.extend(kq_w.into_iter().chain(w_in.into_iter().map(|(_, w)| w)).chain([w_conv, w_out]));
+                read.extend(in_w.into_iter().chain([w_conv, w_out]));
             }
             // Steps 4 to 6: the token mixer's write-back, the second mixer, the router, the
             // shared expert; the router's picks and the VRAM experts once the hot set is made
             // (below). The routed experts' sums join at the next layer's step 1.
             let ffn_norm = weights(&["hc_ffn_norm.weight"], gguf::F32)?;
             let (down, up) = (weights(&["hc_ffn_down_inject.weight"], ffn_down_t)?, weights(&["hc_ffn_up.weight"], ffn_up_t)?);
-            let (shared_gu, shared_down) = (weights(&["ffn_gate_shexp.weight", "ffn_up_shexp.weight"], gguf::Q8_0)?, weights(&["ffn_down_shexp.weight"], gguf::Q8_0)?);
+            let (gu_t, down_t) = (packing_of(l, "ffn_gate_shexp.weight").unwrap(), packing_of(l, "ffn_down_shexp.weight").unwrap());
+            let (shared_gu, shared_down) = (weights(&["ffn_gate_shexp.weight", "ffn_up_shexp.weight"], gu_t)?, weights(&["ffn_down_shexp.weight"], down_t)?);
             let (router, halved) = load_halved(&g, &mut file, &gpu, &["ffn_gate_inp.weight", "ffn_gate_inp_shexp.weight"].map(|s| format!("blk.{l}.{s}")))?;
             let route = route[halved as usize];
             rest.push(job2(after_mixer, &[&x, &y, &w_attn, &ffn_norm, &n], [streams_; 2], Per::Y));
@@ -1233,14 +1338,18 @@ impl Qwen4 {
             rest.push(prod(route, &router, &hm, &route_out));
             // The shared expert runs behind the picks, with the VRAM experts: the picks are all
             // the CPU waits for, and its experts (and their reads) are the longer way round.
-            let mut shared = vec![prod(shared_in, &shared_gu, &hm, &gu)];
-            shared.extend(twice(&|i| {
-                let (activation, down_out) = (job(swiglu, &[&gu, &act], threads(ff), Per::Y), prod_one(&params, shared_out[i], &shared_down, &act, &fsh));
-                match &shared_glu[i] {
-                    None => vec![activation, down_out],
-                    Some(runs) => vec![activation.but(runs), down_out.but(runs), fused_job(runs, &shared_down, &|kernel| bind(kernel, &[&params, &shared_down, &gu, &fsh]))],
-                }
-            }));
+            let mut shared = vec![fixed(&shared_in_by, gu_t, &shared_gu, &hm, &gu)];
+            match down_t {
+                gguf::Q8_0 => shared.extend(twice(&|i| {
+                    let (activation, down_out) = (job(swiglu, &[&gu, &act], threads(ff), Per::Y), prod_one(&params, shared_out[i], &shared_down, &act, &fsh));
+                    match &shared_glu[i] {
+                        None => vec![activation, down_out],
+                        Some(runs) => vec![activation.but(runs), down_out.but(runs), fused_job(runs, &shared_down, &|kernel| bind(kernel, &[&params, &shared_down, &gu, &fsh]))],
+                    }
+                })),
+                // In a K-quant, the activation and the product apart for every run: the kernel of the two in one is Q8_0's.
+                _ => shared.extend([job(swiglu, &[&gu, &act], threads(ff), Per::Y), fixed(&shared_out_by, down_t, &shared_down, &act, &fsh)]),
+            }
             layer.push(Layer { mixer, rest, vram: shared, guess: vec![], hand: None });
             read.extend([down, up, router.clone()]);
             reads.push(read);

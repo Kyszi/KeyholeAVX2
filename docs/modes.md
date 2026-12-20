@@ -38,7 +38,7 @@ replies are used: code after a 1,354-token code prompt, and prose after a 46-tok
 | `qwen4-35b-exact` | Qwen4-35B-A3B, the 8-bit file | exact, with the head | yes |
 | `qwen4-35b` | the same | never waiting, with the head | yes |
 | `qwen4-35b-unc` | Qwen4-35B-A3B-Uncensored, its experts in IQ4_NL, made on this PC | exact, with the stock model's head | yes |
-| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 151 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products, `ssm_beta_alpha`) load repacked in Q8_0, and the load says so | yes |
+| `qwen4-35b-unc-q8` | Qwen4-35B-A3B-Uncensored, OpenUncensored's 8-bit file | exact, with the stock model's head; the 121 tensors the file holds in BF16 where the engine computes Q8_0 (four of its mixers' products) load repacked in Q8_0, and the load says so; its BF16 `ssm_beta_alpha` is computed in BF16 | yes |
 | `qwen4-35b-swift`, `-swift-q4km`, `-swift-q4kxl`, `-swift-q5km`, `-swift-q5kxl`, `-swift-q6kxl` | Swift-Qwen4-35B-A3B, ukisai's fine-tune, its files in unsloth's recipes (IQ4_XS, Q4_K_M, ...) | exact, with the stock model's head, as `qwen4-35b-iq4xs`, `-q4km`, ... | yes |
 | `qwen4-35b-swift-exact` | Swift-Qwen4-35B-A3B, its 8-bit file | exact, with the stock model's head, as `qwen4-35b-exact` | yes |
 | `qwen` (what the scripts start with no word) | Qwen3.8-Flash-Next, the 4-bit file | never waiting, with the head where its file is | yes |
@@ -56,9 +56,8 @@ files have an exact word only. The speeds are the code prompt's reply of 3,000 t
 token, as the app starts each file ([results/now.md](../results/now.md)); the distance is each file's exact output
 from the 8-bit file's on the kept code and prose replies ([results/quants.md](../results/quants.md); the files in
 [quants.md](quants.md)). The words of the files with packings under 4 bits (`qwen4-35b-q3kxl`, `qwen4-35b-q2kxl`,
-`qwen4-35b-iq2xxs` and the `qwen4-35b-gsq-` ones) are exact to their files as the load takes them: all but
-`qwen4-35b-q3kxl` have some fixed weights computed in Q8_0, which the load says
-([quants.md](quants.md), "The files with packings under 4 bits").
+`qwen4-35b-iq2xxs` and the `qwen4-35b-gsq-` ones) are exact to their files, their fixed weights in BF16 and the
+K-quants computed in those packings ([quants.md](quants.md), "The files with packings under 4 bits").
 
 | Word | Written, tok/s | KL from the 8-bit file: code; prose |
 |---|---|---|

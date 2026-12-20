@@ -294,7 +294,21 @@ pub fn iq4(rows: usize, positions: usize) -> String {
 /// are not written. Every word is the three kernels' (`kbench rewrites mixer`).
 /// Dispatch (ceil(count / T), 256, ceil(D / 256)), with PERIOD = D.
 pub fn mixer_up(iq4: bool, positions: usize) -> String {
-    let walk = if iq4 { IQ4_WALK } else { Q8_WALK };
+    let source = fused_up(if iq4 { IQ4_WALK } else { Q8_WALK }, positions);
+    if iq4 {
+        [NL, &source].concat()
+    } else {
+        source
+    }
+}
+
+/// `mixer_up` with the up product's weights in BF16 (BF16_WALK: its rows' walks all start at word 0, PERIOD 1 apart
+/// from the four streams' D): ISTA-DASLab's files hold output_hc_up so.
+pub fn mixer_up_bf16(positions: usize) -> String {
+    fused_up(BF16_WALK, positions)
+}
+
+fn fused_up(walk: &str, positions: usize) -> String {
     let walk = walk.replace("x[xb[t] + k]", "act(xb[t] + k)").replace("x[xb[t] + xo]", "act(xb[t] + xo)").replace("x[xb[t] + xo + 4u]", "act(xb[t] + xo + 4u)");
     let source = product(&walk, 4, positions);
     let source = swap(
@@ -308,16 +322,11 @@ pub fn mixer_up(iq4: bool, positions: usize) -> String {
         "    var acc: array<f32, R * T>;\n",
         "    // LOWRANK's w_s, by the workgroup of element 0; and the n of this element that COMBINE takes, asked for before the walk.\n    if (r0 == 0u && lane < INJECT * T) {\n        let ti = first + lane / INJECT;\n        if (ti < pp.count) {\n            let i = ti * CROW + CROW - INJECT + lane % INJECT;\n            inj[ti * INJECT + lane % INJECT] = 2.0 * (1.0 / (1.0 + exp(-(c[i / 4u][i % 4u] / 4.0))));\n        }\n    }\n    let tn = first + lane;\n    var ns = vec4<f32>(0.0);\n    if (lane < T && tn < pp.count) {\n        for (var s = 0u; s < 4u; s++) {\n            ns[s] = n[(tn * 4u + s) * D + r0];\n        }\n    }\n    var acc: array<f32, R * T>;\n",
     );
-    let source = swap(
+    swap(
         &source,
         "    if (lane < R * T) {\n        let r = r0 + PERIOD * (lane / T);\n        let t = first + lane % T;\n        if (r < ROWS && t < pp.count) {\n            y[t * ROWS + r] = parts[lane * 64u];\n        }\n    }\n",
         "    // COMBINE's sum of the element's four streams, g_s the halving's of row r0 + D s.\n    if (lane < T && tn < pp.count) {\n        var sum = 0.0;\n        for (var s = 0u; s < 4u; s++) {\n            sum = fma(1.0 / (1.0 + exp(-parts[(s * T + lane) * 64u])), ns[s], sum);\n        }\n        h[tn * D + r0] = sum / 4.0;\n    }\n",
-    );
-    if iq4 {
-        [NL, &source].concat()
-    } else {
-        source
-    }
+    )
 }
 
 /// A kernel over IQ4_NL weights as one over Q4_0, the format of the head's file (qwen4.rs

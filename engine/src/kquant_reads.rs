@@ -663,6 +663,12 @@ pub fn tiles(s: Reads, rows: usize) -> [u32; 2] {
 /// neighbours fetch the vec4 beside its own, so `Share` has nothing to choose. A workgroup's rows are PERIOD
 /// apart: their walks begin at the same word. Dispatch `grid_q8`.
 pub fn product_q8(cols: usize, s: Reads) -> String {
+    product_q8_in(cols, s, None)
+}
+
+/// `product_q8` writing its rows from element `at` on of a position's row of `row` elements, where `place` is
+/// (row, at): one of the products into a projection whose tensors are in two packings (qwen4.rs `q8_product`).
+pub fn product_q8_in(cols: usize, s: Reads, place: Option<(usize, usize)>) -> String {
     assert!(s.fits_q8(cols), "{s} does not serve Q8_0 rows of {cols}");
     let (words, own, groups, n) = (cols / 4, 64 / s.threads, s.group / s.threads, s.rows_a_group());
     let floats = |q: &str| if s.exponent { format!("floats({q})") } else { format!("vec4<f32>(unpack4xI8({q}))") };
@@ -679,7 +685,10 @@ pub fn product_q8(cols: usize, s: Reads) -> String {
     }
     sum += "        }\n";
     let apart = Reads { share: Share::Apart, ..s };
-    let write = |r: &str, t: &str| [format!("(first + {t}) * ROWS + {r}"), format!("{r} < ROWS && first + {t} < n")];
+    let write = |r: &str, t: &str| {
+        let at = place.map_or_else(|| format!("(first + {t}) * ROWS + {r}"), |(row, at)| format!("(first + {t}) * {row}u + {at}u + {r}"));
+        [at, format!("{r} < ROWS && first + {t} < n")]
+    };
     let memory = if s.held() > 0 { format!("var<workgroup> held: array<vec4<f32>, {}>;\n", s.held()) } else { String::new() };
     let text = format!(
         r#"

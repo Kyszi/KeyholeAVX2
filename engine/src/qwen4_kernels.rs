@@ -30,7 +30,7 @@ mod few; // the logits a pick needs, into RAM
 mod kvram; // old positions' keys and values in RAM, a cache of blocks in VRAM
 mod shaped; // a step's and a short run's kernels with their shape as a parameter
 
-pub use products::{q8, ahead, iq4, q4_0, q4, mixer_up, levels_shared};
+pub use products::{q8, ahead, iq4, q4_0, q4, mixer_up, mixer_up_bf16, levels_shared};
 use products::{F32_WALK, BF16_WALK, product};
 pub use mixer::{after_moe, after_mixer, after_moe_at, after_mixer_at, head_in, lowrank, combine};
 pub use delta::{conv, conv_long, conv_ring, delta, delta_held, delta_runs, delta_pieces, delta_chunks, delta_relay, delta_relay_each, delta_relay_hoisted, delta_relay_once, delta_replay};

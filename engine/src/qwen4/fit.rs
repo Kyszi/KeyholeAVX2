@@ -4,8 +4,10 @@
 //! one of these places computes.
 //!
 //! The files of the catalog never need it (stock Qwen4-35B-A3B and Flash-Next, Q8_0 or IQ4_NL mixers, unsloth's
-//! K-quants where open.rs has their products): `fit` leaves them as they are, so their bits do not move. The files it
-//! is for are other people's:
+//! K-quants where open.rs has their products, ISTA-DASLab's BF16 attn_k, attn_v, ssm_beta_alpha and output_hc_up and
+//! their K-quants of the attention and ssm_out by layer): `fit` leaves them as they are, so their bits do not move.
+//! KEYHOLE_FIT_Q8=1 repacks those BF16 and K-quant tensors in Q8_0 as the load did before it had their products, to
+//! compare. The files it is for are other people's:
 //! - a LoRA merged into a Q8_0 or K-quant file, with the ~220 tensors it touches in F16 (the attention's projections,
 //!   the linear attention's attn_qkv_gate and ssm_out, the shared expert; banyohavlusu23's Fable-5 distill);
 //! - a file llama-quantize made in Q4_K_M from BF16 (the same), whose mixers, output mixer and n-gram projections are
@@ -70,12 +72,39 @@ pub fn fit(g: &mut Gguf, layers: usize) -> io::Result<Fitted> {
     };
     let q8 = |ts: &[u32]| ts.iter().all(|&t| t == gguf::Q8_0);
     let one = |ts: &[u32]| ts.windows(2).all(|w| w[0] == w[1]);
-    // Q8_0 alone, each tensor apart: the attention's projections, the linear attention's ssm_beta_alpha and
-    // ssm_out, the shared expert, the attention mixer's down product.
-    for part in ["attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight", "ssm_beta_alpha.weight", "ssm_out.weight", "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight", "hc_attn_down_inject.weight"] {
+    let own = std::env::var_os("KEYHOLE_FIT_Q8").is_none_or(|v| v != "1"); // BF16's and the K-quants' products (module documentation)
+    let bf16 = |t: u32| own && t == gguf::BF16;
+    let dense = |t: u32| own && kq(t);
+    // Q8_0 alone, each tensor apart: the attention mixer's down product.
+    for name in names("hc_attn_down_inject.weight") {
+        repack(g, "hc_attn_down_inject.weight", vec![name], &q8)?;
+    }
+    // attn_q, attn_output, ssm_out and the shared expert's down: Q8_0 or a K-quant, by layer (a product of each packing;
+    // open.rs).
+    for part in ["attn_q.weight", "attn_output.weight", "ssm_out.weight", "ffn_down_shexp.weight"] {
         for name in names(part) {
-            repack(g, part, vec![name], &q8)?;
+            repack(g, part, vec![name], &|ts| q8(ts) || dense(ts[0]))?;
         }
+    }
+    // Two tensors of a layer one product serves: Q8_0, or the two in one packing `alike` takes. attn_k with attn_v (in
+    // BF16 or a K-quant, beside attn_q's product), the shared expert's gate with its up (in a K-quant).
+    let kv_alike = |t: u32| bf16(t) || dense(t);
+    let pairs: [([&str; 2], &dyn Fn(u32) -> bool); 2] = [(["attn_k.weight", "attn_v.weight"], &kv_alike), (["ffn_gate_shexp.weight", "ffn_up_shexp.weight"], &dense)];
+    for (parts, alike) in pairs {
+        for l in 0..layers {
+            let pair = parts.map(|part| format!("blk.{l}.{part}"));
+            let both = match pair.each_ref().map(|name| typ(g, name)) {
+                [Some(a), Some(b)] => a == b && alike(a),
+                _ => false,
+            };
+            for (part, name) in parts.into_iter().zip(pair) {
+                repack(g, part, vec![name], &|ts| q8(ts) || both)?;
+            }
+        }
+    }
+    // ssm_beta_alpha: Q8_0 or BF16 (its own product beside attn_qkv_gate's where it is BF16).
+    for name in names("ssm_beta_alpha.weight") {
+        repack(g, "ssm_beta_alpha.weight", vec![name], &|ts| q8(ts) || bf16(ts[0]))?;
     }
     // attn_qkv_gate: Q8_0 or a K-quant (unsloth's), by layer (quants.rs).
     for name in names("attn_qkv_gate.weight") {
@@ -83,13 +112,14 @@ pub fn fit(g: &mut Gguf, layers: usize) -> io::Result<Fitted> {
     }
     // hc_attn_up: one packing for every layer, Q8_0 or a K-quant (layer 0's says which).
     repack(g, "hc_attn_up.weight", names("hc_attn_up.weight"), &|ts| one(ts) && (ts[0] == gguf::Q8_0 || kq(ts[0])))?;
-    // hc_ffn_up and output_hc_up (last): one product serves both where hc_ffn_up is not a K-quant.
+    // hc_ffn_up and output_hc_up (last): one product serves both where hc_ffn_up is not a K-quant; output_hc_up in
+    // BF16 has its own (the output mixer's kernel, k::mixer_up_bf16).
     let mut up = names("hc_ffn_up.weight");
     up.push("output_hc_up.weight".into());
     repack(g, "hc_ffn_up.weight and output_hc_up.weight", up, &|ts| {
         let (layers, out) = (&ts[..ts.len() - 1], ts[ts.len() - 1]);
         let plain = |t: u32| matches!(t, gguf::Q8_0 | gguf::IQ4_NL);
-        one(layers) && plain(out) && (kq(layers[0]) || layers[0] == out)
+        one(layers) && (plain(out) && (kq(layers[0]) || layers[0] == out) || bf16(out) && (kq(layers[0]) || plain(layers[0])))
     })?;
     // One product a group, of IQ4_NL, Q8_0 or BF16: hc_ffn_down_inject's layers; output_hc_down; ple_key with ple_value.
     let by_type = |ts: &[u32]| one(ts) && matches!(ts[0], gguf::Q8_0 | gguf::IQ4_NL | gguf::BF16);
@@ -186,6 +216,36 @@ mod tests {
         // A packing with no reading in Q8_0 (IQ4_NL where Q8_0 alone is computed) is refused, naming the tensor.
         let mut bad = header(3, &[("blk.0.attn_q.weight", gguf::IQ4_NL)]);
         assert!(fit(&mut bad, 3).err().unwrap().to_string().contains("blk.0.attn_q.weight is IQ4_NL"));
+    }
+
+    #[test]
+    fn the_bf16_tensors_of_istas_files_are_left_as_they_are() {
+        // As ISTA-DASLab's GSQ-RCO files hold them: attn_k and attn_v of the attention layer, ssm_beta_alpha of the
+        // linear ones and output_hc_up in BF16, the rest Q8_0.
+        let bf: Vec<(String, u32)> = ["blk.1.attn_k.weight", "blk.1.attn_v.weight", "blk.0.ssm_beta_alpha.weight", "blk.2.ssm_beta_alpha.weight", "output_hc_up.weight"].map(|n| (n.to_string(), gguf::BF16)).to_vec();
+        let refs: Vec<(&str, u32)> = bf.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+        let mut g = header(3, &refs);
+        assert_eq!(fit(&mut g, 3).unwrap(), Fitted::default());
+        // attn_k in BF16 beside a Q8_0 attn_v has no product of the two: the BF16 one is repacked.
+        let mut half = header(3, &[("blk.1.attn_k.weight", gguf::BF16)]);
+        let fitted = fit(&mut half, 3).unwrap();
+        assert_eq!(fitted.groups, vec![("attn_k.weight".to_string(), 1, vec!["BF16".to_string()])]);
+    }
+
+    #[test]
+    fn the_k_quants_of_the_attention_and_ssm_out_are_left_as_they_are() {
+        // As ISTA-DASLab's IQ builds and unsloth's UD-IQ2_XXS hold them: attn_q, attn_output and ssm_out in K-quants by
+        // layer, attn_k with attn_v in one.
+        let changes = [("blk.1.attn_q.weight", gguf::Q5_K), ("blk.1.attn_k.weight", gguf::Q6_K), ("blk.1.attn_v.weight", gguf::Q6_K), ("blk.1.attn_output.weight", gguf::IQ4_XS), ("blk.0.ssm_out.weight", gguf::Q4_K), ("blk.2.ssm_out.weight", gguf::Q6_K)];
+        let mut g = header(3, &changes);
+        assert_eq!(fit(&mut g, 3).unwrap(), Fitted::default());
+        // attn_k and attn_v in two packings have no product of the two: both are repacked.
+        let mut two = header(3, &[("blk.1.attn_k.weight", gguf::Q6_K), ("blk.1.attn_v.weight", gguf::Q5_K)]);
+        assert_eq!(fit(&mut two, 3).unwrap().tensors(), 2);
+        // The shared expert in Q5_K (UD-Q2_K_XL), every layer's three.
+        let shexp: Vec<String> = (0..3).flat_map(|l| ["gate", "up", "down"].map(|m| format!("blk.{l}.ffn_{m}_shexp.weight"))).collect();
+        let mut g = header(3, &shexp.iter().map(|n| (n.as_str(), gguf::Q5_K)).collect::<Vec<_>>());
+        assert_eq!(fit(&mut g, 3).unwrap(), Fitted::default());
     }
 
     #[test]

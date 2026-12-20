@@ -31,11 +31,8 @@
   weight is ggml's own f32 value, held to ggml's C decoders to the bit on real rows of eleven files, on the CPU
   (AVX-512, AVX2 and one weight at a time give the same bits) and on the GPU, where the IQ packings' tables are
   constants of the kernel's text. A step and a batch of 46 print the same hash on each of the eleven files, and
-  unsloth's UD-Q3_K_XL is the lab's reference of its own weights (every pick, KL -7.0e-10). The other ten hold fixed
-  weights in BF16 or a K-quant where the engine has a product in Q8_0 alone (attn_k and attn_v, ssm_beta_alpha, the
-  shared expert, ...): the load computes those in Q8_0 and says so, 102 to 365 of 1,840 picks and a KL of 2.3e-4 to
-  2.6e-3 from the file as stored, the same on every run. Written like for like on an RX 7900 GRE they are from 2%
-  under UD-IQ4_XS to 13% over it; a read of 16,384 tokens ran at 1,836 to 1,903 tok/s on the three measured for its
+  each is the lab's reference of its own weights (every pick, a KL of about 1e-9; below). Written like for like on an
+  RX 7900 GRE they were from 2% under UD-IQ4_XS to 13% over it, with their fixed weights in Q8_0; a read of 16,384 tokens ran at 1,836 to 1,903 tok/s on the three measured for its
   1,902, their experts by expert in the shape a tune finds for AMD's cards (1,896 tok/s on GSQ-RCO Q3_K for 1,211 as
   built). The files the engine ran before keep their hashes ([results/quants.md](results/quants.md#the-files-with-packings-under-4-bits-2026-12-20)).
 - **RAM can keep each expert at its own size (`KEYHOLE_RAM_ROOMS=1`), for a file with a packing under 4 bits whose
@@ -46,8 +43,17 @@
   same bits as whole slots of the same count. It is asked for, not the default: the first read after a load is 15
   to 23% slower with it (each expert's pages are made as it comes from the drive), a load takes 3 s longer, and the
   GPU cannot take such RAM as its own.
+- **The fixed weights of the files under 4 bits in their own packings.** GSQ-RCO's BF16 attn_k, attn_v,
+  ssm_beta_alpha and output_hc_up, its IQ builds' attention and ssm_out in K-quants by layer, UD-Q2_K_XL's shared
+  expert in Q5_K and UD-IQ2_XXS's attention in Q6_K were computed in Q8_0 from the load on: 102 to 365 of 1,840 picks
+  and a KL of 2.3e-4 to 2.6e-3 from the file as stored. Each now has a product in its packing, a projection in two
+  packings a product of each part into its one row, and all eleven files are exact to themselves. Written 1.0 to 2.0%
+  slower on the four files measured (GSQ-RCO Q3_K 211.5 tok/s for 215.8; one more small product a layer), the reads
+  the same but UD-Q2_K_XL's (1.4% slower). `KEYHOLE_FIT_Q8=1` repacks them as before, and the files the engine ran
+  before keep their hashes. OpenUncensored's 8-bit file computes its BF16 ssm_beta_alpha in BF16 too.
 - **`engine tune` on a file whose attention holds BF16 tensors.** The search read the file's header as stored and
-  stopped ("not a whole number of blocks"); it reads it as the load fits it.
+  stopped ("not a whole number of blocks"); it reads it as the load fits it, and searches a projection in two
+  packings by part.
 - **VRAM's slots by layer where the layers' sizes do not fill whole buffers.** A size's layers past its last whole
   buffer take the next size up: 8,186 of GSQ-RCO Q3_K's experts in VRAM at a context of 32,768 for 5,696.
 - **A prompt's read waits less beside its kernels.** After each pair of pieces the engine counted the experts every

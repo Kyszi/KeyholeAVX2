@@ -713,9 +713,21 @@ fn lists(model: &Gguf, head: Option<&Gguf>) -> Lists {
     // The matrices of a pass, each layer's a copy: a pass reads as many as there are.
     for l in 0..layers {
         let named = |parts: &[&str]| parts.iter().map(|p| format!("blk.{l}.{p}.weight")).collect::<Vec<String>>();
-        let k_quant = model.tensors.get(&format!("blk.{l}.attn_qkv_gate.weight")).is_some_and(|t| Kq::of(t.typ).is_some());
-        let linear_in: &[&str] = if k_quant { &["attn_qkv_gate"] } else { &["attn_qkv_gate", "ssm_beta_alpha"] };
-        for parts in [&["hc_attn_down_inject"][..], &["hc_ffn_down_inject"], linear_in, &["ssm_out"], &["attn_q", "attn_k", "attn_v"], &["attn_output"], &["ffn_gate_shexp", "ffn_up_shexp"], &["ffn_gate_inp", "ffn_gate_inp_shexp"], &["indexer.q_proj", "indexer.k_proj"], &["ple_key", "ple_value"]] {
+        // A projection whose parts are in two packings is a product of each as the load has them (qwen4/open.rs
+        // `ByPacking`): attn_q beside attn_k and attn_v, attn_qkv_gate beside a BF16 ssm_beta_alpha; beside a K-quant
+        // attn_qkv_gate a Q8_0 ssm_beta_alpha takes no shape (its product is the plain one, `ba8`).
+        let typ = |part: &str| model.tensors.get(&format!("blk.{l}.{part}.weight")).map(|t| t.typ);
+        let k_quant = typ("attn_qkv_gate").is_some_and(|t| Kq::of(t).is_some());
+        let linear_in: &[&[&str]] = match (k_quant, typ("ssm_beta_alpha") == Some(gguf::BF16)) {
+            (_, true) => &[&["attn_qkv_gate"], &["ssm_beta_alpha"]],
+            (true, false) => &[&["attn_qkv_gate"]],
+            (false, false) => &[&["attn_qkv_gate", "ssm_beta_alpha"]],
+        };
+        let attention: &[&[&str]] = if typ("attn_q") == typ("attn_k") { &[&["attn_q", "attn_k", "attn_v"]] } else { &[&["attn_q"], &["attn_k", "attn_v"]] };
+        for parts in linear_in.iter().chain(attention) {
+            find(&mut pass, model, named(parts));
+        }
+        for parts in [&["hc_attn_down_inject"][..], &["hc_ffn_down_inject"], &["ssm_out"], &["attn_output"], &["ffn_gate_shexp", "ffn_up_shexp"], &["ffn_gate_inp", "ffn_gate_inp_shexp"], &["indexer.q_proj", "indexer.k_proj"], &["ple_key", "ple_value"]] {
             find(&mut pass, model, named(parts));
         }
         ["hc_attn_up", "hc_ffn_up"].into_iter().for_each(|up| find(&mut ups, model, named(&[up])));

@@ -1182,7 +1182,7 @@ link to it under the build's name. Its makers recommend their table in BF16 (40.
 the engine does not read a BF16 n-gram table, and the Q8_0 one is the alternative their card names. unsloth's three
 have UD-IQ4_XS's second part.
 
-| file | bits a weight, its makers' | the first part, bytes | the routed experts, GB: in the file; as VRAM lays them out | experts: gate and up | experts: down | tensors the load computes in Q8_0 |
+| file | bits a weight, its makers' | the first part, bytes | the routed experts, GB: in the file; as VRAM lays them out | experts: gate and up | experts: down | fixed weights in BF16 or a K-quant where the model's own files have Q8_0 |
 |---|---|---|---|---|---|---|
 | GSQ-RCO Q4_K_S | 4.50 | 20,924,383,520 | 16.94; 16.96 | IQ4_XS (32 layers), Q4_K (3), Q3_K (4), Q2_K (1) | IQ4_XS, Q4_K | 51 |
 | GSQ-RCO Q3_K_XL | 4.00 | 18,772,705,568 | 14.79; 14.94 | Q3_K (29), IQ4_XS (7), Q2_K (4) | Q3_K, IQ4_XS, Q4_K | 51 |
@@ -1219,13 +1219,15 @@ ssm_out in Q6_K.
 - **RAM at each expert's own size**, where a start asks for it (`KEYHOLE_RAM_ROOMS=1`; `engine/src/store.rs`,
   `own_rooms`), below.
 - **A BF16 embedding**, read a row at a time as the other packings' rows are.
-- **The fixed weights the engine has no product for in their packing** are computed in Q8_0 from the load on, which
-  the load says (`engine/src/qwen4/fit.rs`): the rule for a fine-tune's file, now reached by files of the catalog
-  ("What the load computes in Q8_0", below).
+- **The fixed weights in their files' packings** (`engine/src/qwen4/open.rs`, `ByPacking`): products in BF16 and in
+  the K-quants for the attention's projections, ssm_beta_alpha, ssm_out, output_hc_up and the shared expert, so that
+  every file is exact to itself ("The fixed weights in their files' packings", below). Until then the load computed
+  them in Q8_0 (`engine/src/qwen4/fit.rs`), which `KEYHOLE_FIT_Q8=1` still does.
 - **`engine tune`'s search** read a file's header as the store has it, and stopped on a GSQ-RCO build ("not a whole
   number of blocks": BF16 attn_k and attn_v read as Q8_0 beside attn_q). It now reads the header as the load fits
   it (`engine/src/search/model.rs`): `engine tune` on GSQ-RCO Q3_K ended with exit 0 in 25 s, 111 kernels tried, "the
-  defaults are best here".
+  defaults are best here". A projection whose parts are in two packings is searched by part, as the load computes it
+  (`engine/src/search/writes.rs`).
 
 ### The decoders on real rows
 
@@ -1257,51 +1259,95 @@ KEYHOLE_TUNED=0 $E verify $R/Qwen4-35B-A3B-GSQ-RCO-Q3_K-00001-of-00002.gguf $C4/
 | file | against its own reference: picks of 1,840 that differ; KL; the same most likely token of 46 | against the 8-bit file's reference: KL; the same token of 46 | hash, a step and `--batch 46` | its check file in `$CQ` (75,867,088 bytes), SHA-256 |
 |---|---|---|---|---|
 | UD-Q3_K_XL | none; −7.0e-10; 46 | 8.7e-3; 45 | `daf2f2585054ae49` | `UD-Q3_K_XL/`, `09955197...b88916` |
-| UD-Q2_K_XL | 167; 2.7e-4; 46 | 1.6e-2; 45 | `613093c230bdf562` | `UD-Q2_K_XL/`, `d574af2b...714b56` |
-| UD-IQ2_XXS | 282; 6.2e-4; 46 | 2.8e-2; 46 | `a75d8f01bc03468f` | `UD-IQ2_XXS/`, `35d973d0...d83bad` |
-| GSQ-RCO Q4_K_S | 182; 2.3e-4; 46 | 6.4e-3; 45 | `d9506f954c5212fe` | `Q4_K_S/`, `631fab8f...9046c6` |
-| GSQ-RCO Q3_K_XL | 242; 6.3e-4; 45 | 1.1e-2; 46 | `daa9ba18d34a8e21` | `Q3_K_XL/`, `2d6916d6...62a067` |
-| GSQ-RCO Q3_K | 190; 2.6e-3; 45 | 1.4e-2; 44 | `5173a54e56540389` | `Q3_K/`, `446e0b08...91de20` |
-| GSQ-RCO Q3_K_XXS | 102; 1.9e-3; 46 | 1.7e-2; 44 | `cc9bd5c5079f4ee4` | `Q3_K_XXS/`, `b9702e99...637d20` |
-| GSQ-RCO IQ3_S | 328; 5.4e-4; 46 | 9.9e-3; 46 | `2d4ed39d6f7f58fc` | `IQ3_S/`, `e9c0521c...60c292` |
-| GSQ-RCO IQ3_XXS | 365; 1.5e-3; 46 | 1.1e-2; 45 | `86b6f2111492ea9e` | `IQ3_XXS/`, `75c0ce7a...010706` |
-| GSQ-RCO Q2_K_XL | 212; 1.7e-3; 45 | 3.0e-2; 44 | `84c2d9dcc518733d` | `Q2_K_XL/`, `0c2c62d7...bf216c` |
-| GSQ-RCO IQ2_S | 275; 7.4e-4; 46 | 2.6e-2; 45 | `637cc460e5637a9f` | `IQ2_S/`, `44c12435...5fb618` |
+| UD-Q2_K_XL | none; 2.3e-10; 46 | 1.8e-2; 45 | `a924dbce46f8426d` | `UD-Q2_K_XL/`, `d574af2b...714b56` |
+| UD-IQ2_XXS | none; 5.4e-10; 46 | 2.5e-2; 46 | `acb35a8928417615` | `UD-IQ2_XXS/`, `35d973d0...d83bad` |
+| GSQ-RCO Q4_K_S | none; 1.3e-9; 46 | 7.0e-3; 45 | `032586e621ce7fbd` | `Q4_K_S/`, `631fab8f...9046c6` |
+| GSQ-RCO Q3_K_XL | none; 1.2e-9; 46 | 1.2e-2; 45 | `75cd273a91991297` | `Q3_K_XL/`, `2d6916d6...62a067` |
+| GSQ-RCO Q3_K | none; −2.2e-9; 46 | 1.9e-2; 43 | `4adf4dfd6a50d748` | `Q3_K/`, `446e0b08...91de20` |
+| GSQ-RCO Q3_K_XXS | none; 1.2e-9; 46 | 2.0e-2; 44 | `f301e0d66b569e62` | `Q3_K_XXS/`, `b9702e99...637d20` |
+| GSQ-RCO IQ3_S | none; 2.5e-9; 46 | 9.2e-3; 46 | `45d7fa331a63d7af` | `IQ3_S/`, `e9c0521c...60c292` |
+| GSQ-RCO IQ3_XXS | none; −1.1e-9; 46 | 9.9e-3; 45 | `e73214eb4b1653b3` | `IQ3_XXS/`, `75c0ce7a...010706` |
+| GSQ-RCO Q2_K_XL | none; 2.4e-9; 46 | 2.7e-2; 45 | `0f73c25812215d8b` | `Q2_K_XL/`, `0c2c62d7...bf216c` |
+| GSQ-RCO IQ2_S | none; 2.3e-10; 46 | 2.6e-2; 45 | `da95289ab7c01991` | `IQ2_S/`, `44c12435...5fb618` |
 
-On every file a step and a batch of 46 print the same hash, and each file's hash is the one its first run printed,
-four builds earlier. The files the engine ran before keep theirs on this build, a step and `--batch 46` each:
+On every file a step and a batch of 46 print the same hash. These are the hashes of the fixed weights in their files'
+packings ("The fixed weights in their files' packings", below; 2026-12-20): every file is exact to itself. Beside
+the 8-bit file's reference the GSQ-RCO K builds are a little further than with those weights in Q8_0 (Q3_K 1.9e-2 for
+1.4e-2): the 8-bit file holds attn_k, attn_v and ssm_beta_alpha in Q8_0, and a build's BF16 ones are the model's
+own, which the repack had made nearly that file's (rounded to nearest in numpy, GSQ-RCO Q3_K's blk.3.attn_k has the
+8-bit file's scale in all 32,768 blocks and its codes in 32,595; blk.0.ssm_beta_alpha in 4,096 and 4,082 of 4,096). The
+files the engine ran before keep theirs on this build, a step and `--batch 46` each:
 UD-IQ4_XS `ccedd55e2892fec9`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M `60a33d67c58763ac`, the 8-bit file
 `e93550f604997915`, the IQ4_NL-experts file `2aeeb9fab5c7f800`. `cargo test`: 319 and 13 passed, none failed.
 
-### What the load computes in Q8_0
+### The fixed weights in their files' packings
 
-UD-Q3_K_XL is exact to its file as the six files above it are: every pick the lab's, KL −7.0e-10. The other ten
-are not the file's own bits, and the gate says by how much. The engine has a product for attn_q, attn_k, attn_v,
-attn_output, ssm_beta_alpha, ssm_out and the shared expert's three matrices in Q8_0 alone (the packing they have in
-the model's own files and in unsloth's of 4 bits and more), so a file that holds one of them in BF16 or a K-quant has
-it computed in Q8_0 from the load on (`fit.rs`), and the load's line names them:
+Until 2026-12-20 the load computed in Q8_0 every fixed weight it found in BF16 or a K-quant at a place where the
+engine had a product in Q8_0 alone (`fit.rs`), and ten of the eleven files had some: a GSQ-RCO K build 51 tensors
+(attn_k and attn_v, 10 layers each; ssm_beta_alpha, 30; output_hc_up), an IQ build 95 to 101 (the same, and attn_q,
+attn_output and ssm_out in IQ4_XS to Q6_K by layer), UD-Q2_K_XL the shared expert's 120 (Q5_K), UD-IQ2_XXS the
+attention's four and ssm_out, 70 (Q6_K). It cost 102 to 365 of the 1,840 picks and a KL of 2.3e-4 to 2.6e-3 from the
+lab's reference of the file as stored.
 
-```
-  repacked in Q8_0 as they load, 51 tensors the engine has no product for in their file's packing there: 10 attn_k.weight (BF16); 10 attn_v.weight (BF16); 30 ssm_beta_alpha.weight (BF16); 1 hc_ffn_up.weight and output_hc_up.weight (BF16)
-```
+Each such place now has a product of each packing a file has there (`open.rs`, `ByPacking`): BF16's (the router's
+kernels, `k::bf16s`), each K-quant's (`quants::kproduct`, on the matrix units where the packing has codes there) and
+Q8_0's as before. A layer's projection whose parts are in two packings (a GSQ-RCO build's Q8_0 attn_q beside its BF16
+attn_k and attn_v, its attn_qkv_gate beside its BF16 ssm_beta_alpha) is a product of each part into the one row, the
+Q8_0 part in the step's shapes chosen for the whole projection where a card's set has none for the part; the output
+mixer's kernel of its three steps in one takes BF16 (`k::mixer_up_bf16`); a shared expert in a K-quant runs its
+activation and its down product apart, the kernel of the two in one being Q8_0's. BF16 products take no matrix units
+(their int8 codes cannot hold a BF16 weight): a long piece takes the batch's kernel, with a step's bits. A layer whose
+tensors are all Q8_0 keeps its products and its bits. `KEYHOLE_FIT_Q8=1` repacks those tensors in Q8_0 as before, to
+compare.
 
-A GSQ-RCO K build: those 51. An IQ build: 95 to 101, the same and attn_q, attn_output and ssm_out. UD-Q2_K_XL: the
-shared expert's 120. UD-IQ2_XXS: the attention's four and ssm_out, 70. What it costs, by the gate: 102 to 365 of the
-1,840 picks other than the lab's, a KL of 2.3e-4 to 2.6e-3, the most likely token the lab's at 45 or 46 of 46
-positions. Beside what the same file is from the 8-bit file on this prompt that is 2 to 19% (GSQ-RCO Q3_K: 2.6e-3
-for 1.4e-2), and it is the same on every run: a step and a batch agree to the bit. The distances and speeds below are
-the engine's, with these tensors in Q8_0.
+Every file is now exact to itself, as UD-Q3_K_XL was: every pick the lab's, the most likely token the lab's at 46 of
+46 positions, a step and a batch of 46 the same hash (the gate's commands above):
 
-**Not built:** products of those tensors in BF16 and in the K-quants, which would make all eleven exact to their
-files. Each is a kernel of the attention's or the linear attention's in a written token, in a batch and on the card's
-matrix units.
+| file | before, in Q8_0: picks of 1,840 apart; KL | now: KL | hash, a step and `--batch 46` |
+|---|---|---|---|
+| GSQ-RCO Q4_K_S | 182; 2.3e-4 | 1.3e-9 | `032586e621ce7fbd` |
+| GSQ-RCO Q3_K_XL | 242; 6.3e-4 | 1.2e-9 | `75cd273a91991297` |
+| GSQ-RCO Q3_K | 190; 2.6e-3 | −2.2e-9 | `4adf4dfd6a50d748` |
+| GSQ-RCO Q3_K_XXS | 102; 1.9e-3 | 1.2e-9 | `f301e0d66b569e62` |
+| GSQ-RCO IQ3_S | 328; 5.4e-4 | 2.5e-9 | `45d7fa331a63d7af` |
+| GSQ-RCO IQ3_XXS | 365; 1.5e-3 | −1.1e-9 | `e73214eb4b1653b3` |
+| GSQ-RCO Q2_K_XL | 212; 1.7e-3 | 2.4e-9 | `0f73c25812215d8b` |
+| GSQ-RCO IQ2_S | 275; 7.4e-4 | 2.3e-10 | `da95289ab7c01991` |
+| UD-Q2_K_XL | 167; 2.7e-4 | 2.3e-10 | `a924dbce46f8426d` |
+| UD-IQ2_XXS | 282; 6.2e-4 | 5.4e-10 | `acb35a8928417615` |
+
+The files the engine ran before keep their hashes, a step and `--batch 46` each: UD-IQ4_XS `ccedd55e2892fec9`,
+UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-Q4_K_M `60a33d67c58763ac`, the 8-bit file `e93550f604997915`, the IQ4_NL-experts file
+`2aeeb9fab5c7f800`, UD-Q3_K_XL `daf2f2585054ae49`. With `KEYHOLE_FIT_Q8=1` GSQ-RCO Q3_K prints `5173a54e56540389`,
+GSQ-RCO IQ3_S `2d4ed39d6f7f58fc` and UD-Q2_K_XL `613093c230bdf562`, their hashes in Q8_0, with the load's line of
+before ("repacked in Q8_0 as they load, 51 tensors ...").
+
+What it costs, like for like: the third command of the next section (UD-IQ4_XS's kept 600 tokens after the code
+prompt, with the head), the build before the products, then this one twice, then the one before:
+
+| file | written, tok/s: before | now | experts in VRAM: before; now | the code prompt's read, tok/s: before; now |
+|---|---|---|---|---|
+| GSQ-RCO Q3_K | 215.77, 215.73 | 211.19, 211.85 (−2.0%) | 8,685; 8,669 | 1,601.03, 1,638.43; 1,623.39, 1,629.17 |
+| GSQ-RCO IQ3_S | 197.11, 197.71 | 193.82, 193.97 (−1.8%) | 8,589; 8,701 | 1,522.14, 1,527.97; 1,522.14, 1,519.21 |
+| UD-IQ2_XXS | 223.07, 222.19 | 219.96, 220.91 (−1.0%) | 10,240; 10,240 | 1,852.86, 1,939.32; 1,892.19, 1,887.60 |
+| UD-Q2_K_XL | 208.97, 209.09 | 206.68, 204.54 (−1.6%) | 8,548; 8,579 | 1,649.85, 1,651.06; 1,621.07, 1,633.57 |
+
+With `KEYHOLE_TIMES=1`, GSQ-RCO Q3_K's layers took 0.26 ms more a pass of one position (7.98 for 7.72) and 0.27 to
+0.62 ms more a pass of two to eight. A projection in two packings is two products where it was one: 40 dispatches more
+a pass on a GSQ-RCO build (its 10 attention layers and 30 linear ones), most of them small. The BF16 tensors take 25
+MB more of VRAM than in Q8_0 (54 MB for 28.7). On the IQ builds and UD-IQ2_XXS the K-quant tensors take less than in
+Q8_0 (IQ3_S: 112 experts more in VRAM), and their products take longer a byte in a step than Q8_0's; the shared
+expert in Q5_K runs two kernels where Q8_0's runs one. The reads are the same within the spread of two runs, but
+UD-Q2_K_XL's, 1.4% slower. Not tried: one kernel for a projection's two packings; `engine tune`'s shapes for the
+new products (none was searched: they take the whole projection's or the defaults).
 
 ### How far from the 8-bit file, and how fast, like for like
 
 The 8-bit file's exact run of 250 tokens after the code prompt and after the prose prompt kept, and each file
 following it, as in "How far from the 8-bit file" above; then every file writing UD-IQ4_XS's kept reply of 600 tokens
 after the code prompt with the drafting head's 4-bit copy, every token's logits compared, so that each writes the
-same tokens:
+same tokens. These runs are of the build before the fixed weights had their own products: with `KEYHOLE_FIT_Q8=1` a
+file has the bits it had in them, and the section above says what the products cost:
 
 ```
 KEYHOLE_TUNED=0 $E run $MQ8 $C4/warm-wiki-1200.bin engine/fixtures/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 24 --save KEPT-CODE     # and qwen-ref-prose-tokens.bin
@@ -1471,7 +1517,9 @@ of RAM there.
 
 ### Not checked
 
-- Exact products for the tensors the load computes in Q8_0 (above): not built.
+- The products of the fixed weights in their files' packings on another card, and in shapes `engine tune` found
+  for them. OpenUncensored's 8-bit file, whose 30 BF16 ssm_beta_alpha tensors now take BF16's product (its 121 BF16
+  mixer tensors are still repacked in Q8_0), beyond one run.
 - The files on an NVIDIA card, on Linux, or on a PC without AVX-512: the CPU's three paths give the same bits in
   the tests, and the store's memory calls and the test of reads past a matrix pass in WSL; no file was run there.
   The tuned shape for a long piece's experts is AMD's: another maker's card takes the kernels as built, or a tune's.

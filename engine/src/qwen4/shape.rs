@@ -118,17 +118,21 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
     for name in ["blk.0.hc_ffn_down_inject.weight", "output_hc_down.weight", ple_key.as_str(), if kq(ffn_up) { "output_hc_up.weight" } else { "blk.0.hc_ffn_up.weight" }] {
         packed(name, products)?;
     }
-    if kq(out_up) || !(out_up == ffn_up || kq(ffn_up)) {
-        return Err(bad(format!("tensor output_hc_up.weight is {} and blk.0.hc_ffn_up.weight {}, where the engine reads output_hc_up in IQ4_NL or Q8_0, and in hc_ffn_up's packing unless that is a K-quant: {RUNS}", gguf::type_name(out_up), gguf::type_name(ffn_up))));
+    if kq(out_up) || !(out_up == ffn_up || kq(ffn_up) || out_up == gguf::BF16) {
+        return Err(bad(format!("tensor output_hc_up.weight is {} and blk.0.hc_ffn_up.weight {}, where the engine reads output_hc_up in IQ4_NL, Q8_0 or BF16, and in IQ4_NL or Q8_0 in hc_ffn_up's packing unless that is a K-quant: {RUNS}", gguf::type_name(out_up), gguf::type_name(ffn_up))));
     }
     let layer = |l: usize, part: &str, wanted: &[u32]| packed(&format!("blk.{l}.{part}"), wanted);
     for l in 0..layers {
         for part in ["hc_attn_norm.weight", "hc_ffn_norm.weight", "ffn_gate_inp.weight", "ffn_gate_inp_shexp.weight"] {
             layer(l, part, f32)?;
         }
-        for part in ["hc_attn_down_inject.weight", "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight"] {
-            layer(l, part, q8)?;
+        layer(l, "hc_attn_down_inject.weight", q8)?;
+        // The shared expert: gate and up in Q8_0 or the two in one K-quant, down in Q8_0 or a K-quant (`fit`).
+        let gate = [typ(&format!("blk.{l}.ffn_gate_shexp.weight"))?];
+        for part in ["ffn_gate_shexp.weight", "ffn_up_shexp.weight"] {
+            layer(l, part, if kq(gate[0]) { &gate[..] } else { q8 })?;
         }
+        layer(l, "ffn_down_shexp.weight", q8_or_k)?;
         layer(l, "hc_attn_up.weight", &[attn_up])?;
         layer(l, "hc_ffn_down_inject.weight", &[ffn_down])?;
         layer(l, "hc_ffn_up.weight", &[ffn_up])?;
@@ -145,8 +149,13 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
         match g.tensors.contains_key(&format!("blk.{l}.attn_q.weight")) {
             // A sparse-attention layer, with its indexer.
             true => {
-                for part in ["attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight"] {
-                    layer(l, part, q8)?;
+                for part in ["attn_q.weight", "attn_output.weight"] {
+                    layer(l, part, q8_or_k)?;
+                }
+                // attn_k and attn_v in Q8_0, or the two in BF16 or in one K-quant (`fit`).
+                let kv = [typ(&format!("blk.{l}.attn_k.weight"))?];
+                for part in ["attn_k.weight", "attn_v.weight"] {
+                    layer(l, part, if kv[0] == gguf::BF16 || kq(kv[0]) { &kv[..] } else { q8 })?;
                 }
                 for part in ["attn_q_norm.weight", "attn_k_norm.weight", "indexer.q_norm.weight", "indexer.k_norm.weight"] {
                     layer(l, part, f32)?;
@@ -158,9 +167,8 @@ pub fn check(g: &Gguf, path: &Path) -> io::Result<Shape> {
             // A linear-attention layer.
             false => {
                 layer(l, "attn_qkv_gate.weight", q8_or_k)?;
-                for part in ["ssm_beta_alpha.weight", "ssm_out.weight"] {
-                    layer(l, part, q8)?;
-                }
+                layer(l, "ssm_beta_alpha.weight", &[gguf::Q8_0, gguf::BF16])?;
+                layer(l, "ssm_out.weight", q8_or_k)?;
                 for part in ["ssm_conv1d.weight", "ssm_a", "ssm_dt.bias", "ssm_norm.weight"] {
                     layer(l, part, f32)?;
                 }

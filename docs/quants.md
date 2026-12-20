@@ -154,13 +154,13 @@ for 110), and each layer's experts sit in slots of their own size. A long piece'
 the shape a tune finds for UD-IQ4_XS on AMD's cards, since the card's matrix units have codes for the 4- to 6-bit
 packings alone; on another maker's card they take the kernels as built, or a tune's.
 
-**Exact, as the load takes the file.** A step and a batch give the same bits on every one of them. UD-Q3_K_XL is the
-lab's reference of its own weights, as the six files above. The other ten hold some fixed weights in a packing the
-engine has a product for in Q8_0 alone, and the load computes those in Q8_0 and says so: a GSQ-RCO build's attn_k,
-attn_v, ssm_beta_alpha and output mixer (BF16), an IQ build's attn_q, attn_output and ssm_out too (K-quants by layer),
-UD-Q2_K_XL's shared expert (Q5_K), UD-IQ2_XXS's attention (Q6_K). The table's last column is what that costs against
-the file as stored: the most likely token the lab's at 45 or 46 of 46 positions on each. Products of their own for
-those tensors are not built.
+**Exact to each file.** A step and a batch give the same bits on every one of them, and each is the lab's reference
+of its own weights, as the six files above: every pick the lab's, a KL of about 1e-9. The fixed weights these files
+hold outside Q8_0 have products in their own packings: a GSQ-RCO build's attn_k, attn_v, ssm_beta_alpha and output
+mixer (BF16), an IQ build's attn_q, attn_output and ssm_out too (K-quants by layer), UD-Q2_K_XL's shared expert
+(Q5_K), UD-IQ2_XXS's attention (Q6_K). Until 2026-12-20 the load computed them in Q8_0 (102 to 365 of 1,840 picks
+apart); the products cost 1 to 2% of the speed written ([results/quants.md](../results/quants.md), "The fixed weights
+in their files' packings"), and `KEYHOLE_FIT_Q8=1` brings the repack back, to compare.
 
 **RAM.** A slot of RAM holds the largest expert of any layer, and these files' layers differ by half their bytes:
 GSQ-RCO Q3_K's 12.8 GB of experts would take 19.5 GB in such slots. A start can ask the engine to keep each expert in

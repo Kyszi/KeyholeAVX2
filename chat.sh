@@ -185,10 +185,9 @@ case "$word" in
     # qwen4-35b-q2kxl, qwen4-35b-iq2xxs: unsloth's UD files under 4 bits; qwen4-35b-gsq-q3k and the words after it:
     # ISTA-DASLab's GSQ-RCO files of the same model in 2.75 to 4.5 bits a weight (results/quants.md, "The files with
     # packings under 4 bits"). Their experts are in the packings Q2_0, Q2_K, Q3_K and IQ1_S to IQ3_S, by layer; each runs
-    # as qwen4-35b-iq4xs runs its own file (`like`), with the stock model's head and vision part, exact to its file as
-    # the load takes it: a GSQ-RCO build's tensors in BF16, and the attention's in a K-quant, are computed in Q8_0,
-    # which the load says. They are smaller and further from the 8-bit file: for a PC whose VRAM and RAM hold no 4-bit
-    # file's experts.
+    # as qwen4-35b-iq4xs runs its own file (`like`), with the stock model's head and vision part, exact to its file:
+    # a GSQ-RCO build's tensors in BF16, and the attention's in a K-quant, are computed in their packings. They are
+    # smaller and further from the 8-bit file: for a PC whose VRAM and RAM hold no 4-bit file's experts.
     qwen4-35b-q4 | qwen4-35b-unc | qwen4-35b | qwen4-35b-exact | qwen4-35b-q5km | qwen4-35b-q4km | qwen4-35b-iq4xs | qwen4-35b-q4kxl | qwen4-35b-q5kxl | qwen4-35b-q6kxl | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-q3k | qwen4-35b-gsq-q3kxl | qwen4-35b-gsq-q4ks | qwen4-35b-gsq-q3kxxs | qwen4-35b-gsq-iq3xxs | qwen4-35b-gsq-iq3s | qwen4-35b-gsq-q2kxl | qwen4-35b-gsq-iq2s | qwen4-35b-unc-q8 | qwen4-35b-swift | qwen4-35b-swift-exact | qwen4-35b-swift-q5km | qwen4-35b-swift-q4km | qwen4-35b-swift-q4kxl | qwen4-35b-swift-q5kxl | qwen4-35b-swift-q6kxl)
         like=$word
         case $word in qwen4-35b-swift | qwen4-35b-q3kxl | qwen4-35b-q2kxl | qwen4-35b-iq2xxs | qwen4-35b-gsq-*) like=qwen4-35b-iq4xs ;; qwen4-35b-swift-*) like=qwen4-35b-${word#qwen4-35b-swift-} ;; esac
