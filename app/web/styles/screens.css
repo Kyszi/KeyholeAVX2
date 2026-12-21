@@ -64,15 +64,32 @@
 .modes-row { align-items: start; }
 .modes-row > span:first-child { padding-top: 8px; }
 .file-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: -4px 0 0 70px; }
-.mode-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.mode-option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; margin: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
-.mode-option:not(:has(input)) { grid-template-columns: minmax(0, 1fr); cursor: default; }
-.mode-option:hover:has(input) { border-color: var(--edge); }
-.mode-option.chosen { border-color: var(--accent); background: var(--accent-soft); }
-.mode-option input { margin: 3px 0 0; accent-color: var(--accent); cursor: pointer; }
-.mode-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.mode-option b { font-weight: 600; }
-.mode-says { display: block; margin-top: 2px; color: var(--muted); font-size: var(--small); }
+/* The mode (screens/engine.js, `picker`): a switch where the file has more than one, the one mode's name where not, and
+   what the chosen one does under it; then the experts' row (`spread`): one bar of the file's experts in VRAM (hatched:
+   those a full context's keys take back), RAM and on the drive, the tiers' colours the side bar's, the counts under it. */
+.mode-pick { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.choose .mode-pick .segments { display: inline-flex; align-self: flex-start; }
+.choose .mode-pick .segments button { flex: none; padding: 0 14px; }
+.mode-pick .segments .tag { margin-left: 6px; }
+.mode-one { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mode-one > b { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--well); font-weight: 600; }
+.mode-says { margin: 0; color: var(--muted); font-size: var(--small); line-height: 1.45; }
+.spread-row { align-items: start; }
+.spread-row > span:first-child { padding-top: 1px; }
+.spread { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.spread-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--well); }
+.spread-bar > span { flex: none; transition: width 0.9s linear; }
+.spread-bar .sp-vram { background: var(--good); }
+.spread-bar .sp-leaves { background: repeating-linear-gradient(135deg, var(--good) 0 3px, var(--good-soft) 3px 6px); }
+.spread-bar .sp-ram { background: var(--warm); }
+.spread-bar .sp-ssd { background: var(--bad); }
+.spread-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: var(--small); }
+.spread-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.spread-legend .key { width: 8px; height: 8px; border-radius: 50%; }
+.spread-legend b { color: var(--text); font: 600 var(--small) var(--mono); }
+.spread-source { margin: 0; color: var(--faint); font-size: var(--tiny); line-height: 1.45; }
+.spread-source .fit { font-size: var(--tiny); white-space: normal; }
+@media (prefers-reduced-motion: reduce) { .spread-bar > span { transition: none; } }
 .file-state { display: inline-flex; align-items: center; gap: 6px; color: var(--second); white-space: nowrap; }
 .fit { color: var(--muted); white-space: nowrap; }
 .fit.good { color: var(--good); }
@@ -81,19 +98,6 @@
 .tag.away { white-space: nowrap; } /* a setting's folder or file that is not there now */
 .bad-words { color: var(--bad); }
 
-/* The shelf: where the experts will sit, one scale for the three tiers: the rows share their columns (a subgrid), so
-   that the three tracks are of one length whatever each count's words take. */
-.shelf { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 7px 10px; }
-.tier-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; font-size: var(--small); }
-.tier-row > b { font-weight: 600; color: var(--second); }
-.track { position: relative; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.track .fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; transition: width 0.9s linear; }
-.tier-row.vram .fill { background: var(--good); }
-.tier-row.ram .fill { background: var(--warm); }
-.tier-row.ssd .fill { background: var(--bad); }
-.track .leaves { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 35%) 3px 5px); }
-.tier-count { color: var(--muted); white-space: nowrap; }
-.tier-count b { color: var(--text); font-weight: 500; }
 
 /* The running engine. */
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -139,8 +143,6 @@
 /* Under the choices: where the experts will sit, and this PC in a line, in the choices' two columns where they are two. */
 .screen .card > .link { align-self: flex-start; }
 .screen { container-type: inline-size; }
-.grid.start { grid-template-columns: minmax(0, 1fr); }
-@container (min-width: 900px) { .grid.start { grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); } }
 
 /* The models (screens/models.js): this PC and three picks; a tab a model; the chosen model's files as a table beside a
    panel of the file shown; the model's extras under them. Where the screen is narrow the panel goes under the table,
@@ -149,6 +151,18 @@
 .models-folder .path { min-width: 0; color: var(--second); font-size: var(--small); overflow-wrap: anywhere; }
 .models-pc { margin-top: -6px; color: var(--muted); font-size: var(--small); }
 .models-pc b { color: var(--second); font-weight: 600; }
+/* The download under way (screens/models.js, `jobLine`), over the tabs whatever model is shown, and its tab's mark. */
+.models-job { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); }
+.models-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.models-job-head .grow { flex: 1; }
+.models-job-sign { color: var(--link); font-weight: 700; }
+.models-job-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px var(--mono); }
+.models-job-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.job-bar { flex: 1 1 160px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--chip); }
+.job-bar > span { display: block; height: 100%; background: var(--accent); }
+.family-job { color: var(--link); font: 600 var(--tiny) var(--mono); }
+.picks-note { margin: 0; color: var(--muted); font-size: var(--small); }
+.pick-kind.warm { color: var(--warm); }
 .model-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
 .model-pick { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); font: inherit; text-align: left; }
 button.model-pick { cursor: pointer; }
@@ -171,8 +185,12 @@ button.model-pick:hover { background: var(--hover); }
 .only:hover { background: var(--hover); }
 .only[aria-pressed="true"] { background: var(--here); color: var(--text); }
 .files-count { margin-left: auto; color: var(--faint); font-size: var(--small); }
-.files-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
-.files-wrap { flex: 999 1 520px; min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.files-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; container-type: inline-size; }
+.files-wrap { flex: 999 1 520px; min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); container-type: inline-size; }
+/* Where the table and the panel cannot sit side by side (520 + 14 + 290 pixels), the panel is over the table; a narrow
+   table drops the distance's bar and lets the RAM's words wrap, so that no column is cut. */
+@container (max-width: 823px) { .file-panel { order: -1; } }
+@container (max-width: 700px) { .mfiles { min-width: 0; } .mfiles .near-bar { display: none; } .mfiles .ram-words { flex-wrap: wrap; white-space: normal; } }
 .mfiles { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; font-size: var(--small); }
 .mfiles thead th { height: 32px; padding: 0 10px; color: var(--faint); font-size: var(--tiny); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap; }
 .mfiles thead th:first-child { padding-left: 28px; }
@@ -196,13 +214,15 @@ button.model-pick:hover { background: var(--hover); }
 .near-words.faint { color: var(--faint); }
 .near-bar, .ram-bar, .bar-of, .mini-bar { display: flex; height: 6px; overflow: hidden; border-radius: 3px; background: var(--chip); }
 .near-bar { flex: 1; min-width: 28px; }
-.near-bar .is, .bar-of .in-vram { background: var(--second); }
-.in-ram { background: var(--cool); }
-.on-drive { background: var(--warm); }
+.near-bar .is { background: var(--second); }
+/* The tiers in the side bar's colours: VRAM green, RAM amber, the drive red, as the Start card's experts' row. */
+.bar-of .in-vram { background: var(--good); }
+.in-ram { background: var(--warm); }
+.on-drive { background: var(--bad); }
 .ram-fit { display: flex; flex-direction: column; gap: 5px; }
 .ram-words { display: flex; gap: 5px; font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
 .ram-words .in-ram { background: none; color: var(--second); }
-.ram-words .on-drive { background: none; color: var(--warm); }
+.ram-words .on-drive { background: none; color: var(--bad); }
 .file-do { text-align: right; white-space: nowrap; }
 .file-brief { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--second); }
 .file-brief.here { color: var(--good); }

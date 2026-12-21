@@ -38,11 +38,12 @@ function brief(app, m, entry, item, on) {
     return el("button", { type: "button", class: "btn small", "data-name": `get-${entry.id}`, title: `Download ${entry.id} from its repository, checked by its SHA-256`, onclick: () => on.get(entry.id) }, "Download");
 }
 
-/** The RAM a file takes on this PC, as a bar and in words: "14 GB RAM", or "21 GB RAM + 10 GB drive". */
-function ramCell(f) {
+/** The RAM a file takes on this PC, as a bar on the table's one scale (`whole`, GB) and in words: "14 GB RAM", or
+ *  "21 GB RAM + 10 GB drive". */
+function ramCell(f, whole) {
     if (!f || f.fits == null) return el("span", { class: "faint" }, "–");
     if (f.more > 0) return el("span", { class: "fit warm", title: "This PC leaves the engine less RAM than the 8 GB it locks at least: it cannot load." }, `needs ${f.more} GB more RAM`);
-    const drive = f.fits ? 0 : f.drive, whole = f.fits ? Math.max(f.room, f.ram) : f.ram + drive;
+    const drive = f.fits ? 0 : f.drive;
     return el("span", { class: "ram-fit", title: f.fits ? `Fits: ${f.ram} GB of the ${f.room} GB this PC leaves the engine` : `RAM would need ${f.need} GB and this PC leaves the engine ${f.room}: ${drive} GB of experts are read from the drive when a token picks them` },
         bar("ram-bar", [f.ram / whole, "in-ram"], [drive / whole, "on-drive"]),
         el("span", { class: "ram-words" }, el("span", { class: "in-ram" }, `${f.ram} GB RAM`), drive > 0 && el("span", { class: "on-drive" }, `+ ${drive} GB drive`)));
@@ -60,6 +61,9 @@ function nearCell(entry) {
 export function table(app, m, ui, on) {
     const by = app.fits?.byFile ?? {}, theirs = !m.files.some(e => e.fit?.kl != null) && m.files.some(e => e.fit?.kld != null);
     const value = { size: e => itemOf(app, e.id)?.size ?? 0, near: e => distance(e)?.is ?? Infinity, ram: e => by[e.id]?.need ?? Infinity };
+    // One scale for every row's bar, so that the bars compare: the most a file of this model takes here of RAM and the
+    // drive, or the RAM this PC leaves the engine, whichever is more.
+    const whole = Math.max(1, ...m.files.map(e => by[e.id]).filter(f => f?.fits != null && !(f.more > 0)).map(f => (f.fits ? Math.max(f.room, f.ram) : f.ram + f.drive)));
     let rows = m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits : ui.only === "here" ? itemOf(app, e.id)?.here : true));
     if (value[ui.sort]) rows = [...rows].sort((a, b) => (value[ui.sort](a) - value[ui.sort](b) || 0) * ui.dir);
     const sorted = (key, label, title, cls = "") => el("th", { scope: "col", class: cls, "aria-sort": ui.sort === key ? (ui.dir > 0 ? "ascending" : "descending") : null },
@@ -73,7 +77,7 @@ export function table(app, m, ui, on) {
                 app.fits?.fastest === entry.id && el("span", { class: "tag good" }, "fastest"), app.fits?.nearest === entry.id && el("span", { class: "tag good" }, "nearest 8-bit"))),
             el("td", { class: "file-size num" }, gb(item?.size ?? 0)),
             el("td", { class: "file-near" }, nearCell(entry)),
-            el("td", { class: "file-fit" }, ramCell(by[entry.id])),
+            el("td", { class: "file-fit" }, ramCell(by[entry.id], whole)),
             el("td", { class: "file-do" }, brief(app, m, entry, item, on)));
     };
     return el("div", { class: "files-wrap" },

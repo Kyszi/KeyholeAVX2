@@ -157,3 +157,8 @@ export const context = (n, e, mode) => {
         + (n > 131072 ? "; the attention's keys and values in 16 bits, to fit VRAM: a little further from exact" : "")
         + (n > 262144 ? "; the old ones in RAM, 9 GB of the RAM for experts" : "");
 };
+
+/** Whether a model file or extra (the host's list, app/models/download.mjs) has a download or a check under way, and
+ *  how far it is: the share done, 0 to 1. The Models screen's line and its tab's mark, and the top bar's mark. */
+export const busy = item => ["starting", "downloading", "checking"].includes(item?.job?.state);
+export const jobShare = item => (item?.job?.state === "checking" ? item.job.got / Math.max(item.job.of, 1) : item?.job?.state === "downloading" ? (item.got - item.part + item.job.got) / Math.max(item.size, 1) : 0);

@@ -15,7 +15,7 @@ import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { began, take } from "../engine/rig.mjs";
-import { earlierFigures, fastest, fit, nearest, ramMost, ramVars } from "../fit.mjs";
+import { earlierFigures, fastest, fit, fitHere, nearest, ramMost, ramVars } from "../fit.mjs";
 import { advice } from "../engine/advice.mjs";
 import { memlock } from "../checks.mjs";
 import { closed as runClosed, lastRun, tilde } from "../logs.mjs";
@@ -215,9 +215,11 @@ try {
     assert.ok(autoRam("qwen") >= 8 && autoRam("qwen") <= 28 && state.app.fits.byFile["Qwen4-35B-A3B-UD-Q5_K_M"].context <= 131072, JSON.stringify(state.app.fits.byFile["Qwen4-35B-A3B-UD-Q5_K_M"]));
     if (state.app.pc.ram > 30e9 && state.app.pc.gpu?.bytes > 16e9) assert.deepStrictEqual([state.app.fits.fastest, state.app.fits.nearest], ["Qwen4-35B-A3B-UD-IQ4_XS", "Qwen4-35B-A3B-UD-Q5_K_M"]); // a PC as the records' (32 GB, a 16 GB card)
     // The auto context by card: Qwen4-35B-A3B's full keys within what the budget leaves beside its other parts, 49,152 on
-    // an 8 GB card; 131,072 on 12 and 16 GB ones and where the card is not read; Flash-Next's by its share alone.
+    // an 8 GB card; 131,072 on 12 and 16 GB ones; the shortest, 32,768, where the card is not read (its room is not known:
+    // a 16 GB card's reckoning in its place gave an 8 GB laptop 131,072, which does not load there); Flash-Next's by its
+    // share alone.
     const pcOf = gib => ({ ram: 32e9, gpu: gib ? { bytes: gib * 2 ** 30 } : null }), auto = (id, gib) => fit(FILES.find(f => f.id === id), pcOf(gib)).context;
-    assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 131072]);
+    assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 32768]);
     assert.deepStrictEqual([8, 16].map(gib => auto("Qwen4-35B-A3B-UD-Q5_K_M", gib)).concat(auto("Qwen3.8-Flash-Next-IQ4_NL", 16)), [49152, 131072, 131072]);
     // An integrated GPU's memory is the PC's RAM: with every expert in it only what the load needs beside them is locked
     // (two layers' experts and 1 GB: 2 GB of UD-IQ4_XS, 3 of the 8-bit file; and at 524,288 the old positions' keys and
@@ -226,6 +228,18 @@ try {
     const iq4 = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ4_XS"), own = (ram, bytes, integrated = true, file = iq4, ctx = 0) => { const f = fit(file, { ram, gpu: { bytes, integrated } }, ctx); return [f.ram, f.context, f.fits]; };
     assert.deepStrictEqual([own(99.9e9, 54e9), own(99.9e9, 50.2e9, true, iq4, 524288), own(99.9e9, 54e9, true, FILES.find(f => f.id === "Qwen4-35B-A3B-Q8_0")), own(99.9e9, 2 ** 30, false), own(33e9, 11.5e9)],
         [[2, 131072, true], [11, 131072, true], [3, 131072, true], [19, 32768, true], [10, 98304, false]]);
+    // A laptop of 16 GB with an 8 GB card (an RTX 3070 Laptop GPU's). Where its card is not read, no file is said to fit
+    // or not, the context is the shortest and the RAM default all it leaves the engine. A read card's count follows the
+    // VRAM other programs hold on it (gpu.others, in place of the 1.0 GB the records' card had: 1,118 where they are not
+    // measured, 1,705 where they hold none, for the 1,746 its load held), and this PC's own last load of the file at that
+    // context where there is one (`fitHere`). Its 10 GB hold UD-IQ2_XXS's 10,240 experts (9.5 GB): that file fits, by its
+    // experts alone, with nothing from the drive; and with one file that fits, no tag (a tag compares).
+    const laptop = others => ({ ram: 15.7 * 2 ** 30, gpu: { bytes: 8 * 2 ** 30, ...(others != null && { others }) } }), iq2 = FILES.find(f => f.id === "Qwen4-35B-A3B-UD-IQ2_XXS");
+    const unread = fit(iq4, { ram: 15.7 * 2 ** 30, gpu: null });
+    assert.deepStrictEqual([unread.fits, unread.drive, unread.loaded, unread.context, unread.ram], [null, null, null, 32768, 10]);
+    assert.deepStrictEqual([fit(iq4, laptop()).loaded, fit(iq4, laptop(0)).loaded, fitHere(iq4, laptop(0), 0, { "qwen4-35b-iq4xs 49152": { vram: 1746, when: 1 } }).loaded, fitHere(iq4, laptop(0), 0, { "qwen4-35b-iq4xs 49152": { vram: 1746, when: 1 } }).seen],
+        [1118, 1705, 1746, 1]);
+    assert.deepStrictEqual([fit(iq2, laptop(0)).fits, fit(iq2, laptop(0)).drive, fit(iq4, laptop(0)).fits, fastest(laptop(0)), nearest(laptop(0))], [true, 0, false, null, null]);
     // The context and the RAM that an earlier version settled from Flash-Next's file at its first open, before any file
     // was chosen, are put back to auto (once, at the next open: app.mjs); a pair that is not that one stays as it was set.
     const flash = FILES.find(f => f.id === "Qwen3.8-Flash-Next-IQ4_NL"), pc16 = { ram: 32 * 2 ** 30, gpu: { bytes: 16 * 2 ** 30 } };

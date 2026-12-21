@@ -10,6 +10,7 @@ const act = async (route, body, again) => { const answer = await post(route, bod
 /** The page's view of a catalog item's file (app/models/download.mjs, `view`), by its id. */
 export const itemOf = (app, id) => (app.models ?? []).find(i => i.id === id);
 /** Whether an item's download is under way or waits its turn. */
+export { busy, jobShare } from "../figures.js";
 export const coming = item => ["queued", "starting", "downloading"].includes(item?.job?.state) || (item?.job?.state === "checking" && !item.here);
 
 /** A file's state and its buttons. A download shows its progress, Pause (what came is kept) and Cancel (what came is

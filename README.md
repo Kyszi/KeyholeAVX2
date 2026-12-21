@@ -154,7 +154,7 @@ All of them: [docs/limits.md](docs/limits.md). What did not pay, with numbers:
 
 <a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
 <a href="https://github.com/edfriedman1996" title="edfriedman1996: the Linux port (#16)"><img src="https://github.com/edfriedman1996.png?size=96" width="48" height="48" alt="edfriedman1996"></a>
-<a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
+<a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16), skills read again only when they change, files written whole (#26)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
 <a href="https://github.com/julianxhokaxhiu" title="julianxhokaxhiu: the RX 9070 XT's and the Radeon 890M's measurements, the reports behind the VS Code fixes, the Linux port's tests (#11 to #15, #17)"><img src="https://github.com/julianxhokaxhiu.png?size=96" width="48" height="48" alt="julianxhokaxhiu"></a>
 
 Thanks to everyone who has made Keyhole better: each one's changes are in [CHANGELOG.md](CHANGELOG.md), and all of

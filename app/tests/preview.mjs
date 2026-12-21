@@ -5,10 +5,12 @@
 //   node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]
 //                                          the pictures go to DIR: each screen (engine-start, chat, engine,
 //                                          restart-choices, models, models-file, settings, settings-filter: its filter in use) in both
-//                                          looks at three sizes, as NAME-LOOK-WIDTH.png:
+//                                          looks at six sizes, as NAME-LOOK-WIDTH.png:
 //                                          the window's first size (1240 by 860, app/host/window.mjs), a narrow window
-//                                          (760 by 860, where the left bar folds away) and the narrowest the page is made
-//                                          for (480 by 560, the least Keyhole.exe allows); chat-rail and chat-side (the
+//                                          (760 by 860, where the left bar folds away), the narrowest the page is made
+//                                          for (480 by 560, the least Keyhole.exe allows), and three a laptop's window
+//                                          can have between them (1100, 1000 and 900 by 860: the right bar folded, the
+//                                          places by their signs, the Models panel over its table); chat-rail and chat-side (the
 //                                          bars brought back over the chat at 480); the preview pane (files-WIDTH-LOOK: the
 //                                          side bar's Files; pane-code, pane-edit, pane-conflict, pane-changes and the live
 //                                          preview-desktop at the three sizes, pane-split, preview-tablet, preview-phone and
@@ -65,7 +67,7 @@ const host = await start({ engine: `http://127.0.0.1:${box.port}`, ctx: 0, effor
     claudeConfig: path.join(box.home, "claude.json"), app: { repo: box.repo, bash: gitBash(), settings, engine: box.engine } });
 const page = await open(host.url + "/", box.home, { width: 1240, height: 860, motion: "reduce", native });
 const shot = async name => { await new Promise(resolve => setTimeout(resolve, 400)); await page.shot(path.join(out, name + ".png")); console.log("  " + name); };
-const SIZES = [[1240, 860], [760, 860], [480, 560]];
+const SIZES = [[1240, 860], [760, 860], [480, 560], [1100, 860], [1000, 860], [900, 860]];
 /** What a picture may hide, said under its name: a text under WCAG AA's contrast with the ground it stands on (4.5:1,
  *  3:1 for large type; a control that is off is not counted), a text cut with no sign of it, and a control that lies
  *  past the window's edge (one inside a box that scrolls sideways, as code does, is not). */

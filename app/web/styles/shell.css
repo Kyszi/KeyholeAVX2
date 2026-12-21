@@ -10,7 +10,8 @@ body.no-side .side { display: none; }
 /* The top bar. */
 .top { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); background: var(--bar); min-width: 0; }
 /* The places: tabs at the top bar's start, each with its sign; the engine's lamp beside its word. */
-.places { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.places { display: flex; flex: none; align-items: center; gap: 2px; } /* the tabs never shrink: the running chip's file name does */
+.place .place-job { color: var(--link); font: 600 var(--tiny) var(--mono); }
 .places[hidden] { display: none; }
 .place { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; white-space: nowrap; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font: 500 var(--size) var(--font); cursor: pointer; }
 .place:hover { background: var(--hover); color: var(--text); }
@@ -22,6 +23,8 @@ body.no-side .side { display: none; }
 .running-chip:hover { border-color: var(--faint); color: var(--text); }
 .running-chip .dot { color: var(--faint); }
 .running-chip .chip-model { color: var(--text); font-weight: 500; }
+.running-chip > span { flex: none; }
+.running-chip > .chip-model { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
 .running-chip .chip-mode { color: var(--link); }
 /* A newer release is out (ui/top.js): a small pill that leads to its notice on the Start page. */
 .update-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: var(--accent-soft); color: var(--text); font: var(--small) var(--font); white-space: nowrap; cursor: pointer; }
@@ -79,7 +82,7 @@ body.no-side .side { display: none; }
 }
 @media (max-width: 900px) { .top .claude-words { display: none; } } /* the terminal's sign alone, its words in its title */
 /* A narrow window: the places by their signs, their words for a screen reader alone. */
-@media (max-width: 1000px) {
+@media (max-width: 1080px) {
     .place { padding: 0 9px; }
     .place-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

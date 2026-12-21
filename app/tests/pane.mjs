@@ -497,7 +497,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
     await page.run(TAB("doc.pdf"));
     await page.until(`document.querySelector(".preview-pdf")`, "the PDF's frame");
     const pdfAt = await page.run(`[document.querySelector(".preview-pdf").src, document.querySelector(".preview-pdf").hasAttribute("sandbox")]`);
-    assert.deepStrictEqual([/\/doc\.pdf$/.test(pdfAt[0]), pdfAt[1], (await fetch(pdfAt[0])).headers.get("content-type")], [true, false, "application/pdf"]);
+    // The folder's watch may have told of the PDF written above by now: its address then asks for it anew (?v=1).
+    assert.deepStrictEqual([new URL(pdfAt[0]).pathname.endsWith("/doc.pdf"), pdfAt[1], (await fetch(pdfAt[0])).headers.get("content-type")], [true, false, "application/pdf"]);
     await page.shot("preview-pdf-dark-1240");
     await page.run(`document.querySelector(".pane-file-tab").focus()`);
     await page.key("Escape");

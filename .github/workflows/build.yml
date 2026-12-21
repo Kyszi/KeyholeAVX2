@@ -84,7 +84,7 @@ jobs:
         timeout-minutes: 20
         run: |
           failed=""
-          for test in updates look pane page app-page; do
+          for test in updates look pane page app-page small-pc; do
             echo "== $test"; s=$SECONDS
             node "app/tests/$test.mjs" || failed="$failed $test"
             echo "== $test: $((SECONDS - s)) s"

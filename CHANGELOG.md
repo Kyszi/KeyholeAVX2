@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### The app (`app/`)
+
+- **The app reads the GPU from the engine on Windows too.** On a laptop with an integrated GPU beside its NVIDIA card,
+  the registry can give no memory for the card: the app found no GPU and reckoned every file for a 16 GB card, so an
+  RTX 3070 Laptop GPU of 8 GB was told that UD-IQ4_XS fits, with 6,159 experts in VRAM and a context of 131,072, where its
+  load held 1,746 and read 2,668 of them from the drive. Without the GPU's memory no file is said to fit, and the
+  context is the shortest.
+- **The fit follows this PC.** The VRAM other programs hold on its card, read while no engine runs, stands in for the
+  1.0 GB the records' card had beside its loads: that laptop's UD-IQ4_XS is reckoned at 1,705 experts in VRAM, where it
+  was 1,118. A file this PC has started takes its own load's count. A file fits where RAM holds every expert VRAM lacks:
+  the 1 GB more is for the RAM default alone, so UD-IQ2_XXS fits that laptop's 10 GB, where the page said "reads 1 GB
+  from the drive". The tags **fastest** and **nearest the 8-bit file** compare two files that fit, or more.
+- **The Start card**: the mode is a small switch, and the experts' row is under it: one bar of VRAM, RAM and the drive
+  with their counts, whether a token reads the drive, and where the figures come from (this load, this PC's last start
+  of the file, or the reckoning for this PC). The card at the foot of the page, which gave the records' load on any PC,
+  is gone.
+- **The Models page**: a download has a line over the tabs on every tab, with how far it is on its model's tab and on
+  the top bar's **Models**; the model's extras are over the table, with the line of what a start goes without; where
+  none of the 4- and 5-bit files fits, the picks are the files that read the least from the drive; the table's bars are
+  on one scale, in the side bar's colours of VRAM, RAM and the drive; where the window is too narrow for the table and
+  the panel side by side, the panel is over the table, and a row's click scrolls to it; a narrow table drops the
+  distance's bar before any column; the stock model's line says the PC its "nothing from the drive" holds for.
+- **The top bar**: the places keep their width and the running chip's file name shortens with an ellipsis. Between
+  1,001 and 1,286 pixels the chip covered **Settings** and cut its own words; the places' words give way to their signs
+  at 1,080.
+- **Skills are read again only when they change.** Each message looks at the skills; a `SKILL.md` is read again only
+  where its size, time or file changed. A look took 11.0 ms with 65 skills on a Ryzen 9 5950X, 1.07 ms now; 12.48 ms
+  with 23 skills on the records' PC, 5.93 ms now ([results/lean-skills-fs.md](results/lean-skills-fs.md)).
+  Contributed by Kyszi (pull request #26).
+- **Edit, and Write's replace, write a file whole or not at all.** The text goes to a new file beside it, which is
+  synced and renamed over it: a crash or a program reading the file never sees half of it, and a full drive leaves it
+  as it was. It is written in place, as before, where the rename is refused (on Windows, while another program holds
+  the file open), where the file has other hard links, and where it is read-only. An edit of a 2,000-line file takes
+  2.99 ms for 0.18 ms here. Contributed by Kyszi (pull request #26).
+- Tests: `app/tests/small-pc.mjs`, the app on a stand-in laptop of 16 GB with an 8 GB card; the preview's pictures at
+  1,100, 1,000 and 900 pixels too.
+
 ## 0.1.22 (2026-12-21)
 
 ### The app (`app/`)

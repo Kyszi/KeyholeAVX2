@@ -584,8 +584,9 @@ pool there, and the load says so where the two are more than the RAM free. Linux
 it the BIOS set aside (often 1 GB), so the app asks the engine, which has the GPU's real budget from the driver
 (`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, whether it is integrated, and the path the CPU's
 kernels take, `avx512`, `avx2` or `scalar`; where no GPU can be had, `{"error": ..., "simd": ...}` and status 1), and
-takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same where the registry
-gives the largest adapter under 4 GB. Where that budget holds every expert, a start locks only what the load needs
+takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same, for every GPU: a
+laptop's registry can give no memory for its NVIDIA card beside an integrated GPU, and the engine's answer is the card
+it runs on; the registry's largest adapter stands in only where the engine cannot be asked. Where that budget holds every expert, a start locks only what the load needs
 beside them: two layers' experts and 1 GB, and past 131,072 the old positions' keys and values. For a Radeon 890M in a
 PC with 96 GB (50.47 GB of them the GPU's budget) Automatic then means 2 GB for experts in RAM at 131,072 tokens and
 11 GB at 524,288, where 0.1.19 meant 8 GB, and 0.1.18 19 GB and 32,768; the 2 GB were not yet run on such a PC, and

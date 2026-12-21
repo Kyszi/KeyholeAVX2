@@ -59,7 +59,7 @@ const SLOWER = "replies come slower", BLIND = "the model does not see pictures";
 export const MODELS = [
     {
         id: "qwen4-35b", name: "Qwen4-35B-A3B",
-        about: "Flash-Next's architecture, smaller: 256 experts a layer, 35 billion weights. In 4 or 5 bits its experts fit VRAM and RAM together, so no token reads the drive.",
+        about: "Flash-Next's architecture, smaller: 256 experts a layer, 35 billion weights. On a 16 GB card with 32 GB of RAM its 4- and 5-bit files read nothing from the drive.",
         extras: [
             { id: "mtp-Qwen4-35B-A3B-Q8_0", what: "the drafting head", kind: "head", about: HEAD, lack: SLOWER, folder: "Qwen4-35B-A3B-GGUF", ...UNSLOTH_HEAD, news: HEAD_NEWS,
                 shards: [{ name: "mtp-Qwen4-35B-A3B-Q8_0.gguf", at: "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", size: 2006805984, sha256: "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",

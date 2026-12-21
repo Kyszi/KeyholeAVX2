@@ -48,18 +48,21 @@ export const top = el("header", { class: "top" },
 
 /** A place of the app's, by its screen's name ("" the chat): its sign and word, and the engine's lamp beside the
  *  engine's. In a narrow window its word is for a screen reader alone. */
-function place(name, words, { lamp, title, icon } = {}) {
+function place(name, words, { lamp, title, icon, mark } = {}) {
     const here = redraw.shown?.() === name;
     return el("button", { type: "button", class: "place", "aria-current": here ? "page" : null, title, onclick: () => { document.body.classList.remove("show-rail"); redraw.go(name); } },
-        el("span", { class: "place-sign", "aria-hidden": "true" }, sign(icon, 16)), el("span", { class: "place-name" }, words), lamp && el("span", { class: "lamp " + lamp, "aria-hidden": "true" }));
+        el("span", { class: "place-sign", "aria-hidden": "true" }, sign(icon, 16)), el("span", { class: "place-name" }, words), lamp && el("span", { class: "lamp " + lamp, "aria-hidden": "true" }),
+        mark && el("span", { class: "place-job" }, mark));
 }
 
 // What the places were last drawn from. The top bar is drawn many times a second while the engine works; the places
-// are built again only when the screen shown or the engine's phase has changed, so that a click on its way is not
-// taken away under the person.
+// are built again only when the screen shown, the engine's phase or a download's whole percent has changed, so that a
+// click on its way is not taken away under the person.
 let placesFor = "";
 function drawPlaces(app) {
-    const key = JSON.stringify([redraw.shown?.(), app && [app.phase, app.stale]]);
+    // A download or check under way marks the Models place with how far it is (figures.js, `jobShare`).
+    const job = (app?.models ?? []).find(F.busy), mark = job ? `${job.job.state === "checking" ? "" : "↓ "}${Math.floor(100 * F.jobShare(job))}%` : "";
+    const key = JSON.stringify([redraw.shown?.(), app && [app.phase, app.stale], mark]);
     if (key === placesFor) return;
     placesFor = key;
     places.hidden = !app;
@@ -72,7 +75,7 @@ function drawPlaces(app) {
     fill(places,
         place("", "Chat", { title: "The conversation", icon: "chat" }),
         place("engine", "Engine", { lamp, title: `The engine, its start and what it does${word ? `: ${word}` : ""}`, icon: "engine" }),
-        place("models", "Models", { title: "Models and downloads", icon: "models" }),
+        place("models", "Models", { title: job ? `Models and downloads: ${job.id} ${job.job.state === "checking" ? "being checked" : "downloading"}` : "Models and downloads", icon: "models", mark }),
         place("settings", "Settings", { title: "Every setting, with a filter (Ctrl+F)", icon: "settings" }));
 }
 

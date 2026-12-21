@@ -48,20 +48,32 @@ export function locate(given) {
     return { root, target, inside, linked };
 }
 
+/** The codes of a temporary file or a rename refused where the file itself may still be written in place: on Windows a
+ *  file that another program holds open without leave to delete it (C's and Python's open() hold files so there) refuses
+ *  the rename with EPERM, where a plain write goes through; a folder that takes no new file refuses the temporary one. */
+const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
+const mayWrite = file => { try { fs.accessSync(file, fs.constants.W_OK); return true; } catch { return false; } };
+
 /** Writes `text` over the file `target` so that no reader, and no crash, sees half of it: to a temporary file beside it
  *  (same folder, so the same file system), synced, then renamed over it, which is one step (portertech/filesystem-mcp-server's
- *  atomic write). The file keeps its permissions. Used where a file that is there is changed whole (Edit, Write's
- *  "replace"); `writable` has already refused a link, so the rename never replaces one. */
+ *  atomic write). The file keeps its permissions. It is written in place, as before, where it is not there (nothing to
+ *  keep), where it is read-only (a rename would replace it on Linux; in place it is refused, as it was), where it has
+ *  other hard links (a rename would part it from them), and where the temporary file or the rename is refused (`HELD`).
+ *  Used where a file that is there is changed whole (Edit, Write's "replace"); `writable` has already refused a link, so
+ *  the rename never replaces one. */
 export function atomic(target, text) {
-    const mode = fs.statSync(target, { throwIfNoEntry: false })?.mode & 0o7777, temp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+    const st = fs.statSync(target, { throwIfNoEntry: false });
+    if (!st || st.nlink > 1 || !mayWrite(target)) return fs.writeFileSync(target, text);
+    const mode = st.mode & 0o7777, temp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
     try {
-        const fd = fs.openSync(temp, "wx", mode ?? 0o666);
+        const fd = fs.openSync(temp, "wx", mode);
         try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        if (mode !== undefined) fs.chmodSync(temp, mode);
+        fs.chmodSync(temp, mode);
         fs.renameSync(temp, target);
     } catch (e) {
         fs.rmSync(temp, { force: true });
-        throw e;
+        if (!HELD.has(e.code)) throw e;
+        fs.writeFileSync(target, text);
     }
 }
 
