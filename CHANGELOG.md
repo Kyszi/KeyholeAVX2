@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.23 (2026-12-21)
 
 ### The app (`app/`)
 

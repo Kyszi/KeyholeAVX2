@@ -209,6 +209,8 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | The limbs made once ahead for the placed kernels | measured | not taken | Q5_K's largest product -10%, the others the same or slower; some 1% of a read for 19 MB of VRAM | 2026-12-19 |
 | Every product's row tiles first across its positions | measured | lost | a layer 6.520 us for 5.940; kept for products of 16 blocks a row or fewer | 2026-12-19 |
 | The limbs' bytes turned about as SWAR words or as shuffles of byte vectors | measured | no change | the driver emits the same 189 instructions a block | 2026-12-19 |
+| Padded rows for the units' tiles in workgroup memory | looked at | not needed | a 16 x 16 tile of limbs or weights is already 256 bytes in a row of workgroup memory, read by `ds_load_b128` | 2026-12-21 |
+| The limbs stored as words, not bytes | looked at | nothing to do | the driver already stores them as `ds_store_b32` and `ds_store_2addr_stride64_b32`, none of 8 bits | 2026-12-21 |
 | Workgroups of 256 and 320 rows for the placed kernels, the limbs made by their first subgroups | measured | lost | the 260-row products 0.767 ms for 0.714; a layer 6.492 to 7.403 us for 5.726 | 2026-12-19 |
 | A long piece's attention with several keys a thread, its keys read several vec4s at a time, its queries by scalar loads | measured | lost | 7.5 to 39.7 ms for 7.2 on a real read's last piece | 2026-12-19 |
 | A long piece's attention with its keys laid out by blocks of four positions | measured | no gain | 7.29 ms for 7.27 | 2026-12-19 |
@@ -1600,6 +1602,19 @@ kept"):
 - **The limbs' bytes turned about as SWAR words or as shuffles of byte vectors** (measured, the same, `kbench mma isa`).
   Four numbers' m into four words of their limbs' bytes, written as masks and shifts, or as shuffles of u8vec4: the driver
   makes of either the same 189 instructions a block (Q8_0, 64 x 32) that it makes of the bytes stored one by one.
+- **Where the placed kernels' time goes, by parts cut out, and two layouts looked at** (measured, 2026-12-21,
+  `KEYHOLE_TUNED=0 KBENCH_PLACED="own;64,32,2,2/1;64,32,2,2/1@1;64,32,2,2/1@2;64,32,2,2/1@8;64,32,2,2/1@4" kbench mma
+  placed $MUX 5`, UD-IQ4_XS; a kernel with a part cut gives wrong numbers). A layer's fixed products at 2,048 positions,
+  us a position: 5.890 in 64 x 32 (the engine's shapes 5.739); without the epilogue (each output's conversions and scales
+  a block) 5.450, 7.5% less; without the limbs (the inputs' four bytes made and stored) 5.178, 12.1% less; without the
+  weights' staging 5.779, 1.9% less; without the barriers 5.954. The largest product, Q5_K's attn_qkv_gate (12,288 x
+  2,048), went at 7.68 T multiply-adds a second in the engine's 128 x 32: some 64% of the 11.9 T that the units' measured
+  int8 rate of 47.7 T gives at four bytes a number. Its machine code (`KBENCH_ROWS=12288 kbench mma isa 128,32,2,2
+  placed1 Q5k`): 32 `v_wmma_i32_16x16x16_iu8` a block, the tiles read by 24 `ds_load_b128`, the limbs stored by 9
+  `ds_store_2addr_stride64_b32` and 6 `ds_store_b32`, no store of 8 bits. So padded rows have nothing to mend (each
+  tile is already 256 bytes in a row, `KEYHOLE_PLACED_SPLIT`), and stores of words are what the driver makes of the
+  bytes already. The vector work beside the units' products is not hidden behind them; the ways tried to make less of
+  it (the limbs made ahead, more rows a workgroup) are in this list. Not checked: the other files, NVIDIA's card.
 - **Workgroups of 256 and 320 rows for the placed kernels, the limbs made by their first subgroups** (measured, the same).
   A position's limbs made once for all of a workgroup's rows (eight threads a position, the subgroups past them idle
   meanwhile), so that the 260-row products' x is made limbs once (320 x 16, five subgroups of 4 x 1 tiles) and the large
