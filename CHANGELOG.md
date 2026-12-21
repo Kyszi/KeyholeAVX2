@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.1.22 (2026-12-21)
 
 ### The app (`app/`)
 
+- **The Models page shows one model at a time, with files picked for this PC.** Over the tabs (a model each), a line
+  on this PC and up to three files of those that fit it: the fastest, the nearest the 8-bit file, the smallest. A
+  model's files are a table that sorts by size, by distance from the 8-bit file and by the RAM a file takes here (a
+  bar, with what would come from the drive: `21 GB RAM + 10 GB drive`), and narrows to the files that fit or are
+  here. The file shown stands in a panel beside the table: its state and buttons, the experts VRAM holds at a load and
+  with the context full, the RAM a start locks, what a download would fetch where a part is another file's already
+  here, its packing, its words and its repository. Swift-Qwen4-35B-A3B's table gives its publisher's own distances
+  (from the BF16 parent, marked as theirs); the uncensored copy's and Qwen3.8-Flash-Next's 4-bit files have theirs from
+  their own 8-bit files, measured for this page (a KL of 0.0094 and 0.0323 on the code reply:
+  [results/quants.md](results/quants.md#two-more-distances-from-the-8-bit-file-and-the-loads-against-the-catalog-2026-12-21)). The page does what it did: one download at a time, Pause, Resume, Cancel,
+  Check, Make, and Delete, which removes that file alone (a part shared with another file here stays for that file,
+  and the panel says what a delete frees).
 - **Eleven files of Qwen4-35B-A3B with packings under 4 bits, for a PC that holds no 4-bit file.** The Models page, the
   Start page and `keyhole-cli` list three more of unsloth's files (UD-Q3_K_XL, UD-Q2_K_XL, UD-IQ2_XXS: 19.4, 16.2 and
   11.9 GB with the n-gram table UD-IQ4_XS has) and, as a model of their own, the eight builds of ISTA-DASLab's GSQ-RCO

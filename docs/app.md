@@ -293,10 +293,23 @@ start". On the PC of the records Windows 11 wrote no 4101 for its resets, only t
 
 ## Models
 
-Every file the app knows, a card a model, its files a table. Each file and each extra (the drafting head, its 4-bit
-copy, the vision file) is a row: a dot for whether this PC has it (a ring where part of it came), its name, its size and
-what can be done, and its packing, its tags and whether it fits (a column each where the card is wide, a second line
-under the name where it is not):
+Every file the app knows, a tab a model. Over the tabs, a line on this PC as the fit is reckoned for it (its card, its
+RAM and what of it the experts may take, the context), and up to three files picked for it of those that fit: the
+fastest, the nearest the 8-bit file, and the smallest; a pick shows its file.
+
+The chosen model's files are a table, a row a file: a dot for whether this PC has it (a ring where part of it came),
+its name within the model and its tag, its size, its distance from the model's reference (**From 8-bit**: the KL of
+its output from the 8-bit file's on a code reply, [results/quants.md](../results/quants.md); for Swift-Qwen4-35B-A3B
+**From BF16**, its publisher's own figure, which is another yardstick), the RAM it takes on this PC as a bar and in
+words (`14 GB RAM`, or `21 GB RAM + 10 GB drive` where the drive would be read), and its state in a word, with
+**Download** or **Make** where that is what it waits for. The columns with numbers sort; **Fits this PC** and **On this
+PC** narrow the table.
+
+A row's name shows the file in the panel beside the table (under it where the window is narrow): its whole name and
+tags, its state with everything that can be done to it, where its experts are on this PC (those VRAM holds at a load
+and once the context is full, the RAM a start locks, what the drive is read for), and its facts: its size, what a
+download would fetch, its distance, its packing, its words and its repository. Under the table are the model's extras
+(the drafting head, its 4-bit copy, the vision file), each a button that shows it in the panel. What can be done:
 
 - **Download**; queued, its place, **Pause** and **Cancel**; while it comes, its progress, **Pause** and **Cancel**;
   paused or failed, **Resume** or **Retry**, and **Cancel**.
@@ -309,7 +322,8 @@ each missing shard from the file's repository at the revision Keyhole pins (`app
 by its SHA-256 before it takes its name: one that differs is deleted and never used. A shard whose bytes another file
 already has here (two files' second parts that are one n-gram table, such as UD-Q4_K_M's and UD-IQ4_XS's, or each of
 Swift-Qwen4-35B-A3B's files and unsloth's of the same packing) is a hard link to it, not fetched again, whichever of the two came first;
-where the link cannot be made (the other file on another drive), it is fetched. Such a file says so under its row, "Its
+where the link cannot be made (the other file on another drive), it is fetched. A file not here says in its panel what a
+download would fetch ("19 GB: its second part is Qwen4-35B-A3B-UD-IQ4_XS's, already here"). Such a file says so in its panel, "Its
 second part (12 GB) is shared with Qwen4-35B-A3B-UD-IQ4_XS: Delete frees 21 GB, and that file keeps it", and so does
 **Delete**'s title: the part stays while the other file is here. The folder's total under the title counts it once. One
 file downloads at a time; a file asked for meanwhile waits its turn. A download is
@@ -340,20 +354,22 @@ after.
 here and while no engine runs, holding the rig as a start does. The engine writes the same file, byte for byte, as
 llama.cpp's `llama-quantize` (b12977) made ([qwen4-35b.md](qwen4-35b.md), sections 9 and 10;
 [results/made-files.md](../results/made-files.md)), and the app checks it by its SHA-256 before it takes its name. The
-4-bit-experts file's second part is the 8-bit file's own, linked to it. While it is made, its row shows the engine's
+4-bit-experts file's second part is the 8-bit file's own, linked to it. While it is made, its panel shows the engine's
 progress and **Stop** (nothing of it is kept). The files with 4- and 5-bit experts use the head's 4-bit copy in place of
 the 8-bit head where it is here (a draft step of 1.0 to 1.2 ms for 1.7, and 385 experts more in VRAM; the text is the
 same).
 
 A model whose starts would go without its drafting head or its vision file says so over its files, with **Download
-them**. The uncensored copy's starts and Swift-Qwen4-35B-A3B's use the stock model's head and vision file; their cards
-say whether they are here.
+them**. The uncensored copy's starts, the GSQ-RCO builds' and Swift-Qwen4-35B-A3B's use the stock model's head and vision
+file; theirs say whether those are here, by that model's name.
 
-**Swift-Qwen4-35B-A3B** is ukisai's fine-tune of Qwen4-35B-A3B. Its card offers the stock card's files but the
+**Swift-Qwen4-35B-A3B** is ukisai's fine-tune of Qwen4-35B-A3B. Its tab offers the stock model's files but the
 IQ4_NL-experts file made on this PC: IQ4_XS, Q8_0, Q5_K_M, Q4_K_M, Q4_K_XL, Q5_K_XL and Q6_K_XL, each unsloth's recipe of
 that packing, and each started exact as unsloth's file of the packing is (`qwen4-35b-swift` as `qwen4-35b-iq4xs`,
-`qwen4-35b-swift-exact` as `qwen4-35b-exact`, `qwen4-35b-swift-q5km` as `qwen4-35b-q5km`, and so on). Its card gives its
-publisher's own figures against the stock model, marked as theirs; what was measured here is in
+`qwen4-35b-swift-exact` as `qwen4-35b-exact`, `qwen4-35b-swift-q5km` as `qwen4-35b-q5km`, and so on). Its tab gives its
+publisher's own figures against the stock model, marked as theirs, and its table each file's distance as the
+publisher's card has it (the mean KL from the BF16 parent, by llama.cpp on WikiText-2: [results/swift.md](../results/swift.md)),
+which is not the distance from an 8-bit file that the stock model's table gives; what was measured here is in
 [qwen4-35b.md](qwen4-35b.md), section 11. The default stays UD-IQ4_XS.
 
 Under the models, **This PC**: every line of the app's look (`app/checks.mjs`: Node.js, Git for Windows, the engine,

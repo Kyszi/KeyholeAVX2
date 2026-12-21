@@ -41,7 +41,7 @@ import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as r
  *  (`sums`: whether every shard has one, so that it can be checked). */
 const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, about: m.about, uses: m.uses ?? "",
     extras: m.extras.map(x => ({ id: x.id, what: x.what, about: x.about ?? "", lack: x.lack ?? "", made: x.made ?? "", from: x.from ?? "", how: x.how ?? "", news: x.news ?? "", sums: x.shards.every(s => !!s.sha256) })),
-    files: m.files.map(f => ({ id: f.id, quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, fit: f.fit ?? null,
+    files: m.files.map(f => ({ id: f.id, repo: f.repo ?? "", quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, fit: f.fit ?? null,
         modes: f.modes.map(x => ({ word: x.word, name: x.name, more: !!x.more })) })) }));
 
 const refuse = (status, words) => Object.assign(new Error(words), { status });

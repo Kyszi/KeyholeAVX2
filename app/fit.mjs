@@ -49,13 +49,14 @@ const BESIDE = 5248;
  *  for them, never waiting stands in for them), `more` the GB of RAM it lacks to load at all (where this PC leaves the
  *  engine less than the 8 GB it locks at least), `context` the longest context, `vram` the GB the engine takes (all but
  *  the 0.6 GB left to other programs), `pool` the GB of the RAM locked that the old positions' keys and values take past
- *  131,072 (0 below), `lacks` the experts VRAM does not hold once the context is full, `rooms` whether RAM keeps each of
+ *  131,072 (0 below), `lacks` the experts VRAM does not hold once the context is full (`loaded`: those a load holds there before the context
+ *  fills; `full`: that context), `rooms` whether RAM keeps each of
  *  them at its own size (below). The experts in VRAM are the load's; as the context fills, its keys and values take
  *  the room of experts, which then need RAM: a full 262,144 of Qwen4-35B-A3B's 16-bit keys took 3,020 of a load's 4,934
  *  (results/qwen4-35b.md, "What a long context costs a token"). Null figures where the file or the PC gives none. */
 export function fit(file, pc, ctx = 0) {
     const f = file?.fit, total = pc?.ram, card = pc?.gpu?.bytes;
-    if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null };
+    if (!f || !total) return { ram: null, need: null, room: null, fits: null, more: null, drive: null, context: null, vram: null, pool: null, loaded: null, full: null };
     const flash = file.kind.startsWith("flash"), kv = flash ? KV.flash : KV.q35, can = (card ?? CARD) * KV_SHARE;
     const keyRoom = (card ?? CARD) * BUDGET - Q35_BESIDE; // Qwen4-35B-A3B's (Q35_BESIDE)
     const context = CONTEXTS.filter(n => n <= 131072 && n * kv <= can && (flash || n * kv <= keyRoom)).at(-1) ?? 32768;
@@ -83,7 +84,7 @@ export function fit(file, pc, ctx = 0) {
     const layer = f.experts / (flash ? 48 : 40), all = pc.gpu?.integrated && inVram >= f.experts;
     const ram = all ? Math.min(room, Math.max(need, Math.ceil((pool + ramTakes(f, 2 * layer, rooms)) / GB) + 1)) : Math.max(8, Math.min(room, need));
     return { ram, need, room, fits: !f.drive && need <= room, more: Math.max(0, 8 - free), drive: !f.drive && need <= room ? 0 : Math.max(1, Math.round((left - ram * GB) / GB)),
-        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100, lacks, rooms };
+        context, vram: card ? Math.round((card / GIB - 0.6) * 10) / 10 : null, pool: Math.round(pool / GB * 100) / 100, lacks, rooms, loaded: Math.min(loaded, f.experts), full };
 }
 
 /** A start's RAM as the engine's variables, for `file` at a context of `ctx` on this PC: KEYHOLE_RAM_GB, the one `env`

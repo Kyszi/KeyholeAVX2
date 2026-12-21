@@ -12,6 +12,64 @@ its automatic fit, and experts kept on the CPU layer by layer (`-ncmoe`) over a 
 gives its best of each. llama.cpp's newest build, b13358, was measured on 2026-12-16 on four of unsloth's files (the next
 section).
 
+## Keyhole 0.1.22's engine beside 0.1.21's, and GSQ-RCO IQ3_S on Keyhole and on llama.cpp (2026-12-21)
+
+Release 0.1.22's engine (built as the release's is, into `results/cache/release/target`) and release 0.1.21's own
+`keyhole-engine.exe`, each run as Measure this PC runs a file (`app/bench.mjs`: the file as the app starts it at a context
+of 32,768; the code prompt's 1,354 tokens read and 3,000 tokens written, each the most likely; then the long prompt's
+16,384 tokens read), a rig job a run. UD-IQ4_XS in the order 0.1.21, 0.1.22, 0.1.22, 0.1.21; then GSQ-RCO IQ3_S, which
+0.1.21 does not run, twice on 0.1.22's.
+
+```
+U=models/Qwen4-35B-A3B-UD-GGUF/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+G=models/Qwen4-35B-A3B-GSQ-RCO-GGUF/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf
+W=results/cache/qwen4-35b/warm-wiki-1200.bin; H=models/Qwen4-35B-A3B-GGUF/mtp-Qwen4-35B-A3B-Q4_0.gguf
+V="KEYHOLE_CTX=32768 KEYHOLE_SPARE_GB=0.6 KEYHOLE_SAMPLING=model KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_PARK=2"
+env $V KEYHOLE_RAM_GB=10 $E run $U $W engine/fixtures/qwen-code-prompt.bin --tokens 3000 --ctx 32768 --ram-gb 10 --head $H --draft 8   # the writing
+env $V KEYHOLE_RAM_GB=10 $E run $U $W engine/fixtures/qwen-long-16k.bin --tokens 2 --ctx 32768 --ram-gb 10 --head $H --draft 8         # the long read
+# GSQ-RCO IQ3_S: $G in $U's place, KEYHOLE_RAM_GB=8 and --ram-gb 8
+```
+
+| | UD-IQ4_XS, 0.1.21 | UD-IQ4_XS, 0.1.22 | GSQ-RCO IQ3_S, 0.1.22 |
+|---|---|---|---|
+| written, tok/s (tokens a pass) | 264.43, 259.04 (4.21) | 266.41, 264.89 (4.21) | 328.33, 332.94 (6.26) |
+| the code prompt's 1,354 tokens read, tok/s | 960.41, 844.93 | 1,048.43, 882.34 | 1,356.36, 1,398.11 |
+| the long prompt's 16,384 tokens read, tok/s | 1,690.09, 1,746.65 | 1,766.38, 1,845.76 | 1,765.65, 1,763.53 |
+| experts in VRAM at the load: the writing's, the long read's | 6,423; 6,206 | 6,422; 6,206 | 8,545 and 8,549; 8,282 |
+
+UD-IQ4_XS writes the same reply on both engines (4.21 tokens a pass): the faster of two runs 266.41 for 264.43 tok/s, the
+means 265.65 for 261.74 (+1.5%). The long read, the faster of two, is 1,845.76 for 1,746.65 tok/s (+5.7%); the means,
+1,806 for 1,718 (+5.1%). The code prompt's read moved more between two runs of one engine (845 to 960, 882 to 1,048) than
+between the engines: the faster of two is 1,048 for 960, and no gain is claimed from it. GSQ-RCO IQ3_S writes its own
+reply, which the head drafts at 6.26 tokens a pass for UD-IQ4_XS's 4.21: its 333 tok/s is that reply's, not a lighter
+kernel's (on one text the two files write within 2% of each other: [quants.md](quants.md), "How far from the 8-bit file,
+and how fast, like for like"). Its prompt reads faster as its load holds more experts in VRAM.
+
+**llama.cpp b13358 on GSQ-RCO IQ3_S**, its prebuilt Vulkan build as in the next section, one run a placement:
+
+```
+L=tools/llama.cpp/b13358-vulkan
+$L/llama-bench.exe -m $G -fitt 1024 -p 1354 -n 250 -r 1
+$L/llama-bench.exe -m $G -ngl 99 -ncmoe 8,11,14 -p 1354 -n 250 -r 1
+```
+
+| Placement | reading the 1,354-token prompt, tok/s | writing 250 tokens, tok/s |
+|---|---|---|
+| its automatic fit | 917.82 | 48.64 |
+| `-ncmoe 8` | **1,062.48** | **57.78** |
+| `-ncmoe 11` | 839.40 | 49.06 |
+| `-ncmoe 14` | 743.92 | 43.84 |
+
+Its best was the fewest layers of experts on the CPU that were tried. Keyhole 0.1.22 on the same file and PC: 332.94 /
+57.78 = **5.8x** written, and 1,398.11 / 1,062.48 = 1.3x on the prompt's read. As in the sections below, Keyhole's writing
+is its own reply of 3,000 tokens after the prompt with its drafting head, and `llama-bench`'s is from an empty context
+without drafting, which is llama.cpp's best writing here: its server's drafting wrote slower on UD-IQ4_XS ("Its server's
+drafting", below).
+
+**Not checked:** more than two runs a cell, and one for llama.cpp; llama.cpp with fewer than 8 layers of experts on the
+CPU, which may write faster; llama.cpp's server and its drafting on this file; a long read or a tool's pieces on llama.cpp
+for this file; any other GSQ-RCO build on llama.cpp.
+
 ## llama.cpp b13358 (2026-12-16)
 
 llama.cpp build b13358 (`08c00f2be`), the newest on this day, its prebuilt Vulkan build for Windows

@@ -174,6 +174,36 @@ replies this short time to a tenth of a second, so only the tokens a pass are co
 reply at its 278th token and then wrote a list of imports that differ by a number each, which drafts as easily as
 Swift's repeated pattern: that is why the drawn runs above stop at 270 tokens, and it was not run on Swift.
 
+## Its publisher's own distances (2026-12-21)
+
+The records here have no distance of Swift's files from an 8-bit file of its own: only its IQ4_XS file is on this PC.
+Its publisher's card has one for every file, and the app's catalog takes those for the Models screen, under their own
+name (`kld` in `app/models/catalog.mjs`; the screen's column reads "From BF16"). The card at the revision the catalog
+pins:
+
+```
+curl -sL https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF/resolve/13978aa0c053a7fc10fd10b8e68daf6bb4627f10/README.md
+```
+
+Its section "Quantization Quality: Full 18-Quant KLD (vs Swift BF16 Parent)" says how they were made: `llama-perplexity
+--kl-divergence` against the BF16 parent, WikiText-2's test set, 100 chunks of 512 tokens. The seven files the catalog
+lists:
+
+| File | Mean KLD from BF16 | Same most likely token |
+|---|---|---|
+| Q8_0 | 0.026738 ± 0.000461 | 93.46% |
+| Q6_K_XL | 0.029099 ± 0.000507 | 93.21% |
+| Q5_K_XL | 0.033635 ± 0.000620 | 92.67% |
+| Q5_K_M | 0.034657 ± 0.000584 | 92.31% |
+| Q4_K_XL | 0.045778 ± 0.000855 | 91.35% |
+| Q4_K_M | 0.048831 ± 0.000829 | 90.70% |
+| IQ4_XS | 0.066827 ± 0.001114 | 89.28% |
+
+They are another yardstick than the stock files' `kl` ([quants.md](quants.md), "How far from the 8-bit file"): that one
+counts from the 8-bit file, on 250 tokens after a code prompt, by this engine; these count from the BF16 parent, on
+WikiText-2, by llama.cpp, and put the 8-bit file itself at 0.027. So the two are never set side by side, and the
+page's "nearest the 8-bit file" does not read these. Not checked: none of these numbers was made again here.
+
 ## Not checked
 
 - Swift's six other files beyond their headers: none was downloaded, loaded or run, and their tensors' bytes were not
