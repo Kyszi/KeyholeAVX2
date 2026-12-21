@@ -1,7 +1,7 @@
 // The tool Edit: a text replaced in a file the model may write.
 import fs from "node:fs";
 import { file } from "../common.mjs";
-import { utf8, writable } from "./files.mjs";
+import { atomic, utf8, writable } from "./files.mjs";
 
 /** Replaces `old_string` by `new_string` in a file the model may write, where the old text is there once (or
  *  everywhere, with `replace_all`). The model writes lines with \n. A file ends its lines with \r\n, with \n, or
@@ -34,7 +34,7 @@ export function edit(a) {
     }
     if (places.length > 1 && !a.replace_all) throw new Error(`old_string is in ${given} ${places.length} times: add lines around it until it is there once, or set replace_all`);
     const first = before.match(/\r?\n/)?.[0] === "\r\n";
-    fs.writeFileSync(target, before.replace(found, was => ((was.includes("\n") ? was.includes("\r\n") : first) ? put.replace(/\n/g, "\r\n") : put)));
+    atomic(target, before.replace(found, was => ((was.includes("\n") ? was.includes("\r\n") : first) ? put.replace(/\n/g, "\r\n") : put)));
     const line = before.slice(0, places[0].index).split("\n").length;
     return { text: `edited ${given}: ${places.length === 1 ? `line ${line}` : `${places.length} places, the first at line ${line}`}${said}`, diff: { line, old: String(a.old_string), new: String(a.new_string ?? "") } };
 }

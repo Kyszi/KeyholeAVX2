@@ -48,6 +48,23 @@ export function locate(given) {
     return { root, target, inside, linked };
 }
 
+/** Writes `text` over the file `target` so that no reader, and no crash, sees half of it: to a temporary file beside it
+ *  (same folder, so the same file system), synced, then renamed over it, which is one step (portertech/filesystem-mcp-server's
+ *  atomic write). The file keeps its permissions. Used where a file that is there is changed whole (Edit, Write's
+ *  "replace"); `writable` has already refused a link, so the rename never replaces one. */
+export function atomic(target, text) {
+    const mode = fs.statSync(target, { throwIfNoEntry: false })?.mode & 0o7777, temp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${Date.now().toString(36)}.tmp`);
+    try {
+        const fd = fs.openSync(temp, "wx", mode ?? 0o666);
+        try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        if (mode !== undefined) fs.chmodSync(temp, mode);
+        fs.renameSync(temp, target);
+    } catch (e) {
+        fs.rmSync(temp, { force: true });
+        throw e;
+    }
+}
+
 /** `target` as the file system names it: the nearest part of it that is there, by its own name (`realpathSync.native`
  *  gives .git for GIT~1, its 8.3 short name, for .GIT and for .git::$INDEX_ALLOCATION, and the place a link or a
  *  junction leads to), then the parts that are not there yet, as they are written. */
@@ -175,7 +192,7 @@ export function write(given, content, mode = "create", cut = "", known = null, c
     if (lead && !(lead.trim() ? content.replace(/^\n+/, "").startsWith(lead) : /^\s/.test(content))) content = lead + content;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     try {
-        fs.writeFileSync(target, content, { flag: flags[mode] });
+        if (mode === "replace" && there) atomic(target, content); else fs.writeFileSync(target, content, { flag: flags[mode] });
     } catch (e) {
         if (e.code !== "EEXIST") throw e;
         keep(false);
