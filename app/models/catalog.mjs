@@ -17,7 +17,7 @@
 // docs/qwen4-35b.md); `kind` is the engine's flags for it (app/engine/modes.mjs); `fit` the figures this PC's defaults
 // are reckoned from (app/fit.mjs): its experts, the bytes a slot of VRAM or RAM takes for one (the largest expert's),
 // the experts the records' loads held in VRAM on a 16 GB card at a context of 32,768, and its distance from the
-// 8-bit file (the KL on the code reply, results/quants.md), and `tps` the tok/s it wrote the IQ4_NL-experts file's own
+// 8-bit file of its own model (the KL on the code reply, results/quants.md; 0 for an 8-bit file itself), and `tps` the tok/s it wrote the IQ4_NL-experts file's own
 // reply at, each file following that reply with the 4-bit word's settings (results/quants.md, "The CPU's experts of
 // several inputs, and an AVX2 path", the latest such table). A file's `ram` is its word's RAM in chat.sh where it is not its kind's. Each mode is a word of
 // chat.sh's. A file with a packing under 4 bits has layers whose experts differ in size: it names the bytes one takes
@@ -172,12 +172,12 @@ export const MODELS = [
             // The revision of its download (2026-12-04), 81a0b3d8 as recorded then, whole as the hub's API resolves it.
             { id: "Qwen4-35B-A3B-Uncensored-Q8_0", folder: "Qwen4-35B-A3B-Uncensored-GGUF", repo: "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF", revision: "81a0b3d826fcfb27cdc3a04ee91df94218a451d7", kind: "q35-8bit", quant: "experts Q8_0, the mixers BF16 (loaded as Q8_0), the n-gram table in the same file",
                 shards: [{ name: "Qwen4-35B-A3B-Uncensored-Q8_0.gguf", size: 59402710592, sha256: "5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f" }],
-                modes: [EXACT("qwen4-35b-unc-q8")], fit: { experts: N35, slot: 3342336, vram: 2680 } },
+                modes: [EXACT("qwen4-35b-unc-q8")], fit: { experts: N35, slot: 3342336, vram: 2680, kl: 0 } },
             { id: "Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL", folder: "Qwen4-35B-A3B-Uncensored-GGUF", kind: "q35-4bit", quant: "experts IQ4_NL, the rest Q8_0",
                 made: "made on this PC from the 8-bit download", from: "Qwen4-35B-A3B-Uncensored-Q8_0", recipe: "uncensored-iq4nl",
                 how: "Not downloaded: Keyhole makes it from Qwen4-35B-A3B-Uncensored-Q8_0 above, in about a minute and a half.",
                 shards: [{ name: "Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL.gguf", size: 42971934272, sha256: "2272e6c6eff61aaab005379e8b380002aa876e73b1a5b20cb8548f32aebbb602" }],
-                modes: [EXACT("qwen4-35b-unc")], fit: { experts: N35, slot: 1769472, vram: 5207 } },
+                modes: [EXACT("qwen4-35b-unc")], fit: { experts: N35, slot: 1769472, vram: 5207, kl: 0.00937 } },
         ],
     },
     {
@@ -190,27 +190,31 @@ export const MODELS = [
             // n-gram table, is the stock file's of the same quant byte for byte: one of the two is a hard link to the other
             // (download.mjs). In the stock card's order, without the IQ4_NL-experts file made on this PC; the 8-bit file in
             // exact mode alone, as the uncensored copy's is.
+            // A file's `kld` is its publisher's own distance, where the records here have none for the fine-tune: the mean KL
+            // from the BF16 parent on the model's card at this revision (llama-perplexity --kl-divergence, WikiText-2 test,
+            // 100 chunks of 512). It is another yardstick than `kl`, which counts from the 8-bit file on a code reply: the
+            // Models screen shows it under its own name, and the page's tags do not read it (app/fit.mjs).
             { id: "Swift-Qwen4-35B-A3B-IQ4_XS", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts IQ4_XS and Q4_K, the rest Q8_0, Q6_K and Q5_K",
                 shards: sw("IQ4_XS", [20516282336, 11520258240], ["5789d454f5edafd01ad383212d223d30ed7c6859c1525f98f8c251adb45bb2b3", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
-                modes: [EXACT("qwen4-35b-swift")], fit: { experts: N35, slot: 1703936, vram: 6159 } },
+                modes: [EXACT("qwen4-35b-swift")], fit: { experts: N35, slot: 1703936, vram: 6159, kld: 0.066827 } },
             { id: "Swift-Qwen4-35B-A3B-Q8_0", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-8bit", quant: "every matrix Q8_0",
                 shards: sw("Q8_0", [38232743904, 21760487616], ["657e8f1d7e59073bb6edef638c4e0e0faf53c667aba64ffe1b3c1303037a6e30", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
-                modes: [EXACT("qwen4-35b-swift-exact")], fit: { experts: N35, slot: 3342336, vram: 2680 } },
+                modes: [EXACT("qwen4-35b-swift-exact")], fit: { experts: N35, slot: 3342336, vram: 2680, kld: 0.026738 } },
             { id: "Swift-Qwen4-35B-A3B-Q5_K_M", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts Q5_K and Q6_K, the rest Q8_0 and Q6_K",
                 shards: sw("Q5_K_M", [27017822688, 15360344256], ["63ea07fc18077a07c8fc7d778da0fbf7116a24659e9d4ef4b292134d707ce88d", "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e"]),
-                modes: [EXACT("qwen4-35b-swift-q5km")], fit: { experts: N35, slot: 2301952, vram: 4452 } },
+                modes: [EXACT("qwen4-35b-swift-q5km")], fit: { experts: N35, slot: 2301952, vram: 4452, kld: 0.034657 } },
             { id: "Swift-Qwen4-35B-A3B-Q4_K_M", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", quant: "experts IQ4_XS, Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
                 shards: sw("Q4_K_M", [23664328672, 11520258240], ["0ff258f1acaa79f95d713c1e2b9fdb20bbe8d149ec5928cb4d30a5882916961a", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
-                modes: [EXACT("qwen4-35b-swift-q4km")], fit: { experts: N35, slot: 2301952, vram: 4372 } },
+                modes: [EXACT("qwen4-35b-swift-q4km")], fit: { experts: N35, slot: 2301952, vram: 4372, kld: 0.048831 } },
             { id: "Swift-Qwen4-35B-A3B-Q4_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 16, quant: "experts Q4_K, Q5_K and Q6_K by layer, the rest Q8_0",
                 shards: sw("Q4_K_XL", [24719106016, 11520258240], ["c0b1a1570b8bb9bc44d91f6b7782e509ca9dedd73da0858c1530a78b507df712", "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"]),
-                modes: [EXACT("qwen4-35b-swift-q4kxl")], fit: { experts: N35, slot: 2314240, vram: 4411 } },
+                modes: [EXACT("qwen4-35b-swift-q4kxl")], fit: { experts: N35, slot: 2314240, vram: 4411, kld: 0.045778 } },
             { id: "Swift-Qwen4-35B-A3B-Q5_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 17, quant: "experts Q5_K and Q6_K by layer, the rest Q8_0",
                 shards: sw("Q5_K_XL", [27838636512, 15360344256], ["11ca43e5dde00db9f9249f20ccf2215b2781161c6487a26d7352c0f9c01bd1f4", "936673997e4764f046df6db5b59875c26b2b7cd0dfeb4e369458b02bb9c2f25e"]),
-                modes: [EXACT("qwen4-35b-swift-q5kxl")], fit: { experts: N35, slot: 2592768, vram: 3885 } },
+                modes: [EXACT("qwen4-35b-swift-q5kxl")], fit: { experts: N35, slot: 2592768, vram: 3885, kld: 0.033635 } },
             { id: "Swift-Qwen4-35B-A3B-Q6_K_XL", folder: "Swift-Qwen4-35B-A3B-GGUF", ...SWIFT, kind: "q35-4bit", ram: 17, quant: "experts Q6_K, the rest Q8_0",
                 shards: sw("Q6_K_XL", [30450999264, 21760487616], ["f9b59c41bfce41578a0b5b2fcce34d2f6cd4969afc10caabd5c78e6d92c21a30", "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"]),
-                modes: [EXACT("qwen4-35b-swift-q6kxl")], fit: { experts: N35, slot: 2592768, vram: 3885 } },
+                modes: [EXACT("qwen4-35b-swift-q6kxl")], fit: { experts: N35, slot: 2592768, vram: 3885, kld: 0.029099 } },
         ],
     },
     {
@@ -228,13 +232,13 @@ export const MODELS = [
                 shards: [{ name: "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf", size: 10945568, sha256: "fff211678a8e954f8872998f549728653e3e4a285af2cee9c1d2e4017cc488f7" },
                     { name: "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf", size: 102037963584, sha256: "cda8655e452be8307cc4035a6aabe9c6e000ad0be5d6a9281f79d7573cd41a96" }],
                 modes: [NEVER("qwen"), EXACT("qwen-exact")],
-                fit: { experts: NFLASH, slot: 2777088, vram: 3400, drive: true } },
+                fit: { experts: NFLASH, slot: 2777088, vram: 3400, drive: true, kl: 0.0323 } },
             { id: "Qwen3.8-Flash-Next-Q8_0", folder: "Qwen3.8-Flash-Next-GGUF", repo: "ggml-org/Qwen3.8-Flash-Next-GGUF", revision: "a3e717e66206086bffa2be26abbbf22e84e93f36", kind: "flash-q8", more: true,
                 quant: "every matrix Q8_0",
                 shards: [{ name: "Qwen3.8-Flash-Next-Q8_0-00001-of-00002.gguf", size: 10945568, sha256: "f4ad75b0b71b50c63359a3f3a36b4886e74a8ed464eb7d1f6c5680c742825f2e" },
                     { name: "Qwen3.8-Flash-Next-Q8_0-00002-of-00002.gguf", size: 162613871424, sha256: "f83d260b401e8ae5e64bd1ed5b9ec5017521e0804364bac844dbeae244fc8c64" }],
                 modes: [EXACT("qwen-q8")],
-                fit: { experts: NFLASH, slot: 5235602, vram: 1800, drive: true } },
+                fit: { experts: NFLASH, slot: 5235602, vram: 1800, drive: true, kl: 0 } },
         ],
     },
 ];

@@ -7,8 +7,11 @@ speeds are single runs of each file; no control was run. The last two sections' 
 for like (every file writing the same tokens) and supersede the comparison of "Speeds"; the last
 section's, of a later sitting, supersede the one before it. The section "Ten low-bit packings against
 ggml's own decoders" (2026-12-20) is the lab's alone: its decoders of the two- and three-bit files'
-packings, checked against ggml's C code, with no engine run. The last section, "The files with packings under 4
-bits" (2026-12-20), is the engine on eleven such files: three more of unsloth's and ISTA-DASLab's GSQ-RCO builds.
+packings, checked against ggml's C code, with no engine run. The section "The files with packings under 4
+bits" (2026-12-20) is the engine on eleven such files: three more of unsloth's and ISTA-DASLab's GSQ-RCO builds. The
+last, "Two more distances from the 8-bit file, and the loads against the catalog" (2026-12-21), measures the
+uncensored copy and Flash-Next against their own 8-bit files, and each start's load against the count of experts in
+VRAM that the app's catalog reckons from.
 [docs/quants.md](../docs/quants.md) says what the files hold and how the engine reads them.
 
 Variables as in [README.md](README.md), and:
@@ -1338,8 +1341,73 @@ a pass on a GSQ-RCO build (its 10 attention layers and 30 linear ones), most of 
 MB more of VRAM than in Q8_0 (54 MB for 28.7). On the IQ builds and UD-IQ2_XXS the K-quant tensors take less than in
 Q8_0 (IQ3_S: 112 experts more in VRAM), and their products take longer a byte in a step than Q8_0's; the shared
 expert in Q5_K runs two kernels where Q8_0's runs one. The reads are the same within the spread of two runs, but
-UD-Q2_K_XL's, 1.4% slower. Not tried: one kernel for a projection's two packings; `engine tune`'s shapes for the
-new products (none was searched: they take the whole projection's or the defaults).
+UD-Q2_K_XL's, 1.4% slower. One kernel for a projection's two packings is the next section. Not tried: `engine tune`'s
+shapes for the new products (none was searched: they take the whole projection's or the defaults).
+
+### A projection in two packings as one kernel
+
+A projection whose parts a file holds in two packings was two kernels, so two dispatches of every step and of every
+short run, and wgpu puts a barrier between two dispatches that write one buffer, here the projection's row: the card
+ends the first before it starts the second. Those are the 40 dispatches more a pass of the section above. Some of
+unsloth's files have had them since they ran: UD-IQ4_XS holds attn_qkv_gate in Q5_K and UD-Q5_K_M in Q6_K, each
+beside a Q8_0 ssm_beta_alpha, two products in each of the 30 linear layers (UD-Q4_K_M and UD-Q3_K_XL hold both in
+Q8_0, one product).
+
+`k::joined` (`qwen4_kernels/joined.rs`) makes one kernel of the two parts' kernels, for a step and for each length of
+short run (up to 8 positions): the first kernel's source as it is, the second's with the names it declares renamed and
+its matrix at a fifth binding, and an entry point that gives the grid's first layers of z to the first kernel's code
+and the rest to the second's, each workgroup at the place it has in a dispatch of its own. Each part's rows are
+computed by the code that computed them, in the shape chosen for the part, so the bits are the same. Two kernels join
+where their workgroups have the same number of threads; a length of run whose two do not join keeps its two kernels.
+A batch's pieces (a prompt's read) keep the two kernels, whose dispatches are few and large there. The load says what
+it joined ("a projection in two packings as one kernel for a step and a short run: the attention's for 6 of 6 lengths
+of run; the linear attention's for 6 of 6 lengths of run", a count for each pair of packings its layers hold), and
+`KEYHOLE_JOINED=0` gives each part its kernel, as before.
+
+The gate's command, a step and `--batch` 2, 4, 5, 6 and 8 (UD-IQ4_XS and GSQ-RCO Q3_K also 46), each the file's hash:
+UD-IQ4_XS `ccedd55e2892fec9` (its linear layers' projection joined at 6 of 6 lengths), UD-Q5_K_M `bca5f6ec7b18dfa3`
+(5 of 6), GSQ-RCO Q3_K `4adf4dfd6a50d748` (the attention's and the linear attention's, 6 of 6 each), UD-IQ2_XXS
+`acb35a8928417615` (6 of 6 each), GSQ-RCO IQ3_S `45d7fa331a63d7af` (its layers hold the parts in four pairs of
+packings a projection: 6 of 6 for each but one of the linear attention's, 5). The other files a step each, their
+hashes of the tables above: UD-Q2_K_XL and GSQ-RCO Q4_K_S, Q3_K_XL, Q3_K_XXS, IQ3_XXS, Q2_K_XL and IQ2_S (6 of 6 for
+every pair of packings), and the files with nothing to join, UD-Q4_K_M, UD-Q4_K_XL, UD-Q5_K_XL, UD-Q3_K_XL, the 8-bit
+file and the IQ4_NL-experts file. `cargo test`: 323 and 13 passed.
+
+Written, with the head: the app's Measure's writing run (`app/bench.mjs`: the code prompt's reply of 3,000 tokens, the
+most likely token, the file as the app starts it at a context of 32,768), the build before, this one twice, the one
+before. The bits are the same, so both builds write the same reply:
+
+| file | written, tok/s: before | now | ms a pass: before; now | tokens a pass |
+|---|---|---|---|---|
+| UD-IQ4_XS | 264.29, 264.26 | 267.43, 267.66 (+1.2%) | 15.97; 15.77 | 4.22 |
+| GSQ-RCO Q3_K | 349.79, 350.57 | 355.84, 356.05 (+1.6%) | 16.41; 16.15 | 5.75 |
+
+**Measure's writing does not compare two builds whose bits differ**, as it does not compare two files: each writes
+its own reply, and the head's drafts stay more in one text than in another. GSQ-RCO Q3_K with its fixed weights in
+Q8_0 (`KEYHOLE_FIT_Q8=1`) wrote Measure's reply at 394.18 and 392.64 tok/s, 6.56 tokens a pass, and with them in their
+packings at 354.40 and 353.82, 5.75 tokens a pass (both before the joined kernels): 10% apart. Each build was then made
+to write the other's reply (`--save` and `--follow`, which keep every token's logits and are slower for it): the Q8_0
+build's reply went at 344.03 tok/s from the Q8_0 build and 339.24 from the other (6.56 and 6.61 tokens a pass), the
+other build's reply at 321.21 and 314.47 (5.78 and 5.75). On the same text the fixed weights in their packings cost
+1.4 and 2.1%, about what the joined kernels give back; the rest of the 10% is the reply each build writes.
+
+Drawn as the app's chat draws (`--temperature 1 --top-p 0.95 --top-k 20 --seed S` on the same command, seeds 1, 2 and
+3, each seed on both builds), the replies went the other way twice:
+
+| seed | fixed weights in Q8_0: tok/s; tokens a pass | in their packings: tok/s; tokens a pass |
+|---|---|---|
+| 1 | 262.33; 3.52 | 293.85; 4.20 |
+| 2 | 226.06; 2.80 | 328.86; 4.85 |
+| 3 | 257.33; 3.36 | 239.51; 3.19 |
+
+Of the four replies, the most likely tokens' and three drawn, each build drafted two better: the head does not draft
+worse with the weights in their packings. The text alone moved GSQ-RCO Q3_K's writing from 226 to 394 tok/s on one
+prompt, so Measure's writing tells two builds apart only where their bits are the same.
+
+Not checked: another card than the RX 7900 GRE (the joined kernel calls each part's code as a function, and a
+compiler that gave a function other bits than an entry point would show at the gate); Linux; which lengths of run do
+not join and why (one of UD-Q5_K_M's, one of GSQ-RCO IQ3_S's); the other files at the short runs' lengths; the reads,
+which keep their kernels.
 
 ### How far from the 8-bit file, and how fast, like for like
 
@@ -1533,3 +1601,159 @@ of RAM there.
 - GSQ-RCO's n-gram table in BF16, and the drafting block inside the GSQ-RCO files.
 - The 1-bit files of unsloth (UD-IQ1_S, UD-IQ1_M): their packings are among the ten, and the files were not
   downloaded.
+
+## Two more distances from the 8-bit file, and the loads against the catalog (2026-12-21)
+
+The engine of release 0.1.22, one job at a time on the PC of `rig.json`, one run of each command unless a second is
+named. Besides the variables above:
+
+```
+E=$C/release/target/release/keyhole-engine.exe                        # the engine of release 0.1.22
+UNC=$MAIN/models/Qwen4-35B-A3B-Uncensored-GGUF                         # the uncensored copy's two files (results/qwen4-35b.md)
+# MQ8 and MFLASH: Flash-Next's 8-bit and IQ4_NL files, MQ4 and MQ4E Qwen4-35B-A3B's, as README.md defines them
+```
+
+### The uncensored copy and Flash-Next, each against its own 8-bit file
+
+As in "How far from the 8-bit file" above: the 8-bit file's exact run of 250 tokens after the code prompt and after the
+prose prompt kept, the most likely token, no head, and the file with 4-bit experts following it. The engine prints, for
+the 249 positions after the first, how many have the same most likely token in both files, and the mean of KL(8-bit
+file ‖ 4-bit file):
+
+```
+KEYHOLE_TUNED=0 $E run $UNC/Qwen4-35B-A3B-Uncensored-Q8_0.gguf $C4/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 24 --save KEPT-CODE
+KEYHOLE_TUNED=0 $E run $UNC/Qwen4-35B-A3B-Uncensored-Q8_0-experts-IQ4_NL.gguf $C4/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 16 --follow KEPT-CODE
+# the stock pair the same way, $MQ4 and $MQ4E, in the same sitting
+
+KEYHOLE_MMA=0 KEYHOLE_SPARE_GB=0.6 $E run $MQ8 $WARMQ $F/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 24 --save KEPT-CODE
+KEYHOLE_MMA=0 KEYHOLE_SPARE_GB=0.6 $E run $MFLASH $WARMQ $F/qwen-code-prompt.bin --tokens 250 --ctx 32768 --ram-gb 24 --follow KEPT-CODE
+# each again with $F/qwen-ref-prose-tokens.bin for prose
+```
+
+Flash-Next's runs have the variables and flags of the words `qwen-q8` and `qwen-exact` (`chat.sh`): exact, 24 GB of
+RAM, a long piece's products off the card's matrix units. `qwen-exact` drafts with the head, which does not change
+exact mode's text; these runs did without it, as every distance on this page did.
+
+| files | code: the same most likely token of 249, KL | prose |
+|---|---|---|
+| Qwen4-35B-A3B-Uncensored: the IQ4_NL-experts file from its 8-bit file | 244 (98.0%), 9.37e-3 | 239 (96.0%), 2.31e-2 |
+| Qwen4-35B-A3B: the IQ4_NL-experts file from the 8-bit file, the same sitting | 240 (96.4%), 1.67e-2 | 243 (97.6%), 3.86e-2 |
+| Qwen3.8-Flash-Next: the IQ4_NL file from the Q8_0 file | 242 (97.2%), 3.23e-2 | 232 (93.2%), 2.54e-2 |
+
+- The stock pair's prose figure is this page's to the digit. Its code figure is the one of that file's own record
+  (`results/qwen4-35b.md`: 241 of 249, 1.68e-2), not the 1.37e-2 of the table above, whose kept 8-bit run was another
+  day's (that table says so); the catalog's `kl` for the IQ4_NL-experts file is the table's 1.37e-2.
+- The uncensored 8-bit file following its own kept code run: 249 of 249, KL 3.29e-13. Its load held 3,349 experts in
+  VRAM for the kept run's 3,359, and a long piece's sums follow what RAM holds, hence not 0: the kept runs are what this
+  build computes.
+- The uncensored pair is nearer than the stock pair on both texts: 44% less KL on code, 40% less on prose. Each pair
+  follows its own 8-bit file's reply, so the two rows differ in their replies as well as in their files. The uncensored
+  file's expert gate and up matrices are the stock file's IQ4_NL bytes; its down matrices differ in 26 layers
+  (`results/qwen4-35b.md`, "An uncensored copy in the 4-bit-experts layout").
+- `results/qwen-q8.md` measured Flash-Next the other way: the 8-bit file following the IQ4_NL file's kept replies, 234
+  of 249 (94.0%) and KL(4-bit ‖ 8-bit) 8.04e-2 on code, 226 (90.8%) and 3.74e-2 on prose. Those are other replies and
+  the KL the other way round, so the numbers do not compare one for one.
+- Flash-Next's 8-bit file wrote the kept replies at 10.40 tok/s (code) and 8.99 (prose), 11.1% and 13.1% of the
+  written picks read from the drive; each run took 71 and 56 s, its load included. The IQ4_NL file followed them at 29.90
+  and 30.00 tok/s.
+
+### The loads against the catalog's counts
+
+`app/models/catalog.mjs` gives each file `fit.vram`, the experts the records' loads held in VRAM on a 16 GB card at a
+context of 32,768, and `app/fit.mjs` reckons a PC's RAM default, the experts left to the drive, and whether a file fits,
+from it. Each start word of the catalog whose file is on this PC (the six Swift files other than IQ4_XS are not) was
+started as the app's Measure starts its first run, writing 1 token for its 3,000: `plan` of `app/engine/modes.mjs` for
+the word, `ramVars` of `app/fit.mjs` for this PC, a context of 32,768, the code prompt (`app/bench.mjs`, `runArgs`).
+Just before each, the VRAM other programs held, read as Measure reads it (`othersNow`). The load line gives the count
+and the VRAM used of the driver's budget:
+
+| file | word | `fit.vram` | the load | difference | VRAM used of the budget, GB | other programs, GB | RAM asked, GB |
+|---|---|---|---|---|---|---|---|
+| UD-IQ4_XS | `qwen4-35b-iq4xs` | 6,159 | 6,359 | +3.2% | 14.90 of 15.52 | 1.11 | 10 |
+| UD-Q3_K_XL | `qwen4-35b-q3kxl` | 6,422 | 6,607 | +2.9% | 14.84 of 15.53 | 1.08 | 10 |
+| UD-Q5_K_M | `qwen4-35b-q5km` | 4,452 | 4,590 | +3.1% | 14.92 of 15.52 | 1.31 | 16 |
+| UD-Q4_K_M | `qwen4-35b-q4km` | 4,372 | 5,209 | +19.1% | 14.80 of 15.51 | 1.13 | 16 |
+| Q8_0-experts-IQ4_NL | `qwen4-35b-q4` | 5,400 | 5,779 | +7.0% | 14.72 of 15.52 | 1.22 | 11 |
+| UD-Q4_K_XL | `qwen4-35b-q4kxl` | 4,411 | 5,020 | +13.8% | 14.87 of 15.52 | 1.12 | 16 |
+| UD-Q5_K_XL | `qwen4-35b-q5kxl` | 3,885 | 4,387 | +12.9% | 14.92 of 15.52 | 1.10 | 19 |
+| UD-Q6_K_XL | `qwen4-35b-q6kxl` | 3,885 | 4,020 | +3.5% | 14.92 of 15.44 | 1.03 | 19 |
+| UD-Q2_K_XL | `qwen4-35b-q2kxl` | 8,046 | 8,351 | +3.8% | 14.91 of 15.49 | 1.18 | 8 |
+| UD-IQ2_XXS | `qwen4-35b-iq2xxs` | 10,240 | 10,240 | 0 (all) | 14.45 of 15.55 | 1.27 | 8 |
+| GSQ-RCO Q3_K | `qwen4-35b-gsq-q3k` | 8,187 | 8,477 | +3.5% | 14.95 of 15.55 | 1.06 | 8 |
+| GSQ-RCO Q3_K_XL | `qwen4-35b-gsq-q3kxl` | 6,976 | 7,240 | +3.8% | 14.93 of 15.55 | 1.08 | 9 |
+| GSQ-RCO Q4_K_S | `qwen4-35b-gsq-q4ks` | 6,095 | 6,284 | +3.1% | 14.88 of 15.42 | 1.18 | 10 |
+| GSQ-RCO Q3_K_XXS | `qwen4-35b-gsq-q3kxxs` | 9,845 | 10,091 | +2.5% | 14.83 of 15.63 | 1.26 | 8 |
+| GSQ-RCO IQ3_XXS | `qwen4-35b-gsq-iq3xxs` | 8,815 | 9,321 | +5.7% | 15.02 of 15.63 | 0.54 | 8 |
+| GSQ-RCO IQ3_S | `qwen4-35b-gsq-iq3s` | 8,097 | 8,551 | +5.6% | 15.01 of 15.63 | 0.54 | 8 |
+| GSQ-RCO Q2_K_XL | `qwen4-35b-gsq-q2kxl` | 9,584 | 10,155 | +6.0% | 15.03 of 15.63 | 0.54 | 8 |
+| GSQ-RCO IQ2_S | `qwen4-35b-gsq-iq2s` | 10,240 | 10,240 | 0 (all) | 15.02 of 15.63 | 0.54 | 8 |
+| Q8_0 | `qwen4-35b-exact` | 2,680 | 2,887 | +7.7% | 15.03 of 15.63 | 0.54 | 21 |
+| Q8_0 | `qwen4-35b` (never waiting) | 2,680 | 2,964 | +10.6% | 15.02 of 15.63 | 0.54 | 21 |
+| Uncensored Q8_0 | `qwen4-35b-unc-q8` | 2,680 | 2,848 | +6.3% | 14.98 of 15.52 | 0.55 | 21 |
+| Uncensored Q8_0-experts-IQ4_NL | `qwen4-35b-unc` | 5,207 | 5,820 | +11.8% | 14.79 of 15.55 | 0.79 | 12 |
+| Swift IQ4_XS | `qwen4-35b-swift` | 6,159 | 6,344 | +3.0% | 14.87 of 15.54 | 0.76 | 10 |
+| Flash-Next IQ4_NL | `qwen` (never waiting) | 3,400 | 2,390 | −29.7% | 14.98 of 15.57 | 0.76 | 21 |
+| Flash-Next IQ4_NL | `qwen-exact` | 3,400 | 2,201 | −35.3% | 14.93 of 15.57 | 0.83 | 21 |
+| Flash-Next Q8_0 | `qwen-q8` | 1,800 | 1,649 | −8.4% | 14.92 of 15.56 | 0.79 | 21 |
+
+Four of them loaded again a quarter of an hour later, other programs holding 0.67 to 0.82 GB: UD-IQ4_XS 6,397,
+UD-Q4_K_M 5,298, UD-Q5_K_M 4,562, GSQ-RCO IQ3_S 8,409, within 1.7% of the first loads, the budget 15.53 to 15.59 GB.
+
+Every file of Qwen4-35B-A3B whose experts do not all fit held more than the catalog says: 2.5% to 19.1% more, the most
+on UD-Q4_K_M, UD-Q4_K_XL and UD-Q5_K_XL. Why was not looked into. Flash-Next's files held fewer: its two words with
+the head 30% and 35% fewer, where this section's distance runs, without the head, held 3,198 and 3,519 experts of the
+IQ4_NL file (batches of up to 1,354 and of up to 46), near the catalog's 3,400; the Q8_0 file, whose word has no head,
+8% fewer: its loads for the code prompt held 1,649 here and 1,657 in the distance run, its load for the prose prompt
+1,806, near the catalog's 1,800.
+
+Then `fit(file, pc, ctx)` of `app/fit.mjs`, each file's object copied with the load's count as `fit.vram` (the catalog
+not changed), against the same with the catalog's count: on this PC as `app/pc.mjs` reads it (33.91 GB of RAM, a card
+of 17.16 GB), and on made-up PCs `{ ram, gpu: { bytes } }` of 16 GiB of RAM and an 8 GiB card, 24/8, 32/12, 32/16 and
+64/24; at each PC's own context (Qwen4-35B-A3B's: 49,152 on the 8 GiB cards, 131,072 on the others), at 32,768 and
+at 262,144.
+
+`fits` changes for no file, on no PC, at none of the three contexts. The RAM default or the experts left to the drive
+change in 178 of the 468 cases, by 1 to 3 GB but for one of 4 (below); 1 GB less in most. At each PC's own context
+(blank: no change; GB):
+
+| file (word) | this PC | 16/8 | 24/8 | 32/12 | 32/16 | 64/24 |
+|---|---|---|---|---|---|---|
+| UD-IQ4_XS | RAM 14 to 13 | | | | RAM 14 to 13 | |
+| UD-Q5_K_M | | | | | | RAM 12 to 11 |
+| UD-Q4_K_M | RAM 20 to 18 | drive 14 to 12 | drive 8 to 6 | drive 2 to 1 | RAM 20 to 18 | RAM 12 to 10 |
+| Q8_0-experts-IQ4_NL | | | | RAM 20 to 19 | | |
+| UD-Q4_K_XL | RAM 20 to 19 | drive 14 to 13 | drive 8 to 7 | drive 2 to 1 | RAM 20 to 19 | RAM 12 to 10 |
+| UD-Q5_K_XL | | drive 17 to 16 | drive 11 to 10 | drive 5 to 4 | | RAM 15 to 13 |
+| UD-Q6_K_XL | | | | | | RAM 15 to 14 |
+| UD-Q2_K_XL | | | RAM 16 to 15 | RAM 15 to 14 | | |
+| GSQ-RCO Q3_K | RAM 14 to 13 | | | | RAM 14 to 13 | |
+| GSQ-RCO Q4_K_S | RAM 15 to 14 | | | | RAM 15 to 14 | |
+| GSQ-RCO IQ3_XXS | RAM 10 to 9 | | | | RAM 10 to 9 | |
+| GSQ-RCO IQ3_S | RAM 10 to 9 | | | RAM 15 to 14 | RAM 10 to 9 | |
+| GSQ-RCO Q2_K_XL | RAM 9 to 8 | | | | RAM 9 to 8 | |
+| Q8_0 (both words), Uncensored Q8_0 | drive 10 to 9 | | | | drive 10 to 9 | RAM 24 to 23 |
+| Uncensored Q8_0-experts-IQ4_NL | RAM 16 to 15 | | | RAM 20 to 19 | RAM 16 to 15 | |
+| Swift IQ4_XS | | | | | RAM 14 to 13 | |
+| Flash-Next IQ4_NL (both words) | drive 45 to 47 | | | | drive 45 to 47 | drive 2 to 5 |
+| Flash-Next Q8_0 | drive 105 to 106 | | | | drive 105 to 106 | drive 62 to 63 |
+
+UD-Q3_K_XL, UD-IQ2_XXS, GSQ-RCO Q3_K_XL, Q3_K_XXS and IQ2_S change nothing there. At 32,768 and 262,144 the changes are
+of the same kind and size, with one the other way: GSQ-RCO Q3_K_XXS on 24/8 at 32,768, RAM 12 to 16 GB. With more of
+its experts in VRAM, whole slots of RAM hold the rest within that PC's room, so the reckoning no longer keeps each
+expert at its own size (`KEYHOLE_RAM_ROOMS`) and asks for whole slots, which take more. With the counts of the second
+loads the changes are the same but for a few cells at a whole GB's edge: UD-Q4_K_M leaves 1 GB less to the drive on
+16/8 and 24/8 at 32,768 and 262,144 than with its first load's count; GSQ-RCO IQ3_S's RAM change on this PC and on
+32/16 at their own context, and its drive's on 16/8 at 32,768, are gone; UD-IQ4_XS's drive on 16/8 at 32,768 goes
+from 7 to 6.
+
+### Not checked
+
+- The distances once only, on two texts, with the most likely token; the uncensored pair against the stock pair on
+  the same reply; Flash-Next's head with `--follow`; answers to tasks.
+- The loads at contexts other than 32,768, with settings other than the app's defaults, on another card, and through
+  the app's own Measure (its plan and flags were run from a terminal here).
+- Why the loads hold more experts than the catalog's counts, and whether the catalog should take them.
+
+### What did not work
+
+Nothing failed: every `--save` and `--follow` ran to its end and every load to its first token.

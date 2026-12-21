@@ -4,7 +4,7 @@
 //
 //   node app/tests/preview.mjs DIR [--native app/native/target/release/Keyhole.exe]
 //                                          the pictures go to DIR: each screen (engine-start, chat, engine,
-//                                          restart-choices, models, settings, settings-filter: its filter in use) in both
+//                                          restart-choices, models, models-file, settings, settings-filter: its filter in use) in both
 //                                          looks at three sizes, as NAME-LOOK-WIDTH.png:
 //                                          the window's first size (1240 by 860, app/host/window.mjs), a narrow window
 //                                          (760 by 860, where the left bar folds away) and the narrowest the page is made
@@ -225,6 +225,12 @@ try {
     await go("Models");
     await page.until(`document.querySelectorAll(".check").length > 5`, "the look at this PC");
     await every("models");
+    // The Models screen with the right bar folded away, where the panel stands beside the table, a file not here shown.
+    await page.run(`document.querySelector(".top .side-toggle").click()`);
+    await page.run(`document.querySelector("[data-name='file-Qwen4-35B-A3B-Q8_0']").click()`);
+    await page.until(`document.querySelector("[data-panel='Qwen4-35B-A3B-Q8_0']")`, "the panel of a file");
+    await every("models-file");
+    await page.run(`document.querySelector(".top .side-toggle").click()`);
     // The Settings screen, and its filter finding the settings that name the VRAM.
     const find = words => page.run(`(() => { const f = document.querySelector("[data-name=settings-filter]"); f.value = ${JSON.stringify(words)}; f.dispatchEvent(new Event("input")); })()`);
     await go("Settings");

@@ -832,6 +832,61 @@ struct Product {
     shapes: [Option<(usize, [u32; 3])>; 5],
 }
 
+impl Product {
+    /// Its kernels for a step and the short runs, as open.rs `prod_one` gives them to a job: for runs of up to 1, 2, 4, 6
+    /// and SHORT positions, each with its grid (x: the positions a workgroup takes).
+    fn short_runs(&self) -> [(usize, usize, [u32; 3]); 5] {
+        let z = self.lines.div_ceil(256) as u32;
+        let (six, eight) = if self.rows < 100_000 { ((self.pair, 2), (self.quad, 4)) } else { ((self.short, k::TB), (self.short, k::TB)) };
+        let built = [(1, self.step, 1), (2, self.pair, 2), (4, self.quad, 4), (6, six.0, six.1), (SHORT, eight.0, eight.1)];
+        std::array::from_fn(|i| {
+            let (most, kernel, t) = built[i];
+            let (kernel, grid) = self.shapes[i].unwrap_or((kernel, [t as u32, 256, z]));
+            (most, kernel, grid)
+        })
+    }
+}
+
+/// A constant's name for the second kernel of a joined one: with k::SECOND behind it.
+fn second_name(name: &'static str) -> &'static str {
+    match name {
+        "ROWS" => "ROWS_2",
+        "BLOCKS" => "BLOCKS_2",
+        "PERIOD" => "PERIOD_2",
+        other => Box::leak(format!("{other}{}", k::SECOND).into_boxed_str()),
+    }
+}
+
+/// The kernels of a projection's two parts for a step and the short runs (`Product::short_runs`, quants.rs
+/// `KProduct::short_runs`: `a`, then `b`), as one kernel a length of run (k::joined): for runs of up to 1, 2, 4, 5, 6
+/// and SHORT positions, each with its grid; a length whose two kernels do not join has a grid without workgroups, and
+/// the parts keep their own kernels for it (`Job::but`). Runs of 5 and of 6 have one or none, both: a part's job may
+/// serve the two with one kernel. None where no length has one. `texts`: every kernel's source and constants, by its
+/// number. Two kernels of their own are two dispatches with a barrier between them (wgpu's, between two that write
+/// one buffer), which the card ends the first for: on an RX 7900 GRE some 7 us a small product of a step.
+fn joined_runs(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, texts: &std::cell::RefCell<Vec<(String, Vec<(&'static str, f64)>)>>, a: &[(usize, usize, [u32; 3])], b: &[(usize, usize, [u32; 3])]) -> Option<Vec<(usize, usize, [u32; 3])>> {
+    let of = |runs: &[(usize, usize, [u32; 3])], count: usize| runs.iter().find(|r| count <= r.0).map(|r| (r.1, r.2));
+    let mut made: Vec<(usize, Option<(usize, [u32; 3])>)> = vec![];
+    for most in [1, 2, 4, 5, 6, SHORT] {
+        let ((first, grid_a), (second, grid_b)) = (of(a, most)?, of(b, most)?);
+        let sources = {
+            let texts = texts.borrow();
+            texts.get(first).zip(texts.get(second)).map(|(a, b)| (a.clone(), b.clone()))
+        };
+        let joined = sources.and_then(|((source_a, constants_a), (source_b, constants_b))| {
+            let (source, grid) = k::joined(&source_a, &source_b, [grid_a, grid_b])?;
+            let constants = constants_a.into_iter().chain(constants_b.into_iter().map(|(name, value)| (second_name(name), value))).collect();
+            Some((make("joined products", (source, constants)), grid))
+        });
+        made.push((most, joined));
+    }
+    if made[3].1.is_none() != made[4].1.is_none() {
+        (made[3].1, made[4].1) = (None, None);
+    }
+    let any = made.iter().find_map(|m| m.1)?.0;
+    Some(made.into_iter().map(|(most, joined)| joined.map_or((most, any, [1, 0, 0]), |(kernel, grid)| (most, kernel, grid))).collect())
+}
+
 /// The shapes `set` has for a product in `format` ("q8", "q4" or "bf") of `rows` rows by `cols`, by length of run
 /// (`Product::shapes`).
 /// The kernels of a product of `rows` rows by `cols` in `format` in the step's shapes chosen for it, by length of run,

@@ -158,9 +158,8 @@ packings alone; on another maker's card they take the kernels as built, or a tun
 of its own weights, as the six files above: every pick the lab's, a KL of about 1e-9. The fixed weights these files
 hold outside Q8_0 have products in their own packings: a GSQ-RCO build's attn_k, attn_v, ssm_beta_alpha and output
 mixer (BF16), an IQ build's attn_q, attn_output and ssm_out too (K-quants by layer), UD-Q2_K_XL's shared expert
-(Q5_K), UD-IQ2_XXS's attention (Q6_K). Until 2026-12-20 the load computed them in Q8_0 (102 to 365 of 1,840 picks
-apart); the products cost 1 to 2% of the speed written ([results/quants.md](../results/quants.md), "The fixed weights
-in their files' packings"), and `KEYHOLE_FIT_Q8=1` brings the repack back, to compare.
+(Q5_K), UD-IQ2_XXS's attention (Q6_K) ([results/quants.md](../results/quants.md), "The fixed weights in their files'
+packings").
 
 **RAM.** A slot of RAM holds the largest expert of any layer, and these files' layers differ by half their bytes:
 GSQ-RCO Q3_K's 12.8 GB of experts would take 19.5 GB in such slots. A start can ask the engine to keep each expert in
