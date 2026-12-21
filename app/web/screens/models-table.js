@@ -81,5 +81,5 @@ export function table(app, m, ui, on) {
             el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "File"), sorted("size", "Size", "Sort by the size on the drive", "to-right"),
                 sorted("near", theirs ? "From BF16" : "From 8-bit", theirs ? THEIRS : OWN), sorted("ram", "RAM on this PC", RAM), el("th", { scope: "col", class: "to-right" }, "State"))),
             el("tbody", {}, rows.map(row))),
-        !rows.length && el("p", { class: "files-none" }, `No file of this model ${ui.only === "here" ? "is on this PC" : "fits this PC whole"}. All shows every file.`));
+        !rows.length && el("p", { class: "mfiles-none" }, `No file of this model ${ui.only === "here" ? "is on this PC" : "fits this PC whole"}. All shows every file.`));
 }

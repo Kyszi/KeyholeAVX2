@@ -21,9 +21,9 @@ export function picks(app, files, pick) {
     const by = app.fits?.byFile ?? {}, size = e => itemOf(app, e.id)?.size ?? 0;
     const find = id => files.find(e => e.id === id), fastest = find(app.fits?.fastest), nearest = find(app.fits?.nearest);
     const smallest = files.filter(e => by[e.id]?.fits && !e.checking && !e.made).sort((a, b) => size(a) - size(b))[0];
-    const tile = (kind, name, entry, good) => entry && el("button", { type: "button", class: "pick", "data-name": `pick-${name}`, title: `Show ${entry.id}`, onclick: () => pick(entry.id) },
+    const tile = (kind, name, entry, good) => entry && el("button", { type: "button", class: "model-pick", "data-name": `pick-${name}`, title: `Show ${entry.id}`, onclick: () => pick(entry.id) },
         el("span", { class: "pick-kind" + (good ? " good" : "") }, kind), el("span", { class: "pick-name num" }, entry.id),
         el("span", { class: "pick-says" }, [gb(size(entry)), fitWords(by[entry.id]), itemOf(app, entry.id)?.here ? "on this PC" : ""].filter(Boolean).join(" · ")));
-    return [thisPc(app), el("div", { class: "picks" }, tile("Fastest here", "fastest", fastest, true), tile("Nearest the 8-bit file", "nearest", nearest, true),
+    return [thisPc(app), el("div", { class: "model-picks" }, tile("Fastest here", "fastest", fastest, true), tile("Nearest the 8-bit file", "nearest", nearest, true),
         smallest && smallest !== fastest && smallest !== nearest && tile("Smallest that fits", "smallest", smallest, false))];
 }

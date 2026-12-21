@@ -149,10 +149,10 @@
 .models-folder .path { min-width: 0; color: var(--second); font-size: var(--small); overflow-wrap: anywhere; }
 .models-pc { margin-top: -6px; color: var(--muted); font-size: var(--small); }
 .models-pc b { color: var(--second); font-weight: 600; }
-.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
-.pick { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); font: inherit; text-align: left; }
-button.pick { cursor: pointer; }
-button.pick:hover { background: var(--hover); }
+.model-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
+.model-pick { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); font: inherit; text-align: left; }
+button.model-pick { cursor: pointer; }
+button.model-pick:hover { background: var(--hover); }
 .pick-kind { color: var(--faint); font-size: var(--tiny); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .pick-kind.good { color: var(--good); }
 .pick-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -210,14 +210,14 @@ button.pick:hover { background: var(--hover); }
 .file-brief .check-sign { transform: none; }
 .mini-bar { width: 44px; }
 .mini-bar .came { background: var(--accent); }
-.files-none { padding: 14px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--small); }
+.mfiles-none { padding: 14px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--small); }
 .file-panel { flex: 1 1 290px; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
-.panel-head { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.file-panel-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .panel-kind { color: var(--faint); font-size: var(--tiny); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .screen .file-panel h2 { color: var(--text); font: 600 var(--size) var(--mono); letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }
 .panel-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .panel-tags:empty { display: none; }
-.tag.plain { background: var(--chip); color: var(--second); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.tag.made-here { background: var(--chip); color: var(--second); text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .panel-do { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .panel-do .file-state { flex-wrap: wrap; white-space: normal; }
 /* What the file waits for, as the panel's one button to see first. */

@@ -269,7 +269,9 @@ try {
     fake.script.push({ blocks: [{ name: "Bash", input: { command: blank } }] }, { blocks: [{ text: "Then I leave that one too." }] });
     await page.say("Run the blank one");
     await page.until(`document.querySelector(".tool.asking")`, "the question before the blank command");
-    await page.until(`!document.querySelector(".ask-buttons .deny").disabled`, "the half second to pass");
+    // The box is measured a frame after it is drawn (a ResizeObserver, ui/question.js): wait for its mark as well as for
+    // Deny, which comes alive by the clock alone.
+    await page.until(`!document.querySelector(".ask-buttons .deny").disabled && document.querySelector(".ask .exact").classList.contains("over")`, "the half second to pass and the box measured as taller than it shows");
     assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".ask-buttons button")].map(b => b.disabled), document.querySelectorAll(".ask .odd").length, document.querySelector(".ask .odd").textContent,
         document.querySelector(".ask .exact").classList.contains("over")]`), [[true, false, true, true], 1009, "U+00A0", true]);
     await page.click("Show all 12 lines before you answer");

@@ -31,8 +31,8 @@ export function panel(app, m, entry, extra, parts) {
         : gb(item?.size ?? 0));
     const more = (extra && entry.about) || (entry.made && !item?.here && entry.how) || parts.shares;
     return el("aside", { class: "file-panel", "data-panel": entry.id, "aria-label": `${extra ? entry.what : entry.id}: its state and what can be done` },
-        el("div", { class: "panel-head" }, el("span", { class: "panel-kind" }, extra ? `${m.name}, a part of it` : m.name), el("h2", {}, extra ? entry.what : entry.id),
-            !extra && el("div", { class: "panel-tags" }, tagsOf(app.fits, entry.id), entry.made && el("span", { class: "tag plain" }, "made on this PC"))),
+        el("div", { class: "file-panel-head" }, el("span", { class: "panel-kind" }, extra ? `${m.name}, a part of it` : m.name), el("h2", {}, extra ? entry.what : entry.id),
+            !extra && el("div", { class: "panel-tags" }, tagsOf(app.fits, entry.id), entry.made && el("span", { class: "tag made-here" }, "made on this PC"))),
         el("div", { class: "panel-do" }, parts.state, parts.tools),
         parts.words && el("p", { class: "file-said small " + (parts.bad ? "bad-words" : "muted") }, parts.words),
         !extra && fitBlock(entry, app.fits?.byFile?.[entry.id]),

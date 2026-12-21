@@ -521,7 +521,7 @@ try {
     // The model shown is the first with a file here: a row a file, under its name within the model, and its file here in
     // the panel under its whole name, with what can be done to it. The picks are files that fit this PC.
     assert.deepStrictEqual(await page.run(`[document.querySelector("[data-name='family-qwen4-35b']").getAttribute("aria-pressed"), ${SHOWN}, document.querySelector(".file-panel h2").textContent, [...document.querySelectorAll(".file-panel .file-tools .btn")].map(b => b.textContent),
-        [...document.querySelectorAll(".pick .pick-kind")].map(k => k.textContent), document.querySelector(".models-pc").textContent.startsWith("This PC: ")]`),
+        [...document.querySelectorAll(".model-pick .pick-kind")].map(k => k.textContent), document.querySelector(".models-pc").textContent.startsWith("This PC: ")]`),
         ["true", [11, ["UD-IQ4_XS"], []], "Qwen4-35B-A3B-UD-IQ4_XS", ["Check", "Delete"], ["Fastest here", "Nearest the 8-bit file", "Smallest that fits"], true]);
     // In the panel: what an extra gives; for a file made on this PC from another, how it is made, and in its row what it
     // is made from while that is not here; for a file here that shares a part with another file here, which part, with
