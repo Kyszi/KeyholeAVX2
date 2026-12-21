@@ -33,10 +33,14 @@ try {
         ["Qwen4-35B-A3B-UD-IQ4_XS", true, true, "Auto: 48k tokens"]);
     // The Models screen: this PC by its card, the engine's answer; no file of 4 bits or more fits, so the picks are the
     // stock model's files that read the least from the drive, each nearer the 8-bit file than the one before; no tag,
-    // where fewer than two files fit.
+    // where fewer than two files fit. The VRAM other programs hold is the engine's watch on Windows (the scripted engine's:
+    // 0.84 GB); on Linux the app reads it from the driver's mem_info_vram files (amdgpu's), which a PC without such a card
+    // lacks, GitHub's runner among them: there the records' 1.0 GB stands in, and the picks are the same.
     await go("Models");
     await page.until(`document.querySelector(".models-pc") && document.querySelector(".mfiles")`, "the Models screen");
-    assert.match(await page.run(`document.querySelector(".models-pc").textContent`), /^This PC: NVIDIA GeForce RTX 3070 Laptop GPU, 8 GB, [\d.]+ GB of it held by other programs; 16 GB of RAM, 10 GB of it for experts\. Fit is reckoned at a context of 49,152\.$/);
+    const held = "(, [\\d.]+ GB of it held by other programs)" + (process.platform === "linux" ? "?" : "");
+    assert.match(await page.run(`document.querySelector(".models-pc").textContent`),
+        new RegExp(`^This PC: NVIDIA GeForce RTX 3070 Laptop GPU, 8 GB${held}; 16 GB of RAM, 10 GB of it for experts\\. Fit is reckoned at a context of 49,152\\.$`));
     assert.deepStrictEqual(await page.run(`[!!document.querySelector(".picks-note"), [...document.querySelectorAll(".model-pick")].map(p => [p.querySelector(".pick-kind").textContent, p.querySelector(".pick-name").textContent]), document.querySelectorAll(".mfiles .tag.good").length]`),
         [true, [["Fits this PC", "Qwen4-35B-A3B-UD-IQ2_XXS"], ["Nearer the 8-bit file", "Qwen4-35B-A3B-UD-Q2_K_XL"], ["Nearest of the three", "Qwen4-35B-A3B-UD-Q3_K_XL"]], 0]);
     // A check of a file here by its SHA-256 has its line over the tabs, with Stop, and the Models place its mark.
