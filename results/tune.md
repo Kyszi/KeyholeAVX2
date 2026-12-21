@@ -432,6 +432,54 @@ env $ENV KEYHOLE_TUNED=0 $E run $MUX $C4/warm-wiki-1200.bin $C/lead/p100k.bin --
 The two orders' means, 1,870.4 and 1,867.4 tok/s, are 0.2% apart, less than either job's own (0.5% and 0.2%, the
 second run of each job the slower): the same read.
 
+## The Radeon 890M's built-in set (2026-12-21)
+
+The first family whose set is not its maker's. Tunes posted from three of Strix Point's integrated GPUs, every one on
+Linux with RADV, each in the report `keyhole-cli tune --share` writes:
+
+| card, driver | file, release | writing | reading | long pieces | kept | report |
+|---|---|---:|---:|---:|---|---|
+| 890M (PCI device 0x150E), Mesa 26.3.2 | Swift's IQ4_XS, 0.1.21 | +0.3% (0.3) | **+27.9%** (3.0) | +1.0% (0.8) | reading | [#17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7875716054) |
+| the same card | UD-IQ2_XXS, 0.1.22 | **+3.5%** (1.0) | **+28.9%** (0.8) | +0.3% (1.5) | writing, reading | [#17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7915450344) |
+| another 890M (0x150E), Mesa 26.3.2 | UD-IQ2_XXS, 0.1.22 | +1.9% (0.6) | **+25.5%** (2.0) | +3.2% (1.6) | reading | [#27](https://github.com/iTroy0/Keyhole/issues/27) |
+| 880M (its device not in the reports), Mesa 26.2.4 | UD-IQ4_XS, 0.1.21, three runs | −4.1%, −0.6%, −4.8% | +27.0%, **+24.9%**, +27.8% | +1.7%, **+5.9%**, +4.1% | none, reading and long pieces, none | [#17](https://github.com/iTroy0/Keyhole/issues/17#issuecomment-7898922243) |
+
+Gains of the GPU's own time against AMD's set, the noise in brackets; bold where the verdict kept it. Reading gained 25 to
+29% in all six runs, on both kinds of file; writing gained on UD-IQ2_XXS and lost in two of the 880M's runs of
+UD-IQ4_XS, whose proposals were its own search's.
+
+The family's set is AMD's with its own shapes over it, by the file's experts (`radeon_890m` in engine/src/tune.rs), as
+AMD's set itself chooses by them:
+
+- **Experts below 4 bits** (a packing not in `Kq::DENSE`: UD-IQ2_XXS's kind, and the other files under 4 bits): every
+  entry the UD-IQ2_XXS tune of the first card kept, writing's and reading's: a written token's shapes (21 entries:
+  `q8:260x8192@2=1x2a16` ... `class:16x2=4a8`), a read's (`q4k@2048=4x2x16g128,q4k@256=1x2x4/ahead,q6k@4096=8x2x8g128,
+  q6k@2048=8x4x8g128`), the VRAM experts' (`in:iq2xxs=32x2g128,in:iq2xs=32x2`) and the experts by expert's
+  (`gate=8x1x512/w8,down=8x1x512/w8`). The second card's tune of the same file kept reading's alone, with the same experts
+  by expert's shapes and one of the read's (`q4k@2048=4x2x16g128`).
+- **Gate and up in IQ4_XS in every layer** (UD-IQ4_XS's kind): the reading entries of the IQ4_XS tune
+  (`q5k@2048=8x4x8g128/apart/from41,q8@8192=64x4x8/exp,q6k@256=1x2x8/ahead,q8@4096=32x4x8g32` and `down=8x1x512/w8`);
+  none of writing, which gained nothing there.
+- **Other files** (the K-quant files of 4 bits and more): none. A load takes AMD's set and says that a tune may make it
+  faster, and a tune of such a file runs the search's second stage, as for a card of no family.
+
+A tune judged against AMD's set before (each of the runs above) is told that its defaults changed, and runs them until
+`tune --check` judges it again; a tune's search tries the family's shapes as it tries every known family's.
+
+**Checked on this PC's card standing in for an 890M** (the `tune-test` build in its own target folder,
+`KEYHOLE_TEST_CARD=1002:150E KEYHOLE_TUNED=0`): `inspect --json` said `"tune":"built-in"` for UD-IQ4_XS and UD-IQ2_XXS
+and `"tune":"none"` for UD-Q4_K_M. The gate of each, a step at a time and with `--batch 46`, printed its hash with the
+890M's shapes in its load lines: UD-IQ4_XS `ccedd55e2892fec9` (the read's four entries; the experts by expert gate and up
+16x1x512/w8, down 8x1x512/w8), UD-IQ2_XXS `acb35a8928417615` (the experts by expert 8x1x512/w8 both; the VRAM experts
+IQ2_XXS 32x2g128, IQ2_XS 32x2), all 1,840 picks the same in each. `cargo test` (`tune::tests::the_890m_takes_its_tunes_shapes_for_the_files_they_measured`):
+the states and shapes above, a tune of before turned unverified, every family's lists parsed, and the RX 7900 GRE's set
+AMD's as before.
+
+**Not checked**: an 890M itself running this build; the shapes' speed with Windows' driver, or with another Mesa;
+whether the 880M gives 0x150E; the files under 4 bits other than UD-IQ2_XXS, whose step's and read's entries match their
+kernels only where those have the same packing and shape; a session's speed at the clock (the gains above are of the
+GPU's own time, which is not all of a token's).
+
 ## Through keyhole-cli
 
 `keyhole-cli tune` (app/tune/command.mjs) runs the same tune with the file's drafting head, warm-up and switches as a start

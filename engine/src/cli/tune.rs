@@ -158,8 +158,8 @@ fn run(model: &Path, args: &[String], say: &Say) -> io::Result<()> {
         say.event("done", vec![("said", said.into()), ("state", "forgotten".into()), ("exit_code", 0usize.into())]);
         return Ok(());
     }
-    // The defaults a load of this file takes on this card now (tune::Set::of_maker), as the parts find them too.
-    let defaults_now = Set::of_maker(card.vendor, &tune::kinds_of(&g), &limits, card.subgroups > 0).texts();
+    // The defaults a load of this file takes on this card now (tune::Set::of_card), as the parts find them too.
+    let defaults_now = Set::of_card(card.vendor, card.device, &tune::kinds_of(&g), &limits, card.subgroups > 0).texts();
     let steps = if check { 1 } else { 2 };
     let what = if check { "checks this card's tune again" } else { "searches this card's kernel shapes, then judges them in a session" };
     say.event("start", vec![("version", env!("CARGO_PKG_VERSION").into()), ("model", name.as_str().into()), ("card", card_json(&card)), ("mode", if check { "check" } else { "tune" }.into()), ("step", 0usize.into()), ("steps", steps.into()), ("said", format!("{name} ({}, driver {}) {what}", card.name, card.driver).into())]);
@@ -583,23 +583,18 @@ fn search_part(model: &Path, args: &[String]) -> io::Result<()> {
         let [step, read, kq, placed, many] = set.texts();
         keyhole_engine::search::Texts { step, read, kq, placed, many }
     };
-    let defaults = Set::of_maker(card.vendor, &kinds, &limits, subgroups);
-    // The known families' sets as written: the search leaves out each shape this card cannot run, where a load would
-    // leave out a whole set (`Set::of_maker`).
+    let defaults = Set::of_card(card.vendor, card.device, &kinds, &limits, subgroups);
+    // The known families' sets for this file as written (`Family::written`): the search leaves out each shape this card
+    // cannot run, where a load would leave out a whole set (`Set::of_card`).
     let known = tune::FAMILIES
         .iter()
-        .map(|f| keyhole_engine::search::Known {
-            name: f.name.to_string(),
-            texts: keyhole_engine::search::Texts {
-                step: keyhole_engine::step_shapes::of_card(f.vendor).into(),
-                read: keyhole_engine::kquant_reads::of_card(f.vendor, &kinds).unwrap_or_default(),
-                kq: keyhole_engine::kquant_wide::of_card(f.vendor).into(),
-                placed: String::new(),
-                many: keyhole_engine::kquant_many::of_card(f.vendor, &kinds).to_string(),
-            },
+        .filter_map(|f| {
+            let [step, read, kq, placed, many] = f.written(&kinds)?;
+            Some(keyhole_engine::search::Known { name: f.name.to_string(), texts: keyhole_engine::search::Texts { step, read, kq, placed, many } })
         })
         .collect();
-    let neighbours = tune::family_of(card.vendor, card.device).is_none() || args.iter().any(|a| a == "--neighbours");
+    // The second stage where the card's family has no set for this file.
+    let neighbours = tune::built_in(card.vendor, card.device, &kinds).is_none() || args.iter().any(|a| a == "--neighbours");
     let head = keyhole_engine::qwen4::head_choice(args, model)?.0.map(|h| h.0);
     let budget = std::time::Duration::from_secs(count(args, "--search-s", 240, 10, 3600)? as u64);
     let asked = keyhole_engine::search::Asked { model, head: head.as_deref(), defaults: texts(&defaults), known, neighbours, rounds: count(args, "--rounds", 3, 1, 100)?, budget: Some(budget) };

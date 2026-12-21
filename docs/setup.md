@@ -411,7 +411,8 @@ GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
 Which shape of a kernel is fastest differs by card and driver; every shape gives the same bits. A load takes, in order:
 this card's tune of the model, if the tune file has one for its driver; else the built-in set of the card's family by
 its PCI device number (the RX 7900 GRE's, 0x744C, which the RX 7900 XT, XTX and the laptops' 7900M share; the RTX 3090's,
-0x2204: both as the PCI ID list `pci.ids` names them); else the
+0x2204: both as the PCI ID list `pci.ids` names them; the Radeon 890M's, 0x150E, for the files like those its tunes ran:
+a file with experts below 4 bits, and one whose gate and up are IQ4_XS in every layer); else the
 set of its maker (AMD's, NVIDIA's); else the kernels as built. A set has five parts: a written token's kernels, a
 read's, the VRAM experts', the shapes of AMD's placed kernels for a long piece's fixed products (by packing, row length
 and class of rows: `q5k@2048:tall=128x32x2x2`; without an entry, the shapes measured on an RX 7900 GRE) and those of a

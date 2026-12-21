@@ -6,7 +6,8 @@
 //!
 //! 1. a verified tune of this card, this driver and this model's kernels, from the tune file (`file`): this card's own
 //!    shapes over the defaults below, or the verdict that the defaults are best here;
-//! 2. else the built-in set of the card's family, by its PCI device number (`FAMILIES`: only cards measured);
+//! 2. else the built-in set of the card's family, by its PCI device number (`FAMILIES`: only cards measured, and only
+//!    for the files measured: `built_in`);
 //! 3. else the set of the card's maker (AMD's measured on an RX 7900 GRE, NVIDIA's on an RTX 3090);
 //! 4. else every kernel as built.
 //!
@@ -67,6 +68,21 @@ impl Set {
         let kq = Some(kquant_wide::of_card(vendor).parse::<kquant_wide::Asked>().expect("a card's own shapes")).filter(|k| subgroups || !k.passes()).unwrap_or_default();
         let many = Some(kquant_many::of_card(vendor, kinds)).filter(|m| m.too_large(limits).is_none()).unwrap_or_default();
         Set { step, read, kq, placed: placed::Asked::default(), many }
+    }
+
+    /// The set a load takes on a card of `vendor` and PCI `device` for a file whose experts are in `kinds` where no tune
+    /// says otherwise: its maker's (`of_maker`) with its family's own shapes over it, where the family has a set for such
+    /// a file (`built_in`); its maker's alone where the card cannot run its family's.
+    pub fn of_card(vendor: u32, device: u32, kinds: &[[Kq; 3]], limits: &wgpu::Limits, subgroups: bool) -> Set {
+        let maker = Set::of_maker(vendor, kinds, limits, subgroups);
+        let Some(own) = built_in(vendor, device, kinds).filter(|own| own.iter().any(|t| !t.is_empty())) else {
+            return maker;
+        };
+        let set = maker.merged(&Set::parse(own).expect("a family's own shapes"));
+        match set.too_large(limits, subgroups) {
+            None => set,
+            Some(_) => maker,
+        }
     }
 
     /// This set with `over`'s entries in the place of its own of the same kernels (a tune over the defaults).
@@ -205,23 +221,91 @@ pub fn card() -> Option<(Card, wgpu::Limits)> {
 }
 
 /// A card family with a built-in set: the cards of these PCI device numbers, and where the numbers come from. Only cards
-/// measured are here (step 0 of the design: a card's fastest shapes differ even between drivers). The set itself is its
-/// maker's today (`Set::of_maker`), measured on that card.
+/// measured are here (step 0 of the design: a card's fastest shapes differ even between drivers). Its set is its maker's
+/// (`Set::of_maker`) with its own shapes over it (`own`).
 pub struct Family {
     pub name: &'static str,
     pub vendor: u32,
     pub devices: &'static [u32],
+    /// Its own shapes over its maker's set for a file whose experts are in `kinds`, as `Set::parse` reads its five lists:
+    /// five empty ones where its maker's set was measured on this card; None for a file no tune of the card measured,
+    /// whose load takes the maker's set and says that a tune may make it faster.
+    pub own: fn(&[[Kq; 3]]) -> Option<[&'static str; 5]>,
+}
+
+impl Family {
+    /// Its set for a file whose experts are in `kinds`, as written, every shape kept whatever a card can run (a search
+    /// leaves out the shapes its card cannot): its maker's lists with its own over them. None where it has no set for such
+    /// a file.
+    pub fn written(&self, kinds: &[[Kq; 3]]) -> Option<[String; 5]> {
+        let own = (self.own)(kinds)?;
+        let maker = [step_shapes::of_card(self.vendor).to_string(), kquant_reads::of_card(self.vendor, kinds).unwrap_or_default(), kquant_wide::of_card(self.vendor).to_string(), String::new(), kquant_many::of_card(self.vendor, kinds).to_string()];
+        if own.iter().all(|t| t.is_empty()) {
+            return Some(maker);
+        }
+        let set = Set::parse(maker.each_ref().map(String::as_str)).expect("a maker's shapes");
+        Some(set.merged(&Set::parse(own).expect("a family's own shapes")).texts())
+    }
 }
 
 /// The RX 7900 GRE's: Navi 31, PCI device 0x744C, which the RX 7900 XT, the XTX and the laptops' RX 7900M share (the PCI
 /// ID list as Linux distributions ship it, pci.ids of 2026-02-12: "744c Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/
 /// 7900M]"; the RX 7900 GRE this set was measured on gives 0x744C). The RTX 3090's: GA102, PCI device 0x2204 (the same
-/// list: "2204 GA102 [GeForce RTX 3090]"; the RTX 3090 this set was measured on did not record its own).
-pub const FAMILIES: [Family; 2] = [Family { name: "RX 7900 GRE", vendor: 0x1002, devices: &[0x744C] }, Family { name: "RTX 3090", vendor: 0x10DE, devices: &[0x2204] }];
+/// list: "2204 GA102 [GeForce RTX 3090]"; the RTX 3090 this set was measured on did not record its own). The Radeon
+/// 890M's: Strix Point's graphics, PCI device 0x150E, as the two 890Ms whose tunes it holds gave it (`radeon_890m`).
+pub const FAMILIES: [Family; 3] = [
+    Family { name: "RX 7900 GRE", vendor: 0x1002, devices: &[0x744C], own: measured_here },
+    Family { name: "RTX 3090", vendor: 0x10DE, devices: &[0x2204], own: measured_here },
+    Family { name: "Radeon 890M", vendor: 0x1002, devices: &[0x150E], own: radeon_890m },
+];
+
+/// A family whose maker's set was measured on its card: nothing of its own, for every file.
+fn measured_here(_: &[[Kq; 3]]) -> Option<[&'static str; 5]> {
+    Some([""; 5])
+}
+
+/// The Radeon 890M's own shapes, each list as a tune kept it on an 890M (RADV of Mesa 26.3.2, Linux; results/tune.md,
+/// "The Radeon 890M's built-in set"), for the files like the one it tuned. A file with an expert's packing below 4 bits
+/// (none of `Kq::DENSE`): UD-IQ2_XXS's tune, writing +3.5% and reading +28.9% of the GPU's time; a second 890M's tune of
+/// that file kept reading +25.5% with the same experts by expert's shapes. A file whose every layer's gate and up are
+/// IQ4_XS: the read's and the experts by expert's shapes of a tune of Swift's IQ4_XS file, reading +27.9% (writing and
+/// the long pieces no gain); an 880M's three tunes of UD-IQ4_XS read +24.9 to +27.8% faster and lost writing in two.
+/// Other files: none, no tune of one ran on this card.
+fn radeon_890m(kinds: &[[Kq; 3]]) -> Option<[&'static str; 5]> {
+    let low = kinds.iter().flatten().any(|kq| !Kq::DENSE.contains(kq));
+    let all_xs = !kinds.is_empty() && kinds.iter().all(|k| k[0] == Kq::Iq4xs && k[1] == Kq::Iq4xs);
+    match (low, all_xs) {
+        (true, _) => Some([
+            concat!(
+                "q8:260x8192@2=1x2a16,q8:260x8192@6=2x3a1/16g128,q8:260x8192@8=2x4a1/16g128,",
+                "q4k:12288x2048@2+4=32x2t2/gather,q4k:12288x2048@6=32x2t6/gather,q4k:12288x2048@8=16x2t4,",
+                "q5k:248320x2048@2+4=32x2t2,q5k:248320x2048@6=32x2t6,",
+                "q6k:2048x4096@1+2=32x4/local,q6k:2048x4096@6=16x2t3,",
+                "q6k:9216x2048@1+2=32x2g256/local,q6k:9216x2048@6=16x2t6,q6k:9216x2048@8=16x2t8,",
+                "glu8:2048x512@4=2x2a2/16,",
+                "up-q4k:8192x256@2+4=4x1t2,up-q4k:8192x256@1=4x1,up-q4k:8192x256@6=4x1t3,up-q4k:8192x256@8=4x1t4,",
+                "back=4,scores:16x2=8,class:16x2=4a8",
+            ),
+            "q4k@2048=4x2x16g128,q4k@256=1x2x4/ahead,q6k@4096=8x2x8g128,q6k@2048=8x4x8g128",
+            "in:iq2xxs=32x2g128,in:iq2xs=32x2",
+            "",
+            "gate=8x1x512/w8,down=8x1x512/w8",
+        ]),
+        (false, true) => Some(["", "q5k@2048=8x4x8g128/apart/from41,q8@8192=64x4x8/exp,q6k@256=1x2x8/ahead,q8@4096=32x4x8g32", "", "", "down=8x1x512/w8"]),
+        (false, false) => None,
+    }
+}
 
 /// The family of a card, if it has a built-in set.
 pub fn family_of(vendor: u32, device: u32) -> Option<&'static Family> {
     FAMILIES.iter().find(|f| f.vendor == vendor && f.devices.contains(&device))
+}
+
+/// The built-in set of the family of a card of `vendor` and PCI `device` for a file whose experts are in `kinds`: the
+/// family's own shapes over its maker's set, as `Set::parse` reads them. None where the card is of no family, or its
+/// family has no set for such a file.
+pub fn built_in(vendor: u32, device: u32, kinds: &[[Kq; 3]]) -> Option<[&'static str; 5]> {
+    family_of(vendor, device).and_then(|f| (f.own)(kinds))
 }
 
 /// FNV-1a, 64 bits, of `bytes`.
@@ -323,17 +407,17 @@ pub fn inspected(g: &Gguf) -> Option<Result<Chosen, String>> {
 #[allow(clippy::too_many_arguments)]
 pub fn layered(card: &Card, model: &str, kinds: &[[Kq; 3]], limits: &wgpu::Limits, hash: &dyn Fn(file::Part, &str) -> Option<String>, entries: &[file::Entry], env: &dyn Fn(&str) -> Option<String>, stopped: &dyn Fn(&file::Entry) -> Option<String>, tunable: bool) -> Result<Chosen, String> {
     let subgroups = card.subgroups > 0;
-    let defaults = Set::of_maker(card.vendor, kinds, limits, subgroups);
+    let defaults = Set::of_card(card.vendor, card.device, kinds, limits, subgroups);
     // A verdict counts while the defaults are those it judged against (as built, where the card has none: three empty lists).
     let texts = defaults.texts();
     let judged_against = |e: &file::Entry| e.defaults == texts;
     let switched: Vec<(file::Part, &str, &str)> = SWITCHES.into_iter().filter(|s| env(s.1).is_some()).collect();
     let off = env("KEYHOLE_TUNED").is_some_and(|v| v == "0");
     let entry = (tunable && !off).then(|| file::find(entries, card, model)).flatten();
-    // Without a tune that counts: a card of a family takes its built-in set, as a file a tune does not cover takes the
-    // engine's own shapes, and nothing is said; any other card takes its maker's (or every kernel as built), told that a
-    // tune may make it faster.
-    let untuned = if tunable && family_of(card.vendor, card.device).is_none() { State::None } else { State::BuiltIn };
+    // Without a tune that counts: a card of a family takes its built-in set where the family has one for the file, as a
+    // file a tune does not cover takes the engine's own shapes, and nothing is said; any other card or file takes the
+    // maker's (or every kernel as built), told that a tune may make it faster.
+    let untuned = if tunable && built_in(card.vendor, card.device, kinds).is_none() { State::None } else { State::BuiltIn };
     let none = (untuned == State::None).then(|| format!("tune: this card ({}, driver {}) has no tuned kernel shapes for this model; keyhole-cli tune (a few minutes) may make it faster", card.name, card.driver));
     let mut fresh = None;
     let (mut set, state, note, said) = match entry {
@@ -552,5 +636,44 @@ mod tests {
         // A card whose workgroups take fewer threads than AMD's shape: the experts by expert as before.
         let small = wgpu::Limits { max_compute_invocations_per_workgroup: 256, max_compute_workgroup_size_x: 256, ..limits.clone() };
         assert_eq!(layered(&other, "m", &iq4xs, &small, &hash, &[], &none, &not, true).unwrap().set.texts()[4], "");
+    }
+
+    /// The Radeon 890M's built-in set: its tunes' shapes over AMD's for the files like those it tuned, said nothing of; a
+    /// file like none of them takes AMD's set and the line of a missing tune; every family's lists parse.
+    #[test]
+    fn the_890m_takes_its_tunes_shapes_for_the_files_they_measured() {
+        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_size_x: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
+        let hash = |part: Part, e: &str| Some(format!("{part:?}{e}"));
+        let (none, not) = (|_: &str| None, |_: &Entry| None);
+        let m890 = card(0x150E, "radv Mesa 26.3.2");
+        let (xs, low, k) = ([[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]], [[Kq::Iq2xxs, Kq::Iq2xxs, Kq::Iq3xxs], [Kq::Iq2xs, Kq::Iq2xs, Kq::Q4k]], [[Kq::Q5k, Kq::Q5k, Kq::Q6k]]);
+        let take = |kinds: &[[Kq; 3]]| layered(&m890, "m", kinds, &limits, &hash, &[], &none, &not, true).unwrap();
+        let many = |s: &str| s.parse::<kquant_many::Many>().unwrap();
+        // UD-IQ4_XS's kind of file: the read's shapes and the experts by expert's down of the IQ4_XS tune, gate AMD's.
+        let on_xs = take(&xs);
+        assert_eq!((on_xs.state, on_xs.note.is_none()), (State::BuiltIn, true));
+        assert_eq!(on_xs.set.many.shapes(), Some([kquant_many::AMD, many("8x1x512/w8")]));
+        assert_eq!(on_xs.set.read.as_ref().and_then(|r| r.of("q8", 8192)).map(|s| s.to_string()).as_deref(), Some("64x4x8/exp"));
+        // A file below 4 bits: the UD-IQ2_XXS tune's writing and reading shapes.
+        let on_low = take(&low);
+        assert_eq!((on_low.state, on_low.note.is_none(), on_low.set.step.of("q8:260x8192", 2)), (State::BuiltIn, true, Some("1x2a16")));
+        assert_eq!(on_low.set.many.shapes(), Some([many("8x1x512/w8"), many("8x1x512/w8")]));
+        assert_eq!(on_low.set.kq.of(Kq::Iq2xxs, false).map(|w| w.to_string()).as_deref(), Some("32x2g128"));
+        // A file of other K-quants: AMD's set, and the line that a tune may make it faster.
+        let on_k = take(&k);
+        assert_eq!((on_k.state, on_k.set.texts()), (State::None, Set::of_maker(0x1002, &k, &limits, false).texts()));
+        assert!(on_k.note.as_deref().is_some_and(|n| n.contains("has no tuned kernel shapes")), "{:?}", on_k.note);
+        // A tune judged against AMD's set before the family had one: the defaults changed, so it is checked again.
+        let before = Entry { defaults: Set::of_maker(0x1002, &xs, &limits, false).texts(), ..entry(&m890, State::Tuned, vec![(Part::Read, "q8@256=16x4x8".into(), "Readq8@256=16x4x8".into())], false) };
+        assert_eq!(layered(&m890, "m", &xs, &limits, &hash, &[before], &none, &not, true).unwrap().state, State::Unverified);
+        // Every family's lists parse, for each kind of file, and the 7900 GRE's set is AMD's.
+        for f in &FAMILIES {
+            for kinds in [&xs[..], &low[..], &k[..]] {
+                if let Some(written) = f.written(kinds) {
+                    assert!(Set::parse(written.each_ref().map(String::as_str)).is_ok(), "{}", f.name);
+                }
+            }
+        }
+        assert_eq!(Set::of_card(0x1002, 0x744C, &xs, &limits, false).texts(), Set::of_maker(0x1002, &xs, &limits, false).texts());
     }
 }

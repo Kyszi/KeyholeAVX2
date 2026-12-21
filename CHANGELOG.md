@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### The engine (`engine/`)
+
+- **The Radeon 890M has kernel shapes of its own built in** (PCI device 0x150E), from the tunes posted on two 890Ms
+  (#17, #27): for a file whose experts are below 4 bits, such as UD-IQ2_XXS, its tune's shapes of a written token and of
+  a read (on that card writing +3.5% and reading +28.9% of the GPU's time; the second card's tune of the same file kept
+  reading +25.5%); for a file whose gate and up are IQ4_XS in every layer, such as UD-IQ4_XS, a read's shapes from a tune
+  of Swift's IQ4_XS file (reading +27.9%; an 880M's three tunes of UD-IQ4_XS read 24.9 to 27.8% faster). An 890M
+  without a tune takes them; other files keep AMD's set and are told that a tune may make them faster. An 890M tuned
+  before is told that its defaults changed: `keyhole-cli tune --check` checks its tune again
+  ([results/tune.md](results/tune.md), "The Radeon 890M's built-in set").
+
 ## 0.1.23 (2026-12-21)
 
 ### The app (`app/`)
