@@ -128,6 +128,9 @@ pub struct Gpu {
     /// What every program together holds of the card, where the driver's budget leaves the others out (`vram`).
     held: Option<Held>,
     first: bool, // VRAM is asked for at the highest priority (KEYHOLE_PRIORITY=1, `take`)
+    /// The device notes what it is given, so that commands can be recorded once and played again (crate::reel).
+    pub reels: bool,
+    pub(crate) reel_pool: crate::reel::Pool,
 }
 
 /// What every program together holds of a card's VRAM now, as Windows counts it; on Linux, what amdgpu says the card
@@ -648,16 +651,17 @@ impl Gpu {
                     }
                 }
                 let raw = a.shared_instance().raw_instance().create_device(a.raw_physical_device(), &info, None).ok()?;
+                let (raw, reels) = if crate::reel::wanted() { crate::reel::watched(a.shared_instance().raw_instance(), raw) } else { (raw, false) };
                 let open = a.device_from_raw(raw, None, &extensions, descriptor.required_features, &descriptor.memory_hints, 0, 0).ok()?;
-                Some((open, uncached, copier, imports, mma, first))
+                Some((open, uncached, copier, imports, mma, first, reels))
             })
         };
-        let ((device, queue), uncached, copier, imports, mma, first) = match opened {
-            Some((open, uncached, copier, imports, mma, first)) => (unsafe { adapter.create_device_from_hal(open, &descriptor, None) }.map_err(|e| e.to_string())?, uncached, copier, imports, mma, first),
+        let ((device, queue), uncached, copier, imports, mma, first, reels) = match opened {
+            Some((open, uncached, copier, imports, mma, first, reels)) => (unsafe { adapter.create_device_from_hal(open, &descriptor, None) }.map_err(|e| e.to_string())?, uncached, copier, imports, mma, first, reels),
             None => {
                 // Said at the load, as the app shows it (app/host/status.mjs): each of these is a measured gain lost.
                 eprintln!("the GPU is opened as wgpu opens it, not as the engine asks for it: no copy engine, no RAM the GPU reads in place, no memory it does not cache, no matrix units");
-                (pollster::block_on(adapter.request_device(&descriptor, None)).map_err(|e| e.to_string())?, false, None, false, false, false)
+                (pollster::block_on(adapter.request_device(&descriptor, None)).map_err(|e| e.to_string())?, false, None, false, false, false, false)
             }
         };
         if first {
@@ -696,7 +700,7 @@ impl Gpu {
         };
         let held = held.then(|| Held::new(&instance, physical)).flatten();
         let driver = crate::tune::driver_of(&adapter.get_info());
-        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first };
+        let mut gpu = Gpu { device, queue, name: adapter.get_info().name, vendor, device_id: adapter.get_info().device, driver, integrated: adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu, raw, memory, instance, physical, budget, uncached, dma, imports, mma, unrolled: false, wave, own: false, events, rooms: Default::default(), period, watch_mb, watched: Default::default(), held, first, reels, reel_pool: Default::default() };
         // The matrix units' kernels are written for two kinds of subgroups (crate::mma::Units: AMD's
         // 64 threads each holding 4 components of a 16 x 16 matrix, NVIDIA's 32 holding 8) and write NaN
         // on others: where the probe finds other subgroups (another vendor's GPU or driver), the engine
@@ -1617,8 +1621,13 @@ impl Gpu {
         Some(at)
     }
 
+    /// The room in RAM of a pool of `stamps_in_ram`, and the event set once `copy_stamps` has filled it.
+    pub fn stamps_room(&self, pool: vk::QueryPool) -> Option<(vk::Buffer, vk::Event)> {
+        self.rooms.lock().unwrap().iter().find(|r| r.0 == pool).map(|r| (r.1, r.3))
+    }
+
     /// Records raw Vulkan commands at this point of `encoder`.
-    fn record(&self, encoder: &mut wgpu::CommandEncoder, commands: impl FnOnce(&ash::Device, vk::CommandBuffer)) {
+    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, commands: impl FnOnce(&ash::Device, vk::CommandBuffer)) {
         unsafe { encoder.as_hal_mut::<Vulkan, _, _>(|e| commands(&self.raw, e.expect("a Vulkan encoder").raw_handle())) }
     }
 

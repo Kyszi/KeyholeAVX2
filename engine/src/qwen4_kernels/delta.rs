@@ -418,16 +418,20 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 }
 "#;
 
-/// `delta_relay` with a run's per-position work outside its walk down the positions: four
-/// positions at a time (a chunk), their q̂ and k̂ are taken first, each norm by one group of 128
-/// threads with DELTA's tree in a part of workgroup memory of its own, so that the groups take
-/// several at once; their β, decay and v are read and computed once; then the walk does only the
-/// two relays and the update a position, each output's o kept in workgroup memory; then the
-/// outputs' norms, again a group a position. `delta_relay_each` takes each position's q̂, k̂ and
-/// output norm one after another by the first group, 37 barriers a position, and reads its
-/// inputs from memory at its turn; here a step has 29 and each further position of a run 10.
-/// The same statements on the same values: every word of the output and of each copy of the
-/// state is DELTA's (`kbench rewrites delta`). KEYHOLE_HOIST=0: `delta_relay_each`.
+/// `delta_relay` with a run's per-position work outside its walk down the positions: eight positions
+/// at a time (a chunk), their q̂ and k̂ are taken first, each group of 128 threads several norms side
+/// by side, each by DELTA's tree in a part of workgroup memory of its own; their β, decay and v are
+/// read and computed once; then the walk; then the outputs' norms, side by side again. The walk has
+/// one relay a position, and one more a chunk: a position's Sᵀq̂ and the next one's Sᵀk̂ both read
+/// the state the position leaves, so one relay carries the two sums down the groups, a group's rows
+/// of k̂, q̂ and the decayed state in registers before it. `delta_relay_each` takes each position's
+/// q̂, k̂ and output norm one after another by the first group and two relays a position, 37 barriers;
+/// here a chunk's barriers are 16 for its norms, five a position and seven more. The same statements
+/// on the same values: every word of the output and of each copy of the state is DELTA's (`kbench
+/// rewrites delta`). A layer of Qwen4-35B-A3B (`kbench deltat`, an RX 7900 GRE, us): runs of 1, 2,
+/// 4, 5 and 8 positions 8.5, 11.6, 13.6, 14.9 and 17.7 (8.8, 12.7, 16.2, 19.6 and 24.8 in another
+/// sitting with two relays a position and chunks of four, as it was); a piece of 75 107 and one of
+/// 511 680, for 444 and 2,975 in `delta_chunks`. KEYHOLE_HOIST=0: `delta_relay_each`.
 pub fn delta_relay(groups: usize) -> String {
     match std::env::var_os("KEYHOLE_HOIST").is_none_or(|v| v != "0") {
         true => delta_relay_hoisted(groups),
@@ -437,18 +441,31 @@ pub fn delta_relay(groups: usize) -> String {
 
 /// `delta_relay` as it is built (KEYHOLE_HOIST unread), for kbench to set the two side by side.
 pub fn delta_relay_hoisted(groups: usize) -> String {
+    hoisted(groups, true)
+}
+
+/// `delta_relay_hoisted`, or without `outputs` its walk for the state alone (`delta_replay`).
+fn hoisted(groups: usize, outputs: bool) -> String {
     assert!(groups >= 2 && 128 % groups == 0 && groups <= 8, "groups of a column: 2, 4 or 8");
     let rows = 128 / groups;
     let lines = |each: &dyn Fn(usize) -> String| (0..rows).map(each).collect::<String>();
+    let of_outputs = |text: &str| if outputs { text.to_string() } else { String::new() };
     let source = DELTA_HOISTED
         .replace("GROUPS_N", &format!("{groups}u"))
         .replace("ROWS_N", &format!("{rows}u"))
         .replace("THREADS_N", &(128 * groups).to_string())
-        .replace("        // LOAD\n", &lines(&|r| format!("    var c{r} = state[s0 + (b + {r}u) * DK];\n")))
-        .replace("                    // KV\n", &lines(&|r| format!("                    kv = fma(c{r} * decay, ks[ka + b + {r}u], kv);\n")))
-        .replace("            // UPDATE\n", &lines(&|r| format!("            c{r} = fma(ks[ka + b + {r}u] * (v - kv), beta, c{r} * decay);\n")))
-        .replace("                    // O\n", &lines(&|r| format!("                    o = fma(c{r}, qs[ka + b + {r}u], o);\n")))
-        .replace("                // STORE\n", &lines(&|r| format!("                state[s1 + (b + {r}u) * DK] = c{r};\n")));
+        .replace("    // LOAD\n", &lines(&|r| format!("    var c{r} = state[s0 + (b + {r}u) * DK];\n")))
+        .replace("        // FIRST\n", &lines(&|r| format!("        var k{r} = ks[b + {r}u];\n        var d{r} = c{r} * decay;\n")))
+        .replace("                // KV\n", &lines(&|r| format!("                kv = fma(d{r}, k{r}, kv);\n")))
+        .replace("            // UPDATE\n", &lines(&|r| format!("            c{r} = fma(k{r} * (v - kv), beta, d{r});\n")))
+        .replace("                // STORE\n", &lines(&|r| format!("                state[s1 + (b + {r}u) * DK] = c{r};\n")))
+        .replace("            // NEXT\n", &lines(&|r| of_outputs(&format!("            let q{r} = qs[a * DK + b + {r}u];\n")) + &format!("            k{r} = ks[then * DK + b + {r}u];\n            d{r} = c{r} * decay;\n")))
+        .replace("                    // BOTH\n", &lines(&|r| of_outputs(&format!("                    o = fma(c{r}, q{r}, o);\n")) + &format!("                    kv = fma(d{r}, k{r}, kv);\n")));
+    let source = match outputs {
+        true => source,
+        // What carries Sᵀq̂, line by line.
+        false => source.lines().filter(|line| !line.ends_with("// Sᵀq̂")).map(|line| [line, "\n"].concat()).collect(),
+    };
     [POS, RING, &source].concat()
 }
 
@@ -479,23 +496,18 @@ pub fn delta_relay_once(groups: usize) -> String {
 /// those positions. Bindings: a `Pos` (count: the positions; slot: the copy they start from; shift:
 /// the copy written), `saved`, the state. Dispatch (VALUES, 1, 1).
 pub fn delta_replay(groups: usize) -> String {
-    let source = delta_relay_hoisted(groups);
-    let (start, end) = (source.find("@group(0) @binding(0)").unwrap(), source.find("var<workgroup> qs").unwrap());
-    let source = format!(
-        "{}@group(0) @binding(0) var<uniform> pp: Pos;\n@group(0) @binding(1) var<storage, read> saved: array<f32>;      // [position][VALUES][RECORD]: k̂, v, β, decay\n@group(0) @binding(2) var<storage, read_write> state: array<f32>; // [copy][VALUES][DK][DK]\n\n{}",
-        &source[..start],
-        &source[end..]
-    );
+    let source = hoisted(groups, false);
     let cut = |source: &str, from: &str, to: &str, with: &str| {
         let start = source.find(from).expect("the part to cut");
         let end = start + source[start..].find(to).expect("the end of the part to cut");
         assert!(source[end..].find(from).is_none(), "the part to cut once");
         format!("{}{with}{}", &source[..start], &source[end..])
     };
+    let bindings = "@group(0) @binding(0) var<uniform> pp: Pos;\n@group(0) @binding(1) var<storage, read> saved: array<f32>;      // [position][VALUES][RECORD]: k̂, v, β, decay\n@group(0) @binding(2) var<storage, read_write> state: array<f32>; // [copy][VALUES][DK][DK]\n\n";
+    let source = cut(&source, "@group(0) @binding(0)", "var<workgroup> ks", bindings);
     let load = "        for (var e = li; e < n * DK; e += GROUPS * DK) {\n            let rec = ((first + e / DK) * VALUES + j) * RECORD;\n            ks[e] = saved[rec + e % DK];\n            vs[e] = saved[rec + DK + e % DK];\n        }\n        if (li < n) {\n            let rec = ((first + li) * VALUES + j) * RECORD;\n            betas[li] = saved[rec + 2u * DK];\n            decays[li] = saved[rec + 2u * DK + 1u];\n        }\n";
     let source = cut(&source, "        // The chunk's v, β and decay, and its q̂ and k̂", "        workgroupBarrier(); // every q̂, k̂, v, β and decay of the chunk is there\n", load);
-    let source = cut(&source, "            workgroupBarrier(); // every thread has its kv before the relay carries o\n", "            if (at + 1u >= ring_first()) {\n", "            workgroupBarrier(); // every thread has its kv before the next position's relay\n");
-    let source = cut(&source, "        // The chunk's outputs, a group a position.\n", "        workgroupBarrier(); // the chunk's parts of workgroup memory are read before the next chunk writes them\n", "");
+    let source = cut(&source, "        // The chunk's outputs, side by side.\n", "        workgroupBarrier(); // the chunk's parts of workgroup memory are read before the next chunk writes them\n", "");
     let source = swap(&source, "            if (at + 1u >= ring_first()) {\n", "            if (at + 1u == pp.count) {\n");
     let source = swap(&source, "    let s0 = ring_from(0u) * VALUES * DK * DK", "    let s0 = pp.slot * VALUES * DK * DK");
     swap(&source, "            let s1 = ring_to(at) * VALUES * DK * DK", "            let s1 = pp.shift * VALUES * DK * DK").replace("RECORD", RECORD)
@@ -510,7 +522,7 @@ override ROW: u32;      // floats of a position's projection
 const DK = 128u;        // dimensions of a head
 const GROUPS = GROUPS_N;   // threads a column
 const ROWS = ROWS_N;       // rows a thread
-const CHUNK = 4u;          // positions whose inputs and norms are taken together
+const CHUNK = 8u;          // positions whose inputs and norms are taken together
 
 @group(0) @binding(0) var<uniform> pp: Pos;
 @group(0) @binding(1) var<storage, read> u: array<f32>;            // [position][q KEYS DK, k KEYS DK, v VALUES DK]: the convolved channels
@@ -521,26 +533,15 @@ const CHUNK = 4u;          // positions whose inputs and norms are taken togethe
 @group(0) @binding(6) var<storage, read_write> state: array<f32>;  // [copy][VALUES][DK rows: key dims][DK columns: value dims]
 @group(0) @binding(7) var<storage, read_write> out: array<f32>;    // [position][VALUES][DK]: ô
 
-var<workgroup> qs: array<f32, 512>;              // [position of the chunk][DK]: q̂
-var<workgroup> ks: array<f32, 512>;              // k̂
-var<workgroup> vs: array<f32, 512>;              // v
-var<workgroup> os: array<f32, 512>;              // Sᵀq̂
-var<workgroup> red: array<f32, 1024>;            // [group][DK]: each group's tree
-var<workgroup> relay: array<f32, 128>;
-var<workgroup> betas: array<f32, 4>;
-var<workgroup> decays: array<f32, 4>;
-
-// DELTA's tree over a group's 128 values in red[base..], by that group's threads (all threads call it).
-fn tree(base: u32, t: u32) -> f32 {
-    for (var half = 64u; half > 0u; half >>= 1u) {
-        workgroupBarrier();
-        if (t < half) {
-            red[base + t] += red[base + t + half];
-        }
-    }
-    workgroupBarrier();
-    return red[base];
-}
+var<workgroup> qs: array<f32, 1024>;             // [position of the chunk][DK]: q̂
+var<workgroup> os: array<f32, 1024>;             // Sᵀq̂
+var<workgroup> red: array<f32, 2048>;            // [norm of a group's][group][DK]: each its tree
+var<workgroup> ks: array<f32, 1024>;             // k̂
+var<workgroup> vs: array<f32, 1024>;             // v
+var<workgroup> relay_o: array<f32, 128>; // Sᵀq̂
+var<workgroup> relay_kv: array<f32, 128>;
+var<workgroup> betas: array<f32, 8>;
+var<workgroup> decays: array<f32, 8>;
 
 // ln(1 + v) for v >= 0, accurate where v is small (log(1 + v) loses its digits there).
 fn log1p(v: f32) -> f32 {
@@ -557,15 +558,15 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     let t = li % DK;
     let g = li / DK;
     let b = g * ROWS;
-    let base = g * DK;
     let channels = (2u * KEYS + VALUES) * DK;
     let z = (2u * KEYS + VALUES) * DK;
     let gates = z + VALUES * DK;
     let s0 = ring_from(0u) * VALUES * DK * DK + j * DK * DK + t;
-        // LOAD
+    // LOAD
     for (var first = 0u; first < pp.count; first += CHUNK) {
         let n = min(CHUNK, pp.count - first);
-        // The chunk's v, β and decay, and its q̂ and k̂: task 2 a + w is position a's q (w 0) or k (w 1).
+        // The chunk's v, β and decay, and its q̂ and k̂: norm 2 a + w is position a's q (w 0) or k (w 1), every group of
+        // 128 threads those of its number and each GROUPS on side by side, each by DELTA's tree over its 128 squares.
         for (var e = li; e < n * DK; e += GROUPS * DK) {
             vs[e] = u[(first + e / DK) * channels + (2u * KEYS + j) * DK + e % DK];
         }
@@ -576,72 +577,97 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
             let soft = select(log1p(exp(x)), x, x > 20.0);
             decays[li] = exp(a_neg[j] * soft);
         }
-        for (var r0 = 0u; r0 < 2u * n; r0 += GROUPS) {
-            let task = r0 + g;
-            let a = min(task / 2u, n - 1u);
-            let w = task % 2u;
-            let qk = u[(first + a) * channels + (w * KEYS + i) * DK + t];
-            workgroupBarrier(); // the tree's part is free
-            red[base + t] = qk * qk;
-            let normed = qk * inverseSqrt(tree(base, t) + EPS);
-            if (task < 2u * n) {
-                if (w == 0u) {
-                    qs[a * DK + t] = normed;
-                } else {
-                    ks[a * DK + t] = normed;
+        var qk: array<f32, 2u * CHUNK / GROUPS>;
+        for (var x = 0u; x < 2u * CHUNK / GROUPS; x++) {
+            let norm = x * GROUPS + g;
+            qk[x] = u[(first + min(norm / 2u, n - 1u)) * channels + (norm % 2u * KEYS + i) * DK + t];
+            red[norm * DK + t] = qk[x] * qk[x];
+        }
+        for (var half = 64u; half > 0u; half >>= 1u) {
+            workgroupBarrier();
+            if (t < half) {
+                for (var x = 0u; x < 2u * CHUNK / GROUPS; x++) {
+                    red[(x * GROUPS + g) * DK + t] += red[(x * GROUPS + g) * DK + t + half];
                 }
+            }
+        }
+        workgroupBarrier();
+        for (var x = 0u; x < 2u * CHUNK / GROUPS; x++) {
+            let norm = x * GROUPS + g;
+            let normed = qk[x] * inverseSqrt(red[norm * DK] + EPS);
+            if (norm % 2u == 0u) {
+                qs[norm / 2u * DK + t] = normed;
+            } else {
+                ks[norm / 2u * DK + t] = normed;
             }
         }
         workgroupBarrier(); // every q̂, k̂, v, β and decay of the chunk is there
+        // The first position's Sᵀk̂, relayed down the groups.
+        var decay = decays[0];
+        // FIRST
+        var kv = 0.0;
+        for (var s = 0u; s < GROUPS; s++) {
+            if (g == s) {
+                if (s > 0u) {
+                    kv = relay_kv[t];
+                }
+                // KV
+                relay_kv[t] = kv;
+            }
+            workgroupBarrier();
+        }
         for (var a = 0u; a < n; a++) {
             let at = first + a;
-            let ka = a * DK;
+            let then = min(a + 1u, n - 1u); // the next position of the chunk; past its last the relay's Sᵀk̂ is not used
             let s1 = ring_to(at) * VALUES * DK * DK + j * DK * DK + t;
             let beta = betas[a];
-            let decay = decays[a];
-            var kv = 0.0;
-            for (var s = 0u; s < GROUPS; s++) {
-                if (g == s) {
-                    if (s > 0u) {
-                        kv = relay[t];
-                    }
-                    // KV
-                    relay[t] = kv;
-                }
-                workgroupBarrier();
-            }
-            kv = relay[t];
-            let v = vs[ka + t];
+            let v = vs[a * DK + t];
+            kv = relay_kv[t];
             // UPDATE
-            workgroupBarrier(); // every thread has its kv before the relay carries o
-            var o = 0.0;
-            for (var s = 0u; s < GROUPS; s++) {
-                if (g == s) {
-                    if (s > 0u) {
-                        o = relay[t];
-                    }
-                    // O
-                    relay[t] = o;
-                }
-                workgroupBarrier();
-            }
-            if (li < DK) {
-                os[ka + t] = relay[t];
-            }
             if (at + 1u >= ring_first()) {
                 // STORE
             }
-            workgroupBarrier(); // the relay is read before the next position writes it
+            decay = decays[then];
+            // NEXT
+            workgroupBarrier(); // every thread has its kv before the relay carries the next
+            var o = 0.0; // Sᵀq̂
+            kv = 0.0;
+            for (var s = 0u; s < GROUPS; s++) {
+                if (g == s) {
+                    if (s > 0u) {
+                        o = relay_o[t]; // Sᵀq̂
+                        kv = relay_kv[t];
+                    }
+                    // BOTH
+                    relay_o[t] = o; // Sᵀq̂
+                    relay_kv[t] = kv;
+                }
+                workgroupBarrier();
+            }
+            if (li < DK) { os[a * DK + t] = relay_o[t]; } // Sᵀq̂
         }
-        // The chunk's outputs, a group a position.
-        for (var r0 = 0u; r0 < n; r0 += GROUPS) {
-            let a = min(r0 + g, n - 1u);
-            let o = os[a * DK + t] * SCALE;
-            workgroupBarrier(); // the tree's part is free
-            red[base + t] = o * o;
-            let normed = o * inverseSqrt(tree(base, t) / f32(DK) + EPS) * gamma[t];
-            if (r0 + g < n) {
+        workgroupBarrier(); // every Sᵀq̂ of the chunk is there
+        // The chunk's outputs, side by side.
+        var on: array<f32, max(1u, CHUNK / GROUPS)>;
+        for (var x = 0u; x < max(1u, CHUNK / GROUPS); x++) {
+            let a = x * GROUPS + g;
+            on[x] = os[min(a, n - 1u) * DK + t] * SCALE;
+            red[a * DK + t] = on[x] * on[x];
+        }
+        for (var half = 64u; half > 0u; half >>= 1u) {
+            workgroupBarrier();
+            if (t < half) {
+                for (var x = 0u; x < max(1u, CHUNK / GROUPS); x++) {
+                    red[(x * GROUPS + g) * DK + t] += red[(x * GROUPS + g) * DK + t + half];
+                }
+            }
+        }
+        workgroupBarrier();
+        for (var x = 0u; x < max(1u, CHUNK / GROUPS); x++) {
+            let a = x * GROUPS + g;
+            if (a < n) {
                 let at = first + a;
+                let normed = on[x] * inverseSqrt(red[a * DK] / f32(DK) + EPS) * gamma[t];
                 out[(at * VALUES + j) * DK + t] = normed * (1.0 / (1.0 + exp(-p[at * ROW + z + j * DK + t])));
             }
         }
@@ -649,7 +675,6 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
     }
 }
 "#;
-
 
 /// `delta_runs` for a prompt's pieces: a run of more than 8 positions (qwen4.rs SHORT) takes its
 /// positions eight at a time, and takes the eight positions' q̂ and k̂ before its walk down them

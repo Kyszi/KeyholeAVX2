@@ -79,6 +79,20 @@ CHAINS
 }
 "#;
 
+/// IDX_SCORES_LONG for a step or a short run: `per` positions a workgroup, one after another, and its grid turned: the
+/// run's positions over `per` in x, the tiles of blocks in y, so that the workgroups of one tile run side by side and only
+/// the first reads its keys from memory. Dispatch (count / `per` rounded up, ROW / LONG_WG).
+///
+/// Its words are IDX_SCORES's (`kbench indexerlong` with KBENCH_LONG=p1, runs of 1, 2, 4 and 8 at five places of a context
+/// of 262,144). An RX 7900 GRE, us a layer with the keys read from memory, at 65,536, 131,072 and 261,120 positions: a run
+/// of 4 28, 44 and 75 with one position a workgroup, for IDX_SCORES's 42, 60 and 91, whose multiply-adds read keys and
+/// queries out of workgroup memory; a run of 8 29, 45 and 80 for 77, 108 and 174, which reads the keys twice, once for
+/// each four positions; of 2 24, 41 and 72 for 29, 43 and 72; a step 24, 38 and 68 for 22, 36 and 65, and keeps IDX_SCORES.
+pub fn idx_scores_short(per: usize) -> String {
+    let swaps = [("const PER = 64u;", format!("const PER = {per}u;")), ("let first = group.y * PER;", "let first = group.x * PER;".into()), ("let tile = group.x * WG;", "let tile = group.y * WG;".into())];
+    swaps.iter().fold(idx_scores_long(), |source, (from, to)| super::swap(&source, from, to))
+}
+
 /// IDX_SCORES_LONG with its key loads and its chains written out, so that the key stays in
 /// registers: the last head's chain first.
 pub fn idx_scores_long() -> String {

@@ -103,18 +103,15 @@ pub(super) struct Couple {
     pub(super) copy: bool,
 }
 
-/// What a draft at a draft step keeps on average, from the model's logits `row` at its position and
-/// the caller's draws (`Draws`), where the head's ten most likely tokens are `ten` and its most
+/// What a draft at a draft step keeps on average, from the tokens a draw weighs at its position by the model's
+/// logits (`candidates`, as `Draws::candidates`) and the caller's draws (`Draws`), where the head's ten most likely tokens are `ten` and its most
 /// likely `best`: the head's most likely token checked by the draw, as the engine drafts (the
 /// probability that the draw takes it); and a draft drawn from a distribution q over the head's ten
 /// and kept by rejection sampling (Leviathan et al.: kept with probability min(1, p/q), else the
 /// token drawn from what p has above q), which keeps p(x) ∧ q(x) summed over the tokens, for q the
 /// head's ten weighed as the draw weighs them, and q at temperatures 0.7 and 0.5 over the ten.
-pub(super) fn kept_on_average(draws: &crate::sampling::Draws, ten: &[(u32, f32)], best: u32, row: &[f32]) -> [f64; 4] {
-    let top = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    let floor = top - 25.0 * draws.temperature() as f32;
-    let candidates: Vec<(u32, f32)> = row.iter().enumerate().filter(|(_, &l)| l >= floor).map(|(i, &l)| (i as u32, l)).collect();
-    let p = draws.probabilities(&candidates);
+pub(super) fn kept_on_average(draws: &crate::sampling::Draws, ten: &[(u32, f32)], best: u32, candidates: &[(u32, f32)]) -> [f64; 4] {
+    let p = draws.probabilities(candidates);
     let of = |x: u32| p.iter().find(|e| e.0 == x).map_or(0.0, |e| e.1);
     let overlap = |q: &[(u32, f64)]| q.iter().map(|&(x, qx)| qx.min(of(x))).sum::<f64>();
     let at = |t: f64| -> Vec<(u32, f64)> {

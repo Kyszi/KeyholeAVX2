@@ -89,14 +89,16 @@ input[type="number"] { width: 92px; font-family: var(--mono); font-size: 12.5px;
 .chip b { font-weight: 400; color: var(--faint); margin-right: 5px; }
 
 /* The state's lamp: one dot, always with its word beside it. Lit with a soft ring: ready, reading, writing, waiting for
-   an answer; a ring alone: loading, not running; stopped is red. Reading and writing breathe, loading too. */
+   an answer; a ring alone: loading, not running; stopped is red. Reading and writing breathe, loading too, in steps, as
+   all that moves here for as long as the model works: each step is one frame of the window, where a smooth movement
+   has it drawn at the screen's rate, by the GPU that computes the model. */
 .lamp { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--faint); }
 .lamp.ready, .lamp.read, .lamp.write, .lamp.wait, .lamp.stop { border: 0; }
 .lamp.ready { background: var(--good); box-shadow: 0 0 0 3px var(--good-soft); }
-.lamp.read { background: var(--cool); box-shadow: 0 0 0 3px var(--cool-soft); animation: breathe 1.6s ease-in-out infinite; }
-.lamp.write { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: breathe 1.6s ease-in-out infinite; }
+.lamp.read { background: var(--cool); box-shadow: 0 0 0 3px var(--cool-soft); animation: breathe 1.6s steps(5) infinite; }
+.lamp.write { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: breathe 1.6s steps(5) infinite; }
 .lamp.wait { background: var(--warm); box-shadow: 0 0 0 3px var(--warm-soft); }
-.lamp.load { animation: breathe 1.6s ease-in-out infinite; }
+.lamp.load { animation: breathe 1.6s steps(5) infinite; }
 .lamp.stop { background: var(--bad); }
 @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }

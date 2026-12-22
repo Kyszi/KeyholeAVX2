@@ -11,14 +11,31 @@
 .grid { display: grid; gap: 14px; align-items: start; }
 .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 980px) { .grid.two { grid-template-columns: minmax(0, 1fr); } }
-.stack { display: flex; flex-direction: column; gap: 14px; }
+.stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* The running engine's cards in a wide window (screens/engine.js, `part`): three across, and the screen wider for them.
+   The speeds stand beside two rows: the hardware and what runs, then this PC's parts and the session's table, each row
+   beginning on one line. */
+@container (min-width: 1500px) {
+    .screen-column:has(> .run-cards) { max-width: 1560px; }
+    .grid.run-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .run-cards > .stack { display: contents; }
+    .run-cards [data-part="speed"] { grid-area: 1 / 1 / span 2; }
+    .run-cards [data-part="hardware"] { grid-area: 1 / 2; }
+    .run-cards [data-part="pc"] { grid-area: 2 / 2; }
+    .run-cards [data-part="running"] { grid-area: 1 / 3; }
+    .run-cards [data-part="session"] { grid-area: 2 / 3; }
+    .run-cards [data-part]:not([data-part="speed"]) { align-self: stretch; } /* the two cards of a row end on one line too */
+    .screen-column:has(> .run-cards) .connect-card p { max-width: 940px; } /* its sentences keep a measure */
+}
 .small { font-size: var(--small); }
 .screen .card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-width: 0; }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-/* A card's name begins with a tick in the accent. */
-.screen .card-head h2 { display: flex; align-items: center; gap: 7px; }
-.screen .card-head h2::before { content: ""; flex: none; width: 3px; height: 11px; border-radius: 2px; background: var(--accent); }
+/* A card's name begins with a tick in the accent. The name lies on its text's line, where the note at the card's other
+   end lies; the tick alone is centred (a tick that set the line put the name 2 pixels over the note). */
+.screen .card-head h2 { display: flex; align-items: baseline; gap: 7px; }
+.screen .card-head h2::before { content: ""; flex: none; align-self: center; width: 3px; height: 11px; border-radius: 2px; background: var(--accent); }
 .card-note { color: var(--faint); font-size: var(--small); }
+.card-head > .card-note { flex: none; } /* a few words, on one line: the name beside them wraps */
 .tag { padding: 1px 6px; border-radius: 5px; background: var(--warm-soft); color: var(--warm); font-size: var(--tiny); text-transform: uppercase; letter-spacing: 0.04em; }
 
 /* The start's choices. */
@@ -38,8 +55,8 @@
 .choose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 /* Two columns where the middle has room: the file and its mode, and what this start needs beside them. */
 @container (min-width: 900px) {
-    .choose { grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); align-items: start; }
-    .choose > .form { position: sticky; top: 14px; }
+    .choose { grid-template-columns: minmax(0, 1.75fr) minmax(315px, 1fr); align-items: start; }
+    .choose > .form { position: sticky; top: 14px; padding-left: 14px; border-left: 1px solid var(--line); } /* a line between the two, so that no name of the right reads as the left field's */
 }
 .choose .field-row { grid-template-columns: 60px minmax(0, 1fr); }
 .choose .segments { display: flex; }
@@ -62,17 +79,34 @@
 .own-list { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .own-go { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .modes-row { align-items: start; }
-.modes-row > span:first-child { padding-top: 8px; }
+.modes-row > span:first-child { padding-top: 5px; } /* on the middle of the switch, 28 pixels tall */
 .file-facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: -4px 0 0 70px; }
-.mode-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.mode-option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; margin: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
-.mode-option:not(:has(input)) { grid-template-columns: minmax(0, 1fr); cursor: default; }
-.mode-option:hover:has(input) { border-color: var(--edge); }
-.mode-option.chosen { border-color: var(--accent); background: var(--accent-soft); }
-.mode-option input { margin: 3px 0 0; accent-color: var(--accent); cursor: pointer; }
-.mode-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.mode-option b { font-weight: 600; }
-.mode-says { display: block; margin-top: 2px; color: var(--muted); font-size: var(--small); }
+/* The mode (screens/engine.js, `picker`): a switch where the file has more than one, the one mode's name where not, and
+   what the chosen one does under it; then the experts' row (`spread`): one bar of the file's experts in VRAM (hatched:
+   those a full context's keys take back), RAM and on the drive, the tiers' colours the side bar's, the counts under it. */
+.mode-pick { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.choose .mode-pick .segments { display: inline-flex; align-self: flex-start; }
+.choose .mode-pick .segments button { flex: none; padding: 0 14px; }
+.mode-pick .segments .tag { margin-left: 6px; }
+.mode-one { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mode-one > b { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--well); font-weight: 600; }
+.mode-says { margin: 0; color: var(--muted); font-size: var(--small); line-height: 1.45; }
+.spread-row { align-items: start; }
+.spread-row > span:first-child { margin-top: -4px; } /* on the middle of the bar, 10 pixels tall */
+.spread { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.spread-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--well); }
+.spread-bar > span { flex: none; transition: width 0.9s linear; }
+.spread-bar .sp-vram { background: var(--good); }
+.spread-bar .sp-leaves { background: repeating-linear-gradient(135deg, var(--good) 0 3px, var(--good-soft) 3px 6px); }
+.spread-bar .sp-ram { background: var(--warm); }
+.spread-bar .sp-ssd { background: var(--bad); }
+.spread-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: var(--small); }
+.spread-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.spread-legend .key { width: 8px; height: 8px; border-radius: 50%; }
+.spread-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.spread-source { margin: 0; color: var(--faint); font-size: var(--tiny); line-height: 1.45; }
+.spread-source .fit { font-size: var(--tiny); white-space: normal; }
+@media (prefers-reduced-motion: reduce) { .spread-bar > span { transition: none; } }
 .file-state { display: inline-flex; align-items: center; gap: 6px; color: var(--second); white-space: nowrap; }
 .fit { color: var(--muted); white-space: nowrap; }
 .fit.good { color: var(--good); }
@@ -81,19 +115,6 @@
 .tag.away { white-space: nowrap; } /* a setting's folder or file that is not there now */
 .bad-words { color: var(--bad); }
 
-/* The shelf: where the experts will sit, one scale for the three tiers: the rows share their columns (a subgrid), so
-   that the three tracks are of one length whatever each count's words take. */
-.shelf { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 7px 10px; }
-.tier-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; font-size: var(--small); }
-.tier-row > b { font-weight: 600; color: var(--second); }
-.track { position: relative; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.track .fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; transition: width 0.9s linear; }
-.tier-row.vram .fill { background: var(--good); }
-.tier-row.ram .fill { background: var(--warm); }
-.tier-row.ssd .fill { background: var(--bad); }
-.track .leaves { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, transparent 0 3px, rgb(0 0 0 / 35%) 3px 5px); }
-.tier-count { color: var(--muted); white-space: nowrap; }
-.tier-count b { color: var(--text); font-weight: 500; }
 
 /* The running engine. */
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -107,7 +128,7 @@
 .speed-graphs.big { gap: 16px; }
 .speed-graphs.big .speed-graph { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .speed-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--small); }
-.speed-graphs.big .speed-value { font-size: 15px; }
+.speed-graphs.big .speed-value { font-size: var(--reply); }
 .speed-body { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; }
 /* The scale's figures, a line of 12 pixels each, centred on the graph's top, its half and its floor. */
 .axis { display: flex; flex-direction: column; justify-content: space-between; height: 96px; margin: -6px 0; color: var(--faint); font-size: var(--tiny); line-height: 12px; text-align: right; }
@@ -121,6 +142,8 @@
 .screen table.table { width: 100%; border-collapse: collapse; font-size: var(--small); }
 .screen .table th { text-align: left; color: var(--faint); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .screen .table td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+/* The session's table in half a screen's width: its six columns keep within the card, closer where the card is narrow. */
+@container (max-width: 940px) { .screen .stack .table :is(th, td) { padding-inline: 4px; } }
 .log-tail { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--well); color: var(--muted); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 
 /* This PC, and the models' files. */
@@ -139,18 +162,40 @@
 /* Under the choices: where the experts will sit, and this PC in a line, in the choices' two columns where they are two. */
 .screen .card > .link { align-self: flex-start; }
 .screen { container-type: inline-size; }
-.grid.start { grid-template-columns: minmax(0, 1fr); }
-@container (min-width: 900px) { .grid.start { grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); } }
 
 /* The models (screens/models.js): this PC and three picks; a tab a model; the chosen model's files as a table beside a
    panel of the file shown; the model's extras under them. Where the screen is narrow the panel goes under the table,
    and the table scrolls sideways in its own box. */
-.models-folder { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: -6px; color: var(--muted); font-size: var(--small); }
+.screen[data-screen="models"] > .screen-column { gap: 10px; } /* what stands over the table, close together */
+/* The title with the folder and its button on one line, and the words under them; in a narrow screen the folder under the title. */
+.models-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 14px; }
+.models-head .lede { max-width: none; margin-top: 0; }
+.models-head > :is(.models-folder, .lede) { grid-column: 1 / -1; }
+.models-head > .actions { grid-area: 1 / 2; }
+@container (min-width: 860px) {
+    .models-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .models-head > .models-folder { grid-area: 1 / 2; }
+    .models-head > .lede { grid-column: 1 / 3; }
+    .models-head > .actions { grid-area: 1 / 3 / span 2; align-self: start; }
+}
+.models-folder { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; color: var(--muted); font-size: var(--small); }
 .models-folder .path { min-width: 0; color: var(--second); font-size: var(--small); overflow-wrap: anywhere; }
 .models-pc { margin-top: -6px; color: var(--muted); font-size: var(--small); }
 .models-pc b { color: var(--second); font-weight: 600; }
+/* The download under way (screens/models.js, `jobLine`), over the tabs whatever model is shown, and its tab's mark. */
+.models-job { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); }
+.models-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.models-job-head .grow { flex: 1; }
+.models-job-sign { color: var(--link); font-weight: 700; }
+.models-job-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px var(--mono); }
+.models-job-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.job-bar { flex: 1 1 160px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--chip); }
+.job-bar > span { display: block; height: 100%; background: var(--accent); }
+.family-job { color: var(--link); font: 600 var(--tiny) var(--mono); }
+.picks-note { margin: 0; color: var(--muted); font-size: var(--small); }
+.pick-kind.warm { color: var(--warm); }
 .model-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; }
-.model-pick { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); font: inherit; text-align: left; }
+.model-pick { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); font: inherit; text-align: left; }
 button.model-pick { cursor: pointer; }
 button.model-pick:hover { background: var(--hover); }
 .pick-kind { color: var(--faint); font-size: var(--tiny); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
@@ -164,15 +209,20 @@ button.model-pick:hover { background: var(--hover); }
 .family[aria-pressed="true"] { background: var(--here); color: var(--text); }
 .family .count { color: var(--faint); font-family: var(--mono); font-size: var(--tiny); }
 .family .check-sign { transform: none; }
-.model { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.model { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.model-extras.notice { padding-block: 5px; } /* its button gives the line its height */
 .model-about { max-width: 940px; color: var(--muted); font-size: var(--small); }
 .files-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .only { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-chip); background: none; color: var(--second); font: inherit; font-size: var(--small); font-weight: 500; cursor: pointer; }
 .only:hover { background: var(--hover); }
 .only[aria-pressed="true"] { background: var(--here); color: var(--text); }
 .files-count { margin-left: auto; color: var(--faint); font-size: var(--small); }
-.files-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
-.files-wrap { flex: 999 1 520px; min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.files-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; container-type: inline-size; }
+.files-wrap { flex: 999 1 520px; min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); container-type: inline-size; }
+/* Where the table and the panel cannot sit side by side (520 + 14 + 290 pixels), the panel is over the table; a narrow
+   table drops the distance's bar and lets the RAM's words wrap, so that no column is cut. */
+@container (max-width: 823px) { .file-panel { order: -1; } }
+@container (max-width: 700px) { .mfiles { min-width: 0; } .mfiles .near-bar { display: none; } .mfiles .ram-words { flex-wrap: wrap; white-space: normal; } }
 .mfiles { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; font-size: var(--small); }
 .mfiles thead th { height: 32px; padding: 0 10px; color: var(--faint); font-size: var(--tiny); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; text-align: left; white-space: nowrap; }
 .mfiles thead th:first-child { padding-left: 28px; }
@@ -196,13 +246,15 @@ button.model-pick:hover { background: var(--hover); }
 .near-words.faint { color: var(--faint); }
 .near-bar, .ram-bar, .bar-of, .mini-bar { display: flex; height: 6px; overflow: hidden; border-radius: 3px; background: var(--chip); }
 .near-bar { flex: 1; min-width: 28px; }
-.near-bar .is, .bar-of .in-vram { background: var(--second); }
-.in-ram { background: var(--cool); }
-.on-drive { background: var(--warm); }
+.near-bar .is { background: var(--second); }
+/* The tiers in the side bar's colours: VRAM green, RAM amber, the drive red, as the Start card's experts' row. */
+.bar-of .in-vram { background: var(--good); }
+.in-ram { background: var(--warm); }
+.on-drive { background: var(--bad); }
 .ram-fit { display: flex; flex-direction: column; gap: 5px; }
 .ram-words { display: flex; gap: 5px; font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
 .ram-words .in-ram { background: none; color: var(--second); }
-.ram-words .on-drive { background: none; color: var(--warm); }
+.ram-words .on-drive { background: none; color: var(--bad); }
 .file-do { text-align: right; white-space: nowrap; }
 .file-brief { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--second); }
 .file-brief.here { color: var(--good); }
@@ -248,7 +300,9 @@ button.model-pick:hover { background: var(--hover); }
 .bar.big { height: 10px; border-radius: 5px; }
 .model-foot { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
 
-/* The log's last lines, and the settings for other programs, folded under their heading until opened. */
+/* The log's last lines, and the settings for other programs, folded under their heading until opened. Folded, a card is
+   its one line: no gap for the part that is not shown, which left 10 pixels more under the line than over it. */
+.screen details.card:not([open]) { gap: 0; }
 .log-card > summary, .connect-card > summary, .bench-card > summary, .own-card > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .log-card > summary h2::before, .connect-card > summary h2::before, .bench-card > summary h2::before, .own-card > summary h2::before { content: "›"; display: inline-block; margin-right: 6px; transition: transform 0.15s; }
 .log-card[open] > summary h2::before, .connect-card[open] > summary h2::before, .bench-card[open] > summary h2::before, .own-card[open] > summary h2::before { transform: rotate(90deg); }

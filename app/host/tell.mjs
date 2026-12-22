@@ -6,6 +6,9 @@ import { VERSION } from "../version.mjs";
 
 /** How long after an event the blank line follows it that a page in Linux's window needs (`soon`), in ms. */
 const AFTER = 15;
+/** How often at most the page is told that a text has grown, in ms (`more`). The model writes some 200 tokens a second; a
+ *  page told of each drew its window anew with every pass of the model, on the GPU that computes the next one. */
+const GATHER = 50;
 
 /** Sets the fields of `patch` on `item`; a field that is null or undefined is deleted. */
 export const change = (item, patch) => {
@@ -15,7 +18,18 @@ export const change = (item, patch) => {
 /** The page's events for the host's state `h` (start.mjs). */
 export function tell(h) {
     const write = line => { for (const res of h.pages) res.write(line); };
-    const emit = event => { write(JSON.stringify(event) + "\n"); soon(); };
+    const out = event => { write(JSON.stringify(event) + "\n"); soon(); };
+    // The pieces of a text on their way to the page (`more`), which go out before any other event: it may speak of the item
+    // as they leave it.
+    let held = null, sent = 0;
+    const release = () => {
+        if (!held) return; // a snapshot, which has the whole text, is taken behind it
+        const { timer, ...event } = held;
+        clearTimeout(timer);
+        [held, sent] = [null, Date.now()];
+        out(event);
+    };
+    const emit = event => { release(); out(event); };
     // Linux's window (WebKitGTK 2.52) gives the page the first piece of what has come, and the rest only once more has
     // come: an event's end waited for the next event, and for good where none followed (an update stayed at "Unpacking").
     // So a blank line, which the page passes over (web/state.js), goes out a moment after the events there, and with each
@@ -25,7 +39,12 @@ export function tell(h) {
     const soon = () => { if (!WINDOWS) after ??= setTimeout(() => { after = null; nudge(); }, AFTER); };
     const add = item => { h.chat.items.push(item); emit({ type: "item", n: h.chat.items.length - 1, item }); return h.chat.items.length - 1; };
     const patch = (n, fields) => { change(h.chat.items[n], fields); emit({ type: "patch", n, patch: fields }); };
-    const more = (n, key, piece) => { h.chat.items[n][key] += piece; emit({ type: "delta", n, key, text: piece }); };
+    const more = (n, key, piece) => {
+        h.chat.items[n][key] += piece;
+        if (held && (held.n !== n || held.key !== key)) release();
+        if (held) held.text += piece;
+        else held = { type: "delta", n, key, text: piece, timer: setTimeout(release, Math.max(0, sent + GATHER - Date.now())) };
+    };
     const note = (kind, words) => add({ t: "note", kind, text: words });
 
     // What the page shows of the engine: the log's words, and until the engine answers, how far its start is.
@@ -61,7 +80,7 @@ export function tell(h) {
     const told = () => { const now = JSON.stringify(turnView()); if (now !== h.toldTurn) emit({ type: "turn", turn: JSON.parse((h.toldTurn = now)) }); };
 
     const listed = () => emit({ type: "chats", chats: h.chats });
-    const snapshot = () => ({ type: "state", chat: { id: h.chat.id, title: h.chat.title, folder: h.chat.folder, items: h.chat.items }, busy: h.busy,
+    const snapshot = () => release() ?? ({ type: "state", chat: { id: h.chat.id, title: h.chat.title, folder: h.chat.folder, items: h.chat.items }, busy: h.busy,
         allow: h.allowed.all, folder: h.root, wide: h.allowed.wide, effort: h.opts.effort, status: view(), turn: turnView(), chats: h.chats, files: h.files?.() ?? null, preview: h.preview?.base ?? "", network: h.previewNetwork === true, version: VERSION, ...(h.app && { app: h.app.view() }) });
 
     return { emit, nudge, soon, add, patch, more, note, view, status, working, turnView, told, listed, snapshot };

@@ -22,6 +22,7 @@
 //! fused multiply-add otherwise.
 
 use crate::kquant_kernels as kk;
+use crate::kquant_many::{self, Many};
 use crate::kquants::Kq;
 use crate::qwen4_kernels as k;
 
@@ -53,6 +54,9 @@ pub struct Reads {
     pub ahead: bool,
     /// Codes made floats by putting them under an exponent and subtracting, not by a conversion: the same values.
     pub exponent: bool,
+    /// A row's sums in so many parts, a subgroup or more of the workgroup each, a thread a row in every one: the form of
+    /// the experts by expert's kernels (kquant_many::dense), of a K-quant's fixed product. 1: not in parts.
+    pub parts: usize,
     /// The fewest positions of a piece it serves, of a K-quant's fixed product; shorter ones take the kernel as built. A
     /// workgroup computes all its `positions` though a piece ends inside them.
     pub from: usize,
@@ -61,23 +65,30 @@ pub struct Reads {
 impl std::str::FromStr for Reads {
     type Err = String;
     /// "4x2x8": threads a row, rows a thread, positions; then, each optional, "g128" the threads a
-    /// workgroup (64), "/apart" or "/staged" (`Share`), "/ahead", "/exp" and "/from48" (`Reads::from`).
+    /// workgroup (64), "/apart" or "/staged" (`Share`), "/ahead", "/exp", "/w8" (`Reads::parts`; a thread a row, one row a
+    /// thread) and "/from48" (`Reads::from`; with /w8 its positions or more, as its columns are full).
     fn from_str(s: &str) -> Result<Reads, String> {
-        let bad = || format!("{s}: a shape is THREADSxROWSxPOSITIONS, with gGROUP, /apart, /staged, /ahead, /exp and /fromN behind it");
+        let bad = || format!("{s}: a shape is THREADSxROWSxPOSITIONS, with gGROUP, /apart, /staged, /ahead, /exp, /wPARTS (then 1x1xPOSITIONS and /from of as many or more) and /fromN behind it");
         let mut parts = s.split('/');
         let head = parts.next().ok_or_else(bad)?;
         let (sizes, group) = head.split_once('g').unwrap_or((head, "64"));
         let sizes: Vec<usize> = sizes.split('x').map(|n| n.parse().map_err(|_| bad())).collect::<Result<_, _>>()?;
         let [threads, rows, positions] = sizes[..] else { return Err(bad()) };
-        let mut shape = Reads { threads, rows, positions, group: group.parse().map_err(|_| bad())?, share: Share::Near, ahead: false, exponent: false, from: 0 };
+        let mut shape = Reads { threads, rows, positions, group: group.parse().map_err(|_| bad())?, share: Share::Near, ahead: false, exponent: false, parts: 1, from: 0 };
         for part in parts {
             match part {
                 "apart" => shape.share = Share::Apart,
                 "staged" => shape.share = Share::Staged,
                 "ahead" => shape.ahead = true,
                 "exp" => shape.exponent = true,
+                _ if part.starts_with('w') => shape.parts = part[1..].parse().ok().filter(|&n: &usize| n > 1).ok_or_else(bad)?,
                 _ => shape.from = part.strip_prefix("from").and_then(|n| n.parse().ok()).ok_or_else(bad)?,
             }
+        }
+        if shape.parts > 1 {
+            // What kquant_many takes, and a run of its positions at least (`kquant_many::dense`).
+            let plain = (threads, rows, shape.share, shape.ahead, shape.exponent) == (1, 1, Share::Near, false, false);
+            return if plain && shape.from >= positions && shape.many().to_string().parse::<Many>().is_ok() { Ok(shape) } else { Err(bad()) };
         }
         let whole = threads.is_power_of_two() && threads <= 64 && rows.is_power_of_two() && positions.is_power_of_two() && rows * positions <= 64;
         match whole && shape.group.is_power_of_two() && (32..=1024).contains(&shape.group) && shape.group >= threads {
@@ -100,6 +111,9 @@ impl std::fmt::Display for Reads {
         })?;
         f.write_str(if self.ahead { "/ahead" } else { "" })?;
         f.write_str(if self.exponent { "/exp" } else { "" })?;
+        if self.parts > 1 {
+            write!(f, "/w{}", self.parts)?;
+        }
         match self.from {
             0 => Ok(()),
             from => write!(f, "/from{from}"),
@@ -110,18 +124,28 @@ impl std::fmt::Display for Reads {
 impl Reads {
     /// Rows of the matrix a workgroup takes.
     pub fn rows_a_group(&self) -> usize {
-        self.group / self.threads * self.rows
+        self.group / self.threads * self.rows / self.parts
+    }
+
+    /// The shape for pieces of `from` positions and more; in parts, of its own positions at the least.
+    pub fn serving(self, from: usize) -> Reads {
+        Reads { from: if self.parts > 1 { from.max(self.positions) } else { from }, ..self }
+    }
+
+    /// With `parts`, the shape as kquant_many has it.
+    fn many(&self) -> Many {
+        Many { pairs: self.positions, per: self.rows, group: self.group, parts: self.parts, alt: 0, fused: false, cut: 0, ahead: 0, turned: false }
     }
 
     /// Whether it serves a K-quant's (or IQ4_XS's) rows of `cols` weights.
     pub fn fits(&self, cols: usize) -> bool {
         let units = cols / 32;
-        cols % 256 == 0 && (units % 32 == 0 || (units < 32 && units.is_power_of_two())) && self.threads <= units.min(32)
+        cols % 256 == 0 && (units % 32 == 0 || (units < 32 && units.is_power_of_two())) && self.threads.max(self.parts) <= units.min(32)
     }
 
     /// Whether it serves Q8_0 rows of `cols` weights, whose threads fetch the input in a row as they are.
     pub fn fits_q8(&self, cols: usize) -> bool {
-        cols % 256 == 0 && cols >= 256 && self.share == Share::Near && !self.ahead
+        cols % 256 == 0 && cols >= 256 && self.share == Share::Near && !self.ahead && self.parts == 1
     }
 
     /// Vec4 of workgroup memory: the staged input, then in its place the sums of a row's threads.
@@ -133,7 +157,7 @@ impl Reads {
 
     /// Bytes of workgroup memory, IQ4_XS's levels with it: a card has a limit to it.
     pub fn memory(&self) -> usize {
-        16 * self.held() + 64
+        if self.parts > 1 { self.many().memory() } else { 16 * self.held() + 64 }
     }
 
     /// Whether a card with these limits can run it.
@@ -177,8 +201,8 @@ impl std::str::FromStr for Asked {
                 continue;
             }
             let shape: Reads = shape.parse()?;
-            if shape.from > 0 && ["q8", "gate", "down"].contains(&kind) {
-                return Err(format!("{one}: /from is for q4k, q5k, q6k and iq4xs"));
+            if (shape.from > 0 || shape.parts > 1) && ["q8", "gate", "down"].contains(&kind) {
+                return Err(format!("{one}: /from and /w are for q4k, q5k, q6k and iq4xs"));
             }
             asked.shapes.push((kind.to_string(), cols, Some(shape)));
         }
@@ -236,7 +260,10 @@ impl std::fmt::Display for Asked {
 /// found on it over unsloth's six files (results/kernels-kq.md, "A read's kernels with several rows from each fetch").
 /// AMD's, on an RX 7900 GRE. Gate and up of Q4_K and Q5_K, and Q8_0 rows of 8,192, stay as built: no shape was faster.
 /// Where gate and up are IQ4_XS the kernel as built (kquant_rows) has full columns in pieces of 2,048, and is faster there.
-/// Q5_K's takes 16 positions a workgroup for 8 as built: pieces of 21 and 22 computed 32 for 24, and read slower by it.
+/// The K-quants' fixed products of 512 to 4,096 weights a row take the experts' form, a thread a row in parts
+/// (kquant_many::dense), from its 16 positions on: us a position weighted over pieces of 64 to 1,024 (`kbench reads`), on
+/// UD-IQ4_XS's Q5_K 2.8 for 4.8 as built, on UD-Q5_K_M's Q6_K 3.1 for 5.4, on UD-IQ2_XXS's Q4_K 2.6 for 4.6, on
+/// GSQ-RCO-IQ2_S's IQ4_XS 2.8 for 9.2 (results/qwen-read.md, "Short pieces in the experts' form, and long pieces in f32").
 /// NVIDIA's, on an RTX 3090 with UD-IQ4_XS alone (results/rtx3090.md): its kernels as built are slow enough there that
 /// Q5_K's 16 positions win in short pieces too; gate and up as found where they are IQ4_XS, as built elsewhere (not timed).
 pub fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
@@ -244,7 +271,8 @@ pub fn of_card(vendor: u32, kinds: &[[Kq; 3]]) -> Option<String> {
     let down = |shape: &str| if kinds.is_empty() { String::new() } else { format!(",down={shape}") };
     match vendor {
         0x1002 => {
-            let fixed = "q5k@2048=1x1x16g128/ahead/from41,q6k@2048=2x2x8,q6k@256=1x2x16g128,q8@256=8x4x8,q8@512=8x4x8,q8@2048=16x4x8g128,q8@4096=32x4x8g128/exp";
+            let wide = ["q4k@2048", "q5k@2048", "q6k@2048", "q4k@4096", "q5k@4096", "q6k@4096", "iq4xs@4096", "q5k@512"].map(|of| format!("{of}=1x1x16g512/w8/from16,")).concat();
+            let fixed = wide + "iq4xs@2048=1x1x16g256/w4/from16,q4k@256=1x2x16g128,q6k@256=1x2x16g128,q8@256=8x4x8,q8@512=8x4x8,q8@2048=16x4x8g128,q8@4096=32x4x8g128/exp";
             let gate = if all(Kq::Iq4xs) || all(Kq::Q6k) { ",gate=8x4x4" } else { "" };
             let built = if all(Kq::Iq4xs) { ",built=2048" } else { "" };
             Some(format!("{fixed}{gate}{}{built}", down("8x4x8")))
@@ -303,7 +331,7 @@ pub fn expert_shapes(asked: Option<&Asked>, cols: usize, ff: usize) -> [Option<R
 
 /// The first line of every kernel here: they write workgroup memory before they read it, so it is not to be
 /// zeroed first (qwen4/open.rs `make`, `Gpu::kernel_as`).
-const UNCLEARED: &str = "// workgroup memory as it was\n";
+pub const UNCLEARED: &str = "// workgroup memory as it was\n";
 
 /// Whether a kernel's source is one whose workgroup memory need not be zeroed (`UNCLEARED`).
 pub fn uncleared(source: &str) -> bool {
@@ -545,6 +573,9 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups
 /// bindings, constants and bits, its rows written from element `at` on of a position's `row` elements.
 /// Dispatch `grid`.
 pub fn product(kq: Kq, cols: usize, s: Reads, row: usize, at: usize) -> String {
+    if s.parts > 1 {
+        return kquant_many::dense(kq, cols, s.many(), row, at, kquant_many::Way::default());
+    }
     let bindings = r#"@group(0) @binding(0) var<uniform> pp: Pos;
 @group(0) @binding(1) var<storage, read> w: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> x: array<vec4<f32>>;   // [position][BLOCKS * 64]
@@ -564,7 +595,7 @@ pub fn grid(s: Reads, rows: usize, count: usize) -> (u32, u32, u32) {
 /// Whether `s` is a shape of `mixer_up` for an up product with rows of `low` weights: a thread a row, every thread of
 /// the workgroup fetching the same input, and one, two or all four of an element's rows to a thread.
 pub fn serves_mixer(s: &Reads, low: usize) -> bool {
-    s.threads == 1 && s.share == Share::Near && s.from == 0 && matches!(s.rows, 1 | 2 | 4) && s.group * s.rows % 4 == 0 && s.fits(low)
+    s.threads == 1 && s.parts == 1 && s.share == Share::Near && s.from == 0 && matches!(s.rows, 1 | 2 | 4) && s.group * s.rows % 4 == 0 && s.fits(low)
 }
 
 /// Bytes of workgroup memory `mixer_up` takes in shape `s`: the gates that an element's first thread did not compute
@@ -640,6 +671,7 @@ pub fn mixer_grid(s: Reads, d: usize) -> [u32; 3] {
 /// A matrix of every expert in `kq`, rows of `cols`, by expert: kquant_rows::experts_rows_for's bindings,
 /// constants and bits, its columns of up to `Reads::positions` pairs. Dispatch (columns, `tiles`, 1).
 pub fn by_expert(kq: Kq, cols: usize, s: Reads) -> String {
+    assert!(s.parts == 1, "{s}: the experts by expert in parts are kquant_many's");
     let bindings = r#"override AT: u32;              // the matrix's vec4 in its expert
 @group(0) @binding(0) var<storage, read> columns: array<vec4<u32>>;  // [column]: its expert's first vec4 in w, its first pair, its pairs, 0
 @group(0) @binding(1) var<storage, read> w: array<vec4<u32>>;
@@ -793,7 +825,8 @@ mod tests {
     use wgpu::Buffer;
 
     /// The shapes tried: of each number of threads, rows and positions some, and every option.
-    const SHAPES: [&str; 23] = [
+    const SHAPES: [&str; 26] = [
+        "1x1x16g512/w8/from16", "1x1x16g256/w4/from16", "1x1x12g256/w4/from12",
         "1x1x16g128/ahead/from41",        "1x1x8", "1x2x8", "1x4x4", "1x2x8g128/exp", "1x1x16/ahead", "2x2x8", "2x4x4g128", "4x2x8", "4x4x8", "4x4x4/ahead", "4x4x8/apart", "8x4x4", "8x4x8g128/exp", "8x8x4/apart", "16x4x8/staged", "16x8x4g128/staged/exp", "8x8x8g128/staged", "32x4x4g128/staged", "32x8x2/staged/ahead",
         "32x4x8/apart", "16x2x8g256", "8x2x2",
     ];
@@ -827,7 +860,7 @@ mod tests {
         for s in SHAPES {
             assert_eq!(s.parse::<Reads>().unwrap().to_string(), s);
         }
-        for s in ["", "4x2", "3x2x8", "4x2x8g16", "4x2x8/other", "1x16x8", "128x1x1g128"] {
+        for s in ["", "4x2", "3x2x8", "4x2x8g16", "4x2x8/other", "1x16x8", "128x1x1g128", "1x1x16g512/w8", "1x1x16g512/w8/from15", "2x1x16g512/w8/from16", "1x1x16g512/ahead/w8/from16", "1x1x16g256/w8/from16", "1x1x16/w1"] {
             assert!(s.parse::<Reads>().is_err(), "{s}");
         }
         let all = "q5k=4x2x8,q8@512=16x4x8,q8=64x4x8,gate=1x2x8,down=4x4x8/apart,built=2048";
@@ -835,7 +868,7 @@ mod tests {
         assert_eq!((asked.to_string().as_str(), asked.built), (all, Some(2048)));
         assert_eq!([512, 2048].map(|cols| asked.of("q8", cols).unwrap().threads), [16, 64]);
         assert!(asked.of("q6k", 256).is_none());
-        for s in ["q7=4x2x8", "q5k", "q5k@x=4x2x8", "built=long", "q8=4x4x8/from48", "q5k=4x2x8/from", "q7=built"] {
+        for s in ["q7=4x2x8", "q5k", "q5k@x=4x2x8", "built=long", "q8=4x4x8/from48", "q8=1x1x16g512/w8/from16", "gate=1x1x16g512/w8/from16", "q5k=4x2x8/from", "q7=built"] {
             assert!(s.parse::<Asked>().is_err(), "{s}");
         }
         // A tune's entries over a card's own: by kind and rows, and `built` for as built.
@@ -999,7 +1032,7 @@ mod tests {
                     run(&gpu, &gpu.kernel_as(source, &constants, clear), &[&words(&c), &hot, &x, &y, &xrow_b], groups(c.len() / 4), &y, pairs * rows)
                 };
                 let want = compute(&kk::experts_many(kq), true, kk::te(), &|n| kk::product_groups(rows, n, kk::RE, 1));
-                for s in shapes(&gpu, which, |s| s.fits(inputs) && rows % s.rows_a_group() == 0) {
+                for s in shapes(&gpu, which, |s| s.parts == 1 && s.fits(inputs) && rows % s.rows_a_group() == 0) {
                     let [y, z] = tiles(s, rows);
                     let got = compute(&by_expert(kq, inputs, s), false, s.positions, &|n| (n as u32, y, z));
                     if got != want {

@@ -371,7 +371,15 @@ pub fn long(count: usize, rounds: usize) {
         run(&gpu, &[(&fill, &[&b, &s], [1280, 1, 1])]);
         b
     };
-    let pooled = random(201, ctx / 4 * 128);
+    // Copies of the keys, one after another in the timed runs: one kernel's keys, 33 MB at the full context, are still in the
+    // card's cache of 64 MB behind the 256 MiB read after it, and the next kernel's would come from there.
+    let pooleds: Vec<Buffer> = (0..8).map(|_| random(201, ctx / 4 * 128)).collect();
+    let pooled = &pooleds[0];
+    let turn = std::cell::Cell::new(0usize);
+    let next = || {
+        turn.set(turn.get() + 1);
+        &pooleds[turn.get() % pooleds.len()]
+    };
     let iq = random(202, count * 4 * 128);
     let row = k::score_row(ctx);
     let budget = [("BUDGET", f(BLOCKS)), ("ROW", f(row))];
@@ -382,6 +390,10 @@ pub fn long(count: usize, rounds: usize) {
     // KBENCH_LONG=FORM,...: IDX_SCORES_LONG in other forms beside it (`long_form`).
     let forms: Vec<String> = std::env::var("KBENCH_LONG").map_or(vec![], |v| v.split(',').map(String::from).collect());
     for form in &forms {
+        if let Some(per) = form.strip_prefix('p').and_then(|p| p.parse::<usize>().ok()) {
+            kernels.push((gpu.kernel(&k::idx_scores_short(per), &budget), [count.div_ceil(per) as u32, (row / k::LONG_WG) as u32, 1]));
+            continue;
+        }
         let source = long_form(form).unwrap_or_else(|| panic!("KBENCH_LONG: no form {form}"));
         if let Some(dir) = std::env::var_os("KBENCH_SOURCE") {
             std::fs::write(std::path::Path::new(&dir).join(format!("long-{form}.wgsl")), &source).expect("writing the source");
@@ -403,7 +415,7 @@ pub fn long(count: usize, rounds: usize) {
         scored.iter().for_each(|s| enc.clear_buffer(s, 0, None));
         gpu.queue.submit([enc.finish()]);
         for (i, (pipe, groups)) in kernels.iter().enumerate() {
-            run(&gpu, &[(pipe, &[&params, &iq, &pooled, &scored[i]], *groups)]);
+            run(&gpu, &[(pipe, &[&params, &iq, pooled, &scored[i]], *groups)]);
         }
         let a = words(&gpu, &scored[0], count * row);
         let (mut compared, mut differs) = (0usize, vec![0usize; kernels.len()]);
@@ -426,8 +438,8 @@ pub fn long(count: usize, rounds: usize) {
         for round in 0..rounds + 1 {
             let mut enc = encoder(&gpu);
             let jobs: [(&ComputePipeline, Vec<&Buffer>, [u32; 3]); 3] = [
-                (&kernels[0].0, vec![&params, &iq, &pooled, &scored[0]], kernels[0].1),
-                (&kernels[1].0, vec![&params, &iq, &pooled, &scored[1]], kernels[1].1),
+                (&kernels[0].0, vec![&params, &iq, next(), &scored[0]], kernels[0].1),
+                (&kernels[1].0, vec![&params, &iq, next(), &scored[1]], kernels[1].1),
                 (&select, vec![&params, &scored[1], &chosen], [count as u32, 1, 1]),
             ];
             for (i, (pipe, buffers, groups)) in jobs.iter().enumerate() {
@@ -449,7 +461,7 @@ pub fn long(count: usize, rounds: usize) {
             }
             for (f, (pipe, groups)) in kernels.iter().enumerate().skip(2) {
                 let mut enc = encoder(&gpu);
-                for (p, b, g, timed) in [(&read, vec![&flush, &out], [1280u32, 1, 1], false), (pipe, vec![&params, &iq, &pooled, &scored[f]], *groups, true)] {
+                for (p, b, g, timed) in [(&read, vec![&flush, &out], [1280u32, 1, 1], false), (pipe, vec![&params, &iq, next(), &scored[f]], *groups, true)] {
                     let bind = gpu.bind(p, &b);
                     let mut pass = enc.begin_compute_pass(&Default::default());
                     pass.set_pipeline(p);
@@ -484,7 +496,7 @@ pub fn long(count: usize, rounds: usize) {
     println!("{}", if good { "ALL THE SAME" } else { "SOMETHING DIFFERS" });
 }
 
-/// IDX_SCORES_LONG in another form, by name: `bN`, each head's queries asked for N vec4 at a time before the
+/// IDX_SCORES_LONG in another form, by name (beside `pN`, k::idx_scores_short with N positions a workgroup): `bN`, each head's queries asked for N vec4 at a time before the
 /// multiply-adds that take them (the same chains in the same order).
 fn long_form(name: &str) -> Option<String> {
     let base = k::idx_scores_long();

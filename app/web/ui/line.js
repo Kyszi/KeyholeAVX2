@@ -1,6 +1,7 @@
 // The status line over the message box: the turn's story, where the engine's panel on the right is the engine's
 // state. While a turn runs it says what the turn does now, how long it has run, the tokens it has written, and that
-// Esc stops it; afterwards, quietly, the last turn in a few words, and nothing before a conversation's first. It says
+// Esc stops it. Afterwards it is empty, unless the turn was stopped or ended by an error: a turn that ended by itself has
+// its time, its tokens and its speed under its last item (ui/stamp.js), just over this line. It says
 // nothing the panel says: the engine's speed, the tiers and the context are the panel's, so here a question is named
 // by what it is about and room by what is read again.
 import { partial } from "../text.js";
@@ -29,7 +30,7 @@ function doing(t) {
     const asking = mine.find(item => item.state === "asking");
     if (asking) {
         const { kind, key, session } = asking.ask;
-        return [kind === "command" ? "Asks to run a command" : kind === "tool" ? `Asks to call ${asking.ask.tool}` : kind === "site" ? `Asks to ${asking.name === "Look" ? "look at" : "read"} ${key}`
+        return [kind === "choose" ? "Asks you to choose" : kind === "command" ? "Asks to run a command" : kind === "tool" ? `Asks to call ${asking.ask.tool}` : kind === "site" ? `Asks to ${asking.name === "Look" ? "look at" : "read"} ${key}`
             : kind === "read" ? (session || asking.ask.path ? "Asks to read outside the folder" : `Asks to read ${base(key)}`) : session ? "Asks to change files in this folder" : `Asks to write ${base(key)}`, true];
     }
     const room = mine.find(item => (item.kind === "compact" || item.kind === "shed") && item.state && item.state !== "done");
@@ -54,10 +55,10 @@ function doing(t) {
     if (t.reading >= 1000) return [`Reading ${number(t.reading)} tokens`]; // the engine's count of a long prompt it reads, at about 100 a second
     return [liveliest(t)];
 }
-/** The last turn, quietly: how it ended, how long it took, what it wrote and how fast. */
+/** The last turn where it did not end by itself: how it ended, how long it took and what it wrote; else nothing. */
 function ended(t) {
-    const written = t.written ? `, ${number(t.written)} tokens` : "", rate = t.how === "done" && t.wrote >= 1000 ? `, ${(t.written / t.wrote * 1000).toFixed(1)} tok/s` : "";
-    return (t.how === "done" ? `Done in ${clock(Math.max(1000, t.took))}` : t.how === "stopped" ? `Stopped after ${clock(t.took)}` : `Ended by an error after ${clock(t.took)}`) + written + rate;
+    if (t.how === "done") return "";
+    return (t.how === "stopped" ? "Stopped after " : "Ended by an error after ") + clock(t.took) + (t.written ? `, ${number(t.written)} tokens` : "");
 }
 const put = (node, text) => { if (node.textContent !== text) node.textContent = text; node.hidden = !text; };
 

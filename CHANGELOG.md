@@ -1,5 +1,104 @@
 # Changelog
 
+## 0.1.24 (2026-12-22)
+
+### The engine (`engine/`)
+
+- **A prompt reads faster on AMD's cards, short pieces and long ones** ([results/qwen-read.md](results/qwen-read.md), "Short
+  pieces in the experts' form, and long pieces in f32"). Against 0.1.23 in one sitting on an RX 7900 GRE
+  ([results/vs-llamacpp.md](results/vs-llamacpp.md), "Keyhole 0.1.24"): 1,200 tokens in pieces of 150 at 1,248 tok/s for
+  946 on UD-IQ4_XS and at 1,020 for 857 on UD-Q5_K_M, in pieces of 300 at 1,484 for 1,100 and 1,265 for 991, 16,384 tokens
+  at 2,042 for 1,843 and 1,867 for 1,521, 100,000 at 2,124 for 1,905 and 1,848 for 1,461. Pieces of up to 511 tokens, most
+  of what a chat reads, keep their bits: the linear attention's delta rule, the K-quants' fixed products and their experts
+  have faster kernels. Longer pieces on RDNA3's cards (RX 7600 to 7900): most of a layer's products leave the card's
+  matrix units for kernels in 32-bit floats, and the K-quants' experts too. A long piece's last bits are others than
+  before; its picks and its most likely tokens are the reference's as they were. `KEYHOLE_MMA_FLOATS=0` keeps every
+  product on the units.
+- **The Radeon 890M has kernel shapes of its own built in** (PCI device 0x150E), from the tunes posted on two 890Ms
+  (#17, #27): for a file whose experts are below 4 bits, such as UD-IQ2_XXS, its tune's shapes of a written token and of
+  a read (on that card writing +3.5% and reading +28.9% of the GPU's time; the second card's tune of the same file kept
+  reading +25.5%); for a file whose gate and up are IQ4_XS in every layer, such as UD-IQ4_XS, a read's shapes from a tune
+  of Swift's IQ4_XS file (reading +27.9%; an 880M's three tunes of UD-IQ4_XS read 24.9 to 27.8% faster). An 890M
+  without a tune takes them; other files keep AMD's set and are told that a tune may make them faster. An 890M tuned
+  before is told that its defaults changed: `keyhole-cli tune --check` checks its tune again
+  ([results/tune.md](results/tune.md), "The Radeon 890M's built-in set").
+- **A reply is written faster** ([results/qwen4-35b.md](results/qwen4-35b.md), "A written pass, on the CPU, on the GPU
+  and in the app's window"). On UD-IQ4_XS and an RX 7900 GRE, twenty-four drawn replies served with the app's settings
+  at 197.4 tok/s for 189.8 on 0.1.23, as many tokens a pass, and the code reply of 3,000 tokens at 290.0 for 283.5. The
+  next two entries say from what; and a fault in the moves of experts between RAM and VRAM, never seen in a run, is
+  mended.
+- **Faster kernels for a written pass on AMD's cards**, with the same bits: on an RX 7900 GRE the layers of a pass of
+  four positions reach their picks in 5.76 ms for 6.23, of eight in 6.89 for 7.56, and 100,000 tokens deep 8 to 12%
+  sooner. Most of it is the linear attention's largest matrix, laid out in VRAM as its kernel reads it (RDNA3's cards,
+  the files that hold it in Q5_K, such as UD-IQ4_XS), and the search for what a pass attends to in a long context.
+- **The end of a pass costs the CPU less.** A drawn token is chosen among the few tokens the GPU sends, not by going
+  through all 248,320, and the server writes a pass's tokens to its client at once, not one by one: some 2% more
+  written, the same text for the same seed.
+- **A prompt waits less for the drive** ([results/qwen-read.md](results/qwen-read.md), "A prompt's n-gram rows"). The
+  n-gram rows read lately are held in 64 MB of RAM, and the others are asked for first. On top of the faster kernels
+  above, a chat's read of 330 tokens takes 252 ms for 271 and one of 700 takes 451 for 478: they wait 12 and 33 ms for
+  those rows, where it was 29 and 61. A long read waits for them some 2% of its time and gains 1% at most.
+  `KEYHOLE_ROWS_CACHE=0`: no rows held.
+
+### The app (`app/`)
+
+- **More room on every screen**: the Models table is in view at the window's first size, the Settings are in two columns
+  there, the Engine screen has three in a wide window, and the left bar shows more of each title.
+- **Auto stays chosen as the context.** On the Start page, picking "Auto: 128k tokens" after a start at another context went
+  back to that one at once, so the engine started with, say, 512k tokens. Auto now stays until something else is picked.
+- **The Models screen reckons each file at a context it takes.** The fit is reckoned at the last start's context; after one
+  at 524,288 tokens the 8-bit files, which take 262,144 at most, and Flash-Next's, 131,072, were reckoned there too: on a
+  PC of 32 GB with a 16 GB card Q8_0 was said to read 17 GB from the drive, where its longest start reads 11. They are
+  reckoned at their longest now, and the line on this PC says so.
+- **The side panel's speeds are there from the start**, with dashes until the first reply has ended, so the panel no
+  longer moves then.
+- **The window draws less while the model writes**, on the GPU that computes the next token. The text grows 20 times a
+  second at most, where each token had the page drawn anew, and what blinks or turns moves in steps. While 200 pieces
+  of text a second arrive the page works 34 ms of each second for 87. An engine beside two windows of 3440 x 1440
+  wrote 221.10 and 225.30 tok/s for 221.08 and 218.63 beside windows drawn as before.
+- **Measure this PC compares with this release** on the reference PC, all of one day: UD-IQ4_XS writes at 291.0 tok/s
+  there, reads a tool's result at 1,485 and 16,384 tokens at 2,088 ([docs/benchmarks.md](docs/benchmarks.md), "Other
+  PCs"). It was 0.1.19 until now, and a later engine for the long read.
+
+## 0.1.23 (2026-12-21)
+
+### The app (`app/`)
+
+- **The app reads the GPU from the engine on Windows too.** On a laptop with an integrated GPU beside its NVIDIA card,
+  the registry can give no memory for the card: the app found no GPU and reckoned every file for a 16 GB card, so an
+  RTX 3070 Laptop GPU of 8 GB was told that UD-IQ4_XS fits, with 6,159 experts in VRAM and a context of 131,072, where its
+  load held 1,746 and read 2,668 of them from the drive. Without the GPU's memory no file is said to fit, and the
+  context is the shortest.
+- **The fit follows this PC.** The VRAM other programs hold on its card, read while no engine runs, stands in for the
+  1.0 GB the records' card had beside its loads: that laptop's UD-IQ4_XS is reckoned at 1,705 experts in VRAM, where it
+  was 1,118. A file this PC has started takes its own load's count. A file fits where RAM holds every expert VRAM lacks:
+  the 1 GB more is for the RAM default alone, so UD-IQ2_XXS fits that laptop's 10 GB, where the page said "reads 1 GB
+  from the drive". The tags **fastest** and **nearest the 8-bit file** compare two files that fit, or more.
+- **The Start card**: the mode is a small switch, and the experts' row is under it: one bar of VRAM, RAM and the drive
+  with their counts, whether a token reads the drive, and where the figures come from (this load, this PC's last start
+  of the file, or the reckoning for this PC). The card at the foot of the page, which gave the records' load on any PC,
+  is gone.
+- **The Models page**: a download has a line over the tabs on every tab, with how far it is on its model's tab and on
+  the top bar's **Models**; the model's extras are over the table, with the line of what a start goes without; where
+  none of the 4- and 5-bit files fits, the picks are the files that read the least from the drive; the table's bars are
+  on one scale, in the side bar's colours of VRAM, RAM and the drive; where the window is too narrow for the table and
+  the panel side by side, the panel is over the table, and a row's click scrolls to it; a narrow table drops the
+  distance's bar before any column; the stock model's line says the PC its "nothing from the drive" holds for.
+- **The top bar**: the places keep their width and the running chip's file name shortens with an ellipsis. Between
+  1,001 and 1,286 pixels the chip covered **Settings** and cut its own words; the places' words give way to their signs
+  at 1,080.
+- **Skills are read again only when they change.** Each message looks at the skills; a `SKILL.md` is read again only
+  where its size, time or file changed. A look took 11.0 ms with 65 skills on a Ryzen 9 5950X, 1.07 ms now; 12.48 ms
+  with 23 skills on the records' PC, 5.93 ms now ([results/lean-skills-fs.md](results/lean-skills-fs.md)).
+  Contributed by Kyszi (pull request #26).
+- **Edit, and Write's replace, write a file whole or not at all.** The text goes to a new file beside it, which is
+  synced and renamed over it: a crash or a program reading the file never sees half of it, and a full drive leaves it
+  as it was. It is written in place, as before, where the rename is refused (on Windows, while another program holds
+  the file open), where the file has other hard links, and where it is read-only. An edit of a 2,000-line file takes
+  2.99 ms for 0.18 ms here. Contributed by Kyszi (pull request #26).
+- Tests: `app/tests/small-pc.mjs`, the app on a stand-in laptop of 16 GB with an 8 GB card; the preview's pictures at
+  1,100, 1,000 and 900 pixels too.
+
 ## 0.1.22 (2026-12-21)
 
 ### The app (`app/`)

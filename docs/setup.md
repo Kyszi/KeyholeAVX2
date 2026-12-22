@@ -336,6 +336,8 @@ first group from its settings, and a terminal can set any.
 | `KEYHOLE_TUNED=0` | the engine | the tune file left out: the card's family's built-in set, its maker's, or the kernels as built ([below](#tune-for-this-card)) | this card's tune of the model where the file has one |
 | `KEYHOLE_TUNE_FILE` | the engine | the tune file `engine tune` writes and every load reads, and the folder of its other files | `tune.json` in the app's data folder |
 | `KEYHOLE_POOL_PIN=1` | the engine | on a processor with two threads a core, a worker for each core but one, each pinned to its core's first thread and polling between calls: 6% more written on a Ryzen 9 5900X ([results/rx9070xt-host.md](../results/rx9070xt-host.md)); on the project's PC 2.6 to 3% more on a benchmark deep in a context and under 1% in a real session beside the app ([results/qwen4-35b.md](../results/qwen4-35b.md), "A real session on the half cache and the pinned pool"); the same bits; taken only where every core has two threads numbered side by side | the processor's threads but four and the caller's |
+| `KEYHOLE_TRADES` | the engine | which experts trade places between RAM and VRAM while a reply is written, where RAM holds every expert VRAM lacks. `own`: each layer by itself, as up to release 0.1.23; `back`: a third to a half fewer moves, by a longer memory, a larger lead and with the drafts taken back counted: 1.6 and 2.9% more written with 4,554 experts in VRAM, 0.2 and 1.5% less with 5,511. VRAM then holds other experts, so a near tie may fall the other way ([results/qwen4-35b.md](../results/qwen4-35b.md), "Which experts trade places") | the two layers that share a buffer of VRAM trade with each other |
+| `KEYHOLE_ROWS_CACHE` | the engine | the RAM, in MB, that holds the n-gram rows read lately, beside the experts' own; `0`: none; `check`: held rows are read all the same and compared ([results/qwen-read.md](../results/qwen-read.md), "A prompt's n-gram rows") | 64 |
 | `KEYHOLE_DRY` | `chat.sh`, `refresh.sh` | anything: print what would run; take no rig, read no model | the command runs |
 | `KEYHOLE_RIG_HELD=1` | `chat.sh`, `refresh.sh` | the caller holds the rig already (a job of `rig.sh`): no lock is taken | the lock is taken |
 
@@ -355,7 +357,8 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_REJECT` | `1`: where a reply's text is drawn, the head's drafts drawn and kept by rejection sampling (`0`: its most likely, kept where the draw takes it) | the exact Qwen4-35B-A3B words with the head | off |
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
 | `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
-| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: UD-IQ4_XS's experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
+| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: the K-quant files' experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
+| `KEYHOLE_MMA_FLOATS` | `0`: every product of a long prompt that has a kernel on AMD's units runs there; `1`: those the shader computes faster in 32-bit floats on an RX 7900 GRE run off them, on any AMD card with the units | nothing: to compare | off the units on RDNA3's cards (RX 7600 to 7900), on them elsewhere |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
@@ -411,12 +414,13 @@ GPU ([results/qwen-vram.md](../results/qwen-vram.md), section 3).
 Which shape of a kernel is fastest differs by card and driver; every shape gives the same bits. A load takes, in order:
 this card's tune of the model, if the tune file has one for its driver; else the built-in set of the card's family by
 its PCI device number (the RX 7900 GRE's, 0x744C, which the RX 7900 XT, XTX and the laptops' 7900M share; the RTX 3090's,
-0x2204: both as the PCI ID list `pci.ids` names them); else the
+0x2204: both as the PCI ID list `pci.ids` names them; the Radeon 890M's, 0x150E, for the files like those its tunes ran:
+a file with experts below 4 bits, and one whose gate and up are IQ4_XS in every layer); else the
 set of its maker (AMD's, NVIDIA's); else the kernels as built. A set has five parts: a written token's kernels, a
 read's, the VRAM experts', the shapes of AMD's placed kernels for a long piece's fixed products (by packing, row length
 and class of rows: `q5k@2048:tall=128x32x2x2`; without an entry, the shapes measured on an RX 7900 GRE) and those of a
-piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8,down=16x1x512/w8`, taken where AMD's cards have
-gate and up in IQ4_XS). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
+piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8/alt3,down=16x1x512/w8/alt3`, taken on AMD's cards
+for the K-quant files). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
 engine's own kernels; `rt,pt,tr,tp`: one shape for every product) and `KEYHOLE_KQ_MANY` (`0`: the kernels before them;
 `GATE,DOWN`, or one shape for both), where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the
 file out.
@@ -584,8 +588,9 @@ pool there, and the load says so where the two are more than the RAM free. Linux
 it the BIOS set aside (often 1 GB), so the app asks the engine, which has the GPU's real budget from the driver
 (`keyhole-engine gpu`: the GPU's name, memory and budget in bytes, whether it is integrated, and the path the CPU's
 kernels take, `avx512`, `avx2` or `scalar`; where no GPU can be had, `{"error": ..., "simd": ...}` and status 1), and
-takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same where the registry
-gives the largest adapter under 4 GB. Where that budget holds every expert, a start locks only what the load needs
+takes what the engine will use of it out of the RAM there is to lock. On Windows it asks the same, for every GPU: a
+laptop's registry can give no memory for its NVIDIA card beside an integrated GPU, and the engine's answer is the card
+it runs on; the registry's largest adapter stands in only where the engine cannot be asked. Where that budget holds every expert, a start locks only what the load needs
 beside them: two layers' experts and 1 GB, and past 131,072 the old positions' keys and values. For a Radeon 890M in a
 PC with 96 GB (50.47 GB of them the GPU's budget) Automatic then means 2 GB for experts in RAM at 131,072 tokens and
 11 GB at 524,288, where 0.1.19 meant 8 GB, and 0.1.18 19 GB and 32,768; the 2 GB were not yet run on such a PC, and

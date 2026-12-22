@@ -34,6 +34,28 @@ pub fn most_likely(logits: &[f32]) -> (u32, f32) {
     (at as u32, logits[at])
 }
 
+/// The most likely of `candidates` (token, logit), as `most_likely` finds it in a vocabulary where every other token lies
+/// below them: of equal logits the last token.
+pub fn most_likely_of(candidates: &[(u32, f32)]) -> u32 {
+    candidates.iter().max_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).expect("a candidate").0
+}
+
+/// A position's logits as a pick is given them: the vocabulary's, and where the GPU sent only the few a pick weighs
+/// (qwen4/few.rs; the others read minus infinity), those as (token, logit), so that the pick need not go through the
+/// vocabulary's 248,320 places to find them.
+#[derive(Clone, Copy)]
+pub struct Row<'a> {
+    pub logits: &'a [f32],
+    pub few: Option<&'a [(u32, f32)]>,
+}
+
+impl Row<'_> {
+    /// Its most likely token.
+    pub fn most_likely(&self) -> u32 {
+        self.few.map_or_else(|| most_likely(self.logits).0, most_likely_of)
+    }
+}
+
 /// The places of the logits that are at least `floor`, in order: what a filter by
 /// `l as f64 >= floor` over the whole vocabulary gave, one float at a time. Here 64 at a
 /// time are held against the least f32 that is at least `floor`, which is the same test, and
@@ -341,6 +363,16 @@ impl Sampler {
         self.pick_and_best(logits).0
     }
 
+    /// `pick_and_best` of a position's `row`: among the few where the GPU sent those alone, the same token by the same
+    /// number (`Draws::pick`).
+    pub fn pick_row(&mut self, row: Row) -> (u32, u32) {
+        let Some(few) = row.few else { return self.pick_and_best(row.logits) };
+        let best = most_likely_of(few);
+        let Some(draws) = self.draws() else { return (best, best) };
+        self.uniform(); // the number `Draws::pick` takes
+        (draws.pick(1, few).0, best)
+    }
+
     /// `pick`, and the most likely token, which it finds on the way: a caller that counts how often the
     /// draw was the most likely token need not go through the logits again (a vocabulary of 248,320).
     pub fn pick_and_best(&mut self, logits: &[f32]) -> (u32, u32) {
@@ -399,6 +431,28 @@ mod tests {
 
     /// `most_likely` against the fold it replaced, on logits with ties, zeros of both signs,
     /// infinities and a NaN, wherever the greatest is.
+    /// A row whose few hold every token a draw weighs: the pick, the numbers it takes and the most likely token are the
+    /// vocabulary's, ties among them included.
+    #[test]
+    fn a_row_picks_from_its_few_as_from_the_vocabulary() {
+        let mut state = 11u64;
+        let mut next = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as u32
+        };
+        for round in 0..200 {
+            let logits: Vec<f32> = (0..60 + next() % 3000).map(|_| (next() % 401) as f32 * 0.05 - 10.0).collect();
+            let (t, p, k) = ([0.3, 1.0, 1.7][round % 3], [0.5, 0.95, 1.0][round % 2], [1, 20, 50][round % 3]);
+            let (mut whole, mut few) = (Sampler::new(Some(t), Some(p), Some(k), 9), Sampler::new(Some(t), Some(p), Some(k), 9));
+            let mut pairs = whole.draws().unwrap().candidates(&logits);
+            pairs.reverse(); // the GPU gives them in no order
+            for _ in 0..5 {
+                assert_eq!(few.pick_row(Row { logits: &[], few: Some(&pairs) }), whole.pick_and_best(&logits), "round {round}, temperature {t}, top_p {p}, top_k {k}");
+            }
+            assert_eq!(Row { logits: &[], few: Some(&pairs) }.most_likely(), most_likely(&logits).0);
+        }
+    }
+
     #[test]
     fn most_likely_is_the_last_of_the_greatest() {
         let old = |logits: &[f32]| logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, &l)| (i as u32, l.to_bits())).unwrap();

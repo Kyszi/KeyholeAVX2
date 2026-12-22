@@ -32,6 +32,23 @@ fn source(name: &str) -> String {
     if let Some(spec) = name.strip_prefix("xmany_") {
         return keyhole_engine::kquant_many::source_of(spec).expect("a kernel of kquant_many");
     }
+    // short_KQ@COLS@SHAPE: a step's or a short run's product of rows of COLS in a shape of kquant_wide's `Dense`.
+    if let Some(spec) = name.strip_prefix("short_") {
+        let parts: Vec<&str> = spec.split('@').collect();
+        let [kq, cols, shape] = parts[..] else { panic!("{name}: short_KQ@COLS@SHAPE") };
+        return keyhole_engine::kquant_wide::product_for(keyhole_engine::kquant_reads::kind_named(kq).expect("a packing"), cols.parse().expect("a row's weights"), shape.parse().unwrap_or_else(|e| panic!("{e}")));
+    }
+    // up_KQ@LOW@SHAPE: a mixer's low-rank step, up product and output in one (kquant_wide::mixer_up_for); tile_q8@SHAPE,
+    // tile_bf@SHAPE: a product in a `Tile`.
+    if let Some(spec) = name.strip_prefix("up_") {
+        let parts: Vec<&str> = spec.split('@').collect();
+        let [kq, low, shape] = parts[..] else { panic!("{name}: up_KQ@LOW@SHAPE") };
+        return keyhole_engine::kquant_wide::mixer_up_for(keyhole_engine::kquant_reads::kind_named(kq).expect("a packing"), low.parse().expect("a row's weights"), shape.parse().unwrap_or_else(|e| panic!("{e}")));
+    }
+    if let Some((kind, shape)) = name.strip_prefix("tile_").and_then(|n| n.split_once('@')) {
+        let tile: k::Tile = shape.parse().unwrap_or_else(|e| panic!("{e}"));
+        return if kind == "q8" { k::q8_as(tile) } else { k::bf16_as(tile) };
+    }
     // many_KQ@RxT: a K-quant's experts by expert with R rows a half-workgroup and T pairs a column;
     // rows_KQ@T: kquant_rows's, a thread a row, T pairs a column.
     if let Some((name, shape)) = name.split_once('@') {

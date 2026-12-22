@@ -4,69 +4,104 @@
 use std::io;
 use std::path::Path;
 
-/// Uses fade to half every HALF tokens (`Recent`).
-const HALF: f32 = 32.0;
+/// Uses fade to half every HALF tokens (`Recent`), unless the moves' rule says otherwise (qwen4/moves.rs `Rule`).
+pub const HALF: u32 = 32;
+
 /// An expert in RAM takes the place of one in VRAM only if it has been used this many times
-/// more, lately (`trades`): an expert used about as much as the one it would replace is not
-/// worth a move.
+/// more, lately (`bulk`, and `trades` by the rule that says so): an expert used about as much as
+/// the one it would replace is not worth a move.
 pub const LEAD: f32 = 2.0;
 
 /// How much each expert has been used lately: each use counts 1 when it happens and half as
-/// much every HALF tokens after. Follows from the tokens alone.
+/// much every `half` tokens after. Follows from the tokens alone.
+///
+/// Kept so that the experts are ordered without fading each: a use in token t weighs 2^((t - since) /
+/// half), so that a score only grows, the scores as they are kept order as the faded ones do, and what
+/// one is worth now is a single division (`of`). Every 64 halves the scores are divided by the power
+/// of two that is, and the count goes on from there: a use never weighs more than 2^64, far inside an f32.
 #[derive(Clone)]
 pub struct Recent {
-    score: Vec<f32>, // as of token `seen`
-    seen: Vec<u32>,
+    score: Vec<f32>,
+    since: u32,
     now: u32,
+    half: u32,
+    weights: std::sync::Arc<Vec<f32>>, // what a use weighs, by the tokens since `since`: up to `span` of them
 }
 
 impl Recent {
-    pub fn new(pool: usize) -> Recent {
-        Recent { score: vec![0.0; pool], seen: vec![0; pool], now: 0 }
+    pub fn new(pool: usize, half: u32) -> Recent {
+        let weights = (0..=64 * half).map(|t| ((t % half) as f32 / half as f32).exp2() * ((t / half) as f32).exp2()).collect();
+        Recent { score: vec![0.0; pool], since: 0, now: 0, half, weights: std::sync::Arc::new(weights) }
+    }
+
+    /// `new` with the same half, for as many experts.
+    pub fn anew(&self) -> Recent {
+        Recent { score: vec![0.0; self.score.len()], since: 0, now: 0, half: self.half, weights: self.weights.clone() }
+    }
+
+    fn span(&self) -> u32 {
+        64 * self.half
+    }
+
+    /// What a use now weighs in the scores as they are kept.
+    fn weight(&self) -> f32 {
+        self.weights[(self.now - self.since) as usize]
     }
 
     /// The next token, and the experts it used (one entry per use).
     pub fn token(&mut self, used: impl Iterator<Item = u32>) {
         self.now += 1;
-        for id in used {
-            let i = id as usize;
-            self.score[i] = self.of(id) + 1.0;
-            self.seen[i] = self.now;
+        if self.now - self.since > self.span() {
+            let whole = self.weights[self.span() as usize];
+            self.score.iter_mut().for_each(|s| *s /= whole);
+            self.since += self.span();
         }
+        self.also(used);
+    }
+
+    /// Uses that count as the last token's do, one entry per use.
+    pub fn also(&mut self, used: impl Iterator<Item = u32>) {
+        let weight = self.weight();
+        used.for_each(|id| self.score[id as usize] += weight);
     }
 
     pub fn of(&self, id: u32) -> f32 {
-        self.score[id as usize] * (-((self.now - self.seen[id as usize]) as f32) / HALF).exp2()
+        self.score[id as usize] / self.weight()
     }
 
     /// `tokens` tokens at once, each with `per` experts of each of `layers` layers of `experts`, token t's k-th of layer
-    /// l being `routed[(t * layers + l) * per + k]`: what `token` for each in turn leaves. An expert's score and the
-    /// token it was last seen in follow from its own uses alone, so each layer's experts are counted by a task of the
-    /// pool's, their uses in the tokens' order: the same numbers.
+    /// l being `routed[(t * layers + l) * per + k]`: what `token` for each in turn leaves. An expert's score follows
+    /// from its own uses alone, so each layer's experts are counted by a task of the pool's, their uses in the
+    /// tokens' order: the same numbers.
     pub fn tokens(&mut self, tokens: usize, layers: usize, per: usize, experts: usize, routed: &[u32]) {
         assert!(routed.len() >= tokens * layers * per && self.score.len() >= layers * experts, "a run's routing and the experts it names");
-        let (score, seen, now) = (self.score.as_mut_ptr() as usize, self.seen.as_mut_ptr() as usize, self.now);
+        let (score, first, now, span, weights) = (self.score.as_mut_ptr() as usize, self.since, self.now, self.span(), &self.weights);
         crate::cpu::run(layers, &|l: usize| {
+            // Safety: layer l's experts are this task's alone.
+            let score = unsafe { std::slice::from_raw_parts_mut((score as *mut f32).add(l * experts), experts) };
+            let mut since = first;
             for t in 0..tokens {
                 let at = now + t as u32 + 1;
+                if at - since > span {
+                    score.iter_mut().for_each(|s| *s /= weights[span as usize]);
+                    since += span;
+                }
+                let weight = weights[(at - since) as usize];
                 for &e in &routed[(t * layers + l) * per..][..per] {
                     assert!((e as usize) < experts, "expert {e} of a layer of {experts}");
-                    let i = l * experts + e as usize;
-                    // Safety: layer l's experts are this task's alone, and i is one of them.
-                    unsafe {
-                        let (s, n) = ((score as *mut f32).add(i), (seen as *mut u32).add(i));
-                        *s = *s * (-((at - *n) as f32) / HALF).exp2() + 1.0;
-                        *n = at;
-                    }
+                    score[e as usize] += weight;
                 }
             }
         });
         self.now += tokens as u32;
+        while self.now - self.since > span {
+            self.since += span;
+        }
     }
 
     /// Whether every number is `other`'s, bit for bit.
     pub fn same(&self, other: &Recent) -> bool {
-        self.now == other.now && self.seen == other.seen && self.score.len() == other.score.len() && self.score.iter().zip(&other.score).all(|(a, b)| a.to_bits() == b.to_bits())
+        self.now == other.now && self.since == other.since && self.score.len() == other.score.len() && self.score.iter().zip(&other.score).all(|(a, b)| a.to_bits() == b.to_bits())
     }
 }
 
@@ -192,39 +227,99 @@ impl Worth {
     }
 }
 
-/// Which experts should trade places between RAM and VRAM: in each layer, the one of `up`
-/// (in RAM) used most lately against the one of `down` (in VRAM) used least lately, if it
-/// leads by more than LEAD uses; at most `most` trades, the largest leads first. Returns
-/// (up, down) pairs. Both lists hold expert numbers (layer * experts + expert); of equals,
-/// the lower number goes first.
-pub fn trades(recent: &Recent, up: &[u32], down: &[u32], experts: usize, most: usize) -> Vec<(u32, u32)> {
-    let layers = up.iter().chain(down).map(|&id| id as usize / experts + 1).max().unwrap_or(0);
-    let (mut best, mut worst) = (vec![None::<(f32, u32)>; layers], vec![None::<(f32, u32)>; layers]);
-    for &id in up {
-        let (s, b) = (recent.of(id), &mut best[id as usize / experts]);
-        if b.map_or(true, |(t, other)| s > t || (s == t && id < other)) {
-            *b = Some((s, id));
+/// The layers that trade with each other (`trades`): those whose experts VRAM holds in one buffer,
+/// where a slot serves any of them, or each layer by itself.
+pub struct Homes {
+    of: Vec<usize>,          // [layer]: its group
+    layers: Vec<Vec<usize>>, // [group]: its layers
+}
+
+impl Homes {
+    /// By the buffer each layer's experts are in.
+    pub fn by(home: &[usize]) -> Homes {
+        let mut layers = vec![vec![]; home.iter().max().map_or(0, |&g| g + 1)];
+        home.iter().enumerate().for_each(|(l, &g)| layers[g].push(l));
+        Homes { of: home.to_vec(), layers }
+    }
+
+    /// Each of `layers` layers by itself.
+    pub fn apart(layers: usize) -> Homes {
+        Homes::by(&(0..layers).collect::<Vec<usize>>())
+    }
+}
+
+/// Each layer's expert in VRAM used least lately, as a call of the moves has found them (`trades`): one
+/// holds until it is used or leaves, as the others' scores only grow meanwhile (`Recent`) and none that
+/// came during the call is asked for. For one call: between two, VRAM's experts change otherwise.
+pub struct Least {
+    since: u32,
+    of: Vec<Option<(u32, u32)>>, // [layer]: the bits of its score, its number
+}
+
+impl Least {
+    pub fn new(layers: usize) -> Least {
+        Least { since: 0, of: vec![None; layers] }
+    }
+
+    /// Layer `l`'s, of the experts with a slot (`slot`: by expert, EMPTY without one) that are not among `but`,
+    /// which holds every one that came during the call; of equals the lower number.
+    fn layer(&mut self, recent: &Recent, slot: &[u32], experts: usize, l: usize, but: &[u32]) -> Option<(f32, u32)> {
+        if self.since != recent.since {
+            (self.since, self.of) = (recent.since, vec![None; self.of.len()]);
+        }
+        let (score, slot) = (&recent.score[l * experts..][..experts], &slot[l * experts..][..experts]);
+        let first = (l * experts) as u32;
+        if let Some((s, id)) = self.of[l] {
+            let i = (id - first) as usize;
+            if slot[i] != EMPTY && score[i].to_bits() == s && !but.contains(&id) {
+                return Some((score[i], id));
+            }
+        }
+        // A score is no less than 0, so its bits order as it does; without a slot, all ones, past every score.
+        let key = |i: usize| score[i].to_bits() | 0u32.wrapping_sub((slot[i] == EMPTY) as u32);
+        let inside = |id: &u32| *id >= first && *id < first + experts as u32;
+        if but.iter().any(inside) {
+            let i = (0..experts).filter(|&i| slot[i] != EMPTY && !but.contains(&(first + i as u32))).min_by_key(|&i| (key(i), i))?;
+            return Some((score[i], first + i as u32));
+        }
+        let least = (0..experts).map(key).fold(u32::MAX, u32::min); // over whole vectors
+        if least == u32::MAX {
+            return None;
+        }
+        let i = (0..experts).position(|i| key(i) == least).expect("the least is one of them");
+        self.of[l] = Some((least, first + i as u32));
+        Some((score[i], first + i as u32))
+    }
+}
+
+/// Which experts should trade places between RAM and VRAM. Of each layer up to `per` may come, the ones
+/// of `up` (in RAM) used most lately; of a group's (`Homes`) that come, the one used most takes the
+/// place of the group's expert in VRAM (`slot`: by expert, EMPTY without one) used least lately, the
+/// second that of the second least, and so on, each if it leads by more than `lead` uses; at most `most`
+/// trades, the largest leads first. The uses compare between layers: every layer uses as many experts a
+/// token as the next, so a use is worth the same in each. None of `came` leaves, which holds every
+/// expert that entered `slot` since `least` was made. Returns (up, down) pairs, no expert in two. By
+/// expert numbers (layer * experts + expert); of equals, the lower number goes first.
+#[allow(clippy::too_many_arguments)]
+pub fn trades(recent: &Recent, up: &[u32], slot: &[u32], came: &[u32], experts: usize, homes: &Homes, least: &mut Least, lead: f32, per: usize, most: usize) -> Vec<(u32, u32)> {
+    let lead = lead * recent.weight(); // in the scores as they are kept
+    let mut come: Vec<(usize, f32, u32)> = up.iter().map(|&id| (homes.of[id as usize / experts], recent.score[id as usize], id)).collect();
+    come.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(y.1.total_cmp(&x.1)).then(x.2.cmp(&y.2)));
+    let mut all: Vec<(f32, u32, u32)> = vec![];
+    for group in come.chunk_by(|x, y| x.0 == y.0) {
+        let mut taken = came.to_vec();
+        for (k, &(g, a, id)) in group.iter().enumerate() {
+            let layer = id as usize / experts;
+            if group[..k].iter().filter(|c| c.2 as usize / experts == layer).count() == per {
+                continue;
+            }
+            let leaves = homes.layers[g].iter().filter_map(|&l| least.layer(recent, slot, experts, l, &taken)).min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            let Some((b, down)) = leaves.filter(|&(b, _)| a - b > lead) else { break }; // those after it are used less, and what is left to leave more
+            all.push((a - b, id, down));
+            taken.push(down);
         }
     }
-    for &id in down {
-        // Only a layer with one to come needs its least used: the others' are not weighed.
-        if best[id as usize / experts].is_none() {
-            continue;
-        }
-        let (s, w) = (recent.of(id), &mut worst[id as usize / experts]);
-        if w.map_or(true, |(t, other)| s < t || (s == t && id < other)) {
-            *w = Some((s, id));
-        }
-    }
-    let mut all: Vec<(f32, u32, u32)> = best
-        .iter()
-        .zip(&worst)
-        .filter_map(|pair| match pair {
-            (Some((a, up)), Some((b, down))) if a - b > LEAD => Some((a - b, *up, *down)),
-            _ => None,
-        })
-        .collect();
-    all.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+    all.sort_unstable_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
     all.iter().take(most).map(|&(_, up, down)| (up, down)).collect()
 }
 
@@ -408,7 +503,7 @@ mod tests {
         let (tokens, layers, per, experts) = (700, 5, 3, 16);
         let routed = routing(tokens, layers, per, experts, 7);
         let ids = |t: usize| (0..layers * per).map(|i| (i / per * experts) as u32 + routed[t * layers * per + i]).collect::<Vec<u32>>();
-        let (mut one, mut run) = (Recent::new(layers * experts), Recent::new(layers * experts));
+        let (mut one, mut run) = (Recent::new(layers * experts, 8), Recent::new(layers * experts, 8));
         for t in 0..100 {
             one.token(ids(t).into_iter());
             run.token(ids(t).into_iter());
@@ -509,53 +604,151 @@ mod tests {
         std::fs::remove_file(path).ok();
     }
 
+    /// `trades` of a call of its own, VRAM's experts given by their numbers.
+    fn once(recent: &Recent, up: &[u32], down: &[u32], experts: usize, homes: &Homes, per: usize, most: usize) -> Vec<(u32, u32)> {
+        let mut slot = vec![EMPTY; homes.of.len() * experts];
+        down.iter().enumerate().for_each(|(s, &id)| slot[id as usize] = s as u32);
+        trades(recent, up, &slot, &[], experts, homes, &mut Least::new(homes.of.len()), LEAD, per, most)
+    }
+
+    /// Uses fade to half in HALF tokens, whatever the token they were counted in, past the token the count goes on from too.
+    #[test]
+    fn uses_fade_to_half() {
+        let mut recent = Recent::new(2, HALF);
+        let (span, half) = (recent.span(), HALF as usize);
+        for start in [1, span - 5, span + 7, 3 * span - 1] {
+            while recent.now + 1 < start {
+                recent.token([].into_iter());
+            }
+            let before = [recent.of(0), recent.of(1)];
+            recent.token([0].into_iter());
+            assert!((recent.of(0) - (before[0] * (-1.0 / HALF as f32).exp2() + 1.0)).abs() < 1e-5, "{} after {before:?}", recent.of(0));
+            let now = recent.of(0);
+            recent.also([1, 1].into_iter());
+            (0..half).for_each(|_| recent.token([].into_iter()));
+            assert!((recent.of(0) - now / 2.0).abs() < 1e-5 && recent.of(1) >= 1.0 - 1e-5, "{} {}", recent.of(0), recent.of(1));
+        }
+    }
+
     #[test]
     fn trades_the_most_used_in_ram_for_the_least_used_in_vram() {
         // Two layers of 4 experts. Expert 1 used 4 times, 2 once, 5 three times, 6 twice, all in this token.
-        let mut recent = Recent::new(8);
+        let mut recent = Recent::new(8, HALF);
         recent.token([1, 1, 1, 1, 2, 5, 5, 5, 6, 6].into_iter());
-        assert_eq!(recent.of(1), 4.0);
+        assert!((recent.of(1) - 4.0).abs() < 1e-6);
+        let apart = Homes::apart(2);
         // Layer 0: 1 (4 uses, in RAM) against 0 or 3 (none, in VRAM): 0, the lower number.
         // Layer 1: 5 (3 uses) against 6 (2 uses): a lead of 1, not enough.
-        assert_eq!(trades(&recent, &[1, 2, 5], &[0, 3, 6], 4, 4), [(1, 0)]);
-        assert_eq!(trades(&recent, &[1, 2, 5], &[0, 3, 6], 4, 0), []);
+        assert_eq!(once(&recent, &[1, 2, 5], &[0, 3, 6], 4, &apart, 1, 4), [(1, 0)]);
+        assert_eq!(once(&recent, &[1, 2, 5], &[0, 3, 6], 4, &apart, 1, 0), []);
         // HALF tokens later every score is half: 1 leads 0 by 2, not by more.
         (0..HALF as usize).for_each(|_| recent.token([].into_iter()));
-        assert_eq!(recent.of(1), 2.0);
-        assert_eq!(trades(&recent, &[1], &[0], 4, 4), []);
+        assert!((recent.of(1) - 2.0).abs() < 1e-6);
+        assert_eq!(once(&recent, &[1], &[0], 4, &apart, 1, 4), []);
         // The largest lead first: layer 1's (7: 4 uses against 4: none) before layer 0's (2: 3.5 against 0: none).
         recent.token([2, 2, 2, 7, 7, 7, 7].into_iter());
-        assert_eq!(trades(&recent, &[2, 7], &[0, 4], 4, 4), [(7, 4), (2, 0)]);
+        assert_eq!(once(&recent, &[2, 7], &[0, 4], 4, &apart, 1, 4), [(7, 4), (2, 0)]);
     }
 
-    /// A trade is within one layer, whatever was used: the one that comes takes the slot of the
-    /// one that leaves, and a slot is one of the buffer its layer's experts are in (qwen4.rs: two
-    /// layers share a buffer with an attention layer's keys, so a slot taken across layers would
-    /// be another buffer's, an expert's there or the keys').
+    /// Calls of the moves over random uses, carried out, against the rule written out plainly: the same pairs at
+    /// every position, though `Least` finds a layer's least used once and keeps it while it holds. And the
+    /// pairs keep to the rule: a trade is within its group (a slot is one of the buffer the group's layers'
+    /// experts are in: taken across groups it would be another buffer's, an expert's there or the keys'), the ones
+    /// that come were offered and the ones that leave were in VRAM and did not come in the same call, no expert is
+    /// in two trades of a position, a layer has at most `per` that come, each leads by more than LEAD; and no slot
+    /// is lost or given twice.
     #[test]
-    fn a_trade_stays_within_its_layer() {
-        let (layers, experts) = (6, 8);
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut walk = |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % n as u64) as usize
-        };
-        let mut recent = Recent::new(layers * experts);
-        for _ in 0..2_000 {
-            let used: Vec<u32> = (0..3 * layers).map(|_| walk(layers * experts) as u32).collect();
-            recent.token(used.iter().copied());
-            // Each expert in VRAM, in RAM or in neither; a layer may have none of a kind.
-            let place: Vec<usize> = (0..layers * experts).map(|id| if id / experts == 0 { 1 } else { walk(3) }).collect();
-            let ids = |kind: usize| (0..(layers * experts) as u32).filter(|&id| place[id as usize] == kind).collect::<Vec<u32>>();
-            let (up, down) = (ids(1), ids(0));
-            let pairs = trades(&recent, &up, &down, experts, 1 + walk(layers));
-            assert!(pairs.iter().all(|&(u, d)| u as usize / experts == d as usize / experts && up.contains(&u) && down.contains(&d)), "{pairs:?}");
-            let mut of: Vec<usize> = pairs.iter().map(|&(u, _)| u as usize / experts).collect();
-            (of.sort(), of.dedup());
-            assert_eq!(of.len(), pairs.len(), "two trades in one layer: {pairs:?}");
+    fn a_calls_trades_are_the_rules_and_lose_no_slot() {
+        let (layers, experts) = (6, 16);
+        let pool = layers * experts;
+        let mut next = words(0x9e37_79b9_7f4a_7c15);
+        let mut walk = |n: usize| (next() % n as u64) as usize;
+        let of = |id: u32| id as usize / experts;
+        let (mut across, mut two, mut made, mut barred) = (0, 0, 0, 0);
+        for (home, per) in [((0..layers).collect::<Vec<usize>>(), 1), ((0..layers).map(|l| l.min(layers - 1 - l)).collect(), 1), ((0..layers).map(|l| l.min(layers - 1 - l)).collect(), 2), (vec![0; layers], 3)] {
+            let homes = Homes::by(&home);
+            for late in [false, true] {
+                let mut recent = Recent::new(pool, HALF);
+                let mut slot = vec![EMPTY; pool];
+                // Each group's slots, a third of its experts' number, given to its first experts.
+                for g in 0..homes.layers.len() {
+                    let ids = homes.layers[g].iter().flat_map(|&l| l * experts..(l + 1) * experts);
+                    ids.step_by(3).enumerate().for_each(|(s, id)| slot[id] = s as u32);
+                }
+                let slots = |slot: &[u32], coming: &[(u32, u32)]| {
+                    let mut all: Vec<(usize, u32)> = (0..pool).filter(|&id| slot[id] != EMPTY).map(|id| (home[id / experts], slot[id])).chain(coming.iter().map(|&(up, s)| (home[of(up)], s))).collect();
+                    all.sort();
+                    all
+                };
+                let held = slots(&slot, &[]);
+                for _ in 0..2_000 {
+                    let (mut least, mut came, mut coming) = (Least::new(layers), vec![], vec![]);
+                    for _ in 0..1 + walk(4) {
+                        // A few experts are used far more than the others, and which they are changes.
+                        let turn = recent.now as usize / 40;
+                        let used: Vec<u32> = (0..3 * layers).map(|i| (i % layers * experts + (walk(4) * walk(4) + turn) % experts) as u32).collect();
+                        match walk(4) {
+                            0 => recent.also(used.iter().copied()),
+                            _ => recent.token(used.iter().copied()),
+                        }
+                        let mut up: Vec<u32> = used.iter().copied().filter(|&id| slot[id as usize] == EMPTY && !coming.iter().any(|&(up, _)| up == id)).collect();
+                        (up.sort(), up.dedup());
+                        let most = 1 + walk(layers);
+                        let pairs = trades(&recent, &up, &slot, &came, experts, &homes, &mut least, LEAD, per, most);
+                        // The rule, plainly.
+                        let mut plain = vec![];
+                        for g in 0..homes.layers.len() {
+                            let by_use = |ids: &mut Vec<u32>, sign: f32| ids.sort_by(|&a, &b| (sign * recent.score[a as usize]).total_cmp(&(sign * recent.score[b as usize])).then(a.cmp(&b)));
+                            let mut ups: Vec<u32> = vec![];
+                            for &l in &homes.layers[g] {
+                                let mut own: Vec<u32> = up.iter().copied().filter(|&id| of(id) == l).collect();
+                                by_use(&mut own, -1.0);
+                                ups.extend(own.iter().take(per));
+                            }
+                            by_use(&mut ups, -1.0);
+                            let mut downs: Vec<u32> = (0..pool as u32).filter(|&id| home[of(id)] == g && slot[id as usize] != EMPTY && !came.contains(&id)).collect();
+                            by_use(&mut downs, 1.0);
+                            barred += downs.first().is_some_and(|&d| came.iter().any(|&c: &u32| home[of(c)] == g && recent.score[c as usize] < recent.score[d as usize])) as usize;
+                            plain.extend(ups.into_iter().zip(downs).map(|(u, d)| (recent.score[u as usize] - recent.score[d as usize], u, d)).take_while(|p| p.0 > LEAD * recent.weight()));
+                        }
+                        plain.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+                        assert_eq!(pairs, plain.iter().take(most).map(|p| (p.1, p.2)).collect::<Vec<_>>());
+                        assert!(pairs.iter().all(|&(u, d)| home[of(u)] == home[of(d)] && recent.of(u) - recent.of(d) > LEAD - 1e-4), "{pairs:?}");
+                        assert!((0..layers).all(|l| pairs.iter().filter(|p| of(p.0) == l).count() <= per), "{pairs:?}");
+                        across += pairs.iter().filter(|&&(u, d)| of(u) != of(d)).count();
+                        two += (0..layers).filter(|&g| pairs.iter().filter(|p| home[of(p.0)] == g).count() > 1).count();
+                        made += pairs.len();
+                        for &(u, d) in &pairs {
+                            let s = std::mem::replace(&mut slot[d as usize], EMPTY);
+                            assert!(s != EMPTY && slot[u as usize] == EMPTY, "{pairs:?}");
+                            match late {
+                                true => coming.push((u, s)),
+                                false => (slot[u as usize] = s, came.push(u)).0,
+                            }
+                        }
+                        assert_eq!(slots(&slot, &coming), held);
+                    }
+                    coming.iter().for_each(|&(u, s)| slot[u as usize] = s);
+                }
+            }
         }
+        assert!(made > 5_000 && across > 1_000 && two > 100 && barred > 100, "{made} trades, {across} across layers, {two} groups with two, {barred} times one that came was the least used: too few to say anything");
+    }
+
+    /// Two layers of 4 experts in one buffer: the most used that comes takes the least used of both, the other the
+    /// next, each only with its lead; and each layer on its own as before.
+    #[test]
+    fn layers_of_one_buffer_trade_with_each_other() {
+        let mut recent = Recent::new(8, HALF);
+        recent.token([1, 1, 1, 1, 1, 0, 0, 0, 0, 5, 5, 5, 5, 6].into_iter()); // 1: five uses, 0 and 5: four, 6: one, 4 and 7: none
+        let (apart, both) = (Homes::apart(2), Homes::by(&[0, 0]));
+        assert_eq!(once(&recent, &[1, 5], &[0, 4, 6, 7], 4, &apart, 1, 4), [(5, 4)]); // 1 leads 0, its layer's only one, by 1
+        assert_eq!(once(&recent, &[1, 5], &[0, 4, 6, 7], 4, &both, 1, 4), [(1, 4), (5, 7)]);
+        assert_eq!(once(&recent, &[1, 5], &[0, 4, 6], 4, &both, 1, 4), [(1, 4), (5, 6)]);
+        assert_eq!(once(&recent, &[1, 5], &[0, 4], 4, &both, 1, 4), [(1, 4)]); // 5 does not lead 0
+        // Two of one layer where two may come.
+        assert_eq!(once(&recent, &[0, 1], &[4, 7], 4, &both, 1, 4), [(1, 4)]);
+        assert_eq!(once(&recent, &[0, 1], &[4, 7], 4, &both, 2, 4), [(1, 4), (0, 7)]);
     }
 
     #[test]

@@ -213,6 +213,56 @@ pub fn pack(kq: Kq, src: &[u8], dst: &mut [u8]) {
     }
 }
 
+/// Whether a load lays the matrices that `turns` allows turned (`turn`): on RDNA3's cards (crate::mma::floats::wanted; an RX
+/// 7900 GRE measured), where a long piece's product of theirs is the shader's too and not the matrix units', whose kernels
+/// know the file's order alone (`units`: the device has them). KEYHOLE_TURN=0: on none, as before; KEYHOLE_TURN=1: on any
+/// card without units.
+pub fn turning(vendor: u32, device: u32, units: bool) -> bool {
+    let shaders = !units || crate::mma::way().floats;
+    shaders && match std::env::var("KEYHOLE_TURN").ok().as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => crate::mma::floats::wanted(vendor, device),
+    }
+}
+
+/// Rows a tile of a turned matrix has: the threads of a subgroup.
+pub const TURN: usize = 64;
+
+/// Whether a matrix of `rows` rows of `cols` weights in `kq` can lie turned (`turn`).
+pub fn turns(kq: Kq, rows: usize, cols: usize) -> bool {
+    kq == Kq::Q5k && rows % TURN == 0 && cols == 2048
+}
+
+/// The shapes of a turned matrix's product for runs of up to 1, 2, 4, 6 and 8 positions (step_shapes::LENGTHS), measured on
+/// an RX 7900 GRE with UD-IQ4_XS's attn_qkv_gate, 12,288 x 2,048 in Q5_K (`kbench writes MODEL 7 only=q5k all`): 35.8, 37.8,
+/// 38.5, 41.3 and 45.2 us, where the file's order takes 34.5, 37.4, 44.5, 50.6 and 50.7 in the shapes it has there.
+pub const TURNED: [&str; 5] = ["m1x1x256/w4/t", "m2x1x1024/w16/t", "m4x1x1024/w16/t", "m6x1x512/w8/t", "m8x1x512/w8/t"];
+
+/// A matrix in VRAM's layout (`pack`) turned: for each TURN rows, vec4 v of block b of all of them one after another, then
+/// their next vec4. A subgroup whose threads take a row each and all the same unit (kquant_many.rs) then reads
+/// consecutive bytes, where the rows' own lie a row apart, a thread's 16 bytes in a cache line of its own. The kernels find
+/// their words by `turned`: the same weights, so the same bits.
+pub fn turn(kq: Kq, rows: usize, cols: usize, src: &[u8]) -> Vec<u8> {
+    let (blocks, vec4s) = (cols / 256, kq.block_bytes() / 16);
+    assert!(turns(kq, rows, cols) && src.len() == rows * blocks * vec4s * 16, "a matrix that does not turn");
+    let mut dst = vec![0; src.len()];
+    for (from, to) in src.chunks_exact(TURN * blocks * vec4s * 16).zip(dst.chunks_exact_mut(TURN * blocks * vec4s * 16)) {
+        for (i, vec4) in from.chunks_exact(16).enumerate() {
+            let (r, at) = (i / (blocks * vec4s), i % (blocks * vec4s));
+            to[(at * TURN + r) * 16..][..16].copy_from_slice(vec4);
+        }
+    }
+    dst
+}
+
+/// A kernel's `source` for its matrix turned (`turn`): its `unit` finds a block's vec4 there.
+pub fn turned(kq: Kq, source: String) -> String {
+    assert!(kq == Kq::Q5k, "a packing whose matrices do not turn");
+    let swaps = [("let at = m + (r * blocks + u / 8u) * 11u;", "let at = m + (r / 64u * blocks + u / 8u) * 704u + r % 64u; // turned"), ("w[at + 3u + a]", "w[at + (3u + a) * 64u]"), ("w[at + 1u + a % 2u]", "w[at + (1u + a % 2u) * 64u]")];
+    swaps.iter().fold(source, |source, (from, to)| swap(&source, from, to))
+}
+
 /// `pack` undone: a matrix in VRAM's layout (`src`) back as the file stores it (`dst`).
 pub fn unpack(kq: Kq, src: &[u8], dst: &mut [u8]) {
     let blocks = dst.len() / kq.block_bytes();
@@ -295,7 +345,7 @@ pub fn unpack_expert(src: &[u8], kinds: [Kq; 3], cols: usize, ff: usize, dst: [&
 }
 
 /// c + a·b as four fused multiply-adds in a fixed order (qwen4_kernels's DOT4).
-const DOT4: &str = r#"
+pub(crate) const DOT4: &str = r#"
 fn dot4(a: vec4<f32>, b: vec4<f32>, c: f32) -> f32 {
     return fma(a.w, b.w, fma(a.z, b.z, fma(a.y, b.y, fma(a.x, b.x, c))));
 }
@@ -2687,10 +2737,14 @@ mod tests {
             let (xrow_b, own_b, take_b, picked_b) = (gpu.weights(&words(&xrow)), gpu.weights(&words(&own)), gpu.weights(&words(&take)), gpu.weights(&words(&picked)));
             let (k_act, k_sum) = (gpu.kernel(&crate::qwen4_kernels::many_act(), &[("FF", ff as f64)]), gpu.kernel(&crate::qwen4_kernels::many_sum(), &[("D", cols as f64), ("USED", used as f64)]));
             let n = pairs.len();
-            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape and in
-            // the shapes measured by packing (`kquant_many::amd`).
-            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many by packing", 3)] {
-                let many_shape = |kind: Kq, part: usize| if which == 2 { crate::kquant_many::AMD } else { crate::kquant_many::amd(kind, part) };
+            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape, a short
+            // piece's and a long one's, and in 4 parts.
+            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many, a long piece's", 3), ("kquant_many in 4 parts", 4)] {
+                let many_shape = |_: Kq, _: usize| match which {
+                    2 => crate::kquant_many::AMD,
+                    3 => crate::kquant_many::AMD.whole(),
+                    _ => crate::kquant_many::Many { group: 256, parts: 4, ..crate::kquant_many::AMD },
+                };
                 let column = match which {
                     0 => crate::kquant_rows::ROW_PAIRS,
                     1 => te(),

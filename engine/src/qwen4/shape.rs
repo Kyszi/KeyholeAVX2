@@ -196,7 +196,8 @@ pub struct Run {
 /// expert's two, each attention layer's q, k and v in one and its output, each linear attention layer's attn_qkv_gate
 /// (with ssm_beta_alpha in one where it is Q8_0) and ssm_out, the output mixer's two and the n-gram layer's ple_key and
 /// ple_value, those in Q8_0 or a K-quant (IQ4_NL's and BF16's take no such kernel); the output matrix, which a read
-/// computes for its last position alone, left out. The tune's search times the placed kernels' shapes on them
+/// computes for its last position alone, left out, and those a long piece takes in f32 (mma::floats) on a card that has
+/// them so. The tune's search times the placed kernels' shapes on them
 /// (search/placed.rs). A product of the load's that is not here keeps its rule's shape; one here that the load does not
 /// make only costs the search its time.
 pub fn runs(path: &Path) -> io::Result<Vec<Run>> {
@@ -257,6 +258,9 @@ pub fn runs(path: &Path) -> io::Result<Vec<Run>> {
     add(Q8, d, ff, layers);
     if let Some(l) = (0..layers).find(|l| g.tensors.contains_key(&format!("blk.{l}.ple_key.weight"))) {
         q8(&format!("blk.{l}.ple_key.weight"), dd + d, d, 1, &mut add);
+    }
+    if crate::mma::way().floats {
+        all.retain(|r| crate::mma::floats::rule(r.codes, r.cols).is_none());
     }
     Ok(all)
 }

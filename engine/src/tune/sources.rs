@@ -132,8 +132,13 @@ fn step(d: &Dims, entry: &str) -> Option<String> {
         "class" => {
             text += &k::attend_class(d.blocks, 32);
             if !built {
+                // (An e behind the shape: one head, its loads asked for before the reductions.)
+                let (shape, early) = shape.strip_suffix('e').map_or((shape, false), |s| (s, true));
                 let (own, ahead) = shape.split_once('a')?;
-                text += &k::attend_class_by(d.blocks, ahead.parse().ok()?, own.parse().ok()?);
+                text += &match early {
+                    true => k::attend_class_early(d.blocks, ahead.parse().ok()?),
+                    false => k::attend_class_by(d.blocks, ahead.parse().ok()?, own.parse().ok()?),
+                };
             }
         }
         "delta" => {
@@ -241,16 +246,17 @@ fn placed(entry: &str) -> Option<String> {
     Some(all.iter().map(|w| format!("{w:08x}")).collect())
 }
 
-/// The texts of an experts by expert's entry (kquant_many.rs): the kernel in the entry's shape and in AMD's in its place,
-/// for every packing it may serve.
+/// The texts of an experts by expert's entry (kquant_many.rs): the kernels in the entry's shape and in AMD's in its place, a
+/// short piece's and a long one's, for every packing it may serve.
 fn many(d: &Dims, entry: &str) -> Option<String> {
+    use crate::kquant_many::{kernel, AMD};
     let asked: crate::kquant_many::Asked = entry.parse().ok()?;
     let (cols, shape) = match (asked.gate, asked.down) {
         (Some(s), None) => (d.d, s),
         (None, Some(s)) => (d.ff, s),
         _ => return None,
     };
-    Some(KINDS.into_iter().map(|kq| crate::kquant_many::kernel(kq, cols, crate::kquant_many::AMD) + &crate::kquant_many::kernel(kq, cols, shape)).collect())
+    Some(KINDS.into_iter().flat_map(|kq| [AMD, AMD.whole(), shape, shape.whole()].map(|s| kernel(kq, cols, s))).collect())
 }
 
 /// The hash of the sources of the kernels a tune's entry in `part`'s syntax names, as this engine writes them; None where
@@ -297,6 +303,8 @@ mod tests {
         assert_ne!(hash(&d, Part::Many, "gate=16x1x256/w4"), hash(&d, Part::Many, "down=16x1x256/w4"));
         assert!(hash(&d, Part::Placed, "q8@8192:few=64x30x2x2").is_none() && hash(&d, Part::Many, "gate=16x1x512/w8,down=16x1x512/w8").is_none());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@2=1x1a8"));
+        assert_ne!(hash(&d, Part::Step, "class:16x2=1a16"), hash(&d, Part::Step, "class:16x2=1a16e"));
+        assert!(hash(&d, Part::Step, "q5k:12288x2048@8=m8x1x1024/w16").is_some());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@4=1x1a4"));
         assert!(hash(&d, Part::Step, "nothing=1").is_none() && hash(&d, Part::Kq, "in:q7=32x1").is_none());
     }

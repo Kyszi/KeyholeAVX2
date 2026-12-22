@@ -24,21 +24,21 @@ function output(program, args) {
     });
 }
 
-/** The registry's memory of an adapter under this many bytes is an integrated GPU's part set aside by the BIOS, or no
- *  card the engine was made for: the engine is asked then (`keyhole-engine gpu`). */
-const SMALL = 4 * 2 ** 30;
-
-/** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU with the most memory, the one the engine
- *  takes (its name, bytes and driver's version; null where the registry does not say; `integrated` where its memory is
- *  the PC's RAM, and then its bytes are the engine's budget of it, not the part the BIOS set aside). `program`: the
- *  engine's command, [the exe] or a stand-in's [node, script], asked on Linux, and on Windows where the registry's
- *  largest adapter has under 4 GB (an integrated GPU's). */
+/** This PC's parts: the CPU (its name and threads), RAM's bytes, and the GPU the engine takes (its name, bytes and
+ *  driver's version; `integrated` where its memory is the PC's RAM, and then its bytes are the engine's budget of it, not
+ *  the part the BIOS set aside; null where neither the engine nor the registry says). The GPU is the engine's own answer
+ *  (`keyhole-engine gpu`, pc-linux.mjs `said`), on Windows too: on a PC of two GPUs the registry can give no memory for
+ *  the card the engine runs on (a laptop's RTX 3070 Laptop GPU beside its Radeon gave none, so the app saw no GPU and
+ *  reckoned every file for a 16 GB card), and an integrated GPU's entry there is the BIOS's part of the RAM. The
+ *  registry gives the driver's version, by the adapter's name, and the GPU with the most memory where the engine cannot
+ *  be asked. `program`: the engine's command, [the exe] or a stand-in's [node, script]. */
 export async function parts(program = [engineExe()]) {
     const cpus = os.cpus(), cpu = { name: (cpus[0]?.model ?? "").replace(/\s+/g, " ").trim(), threads: cpus.length };
     let gpu = null;
     if (WINDOWS) {
-        // Each adapter's key, then its values: the name and the memory are read in two queries and matched by key.
-        const [names, sizes, versions] = await Promise.all(["DriverDesc", "HardwareInformation.qwMemorySize", "DriverVersion"].map(value => output("reg", ["query", ADAPTERS, "/s", "/v", value])));
+        // Each adapter's key, then its values: the name and the memory are read in two queries and matched by key; the
+        // engine is asked at the same time.
+        const [told, names, sizes, versions] = await Promise.all([linux.said(program), ...["DriverDesc", "HardwareInformation.qwMemorySize", "DriverVersion"].map(value => output("reg", ["query", ADAPTERS, "/s", "/v", value]))]);
         const byKey = (text, rule) => {
             const out = {};
             let key = "";
@@ -50,13 +50,12 @@ export async function parts(program = [engineExe()]) {
         };
         const name = byKey(names, /^\s+DriverDesc\s+REG_SZ\s+(.+?)\s*$/), size = byKey(sizes, /^\s+HardwareInformation\.qwMemorySize\s+REG_QWORD\s+(0x[0-9a-fA-F]+)/);
         const version = byKey(versions, /^\s+DriverVersion\s+REG_SZ\s+(.+?)\s*$/);
-        gpu = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
-        // An integrated GPU's registry entry is the BIOS's part of the RAM (1 GB of the 50 a Radeon 890M may use in a PC of
-        // 96): the engine's own budget of its memory is what a start can use, and what the defaults are reckoned from.
-        if (!gpu || gpu.bytes < SMALL) {
-            const said = await linux.said(program);
-            if (said?.integrated === true && (said.budget || said.bytes) > 0) gpu = { name: gpu?.name || said.name, bytes: said.budget || said.bytes, driver: gpu?.driver ?? "", integrated: true };
-        }
+        const listed = Object.entries(size).map(([key, hex]) => ({ name: name[key] ?? "", bytes: Number(BigInt(hex)), driver: version[key] ?? "" })).sort((a, b) => b.bytes - a.bytes)[0] ?? null;
+        // An integrated GPU's bytes are the engine's budget of the RAM it may use (1 GB of the 50 a Radeon 890M may use in a
+        // PC of 96 is the BIOS's part): what a start can use, and what the defaults are reckoned from.
+        const integrated = told?.integrated === true, bytes = integrated ? told.budget || told.bytes : told?.bytes;
+        const driver = told?.name ? version[Object.keys(name).find(key => name[key] === told.name)] ?? "" : "";
+        gpu = told?.name && bytes > 0 ? { name: told.name, bytes, driver, ...(integrated && { integrated: true }) } : listed;
     } else if (process.platform === "linux") gpu = await linux.gpu(program); // as the engine says it, else the kernel's files (pc-linux.mjs)
     return { cpu, gpu, ram: os.totalmem() };
 }

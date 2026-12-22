@@ -103,9 +103,26 @@ impl Qwen4 {
     /// What the last step's moves and the keys took out of VRAM goes back into RAM, as read
     /// ahead (`left`): what the GPU copied into `back` from there, the rest from the file.
     pub(super) fn send_back(&mut self) -> io::Result<()> {
+        let left = self.leavers();
+        self.store.prefetch_from(&left)
+    }
+
+    /// `send_back` before a piece whose n-gram rows the drive is still reading: the reads from the file wait until it has
+    /// them (`rows_due`), unless the piece comes to wait for one. The GPU waits for the rows, and nobody for these: the 20
+    /// to 40 experts that a read's keys take the VRAM of (34 to 68 MB) held up the rows' reads for 15 to 25 ms.
+    /// KEYHOLE_ROWS_FIRST=0: side by side, as before.
+    pub(super) fn send_back_behind(&mut self) -> io::Result<()> {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var_os("KEYHOLE_ROWS_FIRST").is_none_or(|v| v != "0"));
+        self.store.hold_behind(on && self.ngram_reader().reading());
+        let left = self.leavers();
+        self.store.prefetch_behind(&left)
+    }
+
+    /// What `send_back` gives the store: each expert that left VRAM, and where in `back` the GPU copied it, if it did.
+    fn leavers(&mut self) -> Vec<(u32, Option<*const u8>)> {
         let (one, at) = (self.store.expert_bytes(), self.back.as_ref().map(|back| back.at));
         // Safety: `back` holds `moved_room` experts, and `trade` gave each its own place there.
-        let left: Vec<(u32, Option<*const u8>)> = std::mem::take(&mut self.left).into_iter().map(|(id, k)| (id, k.zip(at).map(|(k, at)| unsafe { at.add(k * one) }))).collect();
-        self.store.prefetch_from(&left)
+        std::mem::take(&mut self.left).into_iter().map(|(id, k)| (id, k.zip(at).map(|(k, at)| unsafe { at.add(k * one) }))).collect()
     }
 }

@@ -84,11 +84,11 @@ function idle(app) {
 let idleFor = ""; // what the card of an engine not running was drawn from: it has a button, which keeps its focus while that holds
 export function drawSide() {
     const st = page.state, s = st.status, c = s.counts ?? {}, app = st.app, load = app?.load ?? s.load;
-    // With no engine running the Start page has the room: the bar folds away, and a stop says so in the top bar. On the
-    // Engine screen it folds away too: the screen shows all it says, larger.
-    // With no engine running the bar stays beside the chat, for its Files and the Engine tab's word on starting one; over the
-    // app's other screens (the Start page among them) it folds away, as over the Engine screen always.
-    const off = !!app && ["idle", "ended"].includes(app.phase), screen = !!app && (redraw.shown?.() === "engine" || (off && !!redraw.shown?.()));
+    // The bar is the chat's, with an engine or without one: there it has the conversation's files and the engine's figures.
+    // The app's screens (the engine, the models, the settings) take its room: the Engine screen says all it says, larger,
+    // the top bar keeps the state and the speed, and every screen's column then stands in one place, of one width (the running
+    // engine's is wider in a wide window).
+    const off = !!app && ["idle", "ended"].includes(app.phase), screen = !!app && !!redraw.shown?.();
     document.body.classList.toggle("no-side", screen);
     drawSwitch();
     if (off) {
@@ -102,7 +102,7 @@ export function drawSide() {
         return;
     }
     idleFor = "";
-    if (screen || which !== "engine") return;
+    if ((screen && !document.body.classList.contains("show-side")) || which !== "engine") return; // over a screen it is drawn only while a narrow window shows it there
     const { what, shape } = engineState(st), words = running(st), loading = app && ["waiting", "starting", "loading"].includes(app.phase), mode = app?.ran?.mode;
     const since = loading ? Math.round((Date.now() - app.since) / 1000) : 0;
     // The file's type: for a start the app made, from the catalog's name of the file (the mode's word alone named every
@@ -135,7 +135,7 @@ export function drawSide() {
     const start = F.startOf(st.app, mode);
     const model = start?.model ?? (words[0] ?? "Starting").replace(/\s*\((?:IQ4_NL|Q8_0|MXFP4|Q4_K_M)\)$/, "");
     const modeName = start?.mode ?? F.MODES[mode]?.name ?? mode ?? (c.exact ? "Exact" : s.ready ? "Never waits" : "");
-    const file = quant, drafts = head.replace(/^on, /, "");
+    const file = quant, drafts = head.replace(/^on, /, ""), drafting = !!head && head !== "off"; // a head writes ahead, or will once it is loaded
     const pill = (words, on, title) => el("span", { class: "run-pill" + (on === false ? " off" : ""), title }, on != null && el("i", { "aria-hidden": "true" }), words);
     const pills = [st.effort && pill(`${st.effort} effort`), drafts && pill(drafts === "off" ? "head" : `head ${drafts}`, drafts !== "off", `The drafting head: ${drafts}`),
         s.ready && pill("vision", !!s.sees, `Pictures: ${s.sees ? "seen" : "off"}`), c.lora && pill(`LoRA ${c.lora}`)].filter(Boolean);
@@ -147,15 +147,15 @@ export function drawSide() {
             el("div", { class: "speed" }, el("span", { class: "big num" }, rate ? (reading ? number(rate) : rate.toFixed(1)) : "–"),
                 el("span", { class: "muted" }, writing ? `tok/s, ${doing}` : reading ? "tok/s, reading" : rate ? "tok/s, last reply" : "tok/s"),
                 inReply > 0 && !reading && el("span", { class: "speed-count" }, b(number(inReply)), " tokens")),
-            lines.n > 0 && speedGraphs(lines, { name: "side" }),
-            c.requests > 0 && speedTable(c, now),
+            // From the load on, before any figure, so that the panel keeps its shape when the first comes.
+            speedGraphs(lines, { name: "side" }), speedTable(c, now),
             expect && el("p", { class: "faint" }, `No reply yet; this mode: ${expect}`),
             // The head's and the session's counts in a row, each figure over its words.
             el("div", { class: "stats" },
-                c.pass?.perPass && stat(c.pass.perPass.toFixed(1), "tokens a pass"),
-                c.pass?.kept != null && stat(pct(c.pass.kept), "drafts kept"),
-                c.requests > 0 && stat(number(c.requests), c.requests === 1 ? "request" : "requests"),
-                c.requests > 0 && stat(k(c.written), "written"))),
+                (c.pass?.perPass || drafting) && stat(c.pass?.perPass ? c.pass.perPass.toFixed(1) : "–", "tokens a pass"),
+                (c.pass?.kept != null || drafting) && stat(c.pass?.kept != null ? pct(c.pass.kept) : "–", "drafts kept"),
+                stat(number(c.requests ?? 0), c.requests === 1 ? "request" : "requests"),
+                stat(k(c.written ?? 0), "written"))),
         section("Model", modeName && el("span", { class: "run-mode", title: mode || null }, modeName),
             el("div", { class: "run-head" }, el("b", { class: "run-model" }, model), file && el("span", { class: "run-file" }, file)),
             pills.length > 0 && el("div", { class: "run-pills" }, pills)),
@@ -171,4 +171,4 @@ export function drawSide() {
             pcLine && el("p", { class: "pc-line", title: parts.map(p => `${p.name}: ${p.text}`).join("\n") }, pcLine))),
         s.note && el("p", { class: "notice bad" }, el("b", {}, "The log says: "), el("span", { class: "said-words" }, s.note))));
 }
-redraw.side = drawSide; // the screens' router folds the bar away at once when the Engine screen is shown
+redraw.side = drawSide; // the screens' router folds the bar away at once when a screen is shown

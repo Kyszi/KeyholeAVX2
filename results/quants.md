@@ -1746,6 +1746,39 @@ loads the changes are the same but for a few cells at a whole GB's edge: UD-Q4_K
 32/16 at their own context, and its drive's on 16/8 at 32,768, are gone; UD-IQ4_XS's drive on 16/8 at 32,768 goes
 from 7 to 6.
 
+### An 8 GB laptop's count, and the VRAM other programs hold (2026-12-21)
+
+A laptop of 16 GB (15.4 GiB as Windows counts it) with an RTX 3070 Laptop GPU of 8 GB beside the Radeon of its Ryzen 9
+5900HS showed the app's Models page as a PC of a 16 GB card would see it. `app/pc.mjs` read the GPU from the registry
+alone, and took the engine's answer (`keyhole-engine gpu`) only for an integrated GPU; that laptop's registry gave no
+memory for the RTX, so the app had no GPU, its side bar named none, its VRAM bar was drawn on the engine's budget of
+7.60 GB, and `app/fit.mjs` reckoned a 16 GB card for every file: UD-IQ4_XS fits with 10 GB of RAM, 6,159 experts in VRAM
+at the load, an auto context of 131,072. The app's start of UD-IQ4_XS at 49,152 there, with the vision file and the
+head, held 1,746 experts in VRAM, 5,826 in RAM (10 GB locked) and 2,668 on the drive (its side bar).
+
+With the GPU read, the reckoning gave 1,118 at the load: the catalog's 6,159 less the 8 GiB the card lacks, at 1,703,936
+bytes a slot (5,041). A load of the same file at 32,768 as Measure starts it, with other programs holding none of that
+card's VRAM, held 1,731 (`app/tests/bench-runs/rtx-3070-laptop-write.txt`). The 613 experts between them are about
+1.04 GB: the catalog's counts carry the VRAM the records' card had in other programs' hands, 1.11 GB in the loads above.
+`app/fit.mjs` now moves a count by what this PC's own other programs hold (`gpu.others`, read as Measure reads it, while
+no engine runs) against 1.0 GB, the same where they are not measured. The figures it gives for UD-IQ4_XS, in `node`
+with `fit()` of `app/fit.mjs` and `{ ram: 15.4 * 2 ** 30, gpu: { bytes: 8 * 2 ** 30, others } }`:
+
+| on that laptop, at 49,152 | experts in VRAM at the load | with the context full | RAM default | drive |
+|---|---|---|---|---|
+| no GPU read, as the app saw it | 6,159 (a 16 GB card's) | 4,981 | 10 GB | 0: fits |
+| the GPU read, other programs not measured | 1,118 | 0 | 10 GB | 7 GB |
+| the GPU read, other programs holding none | 1,705 | 527 | 10 GB | 7 GB |
+| its own load, 1,746 (`fitHere`, this PC's loads.json) | 1,746 | 568 | 10 GB | 6 GB |
+
+The same reckoning keeps its 1 GB more for the RAM default and no longer for whether a file fits: UD-IQ2_XXS's 10,240
+experts take 9.5 GB, the laptop leaves 10, and the page said "reads 1 GB from the drive" (its `need` of 11 GB, and a
+drive figure of at least 1). Without the GPU's memory the reckoning no longer stands in a 16 GB card: no file fits or
+not, the context is 32,768, the RAM default what the PC leaves.
+
+Not checked: a laptop whose RTX drives its screen (other programs then hold its VRAM, which the app now reads); the
+counts of loads at other contexts on that laptop; cards other than these two.
+
 ### Not checked
 
 - The distances once only, on two texts, with the most likely token; the uncensored pair against the stock pair on

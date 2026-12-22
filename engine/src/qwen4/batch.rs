@@ -129,12 +129,13 @@ fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
 }
 
 /// Gate, up and down by expert for pieces of `from` positions and more, where they take other kernels than shorter ones, on
-/// the same bind groups: the card's matrix units' (crate::mma), or those as built where the shorter pieces' are in shapes
-/// that a long one's full columns are slower in (kquant_reads `Asked::built`).
+/// the same bind groups: the card's matrix units' (crate::mma), or where the shorter pieces' are in shapes that a long
+/// one's full columns are slower in, those as built (kquant_reads `Asked::built`) or kquant_many's for such columns
+/// (kquant_many::LONG).
 pub(super) struct LongParts {
     pub(super) from: usize,
     pub(super) parts: Vec<[usize; 3]>, // [layer]
-    pub(super) column: usize,          // most pairs a column of workgroups takes
+    pub(super) column: [usize; 2],     // most pairs a column of workgroups takes: of gate and up, of down
     pub(super) tiles: [[u32; 2]; 2],
 }
 
@@ -168,6 +169,9 @@ pub(super) struct Grouped {
     pub(super) units_of: Vec<u32>,   // [layer]: the same in its VRAM buffer, whose slots are its own (`Qwen4::ones`)
     pub(super) column: [usize; 2],   // most pairs a column of workgroups takes: of gate and up, of down
     pub(super) long: Option<LongParts>,
+    /// The least piece whose experts go by expert, alone and in a pair (BY_EXPERT_FROM, or KQ_BY_EXPERT_FROM where the
+    /// kernels have a copy of their work for columns of few pairs).
+    pub(super) short_from: [usize; 2],
     /// What the balance prices a GPU pair at where the experts by expert's kernels set it (kquant_many::PAIR_MS), ms.
     pub(super) pair_price: Option<f64>,
     /// A round of pairs holds every pair of its positions, so that a position's experts are
@@ -206,6 +210,7 @@ pub(super) struct Shaped {
     pub(super) scratch_big: Vec<[BindGroup; 3]>,
     pub(super) tiles: [[u32; 2]; 2],
     pub(super) column: [usize; 2],
+    pub(super) long: Option<LongParts>,
 }
 
 impl Grouped {
@@ -219,6 +224,7 @@ impl Grouped {
             std::mem::swap(&mut self.scratch_big, &mut alt.scratch_big);
             std::mem::swap(&mut self.tiles, &mut alt.tiles);
             std::mem::swap(&mut self.column, &mut alt.column);
+            std::mem::swap(&mut self.long, &mut alt.long);
         }
     }
 }
@@ -428,7 +434,7 @@ pub(super) struct Part {
     pub(super) other: usize,
     embedding: Vec<f32>,     // its rows for the first layer, and for the n-gram layer (E)
     ngram: Vec<f32>,
-    rows_due: bool,      // its n-gram rows are still on their way (`rows_due`)
+    pub(super) rows_due: bool, // its n-gram rows are still on their way (`rows_due`)
     x: Vec<f32>,         // [position][d]: h′ of the layer
     xin: Option<(usize, usize)>, // or where the GPU copied it in RAM (`LongX`): its address and floats
     guessing: bool,      // the layer's guesses for the next were made (`Qwen4::guess_needed`)
@@ -485,10 +491,18 @@ pub(super) struct Made {
 /// a short batch's room), 488.80 for 570.93 at 64 (halves of 32), 580.30 for 572.40 at 100 (halves
 /// of 50), 675.57 for 561.37 at 150, 798.32 for 524.19 at 300 and 876.95 for 528.29 at 500.
 /// KEYHOLE_BY_EXPERT_FROM=N: from N positions (0: none, by position as before).
-const BY_EXPERT_FROM: usize = 64;
-fn by_expert_from() -> usize {
-    static FROM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("KEYHOLE_BY_EXPERT_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(BY_EXPERT_FROM))
+pub(super) const BY_EXPERT_FROM: usize = 64;
+
+/// The same where the experts by expert are kquant_many's with a copy of their work for columns of few pairs: of a piece
+/// alone, and of one of a pair's two. The same 1,200 tokens on UD-IQ4_XS, by expert for by position: in pieces of 24, each
+/// alone, 558.87 tok/s for 600.41; in halves of 16 564.74 for 569.22, of 20 611.31 for 605.87, of 24 695.58 for 663.14, of
+/// 32 848.49 for 729.82.
+pub(super) const KQ_BY_EXPERT_FROM: [usize; 2] = [32, 24];
+
+/// KEYHOLE_BY_EXPERT_FROM's, where it is set.
+fn by_expert_asked() -> Option<usize> {
+    static FROM: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_BY_EXPERT_FROM").ok().and_then(|v| v.parse().ok()))
 }
 
 /// Whether a piece that trades goes as a pair of its halves (`Joint`). `units`: it is a long piece whose
@@ -593,6 +607,11 @@ impl Qwen4 {
         // What a caller can send wrong is refused before anything changes.
         self.fits(tokens)?;
         let entered = Instant::now(); // with KEYHOLE_TIMES, the read's parts (the line at the end)
+        // The first run's n-gram rows, on their way while what follows makes ready for it.
+        if early() {
+            let (first, cut) = self.first_rows(tokens);
+            self.rows_ahead_of(Next { tokens: &tokens[..first], cut });
+        }
         (self.scratch_read(0), self.scratch_read(1)); // what the GPU has read of the batch before frees its slots
         // The moves a pass left to the next one's first draft step (`moves_made`), by its own picks,
         // before a piece's picks take their place in `routed`.
@@ -659,25 +678,28 @@ impl Qwen4 {
             next += 1 + paired.is_some() as usize;
             taken += first.map_or(0, |a| a.len()) + run.len();
             // What the next piece or pair will ask the n-gram rows of (`rows_ahead`).
-            let following = match (runs.get(next).copied(), runs.get(next + 1).copied()) {
-                (Some(a), Some(b)) if self.pairs_with(a, b) => &tokens[taken..taken + a.len() + b.len()],
-                (Some(a), _) => a,
-                (None, _) => &hinted[..],
+            let following = match runs.get(next) {
+                Some(_) => {
+                    let (first, cut) = self.first_call(&runs[next..]);
+                    Next { tokens: &tokens[taken..taken + first], cut }
+                }
+                None => Next { tokens: &hinted.0, cut: hinted.1 },
             };
             let piece_at = Instant::now();
             let out = match (first, run.len() <= self.short) {
-                (Some(a), _) => self.pair(a, run, all, following, joint)?,
+                (Some(a), _) => self.pair(a, run, all, following, joint),
                 (None, true) => {
                     // A prompt is routed exactly, never waiting too.
                     let never = std::mem::replace(&mut self.no_wait, false);
                     let times = self.times.take(); // KEYHOLE_TIMES is of the written tokens
                     let done = self.step_inner(run, all, false);
                     (self.no_wait, self.times) = (never, times);
-                    done?;
-                    self.logits.clone()
+                    done.map(|_| self.logits.clone())
                 }
-                (None, false) => self.piece(run, all, following)?,
+                (None, false) => self.piece(run, all, following),
             };
+            self.store.hold_behind(false); // also where the run failed before its rows came (`send_back_behind`)
+            let out = out?;
             in_pieces += piece_at.elapsed().as_secs_f64();
             // The head, if it is loaded, keeps up with the run: its positions' entries in its
             // cache. Only a short run with every output has written the last layer back on its rows.
@@ -755,8 +777,9 @@ impl Qwen4 {
         });
     }
 
-    /// Whether a piece of `n` positions, shorter than `long`, computes its VRAM experts by expert
-    /// where a step's kernels compute them by position, keeping a step's bits. Where the experts are
+    /// Whether a piece of `n` positions, shorter than `long`, alone or one of a pair's two (`paired`),
+    /// computes its VRAM experts by expert where a step's kernels compute them by position, keeping a
+    /// step's bits. Where the experts are
     /// K-quants, all of it (`grouped`, every position's pairs in one round): their kernels give a pair
     /// a step's bits and their sum adds a position's picks in their order from zero
     /// (kquant_kernels.rs). Where they are IQ4_NL or Q8_0 (Qwen4-35B-A3B's 4-bit-experts and 8-bit
@@ -764,8 +787,8 @@ impl Qwen4 {
     /// qwen4_kernels::experts_in_by_expert): the step's down shares out the words of all of a
     /// position's experts in one sum, which no way by expert keeps. Flash-Next (512 experts a
     /// layer) keeps the way by position: not measured.
-    pub(super) fn by_expert(&self, n: usize) -> bool {
-        let from = by_expert_from();
+    pub(super) fn by_expert(&self, n: usize, paired: bool) -> bool {
+        let from = by_expert_asked().unwrap_or(self.grouped.short_from[paired as usize]);
         from > 0 && n >= from && (!self.store.kinds.is_empty() || (self.grouped.short_in.is_some() && self.experts == 256))
     }
 
@@ -827,12 +850,17 @@ impl Qwen4 {
 
     /// How many of `tokens` a call of `batch` with them takes into its first piece, or its first
     /// pair: the tokens whose n-gram rows it asks for first.
-    fn first_rows(&self, tokens: &[u32]) -> usize {
-        let runs = pieces(tokens, self.most(), self.pair_from());
+    /// And how many of them are the first of the two pieces they go in, if they do (`Next`).
+    fn first_rows(&self, tokens: &[u32]) -> (usize, usize) {
+        self.first_call(&pieces(tokens, self.most(), self.pair_from()))
+    }
+
+    /// `first_rows` of a call's pieces from one of them on.
+    fn first_call(&self, runs: &[&[u32]]) -> (usize, usize) {
         match (runs.first(), runs.get(1)) {
-            (Some(a), Some(b)) if self.pairs_with(a, b) => a.len() + b.len(),
-            (Some(a), _) => a.len(),
-            _ => 0,
+            (Some(a), Some(b)) if self.pairs_with(a, b) => (a.len() + b.len(), a.len()),
+            (Some(a), _) => (a.len(), self.halves(a).map_or(0, |(at, _)| at)),
+            _ => (0, 0),
         }
     }
 
@@ -841,8 +869,8 @@ impl Qwen4 {
     /// their n-gram rows while its layers run (`rows_ahead`). Taken by the next call of `batch`,
     /// whatever it is given; rows read for other tokens are dropped.
     pub fn batch_next(&mut self, tokens: &[u32]) {
-        let first = self.first_rows(tokens);
-        self.ngram_reader().hint(&tokens[..first]);
+        let (first, cut) = self.first_rows(tokens);
+        self.ngram_reader().hint(&tokens[..first], cut);
     }
 
     /// Whether these tokens can go on from the current position: in the vocabulary, and room in
@@ -860,7 +888,7 @@ impl Qwen4 {
     /// One piece of a batch, at most `batch_max` tokens: every layer for all of them, then the
     /// output for the last (or with `all` for each). `following`: the tokens the next piece or
     /// pair starts with, whose n-gram rows are read once this piece's are taken (`rows_ahead`).
-    fn piece(&mut self, tokens: &[u32], all: bool, following: &[u32]) -> io::Result<Vec<f32>> {
+    fn piece(&mut self, tokens: &[u32], all: bool, following: Next) -> io::Result<Vec<f32>> {
         let mut parts = self.pieces_begin(&[tokens])?;
         let p = &mut parts[0];
         self.rows_at(&mut [&mut *p], 0, following)?;
@@ -909,7 +937,7 @@ impl Qwen4 {
         assert!(runs.iter().all(|run| run.len() <= self.rows_room()), "a piece of {count} where the batch's rows have room for {}: they would be written over experts", self.rows_room());
         self.exact_mask(); // never waiting too, a batch routes exactly and waits for what it reads
         let t0 = Instant::now();
-        let embedding = self.rows_ask(&runs.concat())?;
+        let embedding = self.rows_ask_cut(&runs.concat(), if runs.len() > 1 { runs[0].len() } else { 0 })?;
         let asked = Instant::now();
         // The n-gram rows are taken where the n-gram layer is next (`rows_due`), read meanwhile
         // while the layers before it run; or here, where it is the first.
@@ -917,7 +945,11 @@ impl Qwen4 {
         let ngram = if due { vec![] } else { self.rows_take()? };
         self.stats.ssd += t0.elapsed().as_secs_f64();
         let rows_at = Instant::now();
-        self.send_back()?; // what a step's moves took out of VRAM
+        // What a step's moves and the keys took out of VRAM, behind the n-gram rows where those are still to come.
+        match due {
+            true => self.send_back_behind()?,
+            false => self.send_back()?,
+        }
         self.store.copy_all(); // a piece's calls of the store find none on its way from VRAM's copies
         // With a read rule, the piece's uses count at their positions only, in `pieces_touch`.
         self.store.quiet(self.read_rule.is_some());
@@ -966,14 +998,18 @@ impl Qwen4 {
             return Ok(());
         }
         let t0 = Instant::now();
-        let ngram = self.rows_take_parts(&parts.iter().map(|p| (p.first, p.count)).collect::<Vec<_>>())?;
+        let ngram = self.rows_take_parts(&parts.iter().map(|p| (p.first, p.count)).collect::<Vec<_>>());
+        if !self.ngram_reader().reading() {
+            self.store.hold_behind(false); // the drive has given all the rows: what waited behind them is read now
+        }
+        let ngram = ngram?;
         for (p, rows) in parts.iter_mut().zip(ngram) {
             (p.ngram, p.rows_due) = (rows, false);
         }
         self.stats.ssd += t0.elapsed().as_secs_f64();
         if self.times.is_some() {
-            let (read, asked, took) = self.ngram_reader().last();
-            println!("  waited for the n-gram layer's rows {:.1} ms, after the layers before it; they were {read} reads for {asked} rows, done {:.1} ms after they were asked for", 1e3 * t0.elapsed().as_secs_f64(), 1e3 * took);
+            let (read, asked, held, took) = self.ngram_reader().last();
+            println!("  waited for the n-gram layer's rows {:.1} ms, after the layers before it; they were {read} reads for {asked} rows, done {:.1} ms after they were asked for; RAM held {held} of them", 1e3 * t0.elapsed().as_secs_f64(), 1e3 * took);
         }
         Ok(())
     }
@@ -1287,7 +1323,7 @@ impl Qwen4 {
         // GPU lays those out from RAM first, where it can (`scratch_plan`).
         let long = n >= self.long;
         // A shorter piece's VRAM experts by expert too, where that keeps a step's bits (`by_expert`).
-        let by_expert = !long && self.by_expert(n);
+        let by_expert = !long && self.by_expert(n, !matches!(with, Settle::Alone));
         // Where the experts are IQ4_NL or Q8_0, only gate, up and the activation go by expert; down
         // and the weighted sum stay the step's kernel by position (`Grouped::short_in`). Where the
         // tables have no room for the piece's pairs (a short batch's buffers), by position.
@@ -1501,12 +1537,22 @@ impl Qwen4 {
 
     /// The layer's n-gram rows where layer `l` is the one that takes them (`rows_due`), and
     /// then the next run's read ahead (`rows_ahead`).
-    pub(super) fn rows_at(&mut self, parts: &mut [&mut Part], l: usize, following: &[u32]) -> io::Result<()> {
+    pub(super) fn rows_at(&mut self, parts: &mut [&mut Part], l: usize, following: Next) -> io::Result<()> {
         if l == self.hist.0 {
             self.rows_due(parts)?;
-            self.rows_ahead(following);
+            self.rows_ahead_of(following);
         }
         Ok(())
+    }
+
+    /// `rows_at` before the layer of a pair's first piece: its rows alone where they were asked for apart from the
+    /// second's (`Next`), so that the GPU has its layer while the drive reads the second's, which are taken before that
+    /// one's layer.
+    pub(super) fn rows_at_first(&mut self, first: &mut Part, second: &mut Part, l: usize, following: Next) -> io::Result<()> {
+        if l == self.hist.0 && first.rows_due && self.rows_apart(first.count) {
+            return self.rows_due(&mut [first]);
+        }
+        self.rows_at(&mut [first, second], l, following)
     }
 
     /// With KEYHOLE_TIMES, where a run's layers spent their time (`name` says which run).
@@ -2272,7 +2318,7 @@ impl Qwen4 {
         };
         let binds = binds[on as usize];
         let (column, parts, tiles) = match g.long.as_ref().filter(|long| count >= long.from) {
-            Some(long) => ([long.column; 2], long.parts[l], long.tiles),
+            Some(long) => (long.column, long.parts[l], long.tiles),
             None => (g.column, g.parts[l], g.tiles),
         };
         for chunk in &rounds {

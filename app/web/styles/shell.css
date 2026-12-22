@@ -10,7 +10,8 @@ body.no-side .side { display: none; }
 /* The top bar. */
 .top { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); background: var(--bar); min-width: 0; }
 /* The places: tabs at the top bar's start, each with its sign; the engine's lamp beside its word. */
-.places { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.places { display: flex; flex: none; align-items: center; gap: 2px; } /* the tabs never shrink: the running chip's file name does */
+.place .place-job { color: var(--link); font: 600 var(--tiny) var(--mono); }
 .places[hidden] { display: none; }
 .place { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; white-space: nowrap; border: 0; border-radius: var(--r-control); background: none; color: var(--muted); font: 500 var(--size) var(--font); cursor: pointer; }
 .place:hover { background: var(--hover); color: var(--text); }
@@ -22,6 +23,8 @@ body.no-side .side { display: none; }
 .running-chip:hover { border-color: var(--faint); color: var(--text); }
 .running-chip .dot { color: var(--faint); }
 .running-chip .chip-model { color: var(--text); font-weight: 500; }
+.running-chip > span { flex: none; }
+.running-chip > .chip-model { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
 .running-chip .chip-mode { color: var(--link); }
 /* A newer release is out (ui/top.js): a small pill that leads to its notice on the Start page. */
 .update-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: var(--accent-soft); color: var(--text); font: var(--small) var(--font); white-space: nowrap; cursor: pointer; }
@@ -46,20 +49,25 @@ body.no-side .side { display: none; }
 .search:focus-within { border-color: var(--accent); } /* its field has no border of its own to show the focus */
 .chats { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
 .chats h2 { padding: 8px 8px 3px; }
-.chat { display: flex; align-items: center; border-radius: 7px; }
+.chat { position: relative; display: flex; align-items: center; border-radius: 7px; }
 .chat:hover { background: var(--hover); }
 .chat.here { background: var(--here); box-shadow: inset 2px 0 0 var(--accent); }
 .chat .open { flex: 1; min-width: 0; display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 0; background: none; color: var(--second); font: var(--size) var(--font); text-align: left; cursor: pointer; }
 .chat.here .open { color: var(--text); }
 .chat .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat .when { flex: none; color: var(--faint); font-size: var(--small); }
-.chat .drop { visibility: hidden; flex: none; width: 24px; height: 24px; margin-right: 3px; border: 0; border-radius: 5px; background: none; color: var(--faint); cursor: pointer; }
-.chat:hover .drop, .chat .drop:focus-visible, .chat .drop[data-sure] { visibility: visible; }
+/* The cross that deletes a conversation stands where the row says its time, and takes that place under the pointer and
+   at the keyboard's focus alone: the title has the rest of the row. Asking for its second click, it is wider than some
+   times are, so the time's place grows to it. */
+.chat .drop { position: absolute; top: 50%; right: 4px; width: 24px; height: 24px; margin-top: -12px; border: 0; border-radius: 5px; background: none; color: var(--faint); opacity: 0; cursor: pointer; }
+.chat:hover .drop, .chat .drop:focus-visible, .chat .drop[data-sure] { opacity: 1; }
+.chat:is(:hover, :has(.drop:focus-visible, .drop[data-sure])) .when { visibility: hidden; }
+.chat:has(.drop[data-sure]) .when { min-width: 50px; }
 .chat .drop[data-sure] { width: auto; padding: 0 6px; color: var(--bad); font-size: var(--small); }
 .chats .none { padding: 8px; color: var(--faint); font-size: var(--small); }
 /* The middle. */
-.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.screen { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); z-index: 2; }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; container-type: inline-size; }
+.screen { position: absolute; inset: 0; overflow-y: auto; scrollbar-gutter: stable; background: var(--bg); z-index: 2; } /* the scroll bar's room is kept, so a page that grows past the window does not move */
 
 /* The right bar. */
 .side { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; padding: 12px 14px 16px; background: var(--bar); border-left: 1px solid var(--line); font-size: var(--small); }
@@ -79,7 +87,7 @@ body.no-side .side { display: none; }
 }
 @media (max-width: 900px) { .top .claude-words { display: none; } } /* the terminal's sign alone, its words in its title */
 /* A narrow window: the places by their signs, their words for a screen reader alone. */
-@media (max-width: 1000px) {
+@media (max-width: 1080px) {
     .place { padding: 0 9px; }
     .place-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

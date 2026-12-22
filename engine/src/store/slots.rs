@@ -2,7 +2,7 @@
 //! uses and keeping by worth, pinning, and keeping and putting back what they held.
 
 use super::copy::{ns, Copy, Form};
-use super::readers::WAITED;
+use super::readers::{BEHIND, WAITED};
 use super::{room_of, Store, VirtualAlloc, VirtualFree, VirtualLock, VirtualUnlock, NONE, PAGE};
 use crate::mxfp4::join_streamed;
 use crate::tiers::Worth;
@@ -253,9 +253,10 @@ impl Store {
     /// Makes the empty `slot` hold `id` and starts its three reads, at the front of the line if `front`.
     fn load(&mut self, slot: usize, id: u32, front: bool) {
         (self.owner[slot], self.slot_of[id as usize], self.pending[slot]) = (id, slot as u32, 3);
+        let kind = if self.behind { BEHIND } else { 0 };
         let reads = [0, 1, 2].map(|part| {
             let form = self.levels(id, part).map_or(Form::File, |l| Form::Small(l.number));
-            self.read_of(id, part, self.ram as usize + self.region_at(slot, part), slot as u32, form)
+            super::copy::Read { kind, ..self.read_of(id, part, self.ram as usize + self.region_at(slot, part), slot as u32, form) }
         });
         self.readers.push(reads, front);
     }
@@ -340,6 +341,7 @@ impl Store {
     /// Waits until every expert on its way into RAM has arrived: the reads started and not waited for (`prefetch`),
     /// and the copies (`prefetch_from`).
     pub fn settled(&mut self) -> io::Result<()> {
+        self.readers.hold(false);
         self.copy_all();
         while self.pending.iter().any(|&reads| reads > 0) {
             self.finish(true)?;
@@ -361,6 +363,20 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// `prefetch_from`, where those read from the file are waited for by nobody: while `hold_behind` says so the drive is not
+    /// given them, unless a call comes to wait for one. What RAM holds is as after `prefetch_from`.
+    pub fn prefetch_behind(&mut self, ids: &[(u32, Option<*const u8>)]) -> io::Result<()> {
+        self.behind = true;
+        let done = self.prefetch_from(ids);
+        self.behind = false;
+        done
+    }
+
+    /// Whether the reads of `prefetch_behind` stay with the store for now: the drive has others the GPU waits for.
+    pub fn hold_behind(&mut self, on: bool) {
+        self.readers.hold(on);
     }
 
     /// `prefetch`, where kept by worth each expert it reads enters with `uses` more uses counted
@@ -565,6 +581,7 @@ impl Store {
     /// kept by worth), so that it goes on from there as it did then; reads the experts it no
     /// longer holds, and waits for them. Returns how many it read.
     pub fn restore(&mut self) -> io::Result<usize> {
+        self.readers.hold(false);
         self.copy_all(); // no reader reports a copy
         let differ: Vec<usize> = (0..self.slots).filter(|&s| self.owner[s] != self.kept.0[s]).collect();
         for &slot in &differ {

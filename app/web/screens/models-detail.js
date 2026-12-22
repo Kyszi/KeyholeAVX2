@@ -10,13 +10,13 @@ import { bar, distance, linkedOf, packing, partName, toFetch } from "./models-sh
 /** Where a file's experts are on this PC, by app/fit.mjs's reckoning. */
 function fitBlock(entry, f) {
     if (!f || f.fits == null) return null;
-    const experts = entry.fit?.experts ?? 0, drive = f.fits ? 0 : f.drive, whole = f.fits ? Math.max(f.room, f.ram) : f.ram + drive;
+    const experts = entry.fit?.experts ?? 0, drive = f.fits ? 0 : f.drive, how = f.seen != null ? "at this PC's last start of this file" : "at a load, reckoned for this PC";
     const line = (what, says) => el("span", { class: "line" }, el("span", {}, what), el("span", { class: "num" }, says));
     return el("div", { class: "panel-fit" },
         el("b", { class: f.fits ? "fit good" : "fit warm" }, f.fits ? "Fits this PC: no token reads the drive" : f.more > 0 ? `Needs ${f.more} GB more RAM to load` : `Uses ${f.ram} GB of RAM and reads ${drive} GB from the drive`),
         f.loaded != null && experts > 0 && [line("Experts in VRAM", `${number(f.loaded)} of ${number(experts)}`), bar("bar-of", [f.loaded / experts, "in-vram"]),
-            el("span", { class: "note" }, f.lacks != null && experts - f.lacks < f.loaded ? `at a load; ${number(experts - f.lacks)} once a context of ${number(f.full ?? f.context)} is full` : "at a load, and with the context full")],
-        line("RAM locked for experts", `${f.ram} of ${f.room} GB`), bar("bar-of", [f.ram / whole, "in-ram"], [drive / whole, "on-drive"]),
+            el("span", { class: "note" }, f.lacks != null && experts - f.lacks < f.loaded ? `${how}; ${number(experts - f.lacks)} once a context of ${number(f.full ?? f.context)} is full` : `${how}, and with the context full`)],
+        line("RAM locked for experts", `${f.ram} of ${f.room} GB`), bar("bar-of", [f.ram / Math.max(f.room, f.ram), "in-ram"]),
         drive > 0 && line("Drive", `${drive} GB, read as picked`));
 }
 

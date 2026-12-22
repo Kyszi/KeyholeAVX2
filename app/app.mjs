@@ -19,10 +19,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CTX as BENCH_CTX, OWN_PREFIX, bencher } from "./bench.mjs";
+import { CTX as BENCH_CTX, OWN_PREFIX, bencher, othersNow } from "./bench.mjs";
 import { engineExe } from "./common.mjs";
 import { checks, fileLine } from "./checks.mjs";
-import { earlierFigures, fit, fits, fitsAt, ramVars } from "./fit.mjs";
+import { earlierFigures, fitHere, fits, fitsAt, ramVars } from "./fit.mjs";
 import { ITEMS, MODELS, STARTS } from "./models/catalog.mjs";
 import { advice } from "./engine/advice.mjs";
 import { address, addresses } from "./engine/lan.mjs";
@@ -41,7 +41,7 @@ import { ADVANCED, AUTO, CONTEXTS, OWN, SWITCHES, contexts, described, file as r
  *  (`sums`: whether every shard has one, so that it can be checked). */
 const SHOWN = MODELS.map(m => ({ id: m.id, name: m.name, about: m.about, uses: m.uses ?? "",
     extras: m.extras.map(x => ({ id: x.id, what: x.what, about: x.about ?? "", lack: x.lack ?? "", made: x.made ?? "", from: x.from ?? "", how: x.how ?? "", news: x.news ?? "", sums: x.shards.every(s => !!s.sha256) })),
-    files: m.files.map(f => ({ id: f.id, repo: f.repo ?? "", quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, fit: f.fit ?? null,
+    files: m.files.map(f => ({ id: f.id, repo: f.repo ?? "", quant: f.quant, kind: f.kind, made: f.made ?? "", from: f.from ?? "", how: f.how ?? "", sums: f.shards.every(s => !!s.sha256), checking: !!f.checking, more: !!f.more, low: !!f.low, fit: f.fit ?? null,
         modes: f.modes.map(x => ({ word: x.word, name: x.name, more: !!x.more })) })) }));
 
 const refuse = (status, words) => Object.assign(new Error(words), { status });
@@ -252,6 +252,13 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // This PC's parts (pc.mjs), read once, for the panels.
     let pc = null;
     const reading = parts(engine).then(found => { pc = found; forgetEarlierFigures(); tell(); }, () => {}); // a start waits for it: its defaults are reckoned from it
+    // The VRAM other programs hold on the card, read once the parts are and at each look, while no engine runs (bench.mjs
+    // `othersNow`, as Measure reads it): the defaults are reckoned with it (fit.mjs, `gpu.others`).
+    let others = null;
+    const readOthers = () => (child || winpid ? Promise.resolve() : othersNow(engine).then(bytes => { if (bytes != null && !child && !winpid) { others = bytes; tell(); } }, () => {}));
+    reading.then(readOthers);
+    /** This PC as its defaults are reckoned: its parts, with what its other programs held of the card when last read. */
+    const pcNow = () => (pc?.gpu && others != null && !pc.gpu.integrated ? { ...pc, gpu: { ...pc.gpu, others } } : pc);
     reading.then(() => tunes.look()).catch(() => {}); // each file's tune, as a load would take it (tune.mjs), once this PC's defaults are known
     /** The context and the RAM stay "auto" (a context of 0, no RAM set) until the person sets them: each start reckons
      *  them from its own file and this PC (fit.mjs), and the Start page shows that file's figures before it is started.
@@ -320,9 +327,9 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     if (crashed) hooks.say(`app: the app's last run ended without closing${crashed.log ? `; its log is kept as ${path.relative(repo, crashed.log)}` : ""}`);
     const trouble = settings.trouble?.() ?? null;
     if (trouble) hooks.say(`app: the settings file could not be taken whole: ${trouble.why}; it is kept as ${path.basename(trouble.kept)}`);
-    const view = () => ({ phase, holder, why, lanNear, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc, usage, hw,
+    const view = () => ({ phase, holder, why, lanNear, advice: advised?.says ?? "", crashed: crashed && { since: crashed.since, log: crashed.log ? path.relative(repo, crashed.log) : "" }, said: said.slice(-6), since, ran, engine: winpid || null, modes, settings: settings.get(), absent: settings.absent?.() ?? [], trouble: settings.trouble?.() ?? null, contexts: CONTEXTS, contextsOf, repo, load, loads, tail, pc: pcNow(), usage, hw,
         schema: described(), switches: SWITCHES, stale: !!ran && !!child && !!used && same(launch(settings.get(), ran.mode)) !== same(JSON.parse(used)), changed: changedSince(), teardown, checks: checked, claude: { found: !!claudeAt, open: !!terminal, folder: terminal?.folder },
-        mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pc, settings.get().context), fitsAt: fitsAt(pc, CONTEXTS), make: makes.view(), bench: bench.view(), tune: tunes.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
+        mcp: hooks.mcp?.() ?? null, models: fetched.view(), catalog: SHOWN, fits: fits(pcNow(), settings.get().context, loads), fitsAt: fitsAt(pcNow(), CONTEXTS, loads), make: makes.view(), bench: bench.view(), tune: tunes.view(), starts: startsNow(), reset, update: updates?.view() ?? null,
         own: { contexts: ownContexts, families: Object.keys(FAMILIES), checking } });
     // Where the network's other devices reach the engine started last, the key they need, and this PC's addresses they
     // are let in on and those left closed to them (engine/lan.mjs); `lanTold`, the addresses that engine was last given.
@@ -430,10 +437,10 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
     // and flags of the settings go into its report. Its results are kept beside the settings (benchmarks.json). A file of
     // one's own ("own:ID") takes the settings a start of one takes (OWN), and its family's RAM where none is set, as a start.
     const measured = word => {
-        const own = String(word).startsWith(OWN_PREFIX), given = launch(settings.get(), own ? OWN : word), file = own ? null : STARTS.find(s => s.word === word)?.file, auto = fit(file, pc, BENCH_CTX);
+        const own = String(word).startsWith(OWN_PREFIX), given = launch(settings.get(), own ? OWN : word), file = own ? null : STARTS.find(s => s.word === word)?.file, auto = fitHere(file, pcNow(), BENCH_CTX, loads);
         delete given.env.KEYHOLE_LORA;
         const extra = [...(settings.get().switches ?? []).filter(sw => given.env[sw.name] === sw.value).map(sw => `${sw.name}=${sw.value}`), ...given.flags];
-        return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...ramVars(file, pc, BENCH_CTX, given.env) }, flags: given.flags, extra,
+        return { env: { ...given.env, KEYHOLE_CTX: String(BENCH_CTX), ...ramVars(file, pcNow(), BENCH_CTX, given.env, loads) }, flags: given.flags, extra,
             ramDefault: auto.ram, ramSet: given.env.KEYHOLE_RAM_GB != null };
     };
     const bench = bencher({ root: repo, engine, folder: modelsFolder, owns: () => settings.get().own ?? [], env, pc: () => pc, tell: () => tell(), say: line => hooks.say(line), kept: path.join(path.dirname(settings.file), "benchmarks.json"),
@@ -456,9 +463,10 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         checked = { ...checked, busy: true };
         tell();
         await Promise.race([reading, new Promise(resolve => setTimeout(resolve, 3000).unref())]); // this PC's parts, for the RAM's figure
+        readOthers();
         const s = settings.get(), given = launch(s), file = STARTS.find(x => x.word === s.mode)?.file;
         // What the next start of the settings' mode locks for experts: the setting, else this PC's own figure for its file.
-        const auto = file && fit(file, pc, s.context || fit(file, pc).context || 32768).ram, ram = s.ramGb != null ? { gb: s.ramGb, file: file?.id ?? s.mode, auto: false } : auto != null ? { gb: auto, file: file.id, auto: true } : null;
+        const auto = file && fitHere(file, pcNow(), s.context, loads).ram, ram = s.ramGb != null ? { gb: s.ramGb, file: file?.id ?? s.mode, auto: false } : auto != null ? { gb: auto, file: file.id, auto: true } : null;
         const lines = withDrive(await checks({ repo, bash, env: env(given.env), starts: startsNow(), port: +(given.env.KEYHOLE_PORT ?? 8080), ours: !!child, dialogs: dialog !== pick, engine, ram }).catch(e => [{ what: "The look", ok: false, says: e.message, todo: "" }]));
         checked = { lines, when: Date.now() };
         hooks.say(`app: looked at this PC: ${lines.filter(l => l.ok === true).length} fine, ${lines.filter(l => l.ok === false).length} not fine, ${lines.filter(l => l.ok !== true && l.ok !== false).length} for some uses`);
@@ -559,7 +567,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         if (gone()) return ended(mine);
         // The context and the RAM where the settings say "auto": the chosen file's on this PC, reckoned at each start, and
         // kept "auto" (so that a start of another file reckons its own).
-        const auto = fit(STARTS.find(s => s.word === choice.mode)?.file, pc, choice.context === AUTO ? 0 : choice.context);
+        const auto = fitHere(STARTS.find(s => s.word === choice.mode)?.file, pcNow(), choice.context === AUTO ? 0 : choice.context, loads);
         ran = choice = { ...choice, context: choice.context === AUTO ? auto.context ?? 32768 : choice.context };
         const given = launch(settings.get(), choice.mode);
         used = JSON.stringify(given);
@@ -567,7 +575,7 @@ export function owner({ repo, bash, settings, log, hooks, opens, updates, crashe
         const port = +(given.env.KEYHOLE_PORT ?? 8080), key = given.env.KEYHOLE_LAN_KEY;
         hooks.port(port);
         const lanAt = await lanStart(port, key);
-        const vars = { ...given.env, ...lanAt, KEYHOLE_CTX: String(choice.context), ...ramVars(STARTS.find(s => s.word === choice.mode)?.file, pc, choice.context, given.env) };
+        const vars = { ...given.env, ...lanAt, KEYHOLE_CTX: String(choice.context), ...ramVars(STARTS.find(s => s.word === choice.mode)?.file, pcNow(), choice.context, given.env, loads) };
         hooks.say(`app: a start for a context of ${choice.context}`);
         tell();
         // A model of one's own is checked again first (its files may have changed since it was saved): a start that would

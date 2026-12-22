@@ -468,6 +468,31 @@ pub(super) fn rest(kv: Option<&KvRam>, gpu: &Gpu, pass: &mut impl super::encode:
     pass.run(pipes, &rest[after..], count);
 }
 
+/// The jobs `rest` dispatches for that run, in their order, each with the positions it runs for: to run them one by one
+/// under the clock (jobs.rs).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn listed<'a>(kv: Option<&'a KvRam>, gpu: &Gpu, l: usize, (who, pos): (usize, usize), rest: &'a [Job], count: usize) -> Vec<(&'a Job, usize)> {
+    let whole = |jobs: &'a [Job]| jobs.iter().map(move |j| (j, count));
+    let Some((kv, at)) = kv.and_then(|kv| kv.of[l].map(|at| (kv, at))) else {
+        return whole(rest).collect();
+    };
+    let (cache, after) = (at.attend + at.today, at.attend + at.today + at.cache);
+    if !kv.past {
+        return whole(&rest[..cache]).chain(whole(&rest[after..])).collect();
+    }
+    let mut jobs: Vec<(&Job, usize)> = whole(&rest[..at.prep]).chain(whole(&rest[at.prep + 1..at.attend])).collect();
+    if count <= kv.part {
+        jobs.extend(whole(&rest[cache..after]));
+    } else {
+        kv.write_parts(gpu, who, pos, count);
+        for (i, first) in (0..count).step_by(kv.part).enumerate() {
+            jobs.extend(kv.parts[who][at.a][i].iter().map(|j| (j, kv.part.min(count - first))));
+        }
+    }
+    jobs.extend(whole(&rest[after..]));
+    jobs
+}
+
 impl Qwen4 {
     /// Positions of keys a run's first `positions` put in a layer's shared buffers, from the first
     /// on (`make_room`, `has_room`, `leaving`): as many, up to the context; with KEYHOLE_KVRAM whole

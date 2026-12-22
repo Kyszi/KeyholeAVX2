@@ -21,6 +21,8 @@ const READERS: usize = 8;
 const FRONT: u64 = 1;
 const HURRIED: u64 = 2;
 pub(super) const WAITED: u64 = 4;
+/// And read behind what is waited for: no thread takes it while the line is held (`Readers::hold`).
+pub(super) const BEHIND: u64 = 8;
 
 /// A finished read's slot, result, and when it was queued, taken by a thread and done, its kind,
 /// and the bytes of its matrix.
@@ -75,6 +77,17 @@ impl Drive {
 struct Line {
     waiting: VecDeque<Read>,
     closed: bool,
+    held: bool, // the reads of kind BEHIND stay in the line
+}
+
+impl Line {
+    /// The next read a thread may take.
+    fn next(&mut self) -> Option<Read> {
+        match self.held {
+            true => self.waiting.iter().position(|r| r.kind & BEHIND == 0).and_then(|at| self.waiting.remove(at)),
+            false => self.waiting.pop_front(),
+        }
+    }
 }
 
 #[repr(C, align(4096))]
@@ -82,7 +95,7 @@ pub(super) struct Page(pub(super) [u8; PAGE]);
 
 impl Readers {
     pub(super) fn new(path: &Path, other: Option<&Path>, format: Format, t0: Instant) -> io::Result<Readers> {
-        let line = Arc::new((Mutex::new(Line { waiting: VecDeque::new(), closed: false }), Condvar::new()));
+        let line = Arc::new((Mutex::new(Line { waiting: VecDeque::new(), closed: false, held: false }), Condvar::new()));
         let (report, done) = channel();
         let drive = Arc::new(Mutex::new(Drive::default()));
         let open = |path: &Path| super::open_unbuffered(path);
@@ -96,7 +109,7 @@ impl Readers {
                     let (lock, wake) = &*line;
                     let mut line = lock.lock().unwrap();
                     loop {
-                        if let Some(job) = line.waiting.pop_front() {
+                        if let Some(job) = line.next() {
                             break job;
                         }
                         if line.closed {
@@ -130,15 +143,26 @@ impl Readers {
         wake.notify_all();
     }
 
+    /// From now on the threads leave the reads of kind BEHIND in the line, or take them again.
+    pub(super) fn hold(&self, on: bool) {
+        let (lock, wake) = &*self.line;
+        if std::mem::replace(&mut lock.lock().unwrap().held, on) && !on {
+            wake.notify_all();
+        }
+    }
+
     /// Moves the reads into these slots that no thread has taken yet to the front of the line,
     /// keeping their order. Returns how many it moved.
     pub(super) fn hurry(&self, slots: &[u32]) -> usize {
         let mut line = self.line.0.lock().unwrap();
         let (mut first, rest): (VecDeque<Read>, VecDeque<Read>) = std::mem::take(&mut line.waiting).into_iter().partition(|r| slots.contains(&r.slot));
         let moved = first.len();
-        first.iter_mut().filter(|r| r.kind == 0).for_each(|r| r.kind = HURRIED);
+        first.iter_mut().filter(|r| r.kind & FRONT == 0).for_each(|r| r.kind = HURRIED);
         first.extend(rest);
         line.waiting = first;
+        if line.held {
+            self.line.1.notify_all(); // a thread may sleep beside reads that were held
+        }
         moved
     }
 }

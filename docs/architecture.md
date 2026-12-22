@@ -93,13 +93,20 @@ gives it (`engine/src/qwen4/step.rs`, `step_inner`). Without the head a pass is 
   lets it, and the next layer's first kernel adds it (`encode.rs`, `encode_join`; `KEYHOLE_HAND=0` and `KEYHOLE_JOIN=0`
   copy instead). The GPU waits for each layer's CPU sum on a Vulkan event inside one submission: between two
   submissions this GPU spends some 49 µs whatever the CPU does (`kbench gaps`).
-- **Commands made ahead.** While the CPU waits for a run's picks, a thread of its own makes the next runs' commands
-  (`Qwen4::ahead`, `ahead_for`; `KEYHOLE_MAKER=0`): the next step's, and with the head the checking runs of 2 and 3
-  positions (`KEYHOLE_MADE_RUNS`). Such a run goes to the GPU in one submission; a run that finds none made (the first
-  token after a prompt, a longer checking run) goes in submissions of 1, 2, 4, 8 and more layers, each made while the
-  GPU runs the one before (`step_inner`). The commands, and so the bits, are the same.
+- **Commands made ahead.** A written run's commands are the same for every run of its length: what changes, the kernels
+  read from buffers. While the CPU waits for a run's picks, a thread of its own makes the next runs' (`Qwen4::ahead`,
+  `ahead_for`; `KEYHOLE_MAKER=0`), the next step's, and with the head the checking runs' of 2 and 3 positions
+  (`KEYHOLE_MADE_RUNS`). Such a run goes to the GPU in one submission; a run that finds none made (the first token after a
+  prompt, a longer checking run) goes in submissions of 1, 2, 4, 8 and more layers, each made while the GPU runs the one
+  before (`step_inner`). The commands, and so the bits, are the same. With `KEYHOLE_RAW_RUNS=1` the engine records them
+  once for each length, into a command buffer of its own that stays valid, and a run submits one small command buffer of
+  wgpu's that plays it (`engine/src/reel.rs`, `qwen4/reels.rs`): 2.4 to 2.6% faster, and off, because on an RX 7900 GRE
+  under Windows it had the driver reset the GPU in long chats (`results/qwen4-35b.md`, "A pass's commands recorded once
+  and played again").
 - **The card's cache.** While the GPU waits for a CPU sum, one kernel reads the next layer's first weights into the
-  card's 64 MB cache (`qwen4/warm.rs`; `KEYHOLE_WARM`, which the launchers set by file). The large products run at the
+  card's 64 MB cache (`qwen4/warm.rs`; `KEYHOLE_WARM`, which the launchers set by file). With `KEYHOLE_WARM=share` a run
+  has it once the CPU computes a fifth of the picks; below that only a run whose commands were recorded once has it, beside
+  the layer's VRAM experts and not behind them (`KEYHOLE_WARM_BESIDE=0`: none there). The large products run at the
   memory's rate: a plain read gets 565 to 568 GB/s of the rated 576, a product's floor is taken at 540
   (`results/now.md`).
 - **The bits.** Every product's multiply-add is one explicit `fma` in a fixed order (`qwen4_kernels.rs`, `DOT4`), so a
@@ -180,7 +187,12 @@ into their slots through the window the card opens on its memory (Resizable BAR)
 bits), **the moves arrive late**: the one that comes stays RAM's, pinned, while a thread of its own packs it and the
 copy engine copies it, and it becomes VRAM's at the start of the second run after the one that moved it; a run waits
 for a copy that is late, so the hot set follows from the tokens alone. A step then moves up to 8 in exact mode too
-(`LATE_MOVES`; `moves.rs`, `Late`, `move_up_late`; `KEYHOLE_LATE=0`, `KEYHOLE_LATE_PROMPTS=0`).
+(`LATE_MOVES`; `moves.rs`, `Late`, `move_up_late`; `KEYHOLE_LATE=0`, `KEYHOLE_LATE_PROMPTS=0`), and the two layers whose
+experts share a buffer of VRAM trade with each other: the one that comes takes the place of the least used of both, so a
+layer does not keep for good the number of experts in VRAM that the load gave it (`moves.rs`, `Rule`;
+`KEYHOLE_TRADES=own`: each layer by itself; `back`: the positions a run takes back count too, a use fades to half in 64
+tokens for 32, and one that comes must lead by 4 uses for 2, a third to a half fewer moves, which pays where VRAM holds
+few experts).
 
 ## Never waiting
 
@@ -207,8 +219,8 @@ positions; `results/qwen-read.md`, "What holds today"):
 | positions | how the experts are computed | bits |
 |---|---|---|
 | up to 8 | as a step (`step_inner`) | a step's |
-| 9 to 63 | VRAM's position by position | a step's |
-| 64 to 511 | VRAM's by expert, each expert's rows read once for its positions: all the experts' work on unsloth's files, gate and up on Qwen4-35B-A3B's IQ4_NL and Q8_0 files; Flash-Next by position (`batch.rs`, `by_expert`; `KEYHOLE_BY_EXPERT_FROM`) | a step's |
+| 9 to 31, or to 63 | VRAM's position by position | a step's |
+| from there to 511 | VRAM's by expert, each expert's rows read once for its positions: all the experts' work on the K-quant files, on AMD's cards from 32 positions (24 in one of a pair's two pieces) and elsewhere from 64; gate and up from 64 on Qwen4-35B-A3B's IQ4_NL and Q8_0 files; Flash-Next by position (`batch.rs`, `by_expert`; `KEYHOLE_BY_EXPERT_FROM`) | a step's |
 | 512 or more | a long piece, below | its own |
 
 **A long piece** (`LONG`, `--long`) computes VRAM's experts by expert, and RAM's most picked too, through a scratch
@@ -220,24 +232,27 @@ three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's
 scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
 `KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a
 long piece first meets VRAM holding less than half of the experts (`KEYHOLE_SCRATCH_SHARE=N`: less than 1/N; a third
-until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
-which take a thread a row: on AMD's cards a row's 32 sums in eight subgroups, each pair's input read once for a
-subgroup, `engine/src/kquant_many.rs`, `KEYHOLE_KQ_MANY=0`, and elsewhere `engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`)
-run on the card's matrix units, in
-kernels the engine writes as SPIR-V since wgpu's shader language has no cooperative matrices (`engine/src/mma.rs`;
-`KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`; on AMD's units a run's products in `engine/src/mma/placed.rs`'s kernels,
-`KEYHOLE_MMA_PLACED=0`, a mixer's up product in a K-quant there with the mixer's output in the same kernel,
-`KEYHOLE_UP_FUSED=0`): a position's blocks are summed exactly in int32, then in one fixed order in f32,
-so its bits do not depend on the piece it is in, nor on the units: NVIDIA's, whose int8 products are of 16 x 16 x 32,
-have kernels of the same arithmetic, taken once the load's own check has found one product of every kind the CPU's to the
-bit (`engine/src/mma/check.rs`), and with them UD-IQ4_XS's experts by expert, in pieces of 1,024 positions or more
-(`KEYHOLE_MMA_MANY_FROM`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
+until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert run on the
+card's matrix units where those are the faster, in kernels the engine writes as SPIR-V since wgpu's shader language has no
+cooperative matrices (`engine/src/mma.rs`; `KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`; on AMD's units a run's products in
+`engine/src/mma/placed.rs`'s kernels, `KEYHOLE_MMA_PLACED=0`): a position's blocks are summed exactly in int32, then in one
+fixed order in f32, so its bits do not depend on the piece it is in, nor on the units: NVIDIA's, whose int8 products are of
+16 x 16 x 32, have kernels of the same arithmetic, taken once the load's own check has found one product of every kind the
+CPU's to the bit (`engine/src/mma/check.rs`), and with them UD-IQ4_XS's experts by expert, in pieces of 1,024 positions or
+more (`KEYHOLE_MMA_MANY_FROM`). On RDNA3's cards the shader is faster in f32 for every product but Q8_0's of 4,096 weights a
+row and more, and for the K-quants' experts by expert (`engine/src/mma/floats.rs`, `KEYHOLE_MMA_FLOATS=0`: on the units):
+a thread a row, a row's 32 sums in eight subgroups (or four), each position's input read once for a subgroup
+(`engine/src/kquant_many.rs`; `KEYHOLE_KQ_MANY=0`: the experts' kernels before it). On AMD's other cards that form takes the
+K-quants' experts by expert where the units do not; elsewhere UD-IQ4_XS's take a thread a row with the sums in one
+(`engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`). A mixer's up product has the mixer's output in the same kernel
+(`KEYHOLE_UP_FUSED=0`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
 chunks of 32 positions (`qwen4_kernels/delta_chunk.rs`; `KEYHOLE_DELTA_CHUNK=0`, `KEYHOLE_DELTA_CHUNK_FROM`): one kernel
 computes for every value head and chunk at once the part of a chunk that does not depend on the state before it, a
 second walks the chunks in order with a block of 16 of a head's 128 columns of the state a workgroup, and a third takes
 the gated norm; the balance prices the GPU's layer at what it then takes (`BALANCE_UP_CHUNKED`), and 50,000 tokens at a
 full context's load read 17.0% faster on UD-IQ4_XS (UD-Q5_K_M, whose pairs wait for the CPU's experts, no faster) (`results/qwen-read.md`, "A long piece's delta rule by chunks"). The
-indexer's scores of a long run have a kernel of their own (`qwen4_kernels/long_scores.rs`, `KEYHOLE_LONG_SCORES=0`), and while a piece of 128
+indexer's scores have a kernel of their own (`qwen4_kernels/long_scores.rs`; `KEYHOLE_LONG_SCORES=0`; a written run's too:
+`KEYHOLE_SHORT_SCORES=0`, `KEYHOLE_STEP_SCORES=0`), and while a piece of 128
 or more waits for its CPU experts one workgroup keeps the card busy, so that its clock does not drop (`qwen4/busy.rs`,
 `KEYHOLE_BUSY=0`; only where the card has memory it does not cache, `VK_AMD_device_coherent_memory`, for the CPU's word
 that ends the wait). A long piece's sums follow what RAM holds and how the work is split, so its last bits are not a
@@ -439,19 +454,20 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/cli/` | `checks.rs` (`check`, `kernels`, `tokcheck`, `servecheck`), `tools.rs` (`keep`, `tokens`), `chat.rs`, `serve.rs` (each with the flags it reads, checked before the load), `flags.rs` (a flag's value read and checked, or an error that names it), `inspect.rs` (`inspect`: what a start of a model file would find, from its files' headers alone), `tune.rs` (`tune`: the search and the verdict, each a process of its own that ends with it, and the tune file written), `job.rs` (the app's tools in Windows jobs, and the tune's parts in one), `watch.rs` (`watch PID`: what a process puts on the PC and holds of it, a line of JSON twice a second from Windows' counters, for the app's panels; `watch --users`: every process's VRAM) |
 | `engine/src/lib.rs` | the list of the engine's modules |
 | `engine/src/qwen4.rs` | the model's type, its constants, and the header that explains the whole path (read it first) |
-| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent, the head's keys and values as homes of experts: `KEYHOLE_HEAD_ROOM`), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `park.rs` (a context parked in RAM and taken back, `KEYHOLE_PARK`), `rows.rs` (embeddings and n-gram rows), `quants.rs` (unsloth's files at the load), `fit.rs` (a file's packings the load has no product for, repacked in Q8_0 as they load; `open.rs`'s `ByPacking` holds the products of each packing the load has for a place), `shape.rs` (what a model file must hold for the load, checked from its header before it, a warm-up trace against the model, and the products a load gives the card's matrix units, for the tune's search), `mtp.rs` (the head a start writes with: `--head`, `--mtp`, `--no-mtp`), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `jobs.rs` (`KEYHOLE_JOBS`: every kernel of a written run timed), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`; `run --passes`: every run's picks, VRAM's experts and the moves, for `lab/placement.py`), `twin.rs` (two sets of kernel shapes in one load, each job's other self beside it and the experts by expert's kernels of each set, swapped between runs: `engine tune`'s verdict; and a new tune's first run at its load), `commands.rs`; `tests.rs` |
-| `engine/src/qwen4_kernels.rs` and `qwen4_kernels/` | the GPU kernels, in WGSL: `products.rs`, `mixer.rs`, `delta.rs` (the linear attention), `delta_chunk.rs` (a long run's delta rule by chunks), `attention.rs`, `indexer.rs`, `long_scores.rs`, `kvram.rs`, `ple.rs` (the n-gram update), `router.rs` (the picks), `experts.rs` (VRAM's experts, a long piece's by expert), `few.rs`, `joined.rs` (the two products of a projection in two packings as one kernel); `tests.rs` |
+| `engine/src/qwen4/` | a part a file: `open.rs` (the load), `layout.rs` (VRAM's layout), `step.rs` (a step or short run, commands made ahead), `encode.rs` (a run's GPU commands), `reels.rs` (with `KEYHOLE_RAW_RUNS=1`, a written run's commands recorded once for each length and played again), `cpu_part.rs` (the CPU's experts, the read rule), `draft.rs` (the head and its checking run), `replay.rs` (a refused draft's kept positions walked again), `lookup.rs` (drafts copied from the context), `few.rs` (the logits a pick needs), `moves.rs` (experts trading places, by the rule of `Rule`: `KEYHOLE_TRADES`), `batch.rs` (a prompt in pieces), `pairs.rs` (pieces two at a time, halves), `direct.rs` (the scratch from RAM), `busy.rs` (the card kept busy), `warm.rs` (the cache warm-up), `room.rs` (the keys' room, checkpoints' order, rows lent, the head's keys and values as homes of experts: `KEYHOLE_HEAD_ROOM`), `kvram.rs` (old keys and values in RAM; on by itself past a context of 262,144), `keep.rs` (checkpoints), `park.rs` (a context parked in RAM and taken back, `KEYHOLE_PARK`), `rows.rs` (embeddings and n-gram rows, and those read lately held in RAM: `KEYHOLE_ROWS_CACHE`), `quants.rs` (unsloth's files at the load), `fit.rs` (a file's packings the load has no product for, repacked in Q8_0 as they load; `open.rs`'s `ByPacking` holds the products of each packing the load has for a place), `shape.rs` (what a model file must hold for the load, checked from its header before it, a warm-up trace against the model, and the products a load gives the card's matrix units, for the tune's search), `mtp.rs` (the head a start writes with: `--head`, `--mtp`, `--no-mtp`), `picture.rs`, `times.rs` (`KEYHOLE_TIMES`), `jobs.rs` (`KEYHOLE_JOBS` with `KEYHOLE_TIMES`: every kernel of a written run timed, each product beside what its weights' bytes take), `foresight.rs` (`run --foresight`: a written position's h′, picks and VRAM's experts, for `lab/foresight.py`; `run --passes`: every run's picks, VRAM's experts and the moves, for `lab/placement.py`), `twin.rs` (two sets of kernel shapes in one load, each job's other self beside it and the experts by expert's kernels of each set, swapped between runs: `engine tune`'s verdict; and a new tune's first run at its load), `commands.rs`; `tests.rs` |
+| `engine/src/qwen4_kernels.rs` and `qwen4_kernels/` | the GPU kernels, in WGSL: `products.rs`, `mixer.rs`, `delta.rs` (the linear attention), `delta_chunk.rs` (a long run's delta rule by chunks), `attention.rs`, `indexer.rs`, `long_scores.rs` (the indexer's scores by a thread a block), `kvram.rs`, `ple.rs` (the n-gram update), `router.rs` (the picks), `experts.rs` (VRAM's experts, a long piece's by expert), `few.rs`, `joined.rs` (the two products of a projection in two packings as one kernel); `tests.rs` |
 | `engine/src/kquant_wide.rs` | K-quant kernels that read each input once for several rows and positions: the experts' with `KEYHOLE_KQ_SHAPE`, a written token's products with `KEYHOLE_STEP_SHAPES` |
 | `engine/src/step_shapes.rs`, `qwen4_kernels/shaped.rs` | the kernels of a step and a short run in shapes of their own, the same bits, by card: AMD's take the set `kbench writes` found on an RX 7900 GRE (`KEYHOLE_STEP_SHAPES=0`: as built; any other value: that set) |
 | `engine/src/tune.rs` and `tune/` | which shapes a load's kernels take, a value of the loaded model (`Set`, five parts: a step's, a read's, the VRAM experts', the placed kernels' and the experts by expert's): this card's tune, its family's built-in set by PCI device, its maker's, or as built, and the line a load and `inspect` say where a tune could matter (one rule, `layered`); `file.rs` (the tune file, its lock and the crash marker), `sources.rs` (the hash of an entry's kernels' sources), `verdict.rs` (a session with two sets on the GPU's clock, every third piece read by each from one position, judged by the runs' own spread, and long rounds where the placed kernels' shapes are judged; and the bits under both) |
 | `engine/src/search.rs` and `search/` | the search for a card's fastest kernel shapes against the defaults: `writes.rs` (a written pass's kernels), `reads.rs` (a read's), `wide.rs` (the VRAM experts'), `placed.rs` (the placed kernels', by kind of product), `many.rs` (kquant_many's of gate and up and of down), `bench.rs` (timing in alternation, inputs, the bits), `model.rs` (the file's tensors and experts); `engine tune` and `kbench writes`, `reads` and `kqwide` call it |
 | `engine/src/calls.rs` | kernels recorded past wgpu, whose checks of an indirect dispatch cost a chain's draft steps a kernel and two barriers each |
-| `engine/src/mma.rs` and `mma/` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it, for AMD's units (int8 products of 16 x 16 x 16) and NVIDIA's (16 x 16 x 32), with the same arithmetic; `mma/placed.rs`: a run's products on AMD's units in kernels written for the components each thread holds, each product in a shape of its own (a rule, or a tune's for its packing, row length and class of rows), the default where the load's probe finds the threads' components as written (`KEYHOLE_MMA_PLACED=0`: the kernels of `mma.rs`), and a mixer's up product with its output in one (`placed::mixer`); `mma/check.rs`: the units' own check at the load, one product of every kind against the CPU's arithmetic, without which units other than AMD's stay off; `mma/tests.rs`: AMD's kernels word for word |
+| `engine/src/reel.rs` | with `KEYHOLE_RAW_RUNS=1`, commands recorded once and given to the GPU again and again (a `Reel`): eight of the Vulkan device's functions wrapped to know what each descriptor set binds and which bindings a kernel writes, a barrier only where a kernel or copy needs one, and a wgpu encoder that plays it |
+| `engine/src/mma.rs` and `mma/` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it, for AMD's units (int8 products of 16 x 16 x 16) and NVIDIA's (16 x 16 x 32), with the same arithmetic; `mma/placed.rs`: a run's products on AMD's units in kernels written for the components each thread holds, each product in a shape of its own (a rule, or a tune's for its packing, row length and class of rows), the default where the load's probe finds the threads' components as written (`KEYHOLE_MMA_PLACED=0`: the kernels of `mma.rs`), and a mixer's up product with its output in one (`placed::mixer`); `mma/floats.rs`: the products that the shader computes faster in f32 on RDNA3's cards, and their kernels (`KEYHOLE_MMA_FLOATS=0`: on the units); `mma/check.rs`: the units' own check at the load, one product of every kind against the CPU's arithmetic, without which units other than AMD's stay off; `mma/tests.rs`: AMD's kernels word for word |
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
-| `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes: the card's maker's (`of_card`), its tune's, or KEYHOLE_READ_SHAPES'; and a piece's up product of a mixer with the mixer's output in one kernel (`mixer_up`) |
+| `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes: the card's maker's (`of_card`; for AMD's K-quant products of 512 to 4,096 weights a row the experts' form, kquant_many's), its tune's, or KEYHOLE_READ_SHAPES'; and a piece's up product of a mixer with the mixer's output in one kernel (`mixer_up`) |
 | `engine/src/kquant_wide.rs` | the K-quants' VRAM experts with each input read once for several rows, in shapes; the shapes of a load by packing (`Asked`: the card's maker's, its tune's, or `KEYHOLE_KQ_SHAPE`'s) |
-| `engine/src/kquants.rs`, `kquant_kernels.rs`, `kquant_rows.rs` | the K-quants, IQ4_XS and, of the experts, Q2_0 and the IQ packings from IQ1_S to IQ3_S on the CPU (AVX-512 or AVX2), on the GPU with their VRAM layout, and a long piece's by expert a thread a row |
-| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: on AMD's cards in AMD's shape UD-IQ4_XS's and those of a file with a packing the matrix units have no codes for, or a tune's (`KEYHOLE_KQ_MANY`) |
+| `engine/src/kquants.rs`, `kquant_kernels.rs`, `kquant_rows.rs` | the K-quants, IQ4_XS and, of the experts, Q2_0 and the IQ packings from IQ1_S to IQ3_S on the CPU (AVX-512 or AVX2), on the GPU with their VRAM layout (a matrix's units laid turned for RDNA3's cards: `turn`, `KEYHOLE_TURN`), and a long piece's by expert a thread a row |
+| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: on AMD's cards every K-quant file's, in AMD's shape or a tune's (`KEYHOLE_KQ_MANY`), with a copy of the work for an expert that few positions picked; a dense matrix for a piece's positions in the same form (`dense`, `dense_q8`), and a turned one for a written run's (`dense_short`), and a mixer's up product with the mixer's output in one (`mixer`) |
 | `engine/src/kquant_grids.rs` | the lookup tables of ggml's IQ packings, generated from llama.cpp's ggml-common.h by `lab/make_grids.py`, with a test that pins a hash of each |
 | `engine/src/mxfp4.rs` | IQ4_NL and Q8_0 experts and their products on the CPU (AVX-512 or AVX2); the small RAM's 3-bit form |
 | `engine/src/simd.rs` | which vector instructions the CPU's kernels use; `KEYHOLE_SIMD` lowers the choice |
@@ -468,9 +484,9 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/qwen4_vision.rs` | the vision encoder: a picture to the rows the text model reads |
 | `engine/src/qwen.rs` and `qwen/` | the chat format: `template.rs` (both models' templates), `reader.rs` (a reply into thinking, text and calls), `markup.rs` (the call shapes the model drifts into) |
 | `engine/src/tokenizer.rs` and `tokenizer/` | text to tokens and back, as llama.cpp gives them; `letters.rs`, the Unicode classes it needs |
-| `engine/src/sampling.rs` | the next token from the logits: the most likely, or a draw with temperature, top-k and top-p |
+| `engine/src/sampling.rs` | the next token from the logits, the whole vocabulary's or the few the GPU sent (`Row`): the most likely, or a draw with temperature, top-k and top-p |
 | `engine/src/json.rs` | a JSON parser and writer of the engine's own |
-| `engine/src/server.rs` and `server/` | `engine serve`: `door.rs` (the connections, and the answers that need no model), `http.rs`, `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself), `park.rs` (conversations parked in RAM while another is served, `KEYHOLE_PARK`); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
+| `engine/src/server.rs` and `server/` | `engine serve`: `door.rs` (the connections, and the answers that need no model), `http.rs` (with a pass's events gathered for one write to the client, `Outbox`), `request.rs`, `conversation.rs`, `generate.rs` (a reply written), `format.rs`, `pictures.rs`, `shed.rs`, `repeats.rs` (the turns the context holds, a reply that repeats itself), `park.rs` (conversations parked in RAM while another is served, `KEYHOLE_PARK`); `messages.rs` and `messages/convert.rs`, Anthropic's Messages API |
 | `engine/src/make.rs` and `make/` | `engine make`: the files made on this PC, byte for byte as llama-quantize made them |
 | `engine/src/bin/kbench/` | the kernel benchmark: a token's GPU part without the model file, RAM's rate, each rewrite's bits against the kernel it replaced (`main.rs` lists the names) |
 | `engine/src/bin/vramtake.rs` | takes the GPU's memory in steps beside an engine and prints Windows' counters (`results/qwen-vram.md`) |

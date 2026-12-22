@@ -60,11 +60,13 @@ memory on the Start page, 188 MB while a long reply streams, and no GPU memory; 
   bar; each choice is kept, and a fold holds over the chat and every screen alike. A folded bar's signs bring it back over
   the chat or the screen; a click outside it, or Esc, folds it again.
 - **The left bar**: Keyhole's mark and name with this copy's version beside it; then **New chat**, a search through
-  the conversations' titles, and the conversations by day (a second click on the cross deletes one).
-- **The right bar**: the engine's panel and the conversation's files ("The side panel" below).
+  the conversations' titles, and the conversations by day, each with its hour, its weekday or its date, and its whole
+  title in the hover text. Its cross, under the pointer or reached with Tab, deletes it at a second click.
+- **The right bar**: the engine's panel and the conversation's files, beside the chat ("The side panel" below); the
+  app's screens take its room.
 - **The middle**: the conversation, or one of the app's screens over it (Esc goes back to the chat). Over the message
-  box a status line says what the turn does now, how long it has run and the tokens it wrote, and afterwards the last
-  turn in a few words.
+  box a status line says what the turn does now, how long it has run and the tokens it wrote; afterwards it is empty,
+  unless the turn was stopped or ended by an error, which it says.
 
 **The message box.** Enter sends, Shift+Enter starts a new line, Esc stops a reply. A picture can be pasted, dropped on
 the window or picked with the button, up to 8 a message, while the model sees pictures; each is scaled to at most 1,568
@@ -76,8 +78,8 @@ the setting **Asks before commands** says.
 and code blocks under a bar with the language's name and **Copy**. Code is coloured by its language. In code, here and
 in the preview pane, a character that cannot be seen or that turns the direction of writing is shown as its number, as
 in a question (`U+2067`), and turns nothing around it; **Copy** takes the code as it is, those characters included. Under each message
-you send, its time; under the last item of a turn, its time, how long the turn took and how fast its replies were
-written (`05:31 · 48.2 s · 180 tok/s`); the whole date and the tokens are in the hover text. The sign at the end of a
+you send, its time; under the last item of a turn, its time, how long the turn took, how many tokens its replies wrote
+and how fast (`05:31 · 48.2 s · 7,340 tokens · 180 tok/s`); the whole date is in the hover text. The sign at the end of a
 turn's line copies what the model wrote in that turn (its replies' Markdown, not its thinking or its calls); the sign
 beside a message's time copies the message.
 
@@ -91,10 +93,14 @@ and **Dismiss**; and a line where the settings' file could not be taken whole, w
 
 - **What to start.** **Model** lists the model files on this PC by their published names, under their models' names
   (Qwen4-35B-A3B, Qwen4-35B-A3B-Uncensored, Swift-Qwen4-35B-A3B, Qwen3.8-Flash-Next). Under it: the file's size, what its weights are packed
-  in, whether it fits this PC ("fits this PC"; "reads N GB from the drive" where not every expert fits VRAM and RAM, so
-  exact mode waits for those experts; "needs N GB more RAM" where the engine could not load at all), and the tags
-  **fastest** and **nearest the 8-bit file** ("Defaults from this PC"). Then **Mode**: each mode the file has, with a
-  line of what it does ([modes.md](modes.md)); a file or mode for experiments is marked so. Each pair of a file and a
+  in, and the tags **fastest** and **nearest the 8-bit file** ("Defaults from this PC"). Then **Mode**: a switch of the
+  modes the file has (a file of one mode shows its name alone), with a line of what the chosen one does
+  ([modes.md](modes.md)); a file or mode for experiments is marked so. Then **Experts**: where the file's experts sit on
+  this PC, one bar on one scale, in VRAM (hatched: those a full context's keys and values take back from it), in RAM and
+  on the drive, their counts under it, and in a word whether a token reads the drive ("Fits this PC: no token reads the
+  drive"; "Reads up to N GB from the drive", which exact mode waits for; "Needs N GB more RAM to load"). The figures are
+  this load's own line while it loads or runs, else this PC's last start of the file at that context, else the
+  reckoning for this PC ("Defaults from this PC"): the Models screen's. While the model loads, the bar fills. Each pair of a file and a
   mode is a word of `chat.sh`'s (`qwen4-35b-q5km` is UD-Q5_K_M, exact). The default is Qwen4-35B-A3B's UD-IQ4_XS,
   exact (`qwen4-35b-iq4xs`), which the list and the Models screen put first; a mode chosen before stays chosen. A mode
   whose file is not on this PC gives way to the first file in the list.
@@ -126,8 +132,6 @@ and **Dismiss**; and a line where the settings' file could not be taken whole, w
   the folder the model works in (typed, or chosen in Windows' folder dialog, with the folders used before), and **All
   settings** with how many are changed. What the effort and the context do is in [modes.md](modes.md), "Effort" and
   "Context". A folder that is too wide for one project is marked so ("Wide folders" below).
-- **Where the experts will sit**: the model's experts in VRAM, RAM and on the drive, on one scale, from this PC's last
-  load under these choices where there is one, else the records'. While the model loads, the bars fill.
 - **This PC**: one line of what the app's look found, and a link to every line on the Models screen.
 
 **Start** waits for the rig if another job holds it (the page says who, with **Stop waiting**), checks that the engine's
@@ -147,9 +151,15 @@ the app waits for is a line of `app.log`, and the app goes on.
 
 ### Defaults from this PC
 
-The app reads this PC's RAM and its GPU's memory when it opens (`app/pc.mjs`) and reckons each file's defaults
-(`app/fit.mjs`) from the figures the catalog carries from the records (`app/models/catalog.mjs`: the file's experts,
-the bytes a slot of VRAM or RAM takes for one, the experts a 16 GB card held at the load). The context and the RAM stay
+The app reads this PC's RAM when it opens, its GPU from the engine (`keyhole-engine gpu`: the card the engine opens and
+its memory, on Windows as on Linux, for the registry can give no memory for a laptop's card beside its integrated GPU;
+the registry's where the engine cannot answer), and the VRAM other programs hold on the card while no engine runs, as
+Measure reads it (`app/pc.mjs`; `app/bench.mjs`, `othersNow`). It reckons each file's defaults (`app/fit.mjs`) from
+the figures the catalog carries from the records (`app/models/catalog.mjs`: the file's experts, the bytes a slot of
+VRAM or RAM takes for one, the experts a 16 GB card held at the load, beside 1.0 GB other programs held there); a file
+this PC has started at that context takes its own load's count in place of the records'. Without the GPU's memory, no
+file is said to fit or not, the context is 32,768 and the RAM all this PC leaves the engine: a 16 GB card's reckoning in
+its place said every file fit an 8 GB laptop, and gave it a context of 131,072, which does not load there. The context and the RAM stay
 "auto" until you set them: each start reckons them from its own file, so a start of another file takes that file's
 figures, and the Start page shows them for the file chosen there before it is started. A field not set shows the value
 it has then, as "auto on this PC: N GB"; the context's list says **Auto: N tokens** and marks the longest exact one.
@@ -162,15 +172,18 @@ UD-IQ4_XS, which then holds every expert; 22 for the IQ4_NL-experts file and 27 
 leaves, so a few GB of their experts are read from the drive.
 
 - **RAM to lock**: what holds every expert VRAM will not once the context is full (the experts not in VRAM at the load,
-  scaled by this card's memory beside a 16 GB one, plus those the chosen context's keys and values take the room of,
-  times a slot, and 1 GB more), within what Windows and the other programs leave: all but 12 GB of RAM, or all but three
+  this PC's own load's count or the records' moved by this card's memory beside a 16 GB one and by what its other
+  programs hold beside 1.0 GB, plus those the chosen context's keys and values take the room of, times a slot, and 1 GB
+  more), within what Windows and the other programs leave: all but 12 GB of RAM, or all but three
   eighths of a smaller PC's; 8 GB at least, and at most all of the PC's RAM but 4 GB (28 on a 32 GB PC, 60 on a
   64 GB one). On an integrated GPU, whose memory is the PC's RAM and whose size is the engine's own budget of it (not the
   part the BIOS sets aside), where it holds every expert the start locks only what the load needs beside them: two
   layers' experts and 1 GB, and past 131,072 the old positions' keys and values (2 GB for UD-IQ4_XS at 131,072, 11 at
   524,288). That figure was not yet run on such a PC. On a PC of 32 GB with a 16 GB card, at 131,072 or 262,144: 20
   GB for UD-Q5_K_M, 15 for the IQ4_NL-experts file, 14 for UD-IQ4_XS, and 21 for the 8-bit files and Flash-Next (whose
-  launch scripts lock 24); at 32,768: 16, 11 and 10.
+  launch scripts lock 24); at 32,768: 16, 11 and 10. A file **fits** where the RAM locked holds every expert VRAM lacks
+  with the context full: the 1 GB more is for the default, where this PC has the room, and no part of the fit. A laptop
+  of 16 GB with an 8 GB card leaves 10 GB, and UD-IQ2_XXS's 10,240 experts take 9.5 GB of it: it fits.
 - **VRAM**: all the driver gives but 0.6 GB, as the engine takes it by itself.
 - **Context**: the longest whose keys and values, full and in 32 bits, fit in 45% of the card (Flash-Next's 52 KB a
   position, Qwen4-35B-A3B's 41 KB), never past 131,072: 131,072 on a 12 or 16 GB card. Qwen4-35B-A3B's also fit what
@@ -181,7 +194,7 @@ leaves, so a few GB of their experts are read from the drive.
   IQ4_NL-experts file take more beside their experts: on an 8 GB card the load says how long a context fits. 262,144,
   and 524,288 for the exact modes of Qwen4-35B-A3B's files in 4 to 6 bits, are only chosen by hand
   ([modes.md](modes.md), "Context").
-- **fastest**: of Qwen4-35B-A3B's files that fit this PC, the one that wrote the same reply fastest
+- **fastest**: of Qwen4-35B-A3B's files that fit this PC, where two or more do, the one that wrote the same reply fastest
   ([results/quants.md](../results/quants.md), "The CPU's experts of several inputs, and an AVX2 path"). **nearest the
   8-bit file**: of those, the lowest KL from the 8-bit file's output on the code reply. On the PC above at 131,072:
   UD-IQ4_XS, and UD-Q5_K_M (UD-Q5_K_XL and UD-Q6_K_XL, nearer still, read 1 GB from the drive there).
@@ -192,7 +205,8 @@ With an engine running: its state, **Restart with other choices** (the Start pag
 and **Stop**; four figures (the session's writing and reading speeds, tokens a pass and drafts kept, the share of picks
 from VRAM with the share stood in for); the speed of each request, a graph for writing over one for reading the
 prompt, and the speeds' table ("The side panel" says what they hold); the engine's facts; its hardware and this PC's
-parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
+parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens), these cards
+in two columns, or in three where the window has some 1,740 pixels; **Use it
 from other programs**, open until folded (on the Start page too, for the engine it will start): the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
 model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
 ([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
@@ -225,9 +239,8 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.19's, the README's; the
-long read's, the engine's of 2026-12-20, [benchmarks.md](benchmarks.md), "Other PCs"),
-with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.24's, the README's:
+[benchmarks.md](benchmarks.md), "Other PCs"), with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
 PC's GPU (its memory and driver), CPU, RAM, Windows, the RAM locked for experts, the settings beyond the app's own, and
@@ -271,8 +284,8 @@ order:
 The CPU's clock counts the CPU's experts whole, where part of them run while the GPU computes VRAM's; the thresholds
 leave room for that: on the reference PC they were 23% of a token on the CPU's clock and the GPU waited for the CPU 10%
 of its time on its own clock, and on an RTX 3070 Laptop GPU both said 58%. The test (`app/tests/bench.mjs`) holds the
-rules to real runs' lines (`app/tests/bench-runs/`): the reference PC's own (the GPU itself, 93% of the README's figure on the
-day's driver), an RTX 3090's (the GPU itself, every expert in VRAM, 64%), an RTX 3090's whose load an engine that did
+rules to real runs' lines (`app/tests/bench-runs/`): the reference PC's own (the GPU itself, 88% of the README's figure, by an
+older release), an RTX 3090's (the GPU itself, every expert in VRAM, 60%), an RTX 3090's whose load an engine that did
 not count other programs' VRAM filled (overfull: 2.25 GB of theirs beside its 23.72), and an RTX 3070 Laptop GPU's (the
 CPU computes 26.5% of the picks, 42% of a token, the drive 16% more; no change, as other programs held none of its VRAM).
 
@@ -293,30 +306,37 @@ start". On the PC of the records Windows 11 wrote no 4101 for its resets, only t
 
 ## Models
 
-Every file the app knows, a tab a model. Over the tabs, a line on this PC as the fit is reckoned for it (its card, its
-RAM and what of it the experts may take, the context), and up to three files picked for it of those that fit: the
-fastest, the nearest the 8-bit file, and the smallest; a pick shows its file.
+Every file the app knows, a tab a model. Over the tabs, a download under way, whatever model is shown: its file, what
+came of it, its speed, the time left and the folder it comes into, **Pause** and **Cancel**, and how many wait after it
+(a check by its SHA-256 has **Stop**); its model's tab and the top bar's **Models** carry how far it is. Then a line on
+this PC as the fit is reckoned for it (its card, what other programs hold of its VRAM, its RAM and what of it the
+experts may take, and the context: the last start's, or a file's longest where it takes less), and up to three files picked for it of those that fit: the fastest, the nearest the
+8-bit file, and the smallest. Where none of Qwen4-35B-A3B's 4- and 5-bit files fits, the picks are the files that read
+the least from the drive: the least, then each nearer the 8-bit file than the one before. A pick shows its file.
 
 The chosen model's files are a table, a row a file: a dot for whether this PC has it (a ring where part of it came),
 its name within the model and its tag, its size, its distance from the model's reference (**From 8-bit**: the KL of
 its output from the 8-bit file's on a code reply, [results/quants.md](../results/quants.md); for Swift-Qwen4-35B-A3B
 **From BF16**, its publisher's own figure, which is another yardstick), the RAM it takes on this PC as a bar and in
-words (`14 GB RAM`, or `21 GB RAM + 10 GB drive` where the drive would be read), and its state in a word, with
+words (`14 GB RAM`, or `21 GB RAM + 10 GB drive` where the drive would be read), the bars on one scale for the
+model's files, and its state in a word, with
 **Download** or **Make** where that is what it waits for. The columns with numbers sort; **Fits this PC** and **On this
 PC** narrow the table.
 
-A row's name shows the file in the panel beside the table (under it where the window is narrow): its whole name and
+A row's name shows the file in the panel beside the table (over it where the window is too narrow for both, and the
+page scrolls to it): its whole name and
 tags, its state with everything that can be done to it, where its experts are on this PC (those VRAM holds at a load
 and once the context is full, the RAM a start locks, what the drive is read for), and its facts: its size, what a
-download would fetch, its distance, its packing, its words and its repository. Under the table are the model's extras
-(the drafting head, its 4-bit copy, the vision file), each a button that shows it in the panel. What can be done:
+download would fetch, its distance, its packing, its words and its repository. Over the table are the model's extras
+(the drafting head, its 4-bit copy, the vision file), each a button that shows it in the panel, and where a start of
+the model would go without one, a line that says what that costs, with **Download them**. What can be done:
 
 - **Download**; queued, its place, **Pause** and **Cancel**; while it comes, its progress, **Pause** and **Cancel**;
   paused or failed, **Resume** or **Retry**, and **Cancel**.
 - On this PC: **Check** (each shard read and compared with its SHA-256; one that differs is named, not deleted),
   and **Delete** (a second click confirms; not while the engine runs).
 
-The folder the files go to is under the title, with **Change folder…** (the setting **Model files**). A download takes
+The folder the files go to is beside the title, with **Change folder…** (the setting **Model files**). A download takes
 each missing shard from the file's repository at the revision Keyhole pins (`app/models/catalog.mjs`) into `NAME.part`;
 **Pause** keeps what came and **Resume** goes on from there; **Cancel** deletes what came of the file. A shard is checked
 by its SHA-256 before it takes its name: one that differs is deleted and never used. A shard whose bytes another file
@@ -490,8 +510,8 @@ as it is.
 | Tool | What it does | Limits |
 |---|---|---|
 | Read | a file's text with line numbers; a picture (png, jpg, gif, bmp); a PDF's pages as pictures | 400 lines or 16,000 characters a call at the least, up to five times that ("How much a call gives" below), a line cut at 2,000; no text file over 32 MB; a picture up to 8 MB; 4 PDF pages a call, only where Poppler's `pdftoppm` is on the PATH ([setup.md](setup.md)); pictures and PDFs only where the model sees pictures; only a file that is one: not a FIFO, a named pipe or a device, whose read would wait until something wrote to it |
-| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again; the content of a refused call is kept for a file of its name in the same conversation, and goes to no other; nothing is appended to a file that is not UTF-8 |
-| Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all"; a file that is not UTF-8 (Windows-1252, UTF-16) is left as it is, and the model is told to ask you, since an edit would turn every character of it that is not ASCII into `�` |
+| Write | creates a file, appends to one, or replaces one | inside the working folder only; a create never overwrites a file from before that the model has not read: it is asked to confirm (a file this session wrote, one made since the conversation's first message, such as a scaffold's, and one the model has read in the conversation are written anew); a replace of such a file from before by less than half of it asks the model again; the content of a refused call is kept for a file of its name in the same conversation, and goes to no other; nothing is appended to a file that is not UTF-8; a replace is written as Edit writes |
+| Edit | replaces a text in a file by another | the old text must be in the file exactly once, unless it says "all"; a file that is not UTF-8 (Windows-1252, UTF-16) is left as it is, and the model is told to ask you, since an edit would turn every character of it that is not ASCII into `�`; the file is written whole beside it and renamed over it, so a program reading it never gets half of it (in place, as before, while another program holds it open on Windows, or where it has other hard links) |
 | Bash | runs a command in Git's bash, in the working folder | 120 s unless it asks for more (600 at most); its output's first 2,000 and last 6,000 characters; what it leaves running ends with the app; a program named without its path, also in a line cmd runs (npm's scripts), is looked for on the PATH alone, never in the working folder first; on Windows its result also says what began or stopped listening on a port, with the program, and its command line where that names a file of the working folder; a command that fails is told the folder it ran in, since each one starts in the working folder; with `background`, it runs on ("Background commands" below) |
 | Stop | ends a background command by its job's number, with all it started | this conversation's jobs |
 | Glob, Grep | lists files by a pattern; finds lines by a regular expression, with up to 10 lines around each where the model asks for them | 200 files; 100 matches, 400 lines with those around them; a pattern of Glob of 256 characters at most; a search stops after 30 s; `.git`, `node_modules`, `target`, `__pycache__` and `.venv` are passed over |
@@ -864,11 +884,12 @@ log and the app's state, takes no clicks:
   the last 60 requests, writing over reading the prompt, each on its own scale, with the request in flight as a dot;
   two and not one because a prompt is read some five to ten times faster than a reply is written. The pointer over
   either marks one request in both, with its context and its tokens. While the chat is the client, what the reply
-  writes: thinking, text or a tool call.
+  writes: thinking, text or a tool call. The speed of the reply being written is its pace over the last 3 seconds, so it
+  can pass the figures of the table below, which are averages of whole replies and of all a reply wrote of a kind.
 - **The speeds** of the last request, the session and the best request: **Writing (decode)**, with its kinds,
   **Thinking**, **Text** and **Tool calls** (the code written to files and the commands), and **Reading (prefill)**. A
-  request counts from 16 tokens written of a kind, or 64 read. With the drafting head, its tokens a pass and drafts
-  kept.
+  request counts from 16 tokens written of a kind, or 64 read. The table is there once the model is loaded, with dashes
+  until a request has ended. With the drafting head, its tokens a pass and drafts kept.
 - **What runs**, a fact a line (the model, the mode, its file and LoRA adapter, the drafting head, the context and the
   effort, pictures), and a meter of the context held.
 - **The hardware**, from Windows' own counts, twice a second (Task Manager's fastest pace): the GPU's load by the engine

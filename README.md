@@ -20,8 +20,8 @@
 </div>
 
 Keyhole is an inference engine, written from scratch in Rust, for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **274 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
-Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.0 and 9.7 times llama.cpp's writing speed on the same PC. Its
+16 GB Radeon with 32 GB of RAM it writes **291 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
+Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.3 and 9.7 times llama.cpp's writing speed on the same PC. Its
 app downloads the model, starts the engine and lets the model work in your folder.
 
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9; drafting
@@ -31,19 +31,17 @@ app downloads the model, starts the engine and lets the model work in your folde
 
 ## Benchmarks
 
-One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11), the same files and 1,354-token code prompt, the
-most likely token: Keyhole 0.1.19, its long read 0.1.21's (Flash-Next 0.1.15), against llama.cpp b13358 on Vulkan at its
-best placement.
-Tokens a second:
+One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.24 answering a
+1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. Tokens a second:
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
-| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **274.4** | 55.0 | **5.0x** |
-| UD-Q4_K_XL (36 GB) | **260.5** | 43.9 | **5.9x** |
-| UD-Q5_K_M (42 GB) | **225.7** | 36.8 | **6.1x** |
-| UD-Q6_K_XL (52 GB) | **195.5** | 34.3 | **5.7x** |
-| Reading a 100,000-token prompt, UD-IQ4_XS | **1,857** | 196.8 | **9.4x** |
-| Reading a tool's result, 150 to 300 tokens at a time, the four files | **825 to 993** | 139 to 442 | **2.2 to 5.9x** |
+| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **291.0** | 55.0 | **5.3x** |
+| UD-Q4_K_XL (36 GB) | **268.3** | 43.9 | **6.1x** |
+| UD-Q5_K_M (42 GB) | **228.0** | 36.8 | **6.2x** |
+| UD-Q6_K_XL (52 GB) | **198.4** | 34.3 | **5.8x** |
+| Reading a 100,000-token prompt, UD-IQ4_XS | **2,126** | 196.8 | **10.8x** |
+| Reading a tool's result, 150 to 300 tokens at a time, the four files | **967 to 1,485** | 139 to 442 | **2.9 to 7.3x** |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
 | Writing, exact mode | **29.6** | 5.4 | **5.5x** |
 | Reading the prompt | **196 to 198** | 17.6 | **11x** |
@@ -70,22 +68,22 @@ at 210.8 tok/s and read at 1,096), shown over a [scripted conversation](assets/s
 
 ## Quick start
 
-1. Download the zip (about 47 MB) from the [latest release](https://github.com/iTroy0/Keyhole/releases/latest) and
+1. Download the zip (about 50 MB) from the [latest release](https://github.com/iTroy0/Keyhole/releases/latest) and
    unpack it anywhere.
 2. Run `Keyhole.exe`. Nothing is installed: it carries its own Node.js and the engine.
-3. On **Models**, download a file; UD-IQ4_XS (32 GB), the first one, is the fastest and the default. Downloads pause and
-   resume.
-4. On **Start**, pick the file, its mode and the folder to work in, and press **Start**. The chat opens in 20 to 35
+3. On **Models**, download a file. UD-IQ4_XS (32 GB), the first one, is the default and the right one for most PCs.
+   Downloads pause and resume.
+4. On **Engine**, pick the file, its mode and the folder to work in, and press **Start**. The chat opens in 10 to 25
    seconds.
 
-Tried on Windows 11 with a 16 GB AMD card (RX 7900 GRE, RX 9070 XT), 32 GB of RAM and an NVMe SSD. From source:
-[docs/setup.md](docs/setup.md).
+Best with a 16 GB card, 32 GB of RAM and an NVMe SSD. It has run on the RX 7900 GRE, RX 9070 XT, RTX 3090, RTX 4070,
+and on the integrated Radeon 890M and 880M. From source: [docs/setup.md](docs/setup.md).
 
 ### Linux, a preview
 
 Unpack `Keyhole-X.Y.Z-linux-x64.tar.gz` (about 59 MB, in the same release) in your home folder, run `./Keyhole` and go
 on from step 3, or serve a model without the window: `./keyhole-cli serve qwen4-35b-iq4xs`. It needs Vulkan and
-WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself in one click:
+WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself from the app:
 [docs/linux-app.md](docs/linux-app.md). Reports are welcome in [issue #17](https://github.com/iTroy0/Keyhole/issues/17).
 
 ## Models
@@ -94,6 +92,7 @@ WebKitGTK 4.1 (Ubuntu 24.04, Fedora 40, Debian 13 or newer) and updates itself i
 |---|---|
 | **Qwen4-35B-A3B** | unsloth's UD-IQ4_XS, UD-Q4_K_M, UD-Q4_K_XL, UD-Q5_K_M, UD-Q5_K_XL and UD-Q6_K_XL (32 to 52 GB); the 8-bit Q8_0 (60 GB), and a file with 4-bit experts made from it |
 | **Qwen4-35B-A3B under 4 bits** | for a PC that holds no 4-bit file: unsloth's UD-Q3_K_XL, UD-Q2_K_XL and UD-IQ2_XXS (23 to 31 GB), and ISTA-DASLab's eight GSQ-RCO builds of 2.75 to 4.5 bits a weight (35 to 43 GB with their 8-bit n-gram table) |
+| **Swift-Qwen4-35B-A3B** | ukisai's fine-tune: the same six 4- to 6-bit files and an 8-bit one (32 to 60 GB) |
 | **Qwen4-35B-A3B-Uncensored** | an 8-bit download, and a file with 4-bit experts made from it |
 | **Qwen3.8-Flash-Next** | IQ4_NL (102 GB), with its drafting head and vision file |
 
@@ -103,19 +102,18 @@ at 233 to 244 of 249 positions. Every mode: [docs/modes.md](docs/modes.md).
 ## How it works
 
 Each layer of a mixture-of-experts model holds many small networks, the experts, and a token uses a few:
-Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps those close at hand and never waits for them.
+Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps the ones used most closest at hand.
 
 ![One layer, two compute paths: the Rust host loads the GGUF files and schedules the work; the GPU computes the experts in VRAM, the CPU those in locked RAM, and the CPU returns its sum to the GPU before the next layer](assets/diagrams/architecture.svg)
 
-- **Each expert where it pays.** VRAM holds the 6,471 most used of the 10,240 experts in the benchmark above;
-  locked RAM holds the rest, so the drive is read only at load. Experts trade places as the conversation moves on.
+- **Each expert where it pays.** VRAM holds the 6,386 most used of the 10,240 experts in the benchmark above, locked
+  RAM the rest, so no token waits for an expert from the drive. Experts trade places as the conversation moves on.
 - **GPU and CPU at once.** The CPU computes RAM's experts in place, with AVX-512 or AVX2, while the GPU computes its
-  own; no expert crosses the PCIe bus.
-- **Several tokens a pass.** The model's drafting head guesses up to 8 tokens ahead, more drafts come from the
+  own.
+- **Several tokens a pass.** The model's drafting head guesses up to 7 tokens ahead, more drafts come from the
   context, and one pass keeps only what the model would have written: 4.2 tokens a pass on the code reply, which
   0.1.8's engine wrote at 251 tok/s with the head and 112 without.
-- **Long reads in bulk.** From 64 tokens on, each expert is computed once for all the positions that picked it, to
-  the same bits.
+- **Long reads in bulk.** In a long prompt, each expert is computed once for all the positions that picked it.
 - **Kernels for these models**: hand-written Vulkan kernels for every step of a layer, and CPU kernels for IQ4_NL,
   IQ4_XS, the K-quants and Q8_0 with the same bits on AVX-512 and AVX2.
 
@@ -126,18 +124,18 @@ token through the code.
 ## Use it from
 
 - **The app**: the model reads, writes and runs things in your folder, each step shown, commands asked first.
-- **Claude Code**: `bash code.sh qwen4-35b-iq4xs` in the folder to work in, or the app's **Open in Claude Code**.
+- **Claude Code**: the app's **Open in Claude Code**, or `bash PATH/TO/KEYHOLE/code.sh qwen4-35b-iq4xs` from the folder
+  to work in.
 - **OpenAI and Anthropic clients**: `keyhole-cli serve qwen4-35b-iq4xs` serves both APIs at `http://127.0.0.1:8080/v1`,
   with streaming, tool calls and pictures; `--lan` opens it to other devices, with a key. Each tool's settings, and
   OpenCode in one click: [docs/other-tools.md](docs/other-tools.md).
 
 ## Limits
 
-- **Measured on one PC.** Two RX 9070 XT PCs and an RTX 3090 have run it too; other setups are not verified.
-- **Linux is a preview**, run so far on an RX 9070 XT and a Radeon 890M.
+- **Linux is a preview**, run so far on AMD: an RX 9070 XT, the Radeon 890M and the 880M.
 - **One request at a time.**
-- **A long context costs speed**; past 131,072 tokens Qwen4-35B-A3B keeps its keys in 16 bits, which moves its output
-  a little.
+- **A long context costs speed**; with a context set past 131,072 tokens Qwen4-35B-A3B keeps its keys in 16 bits, which
+  moves its output a little.
 - **A near tie can fall differently** from one load to the next, with the experts VRAM holds.
 - **Flash-Next is as fast as the SSD**, and slower on a file that has aged there.
 
@@ -152,9 +150,9 @@ All of them: [docs/limits.md](docs/limits.md). What did not pay, with numbers:
 
 ## Contributors
 
-<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
+<a href="https://github.com/Sharkjpg" title="Sharkjpg: RDNA4 cards, a token's host time, contexts past 262,144, parked conversations, other people's GGUF files, the first NVIDIA card, the Linux port (#1 to #10, #16, #23)"><img src="https://github.com/Sharkjpg.png?size=96" width="48" height="48" alt="Sharkjpg"></a>
 <a href="https://github.com/edfriedman1996" title="edfriedman1996: the Linux port (#16)"><img src="https://github.com/edfriedman1996.png?size=96" width="48" height="48" alt="edfriedman1996"></a>
-<a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
+<a href="https://github.com/Kyszi" title="Kyszi: a checkpoint where prompts part (#16), skills read again only when they change, files written whole (#26)"><img src="https://github.com/Kyszi.png?size=96" width="48" height="48" alt="Kyszi"></a>
 <a href="https://github.com/julianxhokaxhiu" title="julianxhokaxhiu: the RX 9070 XT's and the Radeon 890M's measurements, the reports behind the VS Code fixes, the Linux port's tests (#11 to #15, #17)"><img src="https://github.com/julianxhokaxhiu.png?size=96" width="48" height="48" alt="julianxhokaxhiu"></a>
 
 Thanks to everyone who has made Keyhole better: each one's changes are in [CHANGELOG.md](CHANGELOG.md), and all of

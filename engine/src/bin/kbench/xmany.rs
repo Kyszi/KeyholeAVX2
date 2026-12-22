@@ -13,7 +13,9 @@
 //!                                         against the read's gate, up and many_act), every output of the piece of 2,048
 //!                                         held against the read's kernel's. 8 picks at random, or with
 //!                                         KBENCH_TRACE=FILE:LAYER a routing trace's; KBENCH_GROUP=N takes the
-//!                                         model's N-th group of layers of the same packings, not its first
+//!                                         model's N-th group of layers of the same packings, not its first;
+//!                                         KBENCH_COUNTS=A,B,C,D other lengths, the longest last; "/t" behind a SHAPE: the
+//!                                         experts with their rows turned (turned.rs), which the engine has not
 
 use crate::kq::{read_back, Model, USED};
 use crate::step::timed;
@@ -170,7 +172,10 @@ pub fn tile() {
 }
 
 /// A piece's lengths `xmany` times.
-const COUNTS: [usize; 4] = [150, 512, 1024, 2048];
+static COUNTS: std::sync::LazyLock<[usize; 4]> = std::sync::LazyLock::new(|| {
+    let asked: Option<Vec<usize>> = std::env::var("KBENCH_COUNTS").ok().map(|v| v.split(',').map(|n| n.parse().expect("a length")).collect());
+    asked.map_or([150, 512, 1024, 2048], |v| v.try_into().expect("KBENCH_COUNTS: four lengths, the longest last"))
+});
 
 fn buffer(gpu: &Gpu, words: &[u32]) -> Buffer {
     gpu.weights(&words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>())
@@ -229,13 +234,18 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
     };
     let layout = kk::Layout::new(cols, ff, kinds);
     let mut layer = vec![0u8; count_of * layout.bytes()];
+    let mut laid = vec![0u8; if shapes.iter().any(|s| s.ends_with("/t")) { layer.len() } else { 0 }]; // and turned
     let mut file: Vec<Vec<u8>> = (0..3).map(|p| vec![0u8; model.matrix_bytes(kinds, p)]).collect();
     for e in 0..count_of {
         (0..3).for_each(|p| model.read(layers[0], e, p, &mut file[p]));
         kk::pack_expert([(&file[0], kinds[0]), (&file[1], kinds[1]), (&file[2], kinds[2])], cols, ff, &mut layer[e * layout.bytes()..][..layout.bytes()]);
+        if !laid.is_empty() {
+            crate::turned::turn_expert([(&file[0], kinds[0]), (&file[1], kinds[1]), (&file[2], kinds[2])], cols, ff, &mut laid[e * layout.bytes()..][..layout.bytes()]);
+        }
     }
     let hot = buffer(&gpu, &emulate::words(&layer));
-    drop(layer);
+    let hot_turned = (!laid.is_empty()).then(|| buffer(&gpu, &emulate::words(&laid)));
+    drop((layer, laid));
     let mut r = Rng::new(17);
     // The picks: KBENCH_TRACE=FILE:LAYER takes a routing trace's (tiers.rs Trace; a piece longer than the trace takes its
     // tokens again from the first), else 8 experts at random.
@@ -289,7 +299,7 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
     let ab = floats(&gpu, &act);
     let out = gpu.storage((pairs[3] * cols.max(ff) * 4) as u64);
     let [gate_shape, down_shape] = kr::expert_shapes(asked.as_ref(), cols, ff);
-    println!("{}: {}; the read's shapes {}; {rounds} rounds, the median; {:?} pairs in pieces of {COUNTS:?}", gpu.name, path.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned()), asked.as_ref().map_or("as built".into(), |a| a.to_string()), pairs);
+    println!("{}: {}; the read's shapes {}; {rounds} rounds, the median; {:?} pairs in pieces of {:?}", gpu.name, path.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned()), asked.as_ref().map_or("as built".into(), |a| a.to_string()), pairs, *COUNTS);
     // By part (0 gate and up, 1 down): each kernel's name and its us a pair by piece (gate's counted twice, for up).
     let mut parts: [Vec<(String, Vec<f64>)>; 2] = [vec![], vec![]];
     for (part, kq, rows, inputs, at, read_shape) in [("up, which gate is like", kinds[1], ff, cols, layout.gate, gate_shape), ("down", kinds[2], cols, ff, 2 * layout.gate, down_shape)] {
@@ -309,9 +319,10 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
             }
         };
         let add = |name: String, source: String, most: usize, tiles: [u32; 2], all: &mut Vec<Timed>| {
+            let hot = if name.ends_with("/t") { hot_turned.as_ref().expect("the experts turned") } else { &hot };
             let kernel = gpu.kernel_as(&source, &constants, !kr::uncleared(&source));
             let cb = col_buffers(most);
-            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&cb[n].0, &hot, xin, &out, xr(n)]), (cb[n].1, tiles[0], tiles[1]))).collect();
+            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&cb[n].0, hot, xin, &out, xr(n)]), (cb[n].1, tiles[0], tiles[1]))).collect();
             all.push(Timed { name, kernel, runs, column: most });
         };
         match read_shape {
@@ -324,12 +335,13 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
             if (which == "gate" && down) || (which == "down" && !down) || which == "fused" {
                 continue;
             }
-            // "amd": the engine's shape on AMD's cards for this packing and part (kquant_many::amd).
-            let s: km::Many = if shape == "amd" { km::amd(kq, if down { 2 } else { 1 }) } else { shape.parse().unwrap_or_else(|e| panic!("{e}")) };
+            // "amd": the engine's shape on AMD's cards, in a piece shorter than kquant_many::LONG.
+            let s: km::Many = if shape == "amd" { km::AMD } else { shape.parse().unwrap_or_else(|e| panic!("{e}")) };
             if !s.runs_on(&gpu.device.limits()) {
                 panic!("{s}: {} bytes of workgroup memory, more than this card gives a workgroup", s.memory());
             }
-            add(spec.clone(), km::kernel(kq, inputs, s), s.pairs, km::tiles(s, rows), &mut all);
+            let source = km::kernel(kq, inputs, s);
+            add(spec.clone(), if s.turned { crate::turned::source(kq, source) } else { source }, s.pairs, km::tiles(s, rows), &mut all);
         }
         // Every output of every pair of the piece of 2,048 against the read's kernel's.
         let want = read_back(&gpu, &[(&all[0].kernel, &all[0].runs[3].0, all[0].runs[3].1)], &out, pairs[3] * rows);
@@ -408,7 +420,7 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
             parts[0].push((spec.to_string(), (0..4).map(|n| t[3 + c][n] * 1e6 / pairs[n] as f64 - act_us[n]).collect()));
         }
     }
-    println!("gate, up, the activation and down, us a pair by piece {COUNTS:?} (a shape of one part with the read's kernel for the other):");
+    println!("gate, up, the activation and down, us a pair by piece {:?} (a shape of one part with the read's kernel for the other):", *COUNTS);
     let of = |part: usize, name: &str| parts[part].iter().find(|p| p.0 == name).or(parts[part].first()).map(|p| p.1.clone()).expect("timed");
     let mut names = vec!["the read's kernels".to_string(), "as built".to_string()];
     names.extend(shapes.iter().cloned());

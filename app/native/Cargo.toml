@@ -1,6 +1,6 @@
 [package]
 name = "keyhole-app"
-version = "0.1.22"
+version = "0.1.24"
 edition = "2021"
 description = "Keyhole.exe: the Keyhole app's own window (WebView2; WebKitGTK on Linux) around its Node.js host and page"
 license = "Apache-2.0"

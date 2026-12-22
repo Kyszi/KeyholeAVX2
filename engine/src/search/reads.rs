@@ -36,6 +36,7 @@ const USED: usize = 8;
 const LONG: &[&str] = &[
     "1x1x8", "1x1x8/ahead", "1x1x16/ahead", "1x2x4", "2x2x4", "4x2x4", "1x2x8", "1x4x4", "2x2x8", "2x2x16", "2x4x4", "4x2x8", "4x2x16", "4x4x4", "4x4x8", "8x2x8", "8x4x4", "8x4x8", "8x8x4", "4x4x4/apart", "8x4x8/apart", "16x2x8g128/staged", "16x2x16g128/staged", "16x4x4g128/staged", "16x4x8g128/staged", "16x4x8g256/staged", "16x8x4g128/staged", "32x2x8g128/staged", "32x4x4g128/staged", "32x4x8g128/staged", "32x8x4g128/staged", "32x8x4g256/staged", "32x8x8g128/staged", "32x4x8g128/apart",
     "32x8x4g128/apart",
+    "1x1x16g512/w8/from16", "1x1x16g256/w4/from16",
 ];
 const SHORT: &[&str] = &[
     "1x1x8", "1x1x8/ahead", "1x1x16/ahead", "1x2x4", "8x2x8", "1x2x8", "1x4x4", "1x4x8", "1x8x4", "1x2x16", "2x2x8", "2x4x4", "2x4x8", "2x8x4", "4x4x4", "4x4x8", "4x8x4", "8x4x8", "8x8x4", "8x2x16g128/staged", "8x8x4g128/staged", "8x8x8g128/staged", "16x4x8g128/staged", "16x8x4g128/staged", "16x4x8/apart",
@@ -265,7 +266,7 @@ impl Bench<'_, '_> {
                 s.extend(again[1..].iter().map(|t| [0, 1, 2, 3].map(|n| t[n] * first[n] / again[0][n])));
             }
         }
-        let names: Vec<String> = race.all.iter().map(|c| c.shape.map_or(String::new(), |r| Reads { from: kind.from, ..r }.to_string())).collect();
+        let names: Vec<String> = race.all.iter().map(|c| c.shape.map_or(String::new(), |r| r.serving(kind.from).to_string())).collect();
         let d = default.and_then(|d| race.all.iter().position(|c| c.shape == Some(d))).unwrap_or(0);
         let mut us: Vec<f64> = (0..race.all.len()).map(|c| weighted(&s[c], &s[0], &|n| c == 0 || (kind.serves)(n))).collect();
         let race_ref = &*race;

@@ -247,6 +247,8 @@ try {
     await say("Write the themes");
     await page.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".open-file")].some(b => b.dataset.file === "src/theme.js")`, "the write's row");
     await page.run(`(() => { const b = [...document.querySelectorAll(".open-file")].find(b => b.dataset.file === "src/theme.js"); b.focus(); b.click(); })()`); // as a click does, the button has the focus
+    await page.until(`document.body.classList.contains("pane-open")`, "the pane");
+    assert.strictEqual(await page.run(`new Set([".brand", ".chat-head", ".pane-head"].map(part => document.querySelector(part).getBoundingClientRect().bottom)).size`), 1); // one line under the three heads
     await page.until(`document.querySelectorAll(".code-view .ln").length === 3`, "the code");
     assert.deepStrictEqual(await page.run(`[document.body.classList.contains("pane-open"), document.activeElement.textContent, [...document.querySelectorAll(".pane-view")].map(v => v.textContent + v.getAttribute("aria-selected")),
         getComputedStyle(document.querySelector(".side-strip")).display, getComputedStyle(document.querySelector(".side")).display, getComputedStyle(document.querySelector(".rail .search")).display, getComputedStyle(document.querySelector(".new-words")).position,
@@ -336,6 +338,32 @@ try {
     await page.run(`document.querySelector(".pane-file-tab").focus()`);
     await page.key("Escape");
     assert.deepStrictEqual(await page.run(`[document.body.classList.contains("pane-open"), document.activeElement.classList.contains("open-file"), [...document.querySelectorAll(".open-file")].every(b => b.textContent === "Open")]`), [false, true, true]);
+    // The conversation keeps its place while the pane opens, is dragged and closes, the bars fold and the window changes:
+    // at its end if it was there; else the first line in view stays, but for the lines of one long paragraph at the top edge that wrap anew.
+    fake.script.push({ blocks: [{ text: Array.from({ length: 40 }, (_, i) => `${i + 1}. The colours are kept in one file, and the page reads them before it draws, so that nothing changes under the reader's eyes. `.repeat(1 + (i % 3))).join("\n\n") }] });
+    await say("Say how the colours are kept, at length");
+    await page.until(`!document.querySelector(".btn.stop") && [...document.querySelectorAll(".reply")].at(-1).textContent.length > 5000`, "the long reply");
+    const LOG = `document.querySelector(".log")`, FROM_END = `Math.round(${LOG}.scrollHeight - ${LOG}.scrollTop - ${LOG}.clientHeight)`;
+    const STEPS = [["the pane opens", () => page.run(`document.querySelector(".open-file").click()`)], ["the divider moves", async () => { await page.run(`document.querySelector(".pane-divider").focus()`); for (let i = 0; i < 4; i++) await page.key("ArrowLeft"); }],
+        ["a narrower window", () => page.resize(1000, 860)], ["the first size again", () => page.resize(1240, 860)],
+        ["the pane closes", async () => { await page.run(`document.querySelector(".pane-file-tab").focus()`); await page.key("Escape"); }],
+        ["the left bar folds", () => page.run(`document.querySelector(".fold-left").click()`)], ["the right bar folds", () => page.run(`document.querySelector(".fold-right").click()`)],
+        ["both unfold", () => page.run(`document.querySelector(".fold-left").click(); document.querySelector(".fold-right").click()`)],
+        // Two widths before anything is drawn, the text laid out at the first: shorter there, so the browser itself moves the view up.
+        ["two widths at once", () => page.run(`(() => { const main = document.querySelector(".main"); main.style.width = "900px"; void ${LOG}.scrollHeight; main.style.width = "460px"; })()`)], ["its own width again", () => page.run(`document.querySelector(".main").style.width = ""`)]];
+    const moved = [];
+    for (const from of ["the end", "the middle"]) {
+        await page.run(`${LOG}.scrollTop = ${from === "the end" ? `${LOG}.scrollHeight` : `${LOG}.scrollHeight / 2`}`);
+        await sleep(200);
+        for (const [what, step] of STEPS) {
+            await page.run(`(() => { const top = ${LOG}.getBoundingClientRect().top; window.held = [...${LOG}.querySelectorAll("p, li, pre, summary, .user-text")].find(e => e.getBoundingClientRect().top >= top); held.was = held.getBoundingClientRect().top - top; })()`);
+            await step();
+            await sleep(250);
+            const by = await page.run(from === "the end" ? FROM_END : `Math.round(held.getBoundingClientRect().top - ${LOG}.getBoundingClientRect().top - held.was)`);
+            if (from === "the end" ? by > 2 : Math.abs(by) > 200) moved.push(`from ${from}, ${what}: ${by} pixels`);
+        }
+    }
+    assert.deepStrictEqual(moved, []);
     const errors = page.errors.filter(e => !/\/api\/claim/.test(e)); // the page's first claim of the key, refused as it must be
     if (errors.length) throw new Error("the page's errors:\n" + errors.join("\n"));
 
@@ -497,7 +525,8 @@ setTimeout(() => { location.href = to + "/frame?" + what; }, 1500);
     await page.run(TAB("doc.pdf"));
     await page.until(`document.querySelector(".preview-pdf")`, "the PDF's frame");
     const pdfAt = await page.run(`[document.querySelector(".preview-pdf").src, document.querySelector(".preview-pdf").hasAttribute("sandbox")]`);
-    assert.deepStrictEqual([/\/doc\.pdf$/.test(pdfAt[0]), pdfAt[1], (await fetch(pdfAt[0])).headers.get("content-type")], [true, false, "application/pdf"]);
+    // The folder's watch may have told of the PDF written above by now: its address then asks for it anew (?v=1).
+    assert.deepStrictEqual([new URL(pdfAt[0]).pathname.endsWith("/doc.pdf"), pdfAt[1], (await fetch(pdfAt[0])).headers.get("content-type")], [true, false, "application/pdf"]);
     await page.shot("preview-pdf-dark-1240");
     await page.run(`document.querySelector(".pane-file-tab").focus()`);
     await page.key("Escape");

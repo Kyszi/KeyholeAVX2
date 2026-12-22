@@ -92,6 +92,30 @@ try {
     if (process.platform !== "win32") assert.equal(fs.statSync(f).mode & 0o777, 0o640, "permissions kept");
     assert.deepEqual(fs.readdirSync(top).filter(n => n.endsWith(".tmp")), [], "no temporary file left");
     assert.throws(() => atomic(path.join(top, "no-such-folder", "x.txt"), "t"));
+    // Where the rename may not be made the file is written in place, as before: one that is not there (made as a plain
+    // write makes it, not with mode 0), one with another hard link (both names get the text), one whose rename is refused
+    // (on Windows while another program holds it open), and a read-only one is refused as a plain write refuses it.
+    const none = path.join(top, "none.txt");
+    atomic(none, "made");
+    fs.appendFileSync(none, ", then added to");
+    assert.equal(fs.readFileSync(none, "utf8"), "made, then added to", "a file that was not there is made writable");
+    const linked = path.join(top, "linked.txt"), twin = path.join(top, "twin.txt");
+    fs.writeFileSync(linked, "one"); fs.linkSync(linked, twin);
+    atomic(linked, "both names");
+    assert.equal(fs.readFileSync(twin, "utf8"), "both names", "a hard link kept");
+    const held = path.join(top, "held.txt"), rename = fs.renameSync;
+    fs.writeFileSync(held, "old");
+    fs.renameSync = () => { throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" }); };
+    try { atomic(held, "in place"); } finally { fs.renameSync = rename; }
+    assert.equal(fs.readFileSync(held, "utf8"), "in place", "a refused rename written in place");
+    assert.deepEqual(fs.readdirSync(top).filter(n => n.endsWith(".tmp")), [], "no temporary file left after a refused rename");
+    if (process.getuid?.() !== 0) { // root may write any file
+        const locked = path.join(top, "locked.txt");
+        fs.writeFileSync(locked, "kept"); fs.chmodSync(locked, 0o444);
+        assert.throws(() => atomic(locked, "x"), /EACCES|EPERM/);
+        assert.equal(fs.readFileSync(locked, "utf8"), "kept", "a read-only file refused, as before");
+        fs.chmodSync(locked, 0o644);
+    }
     console.log(`ok: skills read, asked for, sent and listed; links out of the folder's .claude/skills passed over${fileLink ? "" : " (a file link could not be made here: only folder links checked)"}`);
 } finally {
     fs.rmSync(top, { recursive: true, force: true });

@@ -277,6 +277,7 @@ pub struct Store {
     used: Vec<u64>,     // slot -> when it was last used
     pending: Vec<u8>,   // slot -> its reads not yet finished
     ahead: Vec<bool>,   // slot -> read ahead and not asked for since
+    behind: bool,       // what is asked for now is read behind what is waited for (`prefetch_behind`)
     pinned: Vec<bool>,  // slot -> no other expert may take it (`pin`)
     now: u64,
     worth: Option<Worth>, // `keep_by_worth`: who makes room; None, the one unused the longest
@@ -570,6 +571,7 @@ impl Store {
             used: vec![0; slots],
             pending: vec![0; slots],
             ahead: vec![false; slots],
+            behind: false,
             pinned: vec![false; slots],
             now: 0,
             worth: None,
@@ -735,6 +737,7 @@ impl Drop for Store {
             self.pending[c.slot as usize] = 0;
         }
         // The reader threads may still be writing into the cache.
+        self.readers.hold(false);
         while self.pending.iter().any(|&p| p > 0) {
             let _ = self.finish(true);
         }

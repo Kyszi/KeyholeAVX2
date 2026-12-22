@@ -44,20 +44,18 @@ export const ISSUES = "https://github.com/iTroy0/Keyhole/issues/new";
 const refuse = (status, words) => Object.assign(new Error(words), { status });
 const UNDER_WAY = ["waiting", "writing", "reading", "long"];
 
-/** The reference PC's numbers: release 0.1.19's engine on 2026-12-18, each file as the app starts it, the writing the
- *  faster of two runs (README.md, "Benchmarks"; results/vs-llamacpp.md, "Keyhole 0.1.19"). `writing`, `pass` (tokens
- *  a pass), `prompt` (its 1,354 tokens read), `vram` (experts in VRAM at that load), `tool` (the pieces of 300). `long`
- *  (the long read's 16,384 tokens): the engine after release 0.1.21 on the day `long` names, the faster of two runs,
- *  with fewer experts in VRAM than 0.1.19's loads held (5,859 of UD-IQ4_XS's; docs/benchmarks.md, "Other PCs"). */
+/** The reference PC's numbers: release 0.1.24's engine on 2026-12-22, each file as the app starts it, the writing and the
+ *  long read the faster of two runs (README.md, "Benchmarks"; results/vs-llamacpp.md, "Keyhole 0.1.24"). `writing`, `pass`
+ *  (tokens a pass), `prompt` (its 1,354 tokens read), `vram` (experts in VRAM at that load), `tool` (the pieces of 300),
+ *  `long` (the long read's 16,384 tokens). */
 export const REFERENCE = {
     pc: "Radeon RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB of DDR5, Windows 11",
-    version: "0.1.19",
-    long: "2026-12-20",
+    version: "0.1.24",
     words: {
-        "qwen4-35b-iq4xs": { writing: 274.42, pass: 4.22, prompt: 926.74, vram: 6471, tool: 973.54, long: 1880.87 },
-        "qwen4-35b-q4kxl": { writing: 260.51, pass: 4.69, prompt: 901.79, vram: 5126, tool: 993.27, long: 1618.07 },
-        "qwen4-35b-q5km": { writing: 225.73, pass: 5.57, prompt: 793.47, vram: 4669, tool: 963.2, long: 1504.91 },
-        "qwen4-35b-q6kxl": { writing: 195.54, pass: 5.2, prompt: 672.63, vram: 4089, tool: 970.76, long: 1459.3 },
+        "qwen4-35b-iq4xs": { writing: 290.96, pass: 4.22, prompt: 841.29, vram: 6386, tool: 1485.01, long: 2088.07 },
+        "qwen4-35b-q4kxl": { writing: 268.25, pass: 4.69, prompt: 980.86, vram: 5058, tool: 1271.45, long: 1960.06 },
+        "qwen4-35b-q5km": { writing: 227.95, pass: 5.57, prompt: 743.16, vram: 4602, tool: 1265.41, long: 1884.92 },
+        "qwen4-35b-q6kxl": { writing: 198.36, pass: 5.19, prompt: 867.63, vram: 4031, tool: 1211.31, long: 1913.43 },
     },
 };
 
@@ -143,7 +141,7 @@ export function report({ word, got, pc, ram = null, extra = [], why = [], shapes
         `- This PC: ${pcLine(pc)}${ram ? `; ${ram} GB of RAM locked for experts` : ""}`,
         `- Settings beyond the app's own: ${extra.length ? extra.join(", ") : "none"}`,
         ...(shapes ? [`- Kernel shapes: ${shapes.words}`] : []),
-        `- The reference PC: ${REFERENCE.pc}, Keyhole ${REFERENCE.version} (README.md, "Benchmarks"); its long read the engine of ${REFERENCE.long} (docs/benchmarks.md)`,
+        `- The reference PC: ${REFERENCE.pc}, Keyhole ${REFERENCE.version} (README.md, "Benchmarks")`,
         ...(why.length ? ["", "**Where the time goes**, from the same runs:", "", ...why.map(line => `- ${line}`)] : []),
     ].join("\n");
     return { title, text, url: `${ISSUES}?${new URLSearchParams({ template: "benchmark.md", title, body: text })}` };

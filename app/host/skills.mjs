@@ -74,8 +74,8 @@ const stays = (file, within) => {
 /** What was read of each SKILL.md, by its path: { stamp, name, description }. A file whose size and modification time are
  *  those of the last read is not read or parsed again (mcpfs keeps a bounded cache of skill files too, 256 entries; its
  *  30-second lifetime is replaced here by a check of the file itself, a `stat`, so that an edited skill is seen at once
- *  and nothing is ever stale). Discovery ran on every message and read all of the skills' files each time: 65 skills,
- *  37 ms and 27 MB of transient reads a message (results/lean-skills-fs.md). */
+ *  and nothing is ever stale). Discovery runs on every message; without this cache it read every skill's file each time:
+ *  65 skills, 11.0 ms and 22.7 MB of the heap a message, 1.07 ms with it, on the PC of results/lean-skills-fs.md. */
 const CACHED = 256, heads = new Map();
 const head = (file, folder) => {
     const st = fs.statSync(file), stamp = `${st.size}:${st.mtimeMs}:${st.ino}`, hit = heads.get(file);

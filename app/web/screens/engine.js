@@ -11,7 +11,7 @@ import { el, number } from "../ui/dom.js";
 import { hardwareRows, memorySource, partsList } from "../ui/memory.js";
 import { page, post, redraw } from "../ui/page.js";
 import { speedFigures, speedGraphs, speedTable } from "../ui/speeds.js";
-import { coming, fitMark, gb, itemOf, making, tagsOf } from "./files.js";
+import { coming, gb, itemOf, making, tagsOf } from "./files.js";
 import { benchCard } from "./bench.js";
 import { connectCard, nearLan } from "./connect.js";
 import { ownCard } from "./own.js";
@@ -66,7 +66,7 @@ function lede(app) {
 }
 /** What each mode does, in a line and no speed (the Engine screen shows the speeds this PC gets). */
 const SAYS = {
-    Exact: "Every expert a token picks is computed: the text is the file's own, the same at every run.",
+    Exact: "Every expert a token picks is computed: the text is the file's own, the same at every run, and one on the drive is waited for.",
     "Never waiting": "A wanted expert that neither VRAM nor RAM holds is stood in for by the best one held, so no token waits for the drive: faster where the drive is read, and the text is a little different from exact.",
 };
 const when = t => new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -95,39 +95,44 @@ function leftOut(app, word) {
     return [...items.map(item => `${item.label} (${note(item.only)})`), ...switches.map(([name, only]) => `${name} (${note(only)})`)];
 }
 
-/** Where the model's experts will sit under the choices made, in three tiers on one scale: this PC's last load under the
- *  same mode and context where there is one, else the records', and "not measured" where neither has one. A file whose
- *  modes have no records by context (unsloth's files) shows the catalog's load at 32,768 at every context, and says so:
- *  a load at a longer one holds a little fewer (the IQ4_NL-experts file's: 5,400 at 32,768, 4,982 at 131,072). While
- *  the model loads, the tiers fill over the time this PC's last load took. */
-function shelf(app) {
-    const ctx = ctxOf(app, draft.mode, draft.context), key = `${draft.mode} ${ctx}`, mine = app.loads?.[key], file = fileOf(app, draft.mode), auto = autoOf(app, draft.mode, ctx);
+/** Where the experts sit under the choices made: the Start card's row under the mode, and the Engine screen's card while
+ *  a load fills it. One bar of the file's experts on one scale: in VRAM (hatched: those a full context's keys take back
+ *  from it), in RAM and on the drive, the counts under it, and whether no token reads the drive. The figures are this
+ *  load's own line while it loads or runs, else this PC's last load of the file at this context, else app/fit.mjs's
+ *  reckoning for this PC: the same as the model line's and the Models screen's. While a load runs before its line, the
+ *  bar fills over the time this PC's last load took. */
+function spread(app) {
+    const ctx = ctxOf(app, draft.mode, draft.context), file = fileOf(app, draft.mode), f = autoOf(app, draft.mode, ctx);
+    const total = file?.fit?.experts ?? F.MODES[draft.mode]?.experts ?? F.EXPERTS;
     const live = app.ran && app.ran.mode === draft.mode && app.ran.context === ctx && (app.phase === "loading" || app.phase === "ready") ? app.load : null;
-    const rec = F.LOADS[draft.mode]?.[ctx] ?? (file?.fit?.vram && (ctx === 32768 || !F.LOADS[draft.mode])
-        && { n: [file.fit.vram], from: "the records' load at a context of 32,768 on a 16 GB card (results/quants.md, results/qwen4-35b.md)" }), full = F.FULL[draft.mode]?.[ctx];
-    const seen = live ?? mine, total = file?.fit?.experts ?? F.MODES[draft.mode]?.experts ?? F.EXPERTS;
-    const vram = seen ? [seen.vram] : rec?.n ?? null, low = vram ? Math.min(...vram) : 0;
-    const share = n => `${Math.max(0, Math.min(100, (100 * n) / total)).toFixed(2)}%`;
+    const vram = live?.vram ?? f.loaded;
+    if (vram == null) return el("p", { class: "spread-source", "data-name": "spread" }, app.pc?.ram ? "Where the experts sit is reckoned once this PC's GPU is read; a start says it." : "Where the experts sit shows once this PC is read.");
+    // A full context's keys take back from VRAM what the reckoning says (the engine's own count where a load said one).
+    const back = f.lacks != null && f.loaded != null ? Math.max(0, f.loaded - (total - f.lacks)) : 0, stay = Math.min(vram, live?.stay ?? Math.max(0, vram - back));
+    // Past 131,072 a 35B start's old keys and values take `pool` GB of the RAM locked before any expert (app/fit.mjs); a
+    // file whose layers' experts differ is started with each kept at its own size where whole slots do not hold them.
+    const gbRam = app.settings.ramGb ?? f.ram, bytesRam = gbRam ? (gbRam - (f.pool ?? 0)) * 1e9 : 0;
+    const own = !!(gbRam && file?.fit?.sizes && f.lacks != null && F.ramHolds(file.fit, bytesRam, false) < f.lacks);
+    const holds = live ? live.ram : gbRam && file?.fit ? F.ramHolds(file.fit, bytesRam, own) : 0;
+    const ram = Math.max(0, Math.min(holds, total - vram)), ssd = total - vram - ram, ssdFull = total - stay - Math.max(0, Math.min(holds, total - stay));
     const filling = app.phase === "loading" && !app.load && app.ran?.mode === draft.mode && app.ran?.context === ctx;
     const part = filling ? Math.min(1, (Date.now() - app.since) / expected(app).ms) : 1;
-    // Past 131,072 a 35B start's old keys and values take `pool` GB of the RAM locked before any expert (app/fit.mjs).
-    const gbRam = app.settings.ramGb ?? auto.ram, bytesRam = gbRam ? (gbRam - (auto.pool ?? 0)) * 1e9 : 0;
-    // A file whose layers' experts differ is started with each kept in RAM at its own size where whole slots of this RAM
-    // do not hold the experts VRAM lacks (app/fit.mjs, `ramVars`).
-    const own = !!(gbRam && file?.fit?.sizes && auto.lacks != null && F.ramHolds(file.fit, bytesRam, false) < auto.lacks);
-    const byRam = gbRam && file?.fit ? F.ramHolds(file.fit, bytesRam, own) : null;
-    const ram = Math.min(seen ? seen.ram : byRam ?? F.MODES[draft.mode]?.ram ?? F.ramExperts(24), total - low), ssd = total - low - ram; // RAM holds no more than VRAM leaves
-    const row = (name, cls, n, count, word, more) => el("div", { class: "tier-row " + cls }, el("b", {}, name),
-        el("div", { class: "track", "aria-hidden": "true" }, n != null && el("i", { class: "fill", style: `width: ${share(n * part)}` }), more),
-        el("span", { class: "tier-count" }, el("b", { class: "num" }, count), word && ` ${word}`));
-    const from = live ? `this load's own line (${app.load.seconds.toFixed(1)} s)` : mine ? `this PC's last load under these choices, ${when(mine.when)}` : rec ? rec.from : "no record for this mode and context";
-    return card("Where the experts will sit", `of ${number(total)}`, el("div", { class: "shelf" + (filling ? " filling" : "") },
-        row("VRAM", "vram", vram ? low : null, vram ? range(vram) : "not measured", vram ? "at the load" : "",
-            vram && full && el("i", { class: "leaves", style: `left: ${share(full[0])}; width: ${share(Math.max(0, low - full[0]))}`, title: "what a full context's keys take back" })),
-        row("RAM", "ram", ram, number(ram), seen && !seen.locked ? "not locked" : "locked"),
-        row("SSD", "ssd", ssd > 0 ? ssd : null, vram ? number(ssd) : "the rest", "on the drive")),
-        full && el("p", { class: "expect muted small" }, `A full context leaves ${number(full[0])} in VRAM.`),
-        el("p", { class: "source faint small" }, `VRAM: ${from}. RAM: ${gbRam ? `${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${file?.fit ? `${own ? `each expert at its own size, ${(file.fit.sizes.at(-1)[0] / 1e6).toFixed(2)} to ${(file.fit.sizes[0][0] / 1e6).toFixed(2)} MB` : `slots of ${(file.fit.slot / 1e6).toFixed(2)} MB`}${auto.pool ? `, ${auto.pool} GB of it the old positions' keys and values` : ""}` : "by the engine's rule (store.rs)"}` : "by the engine's rule (store.rs), 8,642 at 24 GB"}.`));
+    const share = n => `${Math.max(0, Math.min(100, (100 * n * part) / total)).toFixed(2)}%`, k = `${number(ctx / 1024)}k`;
+    const item = (key, name, n, more) => el("span", { "data-tier": key }, el("i", { class: `key ${key}`, "aria-hidden": "true" }), `${name} `, el("b", {}, number(n)), more ? ` · ${more}` : "");
+    const drive = f.fits ? 0 : f.drive ?? Math.ceil((ssdFull * (file?.fit?.mean ?? file?.fit?.slot ?? 0)) / 1e9);
+    const pc = app.pc?.gpu ? `${app.pc.gpu.name}, ${Math.round(app.pc.gpu.bytes / 2 ** 30)} GB; ${(app.pc.ram / 2 ** 30).toFixed(1)} GB of RAM` : "";
+    const from = live ? `this load's own line (${live.seconds.toFixed(1)} s)` : f.seen != null ? `this PC's last start of this file${f.seen ? `, ${when(f.seen)}` : ""}` : `reckoned for this PC${pc ? `: ${pc}` : ""}`;
+    const said = `Of ${number(total)} experts: ${number(vram)} in VRAM at the load${stay < vram ? `, ${number(stay)} with a full context` : ""}; ${number(ram)} in RAM; ${number(ssd)} on the drive`;
+    return el("div", { class: "spread" + (filling ? " filling" : ""), "data-name": "spread", title: gbRam && file?.fit ? `RAM: ${gbRam} GB${app.settings.ramGb == null ? " (auto)" : ""}, ${own ? `each expert at its own size, ${(file.fit.sizes.at(-1)[0] / 1e6).toFixed(2)} to ${(file.fit.sizes[0][0] / 1e6).toFixed(2)} MB` : `slots of ${((file.fit.sizes?.[0]?.[0] ?? file.fit.slot) / 1e6).toFixed(2)} MB`}` : "" },
+        el("div", { class: "spread-bar", role: "img", "aria-label": said },
+            el("span", { class: "sp-vram", style: `width: ${share(stay)}` }), el("span", { class: "sp-leaves", style: `width: ${share(vram - stay)}` }),
+            el("span", { class: "sp-ram", style: `width: ${share(ram)}` }), el("span", { class: "sp-ssd", style: `width: ${share(ssd)}` })),
+        el("div", { class: "spread-legend" },
+            item("vram", "VRAM", vram, stay < vram ? `${number(stay)} at ${k} full` : ""),
+            item("ram", "RAM", ram, gbRam ? `${gbRam} GB ${live && !live.locked ? "not locked" : "locked"}` : ""),
+            item("ssd", "Drive", ssd, [ssdFull !== ssd && `${number(ssdFull)} at ${k} full`, drive > 0 && `${drive} GB`].filter(Boolean).join(", "))),
+        el("p", { class: "spread-source" }, f.fits != null && el("span", { class: f.fits && !(f.more > 0) ? "fit good" : "fit warm" }, f.more > 0 ? `Needs ${f.more} GB more RAM to load. ` : f.fits ? "Fits this PC: no token reads the drive. " : `Reads up to ${drive} GB from the drive. `),
+            `Of ${number(total)}: ${from}.${f.pool > 0 ? ` ${f.pool} GB of the RAM locked: the old positions' keys and values.` : ""}${stay < vram ? " Hatched: what a full context's keys take back from VRAM." : ""}`));
 }
 
 async function check(dir) {
@@ -195,20 +200,22 @@ const troubleNotice = app => app.trouble && el("p", { class: "notice warm", "dat
  *  chosen keeps the mode's name where it has that mode, else takes its mode for daily use. */
 function picker(app, files, set) {
     const file = files.find(f => f.modes.some(m => m.word === draft.mode)) ?? null, item = (app.models ?? []).find(i => i.id === file?.id);
-    const named = file?.modes.find(m => m.word === draft.mode)?.name;
+    const named = file?.modes.find(m => m.word === draft.mode)?.name, chosen = file?.modes.find(m => m.word === draft.mode) ?? file?.modes[0];
     const toFile = id => { const next = files.find(f => f.id === id); set("mode", next.modes.find(m => m.name === named && !m.more)?.word ?? daily(next)); };
-    const says = m => [el("b", {}, m.name), m.more && [" ", el("span", { class: "tag" }, "experimental")], el("span", { class: "mode-says" }, SAYS[m.name] ?? "")];
     return el("div", { class: "pick" },
         el("label", { class: "field-row" }, el("span", {}, "Model"),
             el("select", { "data-name": "file", onchange: e => toFile(e.target.value) },
                 [...new Set(files.map(f => f.family))].map(name => el("optgroup", { label: name },
                     files.filter(f => f.family === name).map(f => el("option", { value: f.id, selected: f === file }, f.id + (f.more ? " (for experiments)" : ""))))))),
-        file && el("p", { class: "file-facts small" }, el("span", { class: "muted" }, `${gb(item?.size ?? 0)} · ${file.quant}`), fitMark(app.fits?.byFile?.[file.id]), tagsOf(app.fits, file.id)),
-        file && el("div", { class: "field-row modes-row" }, el("span", {}, "Mode"), file.modes.length > 1
-            ? el("div", { class: "mode-list", role: "radiogroup", "aria-label": "Mode", "data-name": "mode", onchange: e => set("mode", e.target.value) },
-                file.modes.map(m => el("label", { class: "mode-option" + (m.word === draft.mode ? " chosen" : "") },
-                    el("input", { type: "radio", name: "start", value: m.word, checked: m.word === draft.mode }), el("span", {}, says(m)))))
-            : el("div", { class: "mode-list", "data-name": "mode" }, el("p", { class: "mode-option chosen" }, el("span", {}, says(file.modes[0]))))),
+        file && el("p", { class: "file-facts small" }, el("span", { class: "muted" }, `${gb(item?.size ?? 0)} · ${file.quant}`), tagsOf(app.fits, file.id)),
+        // The mode: a switch where the file has more than one, with what the chosen one does under it.
+        file && el("div", { class: "field-row modes-row" }, el("span", {}, "Mode"), el("div", { class: "mode-pick", "data-name": "mode" },
+            file.modes.length > 1
+                ? el("div", { class: "segments", role: "group", "aria-label": "Mode" }, file.modes.map(m => el("button", { type: "button", "data-name": `mode-${m.word}`, "aria-pressed": String(m.word === chosen.word), onclick: () => set("mode", m.word) },
+                    m.name, m.more && el("span", { class: "tag" }, "experimental"))))
+                : el("div", { class: "mode-one" }, el("b", {}, chosen.name), chosen.more && el("span", { class: "tag" }, "experimental"), el("span", { class: "faint small" }, "this file's one mode")),
+            el("p", { class: "mode-says" }, SAYS[chosen.name] ?? ""))),
+        file && el("div", { class: "field-row spread-row" }, el("span", {}, "Experts"), spread(app)),
         file && lacks(app, draft.mode),
         file && tuneLine(app, draft.mode, again));
 }
@@ -258,7 +265,7 @@ function choices(app) {
     // The settings a start is chosen with, as the Settings screen has them: the RAM, reckoned for the context chosen here,
     // pictures and the mode's LoRA adapter. The rest are there.
     const at = scope(app, draft.mode, ctx), item = key => (app.schema ?? []).find(i => i.key === key), altered = changed(at);
-    const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA adapter"], ["lora35", "LoRA adapter"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
+    const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA"], ["lora35", "LoRA"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
     const set = (name, value) => { draft = { ...draft, [name]: value }; again(); };
     const recent = (s.recent ?? []).filter(dir => dir !== draft.folder);
     return card("What to start", null, el("div", { class: "choose" },
@@ -289,6 +296,9 @@ function choices(app) {
             el("span", { class: "go-words", "aria-live": "polite" }, said || (["loading", "starting", "waiting"].includes(app.phase) ? progress(app) : ""))));
 }
 
+/** A card of the running engine, named so that a wide window can place it (styles/screens.css, .run-cards). */
+const part = (name, node) => { node.dataset.part = name; return node; };
+
 /** The session by the context each request held. */
 function bands(list) {
     if (!list.length) return null;
@@ -312,8 +322,8 @@ export function answered(app) {
 
 export function drawEngine(root) {
     const st = page.state, app = st.app, s = st.status, c = s.counts ?? {}, settings = app.settings;
+    // The last start's choices until the person makes others here (a context of 0 is one: auto).
     draft ??= { mode: settings.mode, effort: settings.effort, context: settings.context, folder: settings.folder || st.folder };
-    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // a context set since the page opened
     // A mode whose file is not on this PC gives way to the first file there, in its mode for daily use.
     const files = onPc(app);
     if (files?.length && !files.some(f => f.modes.some(m => m.word === draft.mode))) draft = { ...draft, mode: daily(files[0]) };
@@ -346,8 +356,7 @@ export function drawEngine(root) {
             ownCard(app, draft, again, running(app)),
             benchCard(app, running(app), again),
             !running(app) && files?.length > 0 && connectCard({ url: `http://127.0.0.1:${app.settings?.port ?? 8080}`, id: fileOf(app, draft.mode)?.id ?? "", ctx: ctxOf(app, draft.mode, draft.context), lan: nearLan(app) }, again, app, () => restartNow(app)),
-            el("div", { class: "grid start" }, files?.length > 0 && shelf(app),
-                card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files"))));
+            card(null, null, checkSummary(app), el("button", { type: "button", class: "link small", onclick: () => redraw.go("models") }, "Every line, and the models' files")));
     }
     const ready = app.phase === "ready", rows = facts(st), { what, now } = engineState(st), held = memory(st), hw = hardware(st), parts = pcParts(st);
     const expect = F.MODES[app.ran?.mode]?.tps; // the records' speed of this mode, said until this session has its own
@@ -360,25 +369,28 @@ export function drawEngine(root) {
         app.phase === "waiting" && el("p", { class: "notice warm" }, el("b", {}, "Waiting for the rig: "), el("span", { class: "said-words" }, app.holder), ". Two engines do not fit in this PC's memory."),
         app.reset?.when === "start" && app.reset.list.length > 0 && el("p", { class: "notice warm" }, el("b", {}, "Windows reset the GPU before this start: "), resetWords(app.reset.list), ". The engine's log has a line for each."),
         app.stale && changedNotice(app),
-        loading && shelf(app),
+        loading && card("Where the experts will sit", null, spread(app)),
         ready && el("div", { class: "kpis" },
             el("div", { class: "kpi" }, el("span", {}, "Writing, this session"), el("b", { class: "num" }, c.session ? c.session.toFixed(1) : "–"),
-                el("small", {}, c.peakWrite ? `tok/s; at best ${c.peakWrite.toFixed(1)}` : expect ? `tok/s; this mode: ${expect}` : "tok/s")),
+                el("small", {}, c.peakWrite ? `tok/s; best ${c.peakWrite.toFixed(1)}` : expect ? `tok/s; this mode: ${expect}` : "tok/s")),
             el("div", { class: "kpi" }, el("span", {}, "Reading prompts, this session"), el("b", { class: "num" }, c.read ? number(Math.round(c.read)) : "–"),
-                el("small", {}, s.state === "Reading" && s.speed ? `${s.speed} now` : c.lastRead ? `tok/s; the last prompt ${number(Math.round(c.lastRead))}, at best ${number(Math.round(c.peakRead))}` : "tok/s")),
+                el("small", {}, s.state === "Reading" && s.speed ? `${s.speed} now` : c.lastRead ? `tok/s; last ${number(Math.round(c.lastRead))}, best ${number(Math.round(c.peakRead))}` : "tok/s")),
             el("div", { class: "kpi" }, el("span", {}, "Tokens a pass"), el("b", { class: "num" }, c.perPass ? c.perPass.toFixed(2) : "–"),
                 el("small", {}, c.keptShare != null ? `${(100 * c.keptShare).toFixed(0)}% of drafts kept` : c.head?.startsWith("on") ? `${c.head.replace(/^on, up to (\d+) drafts a pass$/, "the head on, $1 drafts")}; no reply yet` : "no head")),
             el("div", { class: "kpi" }, el("span", {}, "Picks from VRAM"), el("b", { class: "num" }, s.tiers ? `${s.tiers[0]}%` : "–"),
                 el("small", {}, s.tiers ? `RAM ${s.tiers[1]}%, drive ${s.tiers[2]}%${c.stood != null ? `; stood in ${c.stood.toFixed(1)}%` : c.exact ? "; exact" : ""}` : "no reply yet"))),
-        ready && el("div", { class: "grid two" },
+        // Two stacks, the graphs on the left and the words and tables on the right: each card follows the one over it, however
+        // tall the one beside it is. In a wide window three: the speeds, the hardware over this PC's parts, and what runs
+        // over the session's table (styles/screens.css, .run-cards, by each card's `data-part`).
+        ready && el("div", { class: "grid two run-cards" }, el("div", { class: "stack" },
             // Each request's speed, newest last: writing and reading the prompt, a graph each on its own scale (ui/speeds.js).
-            card("Speed, each request of this session", c.speeds?.length ? `${c.speeds.length} ${c.speeds.length === 1 ? "request" : "requests"}` : null,
-                lines.n ? speedGraphs(lines, { name: "engine", big: true }) : el("p", { class: "muted" }, "No request yet."), c.requests > 0 && speedTable(c)),
-            card("Running", null, el("dl", { class: "facts" }, rows.map(f => el("div", { class: "fact" }, el("dt", {}, f.name), el("dd", {}, factValue(f))))))),
-        ready && (held || hw || parts.length > 0) && el("div", { class: "grid two" },
-            (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
-            parts.length > 0 && card("This PC", null, partsList(parts))),
-        ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
+            part("speed", card("Speed, each request of this session", c.speeds?.length ? `${c.speeds.length} ${c.speeds.length === 1 ? "request" : "requests"}` : null,
+                lines.n ? speedGraphs(lines, { name: "engine", big: true }) : el("p", { class: "muted" }, "No request yet."), c.requests > 0 && speedTable(c))),
+            (held || hw) && part("hardware", card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))))),
+            el("div", { class: "stack" },
+                part("running", card("Running", null, el("dl", { class: "facts" }, rows.map(f => el("div", { class: "fact" }, el("dt", {}, f.name), el("dd", {}, factValue(f))))))),
+                c.bands?.length > 0 && part("session", card("This session by context length", null, bands(c.bands))),
+                parts.length > 0 && part("pc", card("This PC", null, partsList(parts))))),
         ready && connectCard(s.served, again, app, () => restartNow(app)),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },

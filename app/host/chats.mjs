@@ -75,6 +75,16 @@ function misshapen(chat) {
 export const fresh = folder => ({ v: 1, id: Date.now().toString(36) + "-" + crypto.randomBytes(4).toString("hex"), title: "", created: Date.now(),
     updated: Date.now(), folder, messages: [], items: [], undo: {} });
 
+/** A conversation's title from its first message: the message on one line, and where it is longer than 60 characters, cut
+ *  after a whole word with "…", which says that it goes on. A message that begins with one long word (an address, a path)
+ *  is cut within it. */
+export function titled(words) {
+    const line = words.trim().replace(/\s+/g, " ");
+    if (line.length <= 60) return line;
+    const cut = line.slice(0, 60), space = cut.lastIndexOf(" ");
+    return (space >= 30 ? cut.slice(0, space) : cut.slice(0, 59)).replace(/[\s.,;:\uD800-\uDBFF]+$/, "") + "…";
+}
+
 /** The conversations kept in `dir`, newest first, each by its id, title, last change and folder.
  *  shortcut: every conversation is read whole at the start for its title; an index beside them if hundreds make the start slow. */
 export function kept(dir) {

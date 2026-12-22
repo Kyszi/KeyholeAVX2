@@ -1,7 +1,7 @@
 //! A reply written, for every API (`Server::generate`), and the chat-completions API's handler.
 
 use super::conversation::{Call, Event};
-use super::http::{alive, error, event, gone, now, reply, PING};
+use super::http::{alive, error, event, gone, now, reply, Outbox, PING};
 use super::repeats::{markup, Repeats, Turn, LOOP_REPLY, LOOP_THINKING};
 use super::request::{closing, ending, feed, prompt, system_end, think_cap, unrendered, Refused, Request};
 use super::shed::{mark, noted, Made, HELD, HELD_LINE};
@@ -90,9 +90,9 @@ impl Server {
     /// Runs what the context does not hold yet of the prompt of `r`, then writes the reply token by token,
     /// for every API. Each piece of it goes to `say` as it goes out (`Guard`: a call's pieces at its end, or
     /// the turn's), with the number of calls the reply had begun at it, which names the call a piece is of;
-    /// and None goes to it after each piece of the prompt and each token that sends nothing yet (a moment to
-    /// tell a waiting client that the reply goes on); `say` returns whether the client is still there. `id`
-    /// names the request in the log.
+    /// and None goes to it after each piece of the prompt and before each pass of the model that writes tokens: what the
+    /// pieces since say goes out then, in one write, or where there are none, now and then, a word to a waiting client
+    /// that the reply goes on. `say` returns whether the client is still there. `id` names the request in the log.
     ///
     /// A call that holds what a short step of the history shows in place of a text (`shed::noted`: the server's
     /// note, or `PLACE`) is never sent: the model copied the note into new commands (results/client.md, "The
@@ -234,7 +234,7 @@ impl Server {
             // token is then run, and the reply goes on. At the thinking's cap the tokens that close
             // it go into `forced`, to be written next in place of the model's picks; so do the tokens
             // that end a call the limit would cut, the last of which ends the turn.
-            let mut said = |next: u32, written: usize, answer: &mut Answer, kind: &mut usize, alive: &mut bool, forced: &mut Vec<u32>| -> Option<&'static str> {
+            let mut said = |say: &mut dyn FnMut(Option<&Event>, usize) -> bool, next: u32, written: usize, answer: &mut Answer, kind: &mut usize, alive: &mut bool, forced: &mut Vec<u32>| -> Option<&'static str> {
                 let stop = stops.contains(&next);
                 // A reply that only repeats itself ends here as at the limit, and `next` is not written.
                 let looped = if stop || written == room { None } else { repeats.as_ref().and_then(|r| r.looped(LOOP_REPLY)) };
@@ -245,7 +245,6 @@ impl Server {
                 // is open stays as it is, unclosed (`qwen::Reader::rest`).
                 let length = !stop && (written == room || looped.is_some());
                 let pieces = if length { reader.rest() } else { reader.push(next, &gguf::bytes(vocab, &[next]), stop) };
-                let mut sent = false;
                 for piece in pieces {
                     match &piece {
                         Event::Reasoning(t) => answer.reasoning += t,
@@ -265,11 +264,7 @@ impl Server {
                     let arguments = (*kind == 2).then(|| answer.calls.last().map_or("", |c| c.arguments.as_str()));
                     for (piece, n) in guard.pass(piece, arguments) {
                         *alive = *alive && say(Some(&piece), n);
-                        sent = true;
                     }
-                }
-                if !sent {
-                    *alive = *alive && say(None, guard.calls);
                 }
                 if length {
                     return Some("length");
@@ -299,19 +294,24 @@ impl Server {
                         eprintln!("{id}: the limit would cut a call after {} tokens, and the server ends the call as one cut short", written + 1);
                     }
                 }
-                *alive = *alive && !gone(s);
                 (!*alive).then_some("gone")
             };
             let mut forced = vec![];
-            let mut finish = said(next, written, &mut answer, &mut kind, &mut alive, &mut forced);
+            let mut finish = said(say, next, written, &mut answer, &mut kind, &mut alive, &mut forced);
             while finish.is_none() {
+                // What the tokens said goes out before each pass, in one write, and there the client is looked for.
+                alive = alive && say(None, 0) && !gone(s);
+                if !alive {
+                    finish = Some("gone");
+                    break;
+                }
                 let (began, before, at, mut these) = (kind, written, Instant::now(), [0usize; 3]);
                 self.m.sampled = (!greedy).then_some(began == 2); // how sure the head must be follows what is drawn
                 // The draws ahead, where every token of the pass is drawn (none is forced): the
                 // pass's guess of the next one is then the draw itself (`Qwen4::draws`).
                 self.m.draws = if forced.is_empty() { sampler.draws() } else { None };
                 let mut followed = false; // a forced token written in this pass
-                self.m.write(next, &mut |logits, decided| {
+                self.m.write(next, &mut |row, decided| {
                     self.held.push(next);
                     written += 1;
                     likely[kind][0] += 1;
@@ -323,7 +323,7 @@ impl Server {
                     }
                     let best;
                     let drawn = forced.is_empty();
-                    (next, best) = if drawn { sampler.pick_and_best(logits) } else { (forced.remove(0), most_likely(logits)) };
+                    (next, best) = if drawn { sampler.pick_row(row) } else { (forced.remove(0), row.most_likely()) };
                     // A token the pass decides (KEYHOLE_REJECT: `Qwen4::write`), the draw's number taken all the same;
                     // not past a forced token of the pass, which takes no number: the rule's own numbers, counted by
                     // the pass's positions from its start, would then be those of the next pass's first positions,
@@ -331,7 +331,7 @@ impl Server {
                     followed |= !drawn;
                     next = decided.filter(|_| !followed).unwrap_or(next);
                     first = best == next;
-                    finish = said(next, written, &mut answer, &mut kind, &mut alive, &mut forced);
+                    finish = said(say, next, written, &mut answer, &mut kind, &mut alive, &mut forced);
                     (next, finish.is_none())
                 })?;
                 passes[began] = [passes[began][0] + 1, passes[began][1] + written - before];
@@ -460,16 +460,15 @@ impl Server {
                 return Ok(()); // the client has gone already
             }
         }
-        let mut sent = Instant::now(); // when anything last went out
+        let (mut sent, mut out) = (Instant::now(), Outbox::new(s)); // when anything last went out, and what is to go
         let replied = self.generate(s, r, &id, &mut |piece, calls| {
             let Some(piece) = piece else {
-                if !stream || sent.elapsed() < PING {
+                if !stream || (out.is_empty() && sent.elapsed() < PING) {
                     return true;
                 }
                 sent = Instant::now();
-                return alive(s).is_ok(); // this API has no ping
+                return if out.is_empty() { alive(s).is_ok() } else { out.send() }; // this API has no ping
             };
-            sent = Instant::now();
             let k = calls.saturating_sub(1); // the call an Event::Call begins or Event::Arguments continues
             let delta = match piece {
                 Event::Reasoning(t) => object([("reasoning_content", t.as_str().into())]),
@@ -480,8 +479,12 @@ impl Server {
                 }
                 Event::Arguments(t) => object([("tool_calls", Json::Array(vec![object([("index", k.into()), ("function", object([("arguments", t.as_str().into())]))])]))]),
             };
-            !stream || event(s, &chunk(delta, Json::Null).to_string()).is_ok()
+            if stream {
+                out.push(&format!("data: {}\n\n", chunk(delta, Json::Null)));
+            }
+            true
         });
+        out.send(); // what the reply said last
         let Reply { answer, finish, kept: same, written } = match replied {
             Ok(reply) => reply,
             Err(e) => return self.failed(s, &id, Api::Chat, stream, e),

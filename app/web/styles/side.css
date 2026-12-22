@@ -14,9 +14,9 @@
 .now { gap: 8px; }
 .now .panel-state { font-size: var(--size); color: var(--text); }
 /* What runs (side.js): the mode's tag beside the section's heading, the model and its file on a line, the rest as
-   figures over their words. The side bar's figures in the text's own face, its digits of one width: the code face's
-   zeros are slashed. */
-.side .num { font-family: var(--font); }
+   figures over their words. The engine's figures, here and on the Engine screen, in the text's own face, its digits of
+   one width: the code face's zeros are slashed. */
+:is(.side, .screen[data-screen="engine"]) .num { font-family: var(--font); }
 .run-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .run-model { flex: none; color: var(--text); font-weight: 600; white-space: nowrap; }
 .run-mode { display: inline-block; padding: 0 8px; border: 1px solid var(--edge); border-radius: 999px; color: var(--second); font-size: var(--tiny); line-height: 1.6; white-space: nowrap; }
@@ -36,7 +36,7 @@
 .speed-graphs { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .speed-graph { display: block; }
 .speed-name { display: inline-flex; align-items: center; color: var(--muted); white-space: nowrap; }
-.speed-value { color: var(--text); font-weight: 500; text-align: right; }
+.speed-value { color: var(--text); font-weight: 600; text-align: right; }
 .speed-plot { min-width: 0; height: 20px; cursor: crosshair; }
 .speed-svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .speed-svg polyline, .speed-svg line { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
@@ -57,7 +57,7 @@
 .speed-table thead th { padding-bottom: 3px; color: var(--faint); font-size: var(--tiny); font-weight: 500; text-align: center; }
 .speed-table tbody th { padding-left: 8px; padding-right: 6px; color: var(--second); text-align: left; white-space: nowrap; }
 .speed-table td { width: 56px; color: var(--text); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.speed-table .speed-sum th { color: var(--text); font-weight: 500; }
+.speed-table .speed-sum :is(th, td) { color: var(--text); font-weight: 600; }
 .speed-table .speed-part th { padding-left: 21px; color: var(--muted); }
 .speed-table .key { width: 7px; height: 7px; margin-right: 6px; vertical-align: 1px; }
 .speed-table .speed-part td { color: var(--second); }
@@ -70,13 +70,13 @@
 .speed-table tr.lit > td:last-child { border-radius: 0 4px 4px 0; }
 .speed-table tr.lit.speed-read > * { background: var(--cool-soft); }
 .speed-table tr.lit.speed-read > th { box-shadow: inset 2px 0 0 var(--cool); }
-.speed-table tr.live .key { animation: breathe 1.4s ease-in-out infinite; }
+.speed-table tr.live .key { animation: breathe 1.4s steps(5) infinite; }
 @media (prefers-reduced-motion: reduce) { .speed-table tr.live .key { animation: none; } }
 .speed-table td.none { color: var(--faint); }
 /* The hardware (ui/memory.js, `hardwareRows`), by part: each row a name and its figure on one line, the figure on the
    panel's right edge, then its picture (the load's last minute, the memory's bar) the panel's width; a part's two rows
    close together, the parts apart. The loads' lines in their tiers' colours, as the picks' bar has them. */
-.hw { display: flex; flex-direction: column; gap: 12px; }
+.hw { display: flex; flex-direction: column; gap: 12px; font-size: var(--small); }
 .hw-part { display: flex; flex-direction: column; gap: 8px; }
 .hw .mem + .mem { margin-top: 0; }
 .load-plot { height: 20px; }
@@ -103,8 +103,9 @@
 .hw-line > .num { flex: none; min-width: 54px; color: var(--text); }
 .hw-line .load-plot { flex: 1; min-width: 0; height: 16px; }
 .hw-line .bar { flex: 1; min-width: 24px; height: 6px; }
-.picks-words { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--muted); font-size: var(--tiny); }
-.picks-words .key { width: 7px; height: 7px; border-radius: 50%; }
+.picks-words { display: flex; flex-wrap: wrap; gap: 2px 7px; margin-top: 4px; color: var(--muted); font-size: var(--tiny); }
+.picks-words .key { width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; }
+.picks-words > span:nth-child(4) { margin-left: auto; } /* what was stood in for, a mode that never waits has it: at the line's end */
 .pc-line { margin: 0; color: var(--faint); font-size: var(--tiny); }
 .speed-svg .base { stroke: var(--line); stroke-width: 1; }
 .speed-svg .gpu { stroke: var(--good); }
@@ -112,14 +113,14 @@
 .speed-svg .drive { stroke: var(--bad); }
 /* The head's and the session's counts in a row, each figure over its words; the reply's tokens at the end of the
    speed's line. */
-/* The session's counts, a column each of the same width, each figure over the middle of what it counts. */
-.stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-top: 2px; }
+/* The session's counts from the panel's one edge to its other, each figure over the middle of what it counts. */
+.stats { display: flex; justify-content: space-between; gap: 6px; margin-top: 2px; }
 .stats:empty { display: none; }
 .stat { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }
-.stat b { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.25; }
+.stat b { color: var(--text); font-size: var(--reply); font-weight: 600; line-height: 1.2; }
 .stat span { color: var(--faint); font-size: var(--tiny); white-space: nowrap; }
 .speed-count { margin-left: auto; color: var(--muted); white-space: nowrap; }
-.speed-count b { color: var(--text); font-weight: 500; }
+.speed-count b { color: var(--text); font-weight: 600; }
 .key.w { background: var(--accent); }
 .key.r { background: var(--cool); }
 .facts-line { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); }
@@ -131,7 +132,7 @@
 .bar .ram, .key.ram { background: var(--warm); }
 .bar .ssd, .key.ssd { background: var(--bad); }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--muted); }
-.legend b { color: var(--text); font-weight: 500; }
+.legend b { color: var(--text); font-weight: 600; }
 .legend .faint { margin-left: auto; }
 .meter .used { background: var(--accent); transition: width 0.4s ease-out; }
 .meter.high .used { background: var(--warm); }
@@ -151,7 +152,7 @@
 .bar .others, .key.others { background: var(--faint); opacity: 0.55; }
 
 /* This PC's parts, a line each: the name, then the part. */
-.parts { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+.parts { margin: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--small); }
 .parts > div { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
 .parts dt { color: var(--faint); }
 .parts dd { margin: 0; color: var(--second); min-width: 0; overflow-wrap: anywhere; }
@@ -166,9 +167,11 @@
 .side-tab:hover { color: var(--text); }
 .side-tab[aria-selected="true"] { background: var(--here); color: var(--text); font-weight: 500; box-shadow: inset 0 -2px 0 var(--accent); }
 .side-tab .lamp { width: 6px; height: 6px; box-shadow: none; }
+.side-tab[aria-selected="true"] .lamp { display: none; } /* the panel's first line has it */
 .side-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 600; }
 .side-badge:empty { display: none; }
-.side-engine { display: flex; flex-direction: column; gap: 14px; outline: none; }
+.side-engine { display: flex; flex-direction: column; gap: 11px; outline: none; }
+.side-engine > .panel + .panel { padding-top: 11px; border-top: 1px solid var(--line); } /* a line between its sections */
 
 /* The Files: the folder, the files changed (a row each: its mark, its name and what happened, its two buttons), the files
    only read, folded, and a word on what opens where. */

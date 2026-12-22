@@ -4,17 +4,17 @@ What is not built, what was never tested, and what is known to be weak. Where th
 with its record; where they have none, this page says so rather than guess. The README's "Limits" is the short form
 of this page.
 
-## One PC, and two others
+## One PC, and a few others
 
 - **Every number of record was measured on one PC** ([benchmarks.md](benchmarks.md), "The reference PC"): an RX 7900
   GRE (16 GB, driver Adrenalin 26.11.2), a Ryzen 7 7800X3D, 32 GB of DDR5-6000, one NVMe drive.
-- **Two other PCs have run the engine.** A contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
+- **Other PCs have run the engine**; those measured are in [benchmarks.md](benchmarks.md), "Other PCs". A contributor's RX 9070 XT (RDNA4, drivers 32.0.31044.16 and 32.0.32029.2010)
   with a Ryzen 9 5900X (no AVX-512) and 32 GB of DDR4. There five of the GPU's unit tests failed (four on the later
   driver) until kernels' loops over function arrays were written out, which the engine now chooses at start
   (`engine/src/unroll.rs`; [results/rx9070xt.md](../results/rx9070xt.md)). UD-IQ4_XS's code reply of 600 tokens was
   written there at 140.00 to 164.21 tok/s ([results/rx9070xt-host.md](../results/rx9070xt-host.md), "The checks
   run"). The model gates' check files were not on that PC, so its gates were not run.
-- **The other, an RX 9070 XT with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.19 from the
+- **A second RX 9070 XT, with a Ryzen 7 9800X3D** (Zen 5, AVX-512) and 63 GB of RAM, ran release 0.1.19 from the
   app. There **Measure this PC** wrote UD-IQ4_XS's code reply at 328.3 tok/s where the reference PC wrote 274.42 with 0.1.19
   ([benchmarks.md](benchmarks.md), "Other PCs"). Its unit tests and gates were not run there.
 - **NVIDIA:** an RTX 3090 ran 0.1.19's kernels in test runs, the same text as here, and wrote a code reply of 1,500
@@ -70,15 +70,14 @@ of this page.
 
 ## Two models of one architecture
 
-- **The engine runs Qwen3.8-Flash-Next and Qwen4-35B-A3B** (with its uncensored copy), which share one architecture and
+- **The engine runs Qwen3.8-Flash-Next and Qwen4-35B-A3B** (with its uncensored copy and its fine-tune Swift), which share one architecture and
   one forward pass (`engine/src/qwen4.rs`). Another model, even another mixture of experts, needs its own. gpt-oss,
   Ornith-1.5 and Qwen3.8-27B ran on earlier versions; their code is gone, and their records are in
   [results/archive/](../results/archive/README.md).
 - **The weight types it reads** are those of these files (`engine/src/gguf.rs`, `engine/src/kquants.rs`): F32, F16,
-  BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, IQ4_XS, Q4_K, Q5_K and Q6_K. Experts in IQ4_NL or Q8_0 (the models' own 4-bit and
-  8-bit files), or in IQ4_XS, Q4_K, Q5_K and Q6_K (unsloth's UD files, [quants.md](quants.md)). A file of another
-  quantization (Q3_K, IQ3_S, ...) is refused at the load, with its first such tensor and type named; UD-Q8_K_XL was not
-  tried.
+  BF16, Q4_0, Q5_1, Q8_0, IQ4_NL, IQ4_XS, Q4_K, Q5_K and Q6_K, and under 4 bits Q2_0, Q2_K, Q3_K and the IQ packings
+  from IQ1_S to IQ3_S ([quants.md](quants.md)). A file of another quantization is refused at the load, with its first
+  such tensor and type named; UD-Q8_K_XL was not tried.
 - **Qwen4-35B-A3B's answers were measured as distances, not as tasks.** Every file was held to the lab's 32-bit
   reference and measured against the model's 8-bit file on two kept replies; no task was answered with any of its
   files. Its drafting head of 2026-12-07 was not held to the lab's, and the never-waiting word (`qwen4-35b`) has no
@@ -188,7 +187,7 @@ switched on (`docs/app.md`, "MCP servers"). Within limits:
   positions' keys and values in RAM, and two sessions in the app at a context of 262,144 wrote 168 to 175 tok/s on the
   4-bit-experts file and 127 to 130 on UD-Q6_K_XL from 132,000 to 255,000 tokens held, where a session on the 4-bit-experts
   file without that wrote 156.1 tok/s at 132,000 to 180,000 and 134.9 at 230,000 to 255,000
-  ([results/kv-ram.md](../results/kv-ram.md), "Two sessions in the app"). A 100,000-token prompt is read at 1,276.57
+  ([results/kv-ram.md](../results/kv-ram.md), "Two sessions in the app"). A 100,000-token prompt is read at 2,126
   tok/s on UD-IQ4_XS ([benchmarks.md](benchmarks.md)). The never-waiting word keeps every position's keys in VRAM: its
   restart was not tried with the cache.
 - **Qwen3.8-Flash-Next** has no such cache. In a real session at 131,072 the replies wrote 40.1 tok/s while the
@@ -253,7 +252,7 @@ recorded there.
 
 ## What the records cannot tell you
 
-- How fast it runs on any PC but the two above, or on Linux; whether Windows on the RX 9070 XT gives the gates' hashes.
+- How fast it runs on a PC that nobody has measured; whether Windows on the RX 9070 XT gives the gates' hashes.
 - How long the downloads take, and a first build while Cargo still fetches its crates (`docs/setup.md`, "Not
   recorded").
 - Power, heat and noise under load.

@@ -759,6 +759,7 @@ impl Qwen4 {
         }
         if let Some(t) = &mut self.times {
             let (logits, vocab, draws) = (&self.logits, self.vocab, self.draws);
+            let pairs = self.few.as_ref().map(|few| &few.pairs).filter(|pairs| !pairs.is_empty());
             // Where every draft of the pass was the head's (KEYHOLE_REJECT off): what the same drafts
             // keep on average and how many positions the run would check, by the engine's rule (the
             // head's most likely token, kept where the draw takes it: p of it) and by rejection
@@ -769,7 +770,6 @@ impl Qwen4 {
             if let Some(draws) = draws.filter(|_| !reject() && run.len() > 1) {
                 t.rejection[1] += 1.0;
                 if made.len() == run.len() - 1 {
-                    let pairs = self.few.as_ref().map(|few| &few.pairs).filter(|pairs| !pairs.is_empty());
                     let of = |d: &[(u32, f64)], x: u32| d.iter().find(|e| e.0 == x).map_or(0.0, |e| e.1);
                     let (mut kept, mut drafted, mut reached, mut sums) = (1.0, 1.0, 1.0, [0.0, 0.0, 1.0, 1.0]);
                     for s in made {
@@ -794,9 +794,12 @@ impl Qwen4 {
             for mut step in t.steps_now.drain(..) {
                 (step.made, step.written) = (step.depth < run.len(), picked.get(step.depth - 1).copied());
                 // The model's logits after the run's position before the step's: the distribution
-                // the token written at the step's position was drawn from.
+                // the token written at the step's position was drawn from; the few the GPU sent hold all it weighs, and
+                // the vocabulary gone through for this account alone cost 0.8% of a drawn reply.
                 if let (Some(_), Some(draws)) = (step.written, draws) {
-                    step.kept = Some(times::kept_on_average(&draws, &step.ten, step.best, &logits[(step.depth - 1) * vocab..][..vocab]));
+                    let (row, all) = (step.depth - 1, |row: usize| draws.candidates(&logits[row * vocab..][..vocab]));
+                    let few = pairs.and_then(|pairs| pairs.get(row));
+                    step.kept = Some(few.map_or_else(|| times::kept_on_average(&draws, &step.ten, step.best, &all(row)), |few| times::kept_on_average(&draws, &step.ten, step.best, few)));
                 }
                 t.steps.push(step);
             }
@@ -1151,13 +1154,16 @@ impl Qwen4 {
     pub(super) fn decided(&self, at: usize, logits: &[f32]) -> Option<u32> {
         let (x, _, q) = self.rejecting.get(at)?.as_ref()?;
         let draws = self.draws?;
-        let pairs = self.few.as_ref().map(|few| &few.pairs).filter(|pairs| !pairs.is_empty());
-        let p = match pairs.and_then(|pairs| pairs.get(at)) {
+        let [_, a, r] = draws.own_numbers(at + 1);
+        Some(crate::sampling::rejected(&self.drawn_from(&draws, at, logits), q, *x, a, r))
+    }
+
+    /// The distribution the caller's draw takes its token from after the run's position `at`.
+    fn drawn_from(&self, draws: &crate::sampling::Draws, at: usize, logits: &[f32]) -> Vec<(u32, f64)> {
+        match self.few.as_ref().and_then(|few| few.pairs.get(at)) {
             Some(pairs) => draws.probabilities(pairs),
             None => draws.probabilities(&draws.candidates(&logits[at * self.vocab..][..self.vocab])),
-        };
-        let [_, a, r] = draws.own_numbers(at + 1);
-        Some(crate::sampling::rejected(&p, q, *x, a, r))
+        }
     }
 
     /// The confidence the head must keep for a further draft when `made` are made: `sure`, or the
@@ -1385,7 +1391,10 @@ impl Qwen4 {
             self.gpu.submit([enc.finish()]);
         }
         (self.pos, self.stats.tokens) = (first + kept, self.stats.tokens - (count - kept));
-        self.routed.truncate(kept * layers * used);
+        self.unkept = self.routed.split_off(kept * layers * used); // the moves count them too (moves.rs `Rule::back`)
+        if !self.trading.back {
+            self.unkept.clear();
+        }
         self.inputs.truncate(kept * layers * d);
         self.mixed.truncate(kept * layers * d);
         self.moves_due = kept; // made while the next pass's first draft step runs (`moves_made`)

@@ -265,7 +265,7 @@ impl Qwen4 {
             rule.seen.fill(0);
         }
         self.left.clear();
-        self.recent = tiers::Recent::new(self.slot.len());
+        self.recent = self.recent.anew();
         // Each VRAM slot that holds another expert than it held then gets that one back, through
         // RAM. First no expert is taken to be in those slots, or in VRAM at all if it is to go
         // to another; then each comes in, 16 at a time, the tables written after each 16: so

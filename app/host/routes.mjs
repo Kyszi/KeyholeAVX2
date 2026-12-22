@@ -3,7 +3,7 @@
 import { fail } from "../common.mjs";
 import { opencodeState, setUp, undo } from "../opencode.mjs";
 import { PICTURES } from "../tools/read.mjs";
-import { fresh } from "./chats.mjs";
+import { fresh, titled } from "./chats.mjs";
 import { devScript } from "./dev-server.mjs";
 import { HEADERS } from "./server.mjs";
 import { serversOf } from "./servers.mjs";
@@ -54,7 +54,7 @@ export function routes(h, { tell, chats, turns, changes, mcp }) {
             turns.push("user", [...[...h.notes, ...(ended ? [ended] : [])].map(note => ({ type: "text", text: note })), ...pictures.map(source => ({ type: "image", source: { type: "base64", ...source } })),
                 ...taken.map(s => ({ type: "text", text: s.text })), ...(words.trim() ? [{ type: "text", text: words }] : [])]);
             h.notes = [];
-            h.chat.title ||= (words.trim().replace(/\s+/g, " ") || "A picture").slice(0, 60);
+            h.chat.title ||= titled(words) || "A picture";
             h.chat.skills = [...new Set([...(h.chat.skills ?? []), ...taken.map(s => s.name)])];
             tell.add({ t: "user", text: words, at: Date.now(), ...(pictures.length && { pictures }) }); // `at`: when it was sent, in ms
             for (const s of taken) tell.add({ t: "note", kind: "skill", text: `The skill ${s.name} goes to the model with this message.` });

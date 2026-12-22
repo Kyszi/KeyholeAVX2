@@ -15,7 +15,10 @@
     --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
     /* One scale of type: 11 section names, 12 what a figure is, 13 the app's controls and lists, 15 a reply's text,
-       18 a screen's title, 26 a figure the eye goes to first. Corners: 6 chips, 8 controls, 12 cards. */
+       18 a screen's title, 26 a figure the eye goes to first. The engine's figures, in the side bar and on the Engine
+       screen, have four steps of it, in the text's face: 26 the first, 15 one over its words or its graph, 12 one in a row or
+       a table, 11 a graph's scale; 600 for a value that is read first in its row, else 400.
+       Corners: 6 chips, 8 controls, 12 cards. */
     --size: 13px;
     --small: 12px;
     --tiny: 11px;

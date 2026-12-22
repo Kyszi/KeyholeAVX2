@@ -83,7 +83,19 @@ impl Qwen4 {
     /// Whether the next run has the cache warm-up (`WarmUp`; with KEYHOLE_WARM=share only while the
     /// CPU computes SHARE of the picks or more, `cpu_share`).
     pub(super) fn warming(&self) -> bool {
-        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= super::warm_share_from())
+        self.warm_up.is_some() && (!self.warm_share || self.cpu_share >= super::warm_share_from() || self.warm_beside())
+    }
+
+    /// Whether the next run's cache warm-up runs beside each layer's VRAM experts, not behind them: with
+    /// KEYHOLE_WARM=share, while the CPU computes less than SHARE of the picks, in runs that go as reels. There two
+    /// layers in three do not wait for the CPU, and a read behind the experts became a wait of its own: 0.36 ms of a
+    /// pass off the layers up to their picks, 0.45 more idle. Beside them it takes 0.29 off for 0.09 more in the
+    /// experts. The same bits: the read writes nothing a kernel computes with. KEYHOLE_WARM_BESIDE=0: none below SHARE,
+    /// as before.
+    pub(super) fn warm_beside(&self) -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var_os("KEYHOLE_WARM_BESIDE").is_none_or(|v| v != "0"));
+        on && self.gpu.reels && self.warm_up.is_some() && self.warm_share && self.cpu_share < super::warm_share_from() && !self.halving()
     }
 
     /// Writes a line to the trace, if one is kept.
@@ -134,6 +146,8 @@ impl Qwen4 {
             self.record_buffer = self.gpu.storage(bytes);
             self.rows.record_staging = self.gpu.staging(bytes);
             self.ahead.clear(); // commands made ahead copy into the buffers that were
+            self.gpu.wait();
+            self.reels.clear();
         }
     }
 
@@ -216,9 +230,9 @@ impl Qwen4 {
     /// `decided`), else None. A caller that draws writes that token in place of its own draw, and
     /// takes its draw's number all the same, so that the draws after it keep their numbers
     /// (`draws`). The token is distributed as the caller's draw.
-    pub fn write(&mut self, token: u32, pick: &mut dyn FnMut(&[f32], Option<u32>) -> (u32, bool)) -> io::Result<()> {
+    pub fn write(&mut self, token: u32, pick: &mut dyn FnMut(Row, Option<u32>) -> (u32, bool)) -> io::Result<()> {
         self.few_for(false);
-        let done = self.pass(token, &mut |m: &Qwen4, at: usize| pick(&m.logits[at * m.vocab..][..m.vocab], m.decided(at, &m.logits)));
+        let done = self.pass(token, &mut |m: &Qwen4, at: usize| pick(m.row(at), m.decided(at, &m.logits)));
         self.few_done();
         done
     }
@@ -229,11 +243,17 @@ impl Qwen4 {
     pub fn write_most_likely(&mut self, token: u32, go_on: &mut dyn FnMut(u32) -> bool) -> io::Result<()> {
         self.few_for(true);
         let done = self.pass(token, &mut |m: &Qwen4, at: usize| {
-            let best = most_likely(&m.logits[at * m.vocab..][..m.vocab]);
+            let best = m.row(at).most_likely();
             (best, go_on(best))
         });
         self.few_done();
         done
+    }
+
+    /// The logits of the last run's position `at` as a pick is given them.
+    fn row(&self, at: usize) -> Row<'_> {
+        let few = self.few.as_ref().and_then(|few| few.pairs.get(at));
+        Row { logits: &self.logits[at * self.vocab..][..self.vocab], few: few.map(Vec::as_slice) }
     }
 
     /// Before a step or batch changes the sequence: refuses if one before it failed half way,
@@ -412,17 +432,21 @@ impl Qwen4 {
         // layers, the last of what is left, each made while the GPU runs the one before (below).
         // The commands are the same either way, so are the bits.
         let past = self.kvram.as_ref().is_some_and(|kv| kv.past);
-        let key = |pos: Option<usize>, count: usize, checked: bool| Ahead { pos, count, checked, no_wait: self.no_wait, clock, record: self.record, warm: self.warm_now, past };
+        let (no_wait, record, warm) = (self.no_wait, self.record, self.warm_now);
+        let key = move |pos: Option<usize>, count: usize, checked: bool| Ahead { pos, count, checked, no_wait, clock, record, warm, past };
         let found = self.ahead.iter().position(|m| m.done == layers && (m.of == key(Some(self.pos), count, checked) || m.of == key(None, count, checked)));
-        let made = found.filter(|_| split.is_none()).map(|i| self.ahead.swap_remove(i));
-        let one_submission = made.is_some();
+        // A run whose kind has its commands recorded (reels.rs) plays them; else one made ahead is taken.
+        let wanted = if all { count } else { 1 };
+        let reel = if split.is_none() { self.reel_of(key(None, count, checked), wanted) } else { None };
+        let made = found.filter(|_| split.is_none() && reel.is_none()).map(|i| self.ahead.swap_remove(i));
+        let one_submission = made.is_some() || reel.is_some();
         let encoder = |gpu: &Gpu| gpu.device.create_command_encoder(&Default::default());
         let one = (d * 4) as u64; // a position's row of d floats
         // The runs whose commands are kept made (`ahead_for`), each as far as it was made, first
         // the likeliest; the others are let go once this run's first commands are on their way.
         // Dropping them in wgpu took the CPU some 0.15 ms a pass of Qwen4-35B-A3B, and the GPU had
         // nothing to do meanwhile. A run in halves makes none: its CPU has no time to spare.
-        let kept: Vec<Ahead> = self.ahead_for().into_iter().filter(|_| split.is_none()).map(|(pos, count, checked)| key(pos, count, checked)).collect();
+        let kept: Vec<Ahead> = self.ahead_for().into_iter().filter(|_| split.is_none() && !self.gpu.reels).map(|(pos, count, checked)| key(pos, count, checked)).collect();
         let (mut next, stale): (Vec<Made>, Vec<Made>) = std::mem::take(&mut self.ahead).into_iter().partition(|m| kept.contains(&m.of));
         let missing: Vec<Ahead> = kept.iter().filter(|&a| !next.iter().any(|m| m.of == *a)).copied().collect();
         for a in missing {
@@ -432,14 +456,19 @@ impl Qwen4 {
         }
         next.sort_by_key(|m| kept.iter().position(|k| *k == m.of));
         let (mut since, mut encoding, mut mark) = (t0, 0.0, Instant::now());
-        let wanted = if all { count } else { 1 };
         // When the first layer went to the GPU, and when the last layer's CPU part ended (`Times::around`).
         let (first_sent, mut layers_done);
         // Whether this run's first layers went in a submission of their own (`reap_layers`), and
         // whether wgpu has seen that submission done.
         let (mut reaping, reaped) = (false, std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
         match made {
-            Some(Made { of, enc, tail, mut pieces, .. }) => {
+            _ if one_submission => {
+                if let Some(i) = reel {
+                    let mut enc = encoder(&self.gpu);
+                    self.gpu.play(&mut enc, self.reels.play(i));
+                    self.gpu.submit([enc.finish()]);
+                }
+                if let Some(Made { of, enc, tail, mut pieces, .. }) = made {
                 // The layers, then the last join and the output (`Made`): the GPU crosses from the
                 // one to the other while it waits for the CPU's sum of the last layer. The layers
                 // before the last `reap_layers` in a submission of their own where they fill whole
@@ -457,6 +486,7 @@ impl Qwen4 {
                     self.gpu.submit(pieces.into_iter().chain([enc.finish()]));
                 }
                 self.gpu.submit(tail.map(|tail| tail.finish()));
+                }
                 (first_sent, layers_done) = (Some(Instant::now()), None);
                 drop(stale);
                 // With the warm-up in every run (KEYHOLE_WARM=64, the 8-bit words) the commands are made
@@ -559,7 +589,7 @@ impl Qwen4 {
             }
             // In halves: a thread of its own encodes and submits the run (`SplitRun`) while this
             // one does each layer's CPU part (`CpuSplit`).
-            None if split.is_some() => {
+            _ if split.is_some() => {
                 let (h, s) = (split.expect("a run in halves"), self.split.as_deref().expect("a run in halves has its jobs"));
                 let run = SplitRun {
                     gpu: &self.gpu,
@@ -638,7 +668,7 @@ impl Qwen4 {
                 drop(stale); // while the GPU computes the run's last layers and its output
                 (first_sent, layers_done, mark) = (Some(sent), done, Instant::now());
             }
-            None => {
+            _ => {
                 // In a few submissions, each of twice the layers and one more of the last (1, 2,
                 // 4, 8, ...): the first goes at once; each next one is made while the GPU runs
                 // the one before, a share of it before each of that one's CPU parts, and goes

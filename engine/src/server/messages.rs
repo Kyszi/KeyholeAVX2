@@ -50,7 +50,7 @@
 
 use convert::{content, prompt, Blocks};
 use super::generate::Reply;
-use super::http::{reply, PING};
+use super::http::{chunked, reply, Outbox, PING};
 use super::repeats::own;
 use super::request::{unrendered, Own, Refused};
 use super::shed::rendered;
@@ -71,8 +71,12 @@ fn refusal(message: &str) -> String {
 
 /// One event of a stream, as one chunk of a chunked body; an event's name is its data's type.
 pub(super) fn send(mut s: &TcpStream, data: &Json) -> io::Result<()> {
-    let e = format!("event: {}\ndata: {data}\n\n", data.get("type").and_then(Json::str).unwrap_or(""));
-    s.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
+    s.write_all(chunked(&text(data)).as_bytes())
+}
+
+/// The event's text.
+fn text(data: &Json) -> String {
+    format!("event: {}\ndata: {data}\n\n", data.get("type").and_then(Json::str).unwrap_or(""))
 }
 
 /// Whether a prompt of `prompt` tokens and the `limit` tokens asked for at most (`max_tokens`) fit a
@@ -158,17 +162,22 @@ impl Server {
             }
         }
         self.moments.started = Some(Instant::now());
-        let (mut blocks, mut sent) = (Blocks::default(), Instant::now()); // when an event last went out
+        let (mut blocks, mut sent, mut out) = (Blocks::default(), Instant::now(), Outbox::new(s)); // when an event last went out, and what is to go
         let replied = self.generate(s, r, &id, &mut |piece, calls| {
             let events = match piece {
                 _ if !stream => return true,
                 Some(piece) => blocks.push(piece, &call_id(Api::Messages, start, served, calls.saturating_sub(1))),
-                None if sent.elapsed() >= PING => vec![object([("type", "ping".into())])],
-                None => return true,
+                None if out.is_empty() && sent.elapsed() >= PING => vec![object([("type", "ping".into())])],
+                None => vec![],
             };
+            events.iter().for_each(|e| out.push(&text(e)));
+            if piece.is_some() || out.is_empty() {
+                return true;
+            }
             sent = Instant::now();
-            events.iter().all(|e| send(s, e).is_ok())
+            out.send()
         });
+        out.send(); // what the reply said last
         let Reply { answer, finish, kept, written } = match replied {
             Ok(reply) => reply,
             Err(e) => return self.failed(s, &id, Api::Messages, stream, e),
