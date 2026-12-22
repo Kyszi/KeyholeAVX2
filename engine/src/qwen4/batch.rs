@@ -129,12 +129,13 @@ fn copy_words<T: Copy>(back: &[u8], to: &mut [T]) {
 }
 
 /// Gate, up and down by expert for pieces of `from` positions and more, where they take other kernels than shorter ones, on
-/// the same bind groups: the card's matrix units' (crate::mma), or those as built where the shorter pieces' are in shapes
-/// that a long one's full columns are slower in (kquant_reads `Asked::built`).
+/// the same bind groups: the card's matrix units' (crate::mma), or where the shorter pieces' are in shapes that a long
+/// one's full columns are slower in, those as built (kquant_reads `Asked::built`) or kquant_many's for such columns
+/// (kquant_many::LONG).
 pub(super) struct LongParts {
     pub(super) from: usize,
     pub(super) parts: Vec<[usize; 3]>, // [layer]
-    pub(super) column: usize,          // most pairs a column of workgroups takes
+    pub(super) column: [usize; 2],     // most pairs a column of workgroups takes: of gate and up, of down
     pub(super) tiles: [[u32; 2]; 2],
 }
 
@@ -168,6 +169,9 @@ pub(super) struct Grouped {
     pub(super) units_of: Vec<u32>,   // [layer]: the same in its VRAM buffer, whose slots are its own (`Qwen4::ones`)
     pub(super) column: [usize; 2],   // most pairs a column of workgroups takes: of gate and up, of down
     pub(super) long: Option<LongParts>,
+    /// The least piece whose experts go by expert, alone and in a pair (BY_EXPERT_FROM, or KQ_BY_EXPERT_FROM where the
+    /// kernels have a copy of their work for columns of few pairs).
+    pub(super) short_from: [usize; 2],
     /// What the balance prices a GPU pair at where the experts by expert's kernels set it (kquant_many::PAIR_MS), ms.
     pub(super) pair_price: Option<f64>,
     /// A round of pairs holds every pair of its positions, so that a position's experts are
@@ -206,6 +210,7 @@ pub(super) struct Shaped {
     pub(super) scratch_big: Vec<[BindGroup; 3]>,
     pub(super) tiles: [[u32; 2]; 2],
     pub(super) column: [usize; 2],
+    pub(super) long: Option<LongParts>,
 }
 
 impl Grouped {
@@ -219,6 +224,7 @@ impl Grouped {
             std::mem::swap(&mut self.scratch_big, &mut alt.scratch_big);
             std::mem::swap(&mut self.tiles, &mut alt.tiles);
             std::mem::swap(&mut self.column, &mut alt.column);
+            std::mem::swap(&mut self.long, &mut alt.long);
         }
     }
 }
@@ -485,10 +491,18 @@ pub(super) struct Made {
 /// a short batch's room), 488.80 for 570.93 at 64 (halves of 32), 580.30 for 572.40 at 100 (halves
 /// of 50), 675.57 for 561.37 at 150, 798.32 for 524.19 at 300 and 876.95 for 528.29 at 500.
 /// KEYHOLE_BY_EXPERT_FROM=N: from N positions (0: none, by position as before).
-const BY_EXPERT_FROM: usize = 64;
-fn by_expert_from() -> usize {
-    static FROM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("KEYHOLE_BY_EXPERT_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(BY_EXPERT_FROM))
+pub(super) const BY_EXPERT_FROM: usize = 64;
+
+/// The same where the experts by expert are kquant_many's with a copy of their work for columns of few pairs: of a piece
+/// alone, and of one of a pair's two. The same 1,200 tokens on UD-IQ4_XS, by expert for by position: in pieces of 24, each
+/// alone, 558.87 tok/s for 600.41; in halves of 16 564.74 for 569.22, of 20 611.31 for 605.87, of 24 695.58 for 663.14, of
+/// 32 848.49 for 729.82.
+pub(super) const KQ_BY_EXPERT_FROM: [usize; 2] = [32, 24];
+
+/// KEYHOLE_BY_EXPERT_FROM's, where it is set.
+fn by_expert_asked() -> Option<usize> {
+    static FROM: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_BY_EXPERT_FROM").ok().and_then(|v| v.parse().ok()))
 }
 
 /// Whether a piece that trades goes as a pair of its halves (`Joint`). `units`: it is a long piece whose
@@ -755,8 +769,9 @@ impl Qwen4 {
         });
     }
 
-    /// Whether a piece of `n` positions, shorter than `long`, computes its VRAM experts by expert
-    /// where a step's kernels compute them by position, keeping a step's bits. Where the experts are
+    /// Whether a piece of `n` positions, shorter than `long`, alone or one of a pair's two (`paired`),
+    /// computes its VRAM experts by expert where a step's kernels compute them by position, keeping a
+    /// step's bits. Where the experts are
     /// K-quants, all of it (`grouped`, every position's pairs in one round): their kernels give a pair
     /// a step's bits and their sum adds a position's picks in their order from zero
     /// (kquant_kernels.rs). Where they are IQ4_NL or Q8_0 (Qwen4-35B-A3B's 4-bit-experts and 8-bit
@@ -764,8 +779,8 @@ impl Qwen4 {
     /// qwen4_kernels::experts_in_by_expert): the step's down shares out the words of all of a
     /// position's experts in one sum, which no way by expert keeps. Flash-Next (512 experts a
     /// layer) keeps the way by position: not measured.
-    pub(super) fn by_expert(&self, n: usize) -> bool {
-        let from = by_expert_from();
+    pub(super) fn by_expert(&self, n: usize, paired: bool) -> bool {
+        let from = by_expert_asked().unwrap_or(self.grouped.short_from[paired as usize]);
         from > 0 && n >= from && (!self.store.kinds.is_empty() || (self.grouped.short_in.is_some() && self.experts == 256))
     }
 
@@ -1287,7 +1302,7 @@ impl Qwen4 {
         // GPU lays those out from RAM first, where it can (`scratch_plan`).
         let long = n >= self.long;
         // A shorter piece's VRAM experts by expert too, where that keeps a step's bits (`by_expert`).
-        let by_expert = !long && self.by_expert(n);
+        let by_expert = !long && self.by_expert(n, !matches!(with, Settle::Alone));
         // Where the experts are IQ4_NL or Q8_0, only gate, up and the activation go by expert; down
         // and the weighted sum stay the step's kernel by position (`Grouped::short_in`). Where the
         // tables have no room for the piece's pairs (a short batch's buffers), by position.
@@ -2272,7 +2287,7 @@ impl Qwen4 {
         };
         let binds = binds[on as usize];
         let (column, parts, tiles) = match g.long.as_ref().filter(|long| count >= long.from) {
-            Some(long) => ([long.column; 2], long.parts[l], long.tiles),
+            Some(long) => (long.column, long.parts[l], long.tiles),
             None => (g.column, g.parts[l], g.tiles),
         };
         for chunk in &rounds {

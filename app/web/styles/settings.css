@@ -35,6 +35,8 @@
    panel folded), one otherwise. */
 .setting-cards { columns: 1; column-gap: 14px; }
 @container (min-width: 880px) { .setting-cards { columns: 2; } }
+/* A filter that leaves a list one card gives it the whole width. */
+.filtering .setting-cards:not(:has(> .card:not([hidden]) ~ .card:not([hidden]))) { columns: 1; }
 .setting-cards > .card { break-inside: avoid; gap: 0; margin-bottom: 14px; padding: 10px 16px 6px; }
 /* A group's name: a step over the screen's other card names, brighter, with the accent's tick, so that each group reads
    as a block. */

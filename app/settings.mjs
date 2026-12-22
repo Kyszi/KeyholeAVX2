@@ -6,26 +6,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { newKey } from "./engine/lan.mjs";
 import { FAMILIES } from "./engine/modes.mjs";
-import { STARTS } from "./models/catalog.mjs";
+import { STARTS, longest } from "./models/catalog.mjs";
 import { ramMost } from "./fit.mjs";
 import os from "node:os";
 
 /** The contexts a start may ask for (`--ctx`); past 131,072 Qwen4-35B-A3B's alone (`contexts`). */
 export const CONTEXTS = [32768, 49152, 65536, 98304, 131072, 262144, 524288];
-/** The longest context of a mode. Qwen4-35B-A3B's modes take 262,144: at that many positions its ten attention layers'
- *  keys and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB card, so they are filed
- *  in 16 bits there (app/engine/modes.mjs). Its exact modes of the files in 4 to 6 bits take 524,288: past 262,144 the
- *  keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact; 9.06 GB of the RAM for
- *  experts at 524,288; results/kv-ram.md, "Past 262,144 in the engine"). Not the 8-bit files, whose experts the drive
- *  serves in part already, and not the never-waiting mode, not tried with the old keys in RAM. */
-const longest = (mode, family) => {
+/** The longest context of a mode, by its word; for a file of one's own, by its family. */
+const most = (mode, family) => {
     if (mode === OWN) return family === "Qwen3.8-Flash-Next" ? 131072 : 262144; // a file of one's own: as its family's 8-bit and never-waiting words
     const start = STARTS.find(s => s.word === mode);
-    if (start?.file.kind === "q35-4bit" && start.mode.name === "Exact") return 524288;
-    return /^qwen4-35b/.test(mode) ? 262144 : 131072;
+    return start ? longest(start.file, start.mode) : 131072;
 };
 /** The contexts of a mode, up to its longest; for a file of one's own, by its family. */
-export const contexts = (mode, family = "") => CONTEXTS.filter(n => n <= longest(mode, family));
+export const contexts = (mode, family = "") => CONTEXTS.filter(n => n <= most(mode, family));
 /** A context of 0 is "auto": the longest this PC and the chosen file allow (app/fit.mjs), reckoned at the start. */
 export const AUTO = 0;
 const refuse = words => Object.assign(new Error(words), { status: 400 });

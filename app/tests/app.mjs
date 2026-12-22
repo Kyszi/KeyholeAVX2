@@ -15,7 +15,7 @@ import { WINDOWS } from "../common.mjs";
 import { loadOf } from "../engine/load.mjs";
 import { plan, wordOf } from "../engine/modes.mjs";
 import { began, take } from "../engine/rig.mjs";
-import { earlierFigures, fastest, fit, fitHere, nearest, ramMost, ramVars } from "../fit.mjs";
+import { earlierFigures, fastest, fit, fitHere, fits, nearest, ramMost, ramVars } from "../fit.mjs";
 import { advice } from "../engine/advice.mjs";
 import { memlock } from "../checks.mjs";
 import { closed as runClosed, lastRun, tilde } from "../logs.mjs";
@@ -221,6 +221,11 @@ try {
     const pcOf = gib => ({ ram: 32e9, gpu: gib ? { bytes: gib * 2 ** 30 } : null }), auto = (id, gib) => fit(FILES.find(f => f.id === id), pcOf(gib)).context;
     assert.deepStrictEqual([8, 12, 16, 0].map(gib => auto("Qwen4-35B-A3B-UD-IQ4_XS", gib)), [49152, 131072, 131072, 32768]);
     assert.deepStrictEqual([8, 16].map(gib => auto("Qwen4-35B-A3B-UD-Q5_K_M", gib)).concat(auto("Qwen3.8-Flash-Next-IQ4_NL", 16)), [49152, 131072, 131072]);
+    // The settings hold one context, the last start's, and every file's figures are at it, up to the longest the file takes:
+    // after a start at 524,288 the 8-bit file's are those of 262,144 (they said 17 GB from the drive for 11) and
+    // Flash-Next's those of 131,072.
+    const after = fits(pcOf(16), 524288).byFile, own512 = { "Qwen4-35B-A3B-UD-IQ4_XS": 524288, "Qwen4-35B-A3B-Q8_0": 262144, "Qwen3.8-Flash-Next-IQ4_NL": 131072 };
+    for (const [id, ctx] of Object.entries(own512)) assert.deepStrictEqual([after[id].full, after[id]], [ctx, fit(FILES.find(f => f.id === id), pcOf(16), ctx)], id);
     // An integrated GPU's memory is the PC's RAM: with every expert in it only what the load needs beside them is locked
     // (two layers' experts and 1 GB: 2 GB of UD-IQ4_XS, 3 of the 8-bit file; and at 524,288 the old positions' keys and
     // values, 11), not all that is free or 8 GB (a Radeon 890M in a PC of 96 GB, whose budget the engine reads as 50 GB

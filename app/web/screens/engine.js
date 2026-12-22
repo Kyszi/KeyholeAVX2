@@ -265,7 +265,7 @@ function choices(app) {
     // The settings a start is chosen with, as the Settings screen has them: the RAM, reckoned for the context chosen here,
     // pictures and the mode's LoRA adapter. The rest are there.
     const at = scope(app, draft.mode, ctx), item = key => (app.schema ?? []).find(i => i.key === key), altered = changed(at);
-    const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA adapter"], ["lora35", "LoRA adapter"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
+    const rows = [["ramGb", "RAM"], ["vision", "Vision"], ["lora", "LoRA"], ["lora35", "LoRA"]].map(([key, short]) => [item(key), short]).filter(([i]) => i && takes(i, draft.mode));
     const set = (name, value) => { draft = { ...draft, [name]: value }; again(); };
     const recent = (s.recent ?? []).filter(dir => dir !== draft.folder);
     return card("What to start", null, el("div", { class: "choose" },
@@ -296,6 +296,9 @@ function choices(app) {
             el("span", { class: "go-words", "aria-live": "polite" }, said || (["loading", "starting", "waiting"].includes(app.phase) ? progress(app) : ""))));
 }
 
+/** A card of the running engine, named so that a wide window can place it (styles/screens.css, .run-cards). */
+const part = (name, node) => { node.dataset.part = name; return node; };
+
 /** The session by the context each request held. */
 function bands(list) {
     if (!list.length) return null;
@@ -319,8 +322,8 @@ export function answered(app) {
 
 export function drawEngine(root) {
     const st = page.state, app = st.app, s = st.status, c = s.counts ?? {}, settings = app.settings;
+    // The last start's choices until the person makes others here (a context of 0 is one: auto).
     draft ??= { mode: settings.mode, effort: settings.effort, context: settings.context, folder: settings.folder || st.folder };
-    if (!draft.context && settings.context) draft = { ...draft, context: settings.context }; // a context set since the page opened
     // A mode whose file is not on this PC gives way to the first file there, in its mode for daily use.
     const files = onPc(app);
     if (files?.length && !files.some(f => f.modes.some(m => m.word === draft.mode))) draft = { ...draft, mode: daily(files[0]) };
@@ -369,22 +372,25 @@ export function drawEngine(root) {
         loading && card("Where the experts will sit", null, spread(app)),
         ready && el("div", { class: "kpis" },
             el("div", { class: "kpi" }, el("span", {}, "Writing, this session"), el("b", { class: "num" }, c.session ? c.session.toFixed(1) : "–"),
-                el("small", {}, c.peakWrite ? `tok/s; at best ${c.peakWrite.toFixed(1)}` : expect ? `tok/s; this mode: ${expect}` : "tok/s")),
+                el("small", {}, c.peakWrite ? `tok/s; best ${c.peakWrite.toFixed(1)}` : expect ? `tok/s; this mode: ${expect}` : "tok/s")),
             el("div", { class: "kpi" }, el("span", {}, "Reading prompts, this session"), el("b", { class: "num" }, c.read ? number(Math.round(c.read)) : "–"),
-                el("small", {}, s.state === "Reading" && s.speed ? `${s.speed} now` : c.lastRead ? `tok/s; the last prompt ${number(Math.round(c.lastRead))}, at best ${number(Math.round(c.peakRead))}` : "tok/s")),
+                el("small", {}, s.state === "Reading" && s.speed ? `${s.speed} now` : c.lastRead ? `tok/s; last ${number(Math.round(c.lastRead))}, best ${number(Math.round(c.peakRead))}` : "tok/s")),
             el("div", { class: "kpi" }, el("span", {}, "Tokens a pass"), el("b", { class: "num" }, c.perPass ? c.perPass.toFixed(2) : "–"),
                 el("small", {}, c.keptShare != null ? `${(100 * c.keptShare).toFixed(0)}% of drafts kept` : c.head?.startsWith("on") ? `${c.head.replace(/^on, up to (\d+) drafts a pass$/, "the head on, $1 drafts")}; no reply yet` : "no head")),
             el("div", { class: "kpi" }, el("span", {}, "Picks from VRAM"), el("b", { class: "num" }, s.tiers ? `${s.tiers[0]}%` : "–"),
                 el("small", {}, s.tiers ? `RAM ${s.tiers[1]}%, drive ${s.tiers[2]}%${c.stood != null ? `; stood in ${c.stood.toFixed(1)}%` : c.exact ? "; exact" : ""}` : "no reply yet"))),
-        ready && el("div", { class: "grid two" },
+        // Two stacks, the graphs on the left and the words and tables on the right: each card follows the one over it, however
+        // tall the one beside it is. In a wide window three: the speeds, the hardware over this PC's parts, and what runs
+        // over the session's table (styles/screens.css, .run-cards, by each card's `data-part`).
+        ready && el("div", { class: "grid two run-cards" }, el("div", { class: "stack" },
             // Each request's speed, newest last: writing and reading the prompt, a graph each on its own scale (ui/speeds.js).
-            card("Speed, each request of this session", c.speeds?.length ? `${c.speeds.length} ${c.speeds.length === 1 ? "request" : "requests"}` : null,
-                lines.n ? speedGraphs(lines, { name: "engine", big: true }) : el("p", { class: "muted" }, "No request yet."), c.requests > 0 && speedTable(c)),
-            card("Running", null, el("dl", { class: "facts" }, rows.map(f => el("div", { class: "fact" }, el("dt", {}, f.name), el("dd", {}, factValue(f))))))),
-        ready && (held || hw || parts.length > 0) && el("div", { class: "grid two" },
-            (held || hw) && card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))),
-            parts.length > 0 && card("This PC", null, partsList(parts))),
-        ready && c.bands?.length > 0 && card("This session by context length", null, bands(c.bands)),
+            part("speed", card("Speed, each request of this session", c.speeds?.length ? `${c.speeds.length} ${c.speeds.length === 1 ? "request" : "requests"}` : null,
+                lines.n ? speedGraphs(lines, { name: "engine", big: true }) : el("p", { class: "muted" }, "No request yet."), c.requests > 0 && speedTable(c))),
+            (held || hw) && part("hardware", card(hw ? "Hardware" : "Memory", hw ? "Windows' counts" : memorySource(held), el("div", { class: "hw" }, hardwareRows(held, hw, true))))),
+            el("div", { class: "stack" },
+                part("running", card("Running", null, el("dl", { class: "facts" }, rows.map(f => el("div", { class: "fact" }, el("dt", {}, f.name), el("dd", {}, factValue(f))))))),
+                c.bands?.length > 0 && part("session", card("This session by context length", null, bands(c.bands))),
+                parts.length > 0 && part("pc", card("This PC", null, partsList(parts))))),
         ready && connectCard(s.served, again, app, () => restartNow(app)),
         benchCard(app, true, again),
         (app.tail ?? []).length > 0 && el("details", { class: "card log-card", open: logOpen, ontoggle: e => { logOpen = e.target.open; } },

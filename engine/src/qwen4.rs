@@ -823,9 +823,9 @@ struct Product {
     lines: usize, // the workgroups for all the rows of a step's and a short run's kernels (`run_rows`)
     tiles: usize, // the batch's workgroups for all the rows
     wide: usize,  // the positions a workgroup of the batch's takes
-    /// A long piece's kernel on the card's matrix units (crate::mma), for runs of mma::from()
-    /// positions or more: Q8_0 products, where the device has the units; and the shape of its workgroups.
-    mma: Option<(usize, crate::mma::Shape)>,
+    /// A long piece's kernel (mma::long_in) for runs of mma::from() positions or more, with its grid: Q8_0 products,
+    /// where the device has matrix units, on them or in f32 off them.
+    mma: Option<(usize, [u32; 3])>,
     /// Its kernels for runs of up to 1, 2, 4, 6 and SHORT positions in the shapes chosen for the card, each with the
     /// positions a workgroup takes and the grid of its rows (step_shapes.rs); None: as built. Of the kernels as built
     /// one that no run takes is not made, and its place holds NONE.
@@ -959,8 +959,8 @@ fn run_rows() -> usize {
     *ROWS.get_or_init(|| std::env::var("KEYHOLE_RUN_ROWS").ok().map_or(1, |v| v.parse().ok().filter(|r| [1, 2, 4, 8].contains(r)).unwrap_or_else(|| panic!("KEYHOLE_RUN_ROWS is {v}: 1, 2, 4 or 8"))))
 }
 
-/// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel on the
-/// card's matrix units (crate::mma) as well; with a shape for such rows among `set`'s read shapes the
+/// A Q8_0 product's kernels (`product`), and where `units` (Gpu::mma) a long piece's kernel
+/// (mma::long_in) as well; with a shape for such rows among `set`'s read shapes the
 /// batch's in that shape, where the units do not take the piece: the same bits (crate::kquant_reads).
 /// Its rows go from element `at` on of a position's row of `row` elements (`row` equal to `rows`: the
 /// whole row), as a K-quant's do (quants.rs `kproduct`): a projection whose tensors are in two packings,
@@ -978,8 +978,8 @@ fn q8_product(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f6
         p = Product { batch, tiles: reads::tiles_q8(shape, rows, period), wide: shape.positions, ..p };
     }
     let mma = units.then(|| {
-        let (marker, shape) = crate::mma::run_in(&set.placed, crate::mma::Codes::Q8, rows, cols, row, at);
-        (make("Q8_0 products", (marker, vec![])), shape)
+        let (kernel, grid) = crate::mma::long_in(&set.placed, crate::mma::Codes::Q8, rows, cols, row, at);
+        (make("Q8_0 products", kernel), grid)
     });
     Product { mma, ..p }
 }
@@ -1145,7 +1145,7 @@ impl Job {
 
     /// The job without the runs of more than `least` positions (SHORT or more) and up to `most`: a batch's pieces of those
     /// lengths have a kernel of their own in its place (a mixer's up product and output in one, kquant_reads::mixer_up
-    /// and mma::placed::mixer). A product's kernels for those runs get no workgroups (each serves the runs up to its own
+    /// and mma::long_mixer_in). A product's kernels for those runs get no workgroups (each serves the runs up to its own
     /// most: the one that serves the runs past `least` is there twice, first for those up to `least`); another job
     /// keeps its other lengths (`Per::OfBut`), and where it is left without runs twice, they are one stretch of lengths.
     fn not_for(mut self, least: usize, most: usize) -> Job {
@@ -1164,6 +1164,7 @@ impl Job {
             None => {
                 self.per = match self.per {
                     Per::Y => Per::OfBut(!0, least, most),
+                    Per::Long => Per::OfBut(1, least, most),
                     Per::Of(lengths) => Per::OfBut(lengths, least, most),
                     Per::OfBut(lengths, from, to) if to == least => Per::OfBut(lengths, from, most),
                     Per::OfBut(lengths, from, to) if from == most => Per::OfBut(lengths, least, to),

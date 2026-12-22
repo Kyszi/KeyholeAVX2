@@ -520,7 +520,7 @@ mod tests {
 
     /// An entry judged against the maker's set of these tests' card and file (`a_load_takes_the_layers_in_order`).
     fn entry(card: &Card, state: State, entries: Vec<(Part, String, String)>, fresh: bool) -> Entry {
-        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
+        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_size_x: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
         let defaults = Set::of_maker(card.vendor, &[[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]], &limits, false).texts();
         Entry { card: card.clone(), driver: card.driver.clone(), model: "m".into(), file: String::new(), state, entries, defaults, verdict: Verdict::default(), date: "2026-12-19".into(), engine: String::new(), fresh }
     }
@@ -528,7 +528,7 @@ mod tests {
     /// The layers a load takes its shapes from, and what it says of them.
     #[test]
     fn a_load_takes_the_layers_in_order() {
-        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
+        let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_size_x: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
         let kinds = [[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]];
         let hash = |part: Part, e: &str| Some(format!("{part:?}{e}"));
         let none = |_: &str| None;
@@ -599,22 +599,21 @@ mod tests {
         assert!(layered(&other, "m", &kinds, &limits, &hash, &[], &|n: &str| (n == "KEYHOLE_READ_SHAPES").then(|| "q5k=nothing".to_string()), &not, true).is_err());
     }
 
-    /// The placed kernels' and the experts by expert's parts: without a tune, a load takes the shapes the engine took
-    /// before a tune could name them (the placed kernels' rule; AMD's experts by expert where gate and up are IQ4_XS, on an
-    /// RX 7900 GRE's family and on any other AMD card alike, none on NVIDIA's); a tune's entries go over them; their
-    /// switches give their parts.
+    /// The placed kernels' and the experts by expert's parts: without a tune, a load takes the placed kernels' rule, and of
+    /// the experts by expert AMD's shape for a K-quant file on an RX 7900 GRE's family and on any other AMD card alike, none
+    /// on NVIDIA's; a tune's entries go over them; their switches give their parts.
     #[test]
     fn a_load_takes_the_placed_and_the_experts_by_expert_shapes() {
         let limits = wgpu::Limits { max_compute_invocations_per_workgroup: 1024, max_compute_workgroup_size_x: 1024, max_compute_workgroup_storage_size: 65536, ..Default::default() };
         let (iq4xs, q5) = ([[Kq::Iq4xs, Kq::Iq4xs, Kq::Q4k]], [[Kq::Q5k, Kq::Q5k, Kq::Q6k]]);
         let hash = |part: Part, e: &str| Some(format!("{part:?}{e}"));
         let (none, not) = (|_: &str| None, |_: &Entry| None);
-        let amd = "gate=16x1x512/w8,down=16x1x512/w8";
+        let amd = "gate=16x1x512/w8/alt3,down=16x1x512/w8/alt3";
         let (gre, other) = (card(0x744C, "1.0"), card(0x7550, "1.0"));
         for c in [&gre, &other] {
             let built = layered(c, "m", &iq4xs, &limits, &hash, &[], &none, &not, true).unwrap();
             assert_eq!((built.set.texts()[3].as_str(), built.set.texts()[4].as_str()), ("", amd));
-            assert_eq!(layered(c, "m", &q5, &limits, &hash, &[], &none, &not, true).unwrap().set.texts()[4], "");
+            assert_eq!(layered(c, "m", &q5, &limits, &hash, &[], &none, &not, true).unwrap().set.texts()[4], amd);
         }
         let nvidia = Card { vendor: 0x10DE, ..card(0x2204, "1.0") };
         assert_eq!(layered(&nvidia, "m", &iq4xs, &limits, &hash, &[], &none, &not, true).unwrap().set.texts()[3..], [String::new(), String::new()]);
@@ -626,7 +625,7 @@ mod tests {
         let mut mine = mine;
         mine.defaults = Set::of_maker(other.vendor, &iq4xs, &limits, false).texts();
         let tuned = layered(&other, "m", &iq4xs, &limits, &hash, std::slice::from_ref(&mine), &none, &not, true).unwrap();
-        assert_eq!((tuned.state, tuned.set.texts()[3].as_str(), tuned.set.texts()[4].as_str()), (State::Tuned, "q8@8192:few=64x32x2x2", "gate=16x1x256/w4,down=16x1x512/w8"));
+        assert_eq!((tuned.state, tuned.set.texts()[3].as_str(), tuned.set.texts()[4].as_str()), (State::Tuned, "q8@8192:few=64x32x2x2", "gate=16x1x256/w4,down=16x1x512/w8/alt3"));
         // KEYHOLE_MMA_PLACED gives the placed kernels' part (no entry of the tune's then), KEYHOLE_KQ_MANY the other.
         let placed_off = layered(&other, "m", &iq4xs, &limits, &hash, std::slice::from_ref(&mine), &|n: &str| (n == "KEYHOLE_MMA_PLACED").then(|| "0".to_string()), &not, true).unwrap();
         assert!(placed_off.set.placed.is_empty() && placed_off.set.texts()[4] == tuned.set.texts()[4] && placed_off.said.as_deref().is_some_and(|s| s.contains("KEYHOLE_MMA_PLACED gives")), "{:?}", placed_off.said);

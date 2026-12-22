@@ -18,7 +18,7 @@ import { panel } from "./models-detail.js";
 import { picks } from "./models-picks.js";
 import { onDrive, sharedLine, sharedOf, tabName } from "./models-shared.js";
 import { table } from "./models-table.js";
-import { card, checkRows, checkSummary, drawn, head, isFile } from "./parts.js";
+import { card, checkRows, checkSummary, drawn, isFile } from "./parts.js";
 
 let drawnFor = "", said = "", sure = "";
 /** What the person chose on the screen: the model (`fam`, "" until one is chosen: the first with a file here), the file
@@ -132,13 +132,15 @@ export function drawModels(root) {
         get: id => { [ui.fam, ui.sel] = [m.id, id]; act("/api/app/download", { file: id }); }, make: id => { [ui.fam, ui.sel] = [m.id, id]; act("/api/app/make", { file: id }); } };
     const left = m ? m.files.filter(e => (ui.only === "fits" ? by[e.id]?.fits : ui.only === "here" ? isHere(e) : true)).length : 0;
     drawn(root,
-        head("Models", "Each file is checked by its SHA-256 when it comes. The Start page lists those on this PC, with their modes.",
-            el("button", { type: "button", class: "btn", "data-name": "pick-models", onclick: async () => {
+        // The folder stands on the title's line, beside the button that changes it: the table under all this has the height.
+        el("div", { class: "screen-head models-head" }, el("h1", {}, "Models"),
+            el("p", { class: "models-folder" }, el("span", {}, "In"), el("code", { class: "path", title: folder }, folder), el("span", {}, `· ${here.length} ${here.length === 1 ? "file" : "files"} here, ${gb(onDrive(here))}`)),
+            el("p", { class: "lede" }, "Each file is checked by its SHA-256 when it comes. The Start page lists those on this PC, with their modes."),
+            el("div", { class: "actions" }, el("button", { type: "button", class: "btn", "data-name": "pick-models", onclick: async () => {
                 const answer = await post("/api/app/pick", { from: s.models || "" });
                 if (answer.folder) return act("/api/app/settings", { set: { models: answer.folder } });
                 again(answer.status === 200 ? "" : `${answer.error}.`); // a dialog closed without a choice says nothing
-            } }, "Change folder…")),
-        el("p", { class: "models-folder" }, el("span", {}, "In"), el("code", { class: "path", title: folder }, folder), el("span", {}, `· ${here.length} ${here.length === 1 ? "file" : "files"} here, ${gb(onDrive(here))}`)),
+            } }, "Change folder…"))),
         away && el("p", { class: "notice warm", "data-name": "models-away", role: "status" }, el("code", { class: "path", title: away.path }, away.path), " is not there: plug in its drive, or choose another folder."),
         said && el("p", { class: "notice bad", role: "alert" }, said),
         jobLine(app, folder, show),

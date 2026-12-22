@@ -164,6 +164,13 @@ One row an entry, in the order of the entries below. The number in a row is copi
 | That kernel for pieces shorter than 128 positions | measured | lost | a piece of 46 positions 0.031 ms for the two kernels' 0.027 | 2026-12-20 |
 | A batch's bf16 products (the routers, the indexer's projections) in the read's shapes | measured | too small | the router 0.176 ms a piece for 0.197, the indexer's 0.335 for 0.407: 0.4 us a position of a read each; a thread a row 2.3 to 6.9 times as long | 2026-12-20 |
 | The experts by expert as built, and in the read's tuned shape, for the packings under 4 bits | measured | lost | 0.77 to 1.46 us a pair for 0.31 to 0.42 in AMD's `kquant_many` shape; a read of 16,384 tokens 1,211 tok/s for 1,896 | 2026-12-20 |
+| Three int8 limbs of an input for four, on the matrix units | measured | not taken | 9.2 T multiply-adds a second for 7.7, the mean error 1.6 to 2.5 times as large; in f32 off the units 10.0 T with a smaller one | 2026-12-22 |
+| Q8_0's products of 4,096 and 8,192 weights a row in f32 off AMD's units | measured | lost | 7.5 T for 8.3 to 8.5; 3.0 to 5.7 for 5.4 to 6.3 | 2026-12-22 |
+| Q8_0's products of a short piece a thread a row, in a step's order of sums | measured | lost | 300 positions of 8,192 x 2,048 in 1.161 ms for the read's shape's 0.810 | 2026-12-22 |
+| The K-quant experts by expert in ten more shapes, and an expert's tiles of rows first | measured | lost | 0.349 to 0.385 us a pair for 0.300; the gate 1.823 ms for 1.582 | 2026-12-22 |
+| Pieces of 24 positions alone, and halves of 16, by expert | measured | lost | 558.87 tok/s for 600.41, 564.74 for 569.22 | 2026-12-22 |
+| A lower price for the GPU's layer in a pair's balance, after faster kernels | measured | no gain | a pair's layer 46.8 to 48.4 ms for 46.6 to 47.3 | 2026-12-22 |
+| A piece's n-gram rows through completion ports | measured | no gain | 310 to 320 thousand reads a second alone for the threads' 111 to 257, in the engine 210 for 203 | 2026-12-22 |
 
 ### Small things on the GPU
 
@@ -1665,8 +1672,9 @@ kept"):
   the pairs computed again are 6 to 9% of the work there; at 150 positions 0.463 (0.521) for 0.428.
 - **A second copy of the kernel for columns of few pairs** (measured, the same, `kquant_many` `/altN`): the kernel's
   whole work written again for columns of at most 8 pairs, a branch of the whole kernel on the column's count: 0.398 us a
-  pair at 150 positions for 0.431, 0.331 for 0.334 at 512, 0.306 for 0.296 at 2,048. Not taken; a second set of kernels
-  for a long read's short pieces would take it.
+  pair at 150 positions for 0.431, 0.331 for 0.334 at 512, 0.306 for 0.296 at 2,048. Not taken then; since 2026-12-22
+  pieces of up to 1,023 positions take a copy for columns of up to three pairs, and longer ones the kernel without
+  (`results/qwen-read.md`, "Short pieces in the experts' form, and long pieces in f32").
 - **Gate and up in one kernel with the activation** (measured, the same, `kbench xmany ... fused:SHAPE`): a thread a row
   of gate and of up for the same pairs, their input read once for both, the activation written as many_act writes it
   (every activation its bits): 3.545 ms in pieces of 2,048 for gate, up and many_act's 3.605, 1.870 for 1.916 at
@@ -1675,8 +1683,11 @@ kept"):
   for pieces of S, each build in one rig job). kbench timed these kernels alone faster on these files' packings
   (UD-Q5_K_M 0.610 us a pair at 150 positions for 0.997), but the engine read slower with them: UD-Q5_K_M in pieces of
   150 768.09 and 765.49 tok/s for 845.61 and 845.96 with `KEYHOLE_KQ_MANY=0`, the experts by expert 1.0 ms a layer for
-  0.8, in pieces of 300 919.27 for 977.69; UD-Q4_K_XL in pieces of 150 788.19 for 868.70. So they are taken where gate
-  and up are IQ4_XS alone. Why the two disagree was not found.
+  0.8, in pieces of 300 919.27 for 977.69; UD-Q4_K_XL in pieces of 150 788.19 for 868.70. So they were taken where gate
+  and up are IQ4_XS alone. Why the two disagree was found on 2026-12-22: a short piece's columns hold few pairs each, and
+  computed 16; and in 8 parts the driver ran out of scalar registers on gate and up in Q4_K and Q5_K. With both mended
+  every K-quant file takes them on AMD's cards (`results/qwen-read.md`, "Short pieces in the experts' form, and long
+  pieces in f32").
 - **The matrix units' experts in columns of 16 pairs** (measured, 2026-12-19, `KEYHOLE_MMA_MANY=128,16,4,1`, every output
   the CPU's in `kbench mma exact`): `kbench mma read` on UD-Q5_K_M 0.939 and 0.647 us a pair at 1,024 and 2,048 for 1.064
   and 0.744, but its 100,000-token read 1,436.08 tok/s for 1,415.10 and 1,430.56 (one run each): within the runs' spread.
@@ -1726,8 +1737,9 @@ kept"):
   pieces too (and the three left out), a read of 16,384 tokens went at 1,618.46, 1,624.43 and 1,549.49 tok/s for 1,800.66:
   the up products took 147.30 us a position for 26.25, though the output's kernel (13.2 us) no longer ran. That shape
   keeps a workgroup's positions' inputs in its memory and is made for a few positions. What did pay is the up product
-  alone off the units, on the batch's kernel (`KEYHOLE_MMA_UP=0`: 21.0 us a position for 26.3), which a switch keeps
-  off, as it gives a long piece a step's bits there.
+  alone off the units, on the batch's kernel (`KEYHOLE_MMA_UP=0`: 21.0 us a position for 26.3), which a switch kept
+  off, as it gives a long piece a step's bits there; since 2026-12-22 it is off the units on RDNA3's cards in a kernel of
+  its own, with the output in it (17.7).
 - **The experts that stay where the keys' room grows, moved by one copy** (measured, 2026-12-20; the same section).
   `KEYHOLE_TIMES` says a pair of 4,096 positions' room (some 100 experts leaving VRAM, 99 moving to the slots they
   free) takes 17 to 18.5 ms "with the GPU's part". The moves are two of wgpu's copies each, through a second buffer;
@@ -1764,6 +1776,43 @@ kept"):
   of the state read out of workgroup memory serves both: 1.25 and 1.33 (rows of 2 and 4 vec4s) where the walk as it was
   took 1.04. The next chunk's 480 lines asked for at the start of each chunk, their values used only under a condition
   no run meets: 1.12 to 1.20 where it took 1.03. All with every word the same.
+- **Three int8 limbs of an input for four, on AMD's matrix units** (measured, 2026-12-22, a build not kept). A long
+  piece's product cuts a block's inputs into limbs of 8 bits, four for 32-bit integers; with three, for 24 bits, UD-IQ4_XS's
+  attn_qkv_gate (12,288 rows of 2,048 weights in Q5_K) ran at 9.2 T multiply-adds a second in a piece of 2,048 for 7.7,
+  its outputs' mean error beside f64's sums 1.6 to 2.5 times the four limbs'. The shader in f32 makes 10.0 T there with a
+  smaller error than four limbs (`results/qwen-read.md`, "Short pieces in the experts' form, and long pieces in f32").
+- **Q8_0's longest rows in f32 off the units** (measured, 2026-12-22, `kbench mma forms MODEL 5`, the best of eleven forms, two
+  kinds of them in a build not kept, T a second in pieces of 1,024 and 2,048): rows of 4,096 weights 7.2 to 7.6 for the units' 8.3 to 8.5; rows of 8,192 (the
+  mixers' down products, 260 rows) 5.4 to 5.7 for 5.4 to 6.3, faster than the units in pieces of 512 alone (5.5 for 4.4).
+  The units keep both.
+- **A short piece's Q8_0 products a thread a row** (measured, 2026-12-22, a build not kept). In the K-quants' form with
+  a step's order of sums (64 of four weights each, the scale after them), the bits right: 8,192 rows of 2,048 weights took
+  0.192, 0.282, 0.614 and 1.161 ms in pieces of 38, 75, 150 and 300 for 0.114, 0.216, 0.403 and 0.810 in the read's shape
+  (`q8@2048=16x4x8g128`).
+- **A run of 1 to 8 positions in that form** (measured, 2026-12-22, a build not kept): the Q5_K product above in its best
+  shape for each length took 52, 70, 71 and 68 us at 1, 2, 4 and 8 positions for 27, 44, 46 and 67 in the written token's.
+- **The experts by expert in ten more shapes** (measured, 2026-12-22, `kbench xmany`, the trace's picks, UD-IQ4_XS, us a
+  pair of gate, up, the activation and down in pieces of 2,048, 0.300 in 16x1x512/w8): 16x1x256/w2 0.349, 16x1x512/w4
+  0.357, 16x1x256/w1 0.360, 16x1x1024/w8 0.378, 8x2x512/w8 0.385, the others slower. An expert's tiles of rows first, all
+  of its columns one after another in each, as a short piece's fixed products go: the gate 1.823 ms for 1.582.
+- **Two or four vec4 of a pair's input read at once in those kernels** (measured, 2026-12-22, `/r2` and `/r4`, a build not
+  kept): gate and up in four parts 1.626 ms for 1.850 in Q4_K and 1.740 for 1.984 in Q5_K (pieces of 2,048), but eight
+  parts with a unit's number kept in the loop over the sums are as fast there and faster in short pieces; every other
+  packing was slower by it (down in Q6_K 2.070 and 3.328 for 1.824, the gate in IQ4_XS 2.077 and 1.980 for 1.611).
+- **A unit's number kept in that loop for the packings that do not need it** (measured, 2026-12-22, a build not kept): 1 to
+  6% slower on the gate in IQ4_XS, Q6_K, Q2_0, IQ1_M, IQ2_XXS and IQ3_XXS and down in eight packings.
+- **Gate and up in one kernel for a short piece** (measured, 2026-12-22): 0.640 us a pair for 0.480 in pieces of 75.
+- **The delta rule's sums handed from group to group inside a subgroup**, not through workgroup memory (measured,
+  2026-12-22, a build not kept): 169 to 184 us a layer in a piece of 75 for 131.
+- **By expert from fewer positions** (measured, 2026-12-22, `KEYHOLE_BY_EXPERT_FROM=16`, the 1,200 tokens of the wiki text on
+  UD-IQ4_XS): in pieces of 24, each alone, 558.87 tok/s for 600.41 by position; in halves of 16 564.74 for 569.22; in
+  halves of 20 611.31 for 605.87. The default is 32 for a piece alone and 24 for one of a pair's two.
+- **The balance's price of the GPU's layer lowered with its kernels** (measured, 2026-12-22, `KEYHOLE_BALANCE_UP`, 40,960
+  tokens at a context of 262,144 on UD-IQ4_XS): at 0.0070, 0.0060 and 0.0050 ms a position a pair's layer took 46.8 to
+  47.5, 47.0 to 47.9 and 47.3 to 48.4 ms for 46.6 to 47.3 at 0.0088, though a layer up to its picks now takes 0.0076.
+- **A piece's n-gram rows through completion ports, past the file's cache filter** (measured, 2026-12-22, a build not
+  kept): `kbench pages` alone 310 to 320 thousand reads a second for the 64 reader threads' 111 to 257, but in the
+  engine, the two ways alternating in one run, 210 thousand for 203.
 
 ## A step's commands and a prompt's trades
 

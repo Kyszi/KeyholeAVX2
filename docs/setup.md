@@ -355,7 +355,8 @@ these for the words named, each only where it is not set already; the records of
 | `KEYHOLE_REJECT` | `1`: where a reply's text is drawn, the head's drafts drawn and kept by rejection sampling (`0`: its most likely, kept where the draw takes it) | the exact Qwen4-35B-A3B words with the head | off |
 | `KEYHOLE_KV16` | `1`: the keys and values in 16 bits | every Qwen4-35B-A3B word past a context of 131,072; `qwen-lean` | 32 bits |
 | `KEYHOLE_KVRAM` | `1`: past a cache of 81,920 positions a layer, the old positions' keys and values in RAM, exact; their RAM (3.69 GB at 262,144 in 16 bits) is taken from `--ram-gb` ([results/kv-ram.md](../results/kv-ram.md), "Ported"); `0`: off | the exact Qwen4-35B-A3B words past 131,072; the engine itself past a context of 262,144, where every position's keys no longer fit VRAM ([results/kv-ram.md](../results/kv-ram.md), "Past 262,144 in the engine") | every position's in VRAM, up to 262,144 |
-| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: UD-IQ4_XS's experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
+| `KEYHOLE_MMA` | `0`: a long prompt's products off the card's matrix units; `dense`: the experts by expert off them; `all`: the K-quant files' experts by expert on AMD's units too | every Flash-Next word | on with AMD's units, and with NVIDIA's where the load's own check of them passes (else the load says why they stay off) |
+| `KEYHOLE_MMA_FLOATS` | `0`: every product of a long prompt that has a kernel on AMD's units runs there; `1`: those the shader computes faster in 32-bit floats on an RX 7900 GRE run off them, on any AMD card with the units | nothing: to compare | off the units on RDNA3's cards (RX 7600 to 7900), on them elsewhere |
 | `KEYHOLE_IQ4`, `KEYHOLE_FIXED8` | the folder or file of step 6 | `qwen-lean`, `qwen-fixed8` | off |
 
 The app's setting "Further switches" also takes `KEYHOLE_KV16`, `KEYHOLE_KVRAM`, `KEYHOLE_HEAD_ROOM`, `KEYHOLE_HEAD_SEEN`,
@@ -416,8 +417,8 @@ a file with experts below 4 bits, and one whose gate and up are IQ4_XS in every 
 set of its maker (AMD's, NVIDIA's); else the kernels as built. A set has five parts: a written token's kernels, a
 read's, the VRAM experts', the shapes of AMD's placed kernels for a long piece's fixed products (by packing, row length
 and class of rows: `q5k@2048:tall=128x32x2x2`; without an entry, the shapes measured on an RX 7900 GRE) and those of a
-piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8,down=16x1x512/w8`, taken where AMD's cards have
-gate and up in IQ4_XS). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
+piece's experts by expert in kquant_many's kernels (`gate=16x1x512/w8/alt3,down=16x1x512/w8/alt3`, taken on AMD's cards
+for the K-quant files). `KEYHOLE_STEP_SHAPES`, `KEYHOLE_READ_SHAPES`, `KEYHOLE_KQ_SHAPE`, `KEYHOLE_MMA_PLACED` (`0`: the
 engine's own kernels; `rt,pt,tr,tp`: one shape for every product) and `KEYHOLE_KQ_MANY` (`0`: the kernels before them;
 `GATE,DOWN`, or one shape for both), where set, give their part whatever the tune says; `KEYHOLE_TUNED=0` leaves the
 file out.

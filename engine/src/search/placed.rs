@@ -8,8 +8,9 @@
 //!
 //! A long piece's fixed products are about three quarters of its GPU work in the verdict's long rounds on the reference
 //! PC (some 6.4 us a position a layer of 40 at pieces of 677, `kbench mma read`, of 0.333 ms a position of a long piece's
-//! work in the verdict), so shapes that save less than GAIN / FIXED of their time cannot save the verdict's 2% of a long
-//! piece: `settle` proposes none of them then, and the session has no long rounds (tune/verdict.rs).
+//! work in the verdict), and those the units keep where the shader takes the others in f32 (mma::floats) about a quarter
+//! (1.7 of 4.7 us, `kbench mma forms`); so shapes that save less than GAIN / `fixed` of their time cannot save the
+//! verdict's 2% of a long piece: `settle` proposes none of them then, and the session has no long rounds (tune/verdict.rs).
 
 use super::bench::{alternation, extreme, pass, read_back, same, Stamps};
 use super::{judge, line, Plan, Proposal, Searched, Unit};
@@ -36,8 +37,10 @@ pub const SHAPES: [Shape; 5] = [
     Shape { rt: 128, pt: 64, tr: 2, tp: 2 },
 ];
 
-/// The share of a long piece's GPU work in the verdict that its fixed products take (module documentation).
-pub const FIXED: f64 = 0.75;
+/// The share of a long piece's GPU work in the verdict that the units' products take (module documentation).
+fn fixed() -> f64 {
+    if crate::mma::way().floats { 0.25 } else { 0.75 }
+}
 
 /// A kind of product (`placed::key`): its packing, row length and class of rows; the rows of its product of the most
 /// multiply-adds, which is timed; and its weight, how many of those products' multiply-adds a position's products of the
@@ -203,14 +206,14 @@ pub fn search(gpu: &Gpu, runs: &[Run], plan: Plan) -> Searched {
             b.kind(&kind);
         }
     }
-    let (proposals, left) = settled(&b.units, None);
+    let (proposals, left) = settled(&b.units, None, fixed());
     Searched { units: b.units, proposals, kernels: b.kernels, not_bits: b.not_bits, notes: left.into_iter().collect() }
 }
 
 /// The proposals for the kinds raced (of `only`'s alone, where it is given): each one's fastest clear win over its
-/// default (search.rs `judge`); none where together they save less than GAIN / FIXED of the placed kernels' time
+/// default (search.rs `judge`); none where together they save less than GAIN / `fixed` of the placed kernels' time
 /// (module documentation), and then the line that says so.
-pub fn settled(units: &[Unit], only: Option<&[(String, usize)]>) -> (Vec<Proposal>, Option<String>) {
+fn settled(units: &[Unit], only: Option<&[(String, usize)]>, fixed: f64) -> (Vec<Proposal>, Option<String>) {
     let all: f64 = units.iter().map(|u| u.share()).sum();
     let mut proposals = vec![];
     for u in units.iter().filter(|u| only.is_none_or(|only| only.iter().any(|o| o.0 == u.kernel))) {
@@ -221,7 +224,7 @@ pub fn settled(units: &[Unit], only: Option<&[(String, usize)]>) -> (Vec<Proposa
         }
     }
     let saved = proposals.iter().map(|p| p.default_us - p.us).sum::<f64>() / all.max(f64::MIN_POSITIVE);
-    let least = crate::tune::verdict::GAIN / FIXED;
+    let least = crate::tune::verdict::GAIN / fixed;
     if !proposals.is_empty() && saved < least {
         let left: Vec<&str> = proposals.iter().map(|p| p.entry.as_str()).collect();
         let line = format!("the placed kernels' shapes found save {:.1}% of their time, short of the {:.1}% that 2% of a long piece takes: not proposed ({})", 1e2 * saved, 1e2 * least, left.join(" "));
@@ -232,7 +235,7 @@ pub fn settled(units: &[Unit], only: Option<&[(String, usize)]>) -> (Vec<Proposa
 
 /// `settled`'s proposals.
 pub fn settle(units: &[Unit], only: Option<&[(String, usize)]>) -> Vec<Proposal> {
-    settled(units, only).0
+    settled(units, only, fixed()).0
 }
 
 #[cfg(test)]
@@ -250,9 +253,9 @@ mod tests {
         assert_eq!(said, [("q8@8192:few".to_string(), 260, 80.985), ("q8@2048:mid".into(), 1024, 40.0), ("q8@2048:tall".into(), 9216, 11.111)]);
         let unit = |kernel: &str, us: [f64; 2], weight: f64| Unit { kernel: kernel.into(), length: 0, shapes: vec![String::new(), "64x16x2x1".into()], us: us.to_vec(), right: vec![true; 2], sure: vec![false, us[1] < us[0]], default: 0, weight };
         // 10% of a kind of half the time: 5% of all, kept; 3% of a kind of a tenth: 0.3%, left out with its line.
-        let (kept, none) = settled(&[unit("q8@8192:few", [1.0, 0.9], 1.0), unit("q8@2048:mid", [1.0, 1.0], 1.0)], None);
+        let (kept, none) = settled(&[unit("q8@8192:few", [1.0, 0.9], 1.0), unit("q8@2048:mid", [1.0, 1.0], 1.0)], None, 0.75);
         assert!(kept.len() == 1 && kept[0].entry == "q8@8192:few=64x16x2x1" && none.is_none());
-        let (left, line) = settled(&[unit("q8@8192:few", [1.0, 0.97], 1.0), unit("q8@2048:mid", [1.0, 1.0], 9.0)], None);
+        let (left, line) = settled(&[unit("q8@8192:few", [1.0, 0.97], 1.0), unit("q8@2048:mid", [1.0, 1.0], 9.0)], None, 0.75);
         assert!(left.is_empty() && line.is_some_and(|l| l.contains("save 0.3% of their time") && l.contains("(q8@8192:few=64x16x2x1)")));
     }
 }

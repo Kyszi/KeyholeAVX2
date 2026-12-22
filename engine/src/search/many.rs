@@ -2,8 +2,8 @@
 //! kernel, and down's, each on a layer of the file's experts in VRAM, USED picks a position at random among them, for
 //! pieces of COUNTS (search/reads.rs's), every shape checked for the bits of the default's and timed round after round in
 //! turn, and judged against the default (search.rs `judge`). Only where the defaults take these kernels
-//! (kquant_many::of_card: AMD's cards, where every layer's gate and up are IQ4_XS); a shape is proposed for gate and up
-//! (`gate=SHAPE`) or for down (`down=SHAPE`).
+//! (kquant_many::of_card: AMD's cards); a shape is proposed for gate and up (`gate=SHAPE`) or for down (`down=SHAPE`). A
+//! long piece runs the shape without its copy for columns of few pairs, as in a load (kquant_many::LONG).
 //!
 //! A way's time is a pair's, of the pieces' weighted by SHARES (search/reads.rs: a session's read positions are mostly
 //! in pieces of 300 and fewer). A shape more than LONGER slower than the default's in the longest piece is never
@@ -28,9 +28,10 @@ const ODD: [usize; 2] = [21, 299];
 /// How much slower than the default's a shape may be in the longest piece timed and still be proposed.
 pub const LONGER: f64 = 0.01;
 
-/// The shapes tried beside the default's: pairs a column, rows a thread, threads a workgroup and parts of a row's sums
-/// about AMD's (16x1x512/w8), as `kbench xmany` timed them on an RX 7900 GRE (none faster there than AMD's).
-pub const SHAPES: [&str; 7] = ["16x1x512/w8", "16x1x256/w4", "16x1x1024/w8", "8x1x512/w8", "32x1x512/w8", "16x2x512/w8", "16x1x512/w8/alt8"];
+/// The shapes tried beside the default's: pairs a column, rows a thread, threads a workgroup, parts of a row's sums and
+/// the pairs of the kernel's copy for columns of few, about AMD's (16x1x512/w8/alt3), as `kbench xmany` timed them on an
+/// RX 7900 GRE.
+pub const SHAPES: [&str; 7] = ["16x1x512/w8/alt3", "16x1x256/w4/alt3", "8x1x512/w8", "8x1x512/w8/alt3", "16x1x1024/w8/alt3", "32x1x512/w8/alt3", "16x1x512/w8/alt8"];
 
 /// The parts the search races, of the defaults' experts by expert `defaults` (kquant_many::Asked's list): gate (and up)
 /// and down, where it names their shapes.
@@ -45,6 +46,19 @@ struct Layer {
     hot: Buffer,
     gate: usize, // a matrix of gate's vec4 in an expert (kquant_kernels::Layout)
     expert: usize,
+}
+
+/// A shape's kernels on a layer, a short piece's and a long one's (`Many::whole`), and their bindings and grid for each
+/// length of piece and input.
+struct Way {
+    kernels: [ComputePipeline; 2],
+    binds: Vec<[BindGroup; 2]>,
+    grids: Vec<(u32, u32, u32)>,
+}
+
+/// Which of a way's kernels a piece of `count` positions runs.
+fn which(count: usize) -> usize {
+    (count >= km::LONG) as usize
 }
 
 /// What the search works with, and what it found.
@@ -125,27 +139,29 @@ impl Bench<'_, '_> {
             (words(&c), (c.len() / 4) as u32)
         };
         // A way's kernel on a layer, and its bindings and grid for each length of piece and input.
-        let way = |l: &Layer, s: &Many, made: &mut Made| -> (ComputePipeline, Vec<[BindGroup; 2]>, Vec<(u32, u32, u32)>) {
+        let way = |l: &Layer, s: &Many, made: &mut Made| -> Way {
             let (kq, rows, inputs, matrix) = of(l);
-            let constants: Vec<(&'static str, f64)> = vec![("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", matrix as f64)];
-            let kernel = made.of(gpu, &[&(km::kernel(kq, inputs, *s), constants, (0, 0, 0))]).remove(0);
+            let kernels = [*s, s.whole()].map(|s| {
+                let constants: Vec<(&'static str, f64)> = vec![("ROWS", rows as f64), ("BLOCKS", (inputs / 256) as f64), ("AT", matrix as f64)];
+                made.of(gpu, &[&(km::kernel(kq, inputs, s), constants, (0, 0, 0))]).remove(0)
+            });
             let [y, z] = km::tiles(*s, rows);
             let (mut binds, mut grids) = (vec![], vec![]);
             for (i, &count) in lengths.iter().enumerate() {
                 let (span, n) = columns(count, s.pairs, l.expert);
-                binds.push([0, 1].map(|input| gpu.bind(&kernel, &[&span, &l.hot, if down { &acts[input] } else { &xs[input] }, &out, if down { &own } else { &xrows[i] }])));
+                binds.push([0, 1].map(|input| gpu.bind(&kernels[which(count)], &[&span, &l.hot, if down { &acts[input] } else { &xs[input] }, &out, if down { &own } else { &xrows[i] }])));
                 grids.push((n, y, z));
             }
-            (kernel, binds, grids)
+            Way { kernels, binds, grids }
         };
         let mut made = Made::default();
-        let all: Vec<(ComputePipeline, Vec<[BindGroup; 2]>, Vec<(u32, u32, u32)>)> = shapes.iter().map(|s| way(main, s, &mut made)).collect();
-        let step = |c: usize, count: usize, input: usize| (&all[c].0, &all[c].1[at(count)][input], all[c].2[at(count)]);
-        let written = |w: &(ComputePipeline, Vec<[BindGroup; 2]>, Vec<(u32, u32, u32)>), count: usize, input: usize, rows: usize| {
+        let all: Vec<Way> = shapes.iter().map(|s| way(main, s, &mut made)).collect();
+        let step = |c: usize, count: usize, input: usize| (&all[c].kernels[which(count)], &all[c].binds[at(count)][input], all[c].grids[at(count)]);
+        let written = |w: &Way, count: usize, input: usize, rows: usize| {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.clear_buffer(&out, 0, None);
             gpu.queue.submit([enc.finish()]);
-            read_back(gpu, &[(&w.0, &w.1[at(count)][input], w.2[at(count)])], &out, pairs(count) * rows)
+            read_back(gpu, &[(&w.kernels[which(count)], &w.binds[at(count)][input], w.grids[at(count)])], &out, pairs(count) * rows)
         };
         let want = written(&all[0], COUNTS[1], 0, rows);
         let mut right: Vec<bool> = (0..all.len()).map(|c| c == 0 || same(&written(&all[c], COUNTS[1], 0, rows), &want)).collect();
@@ -175,10 +191,10 @@ impl Bench<'_, '_> {
         let first = time(&(0..all.len()).collect::<Vec<_>>());
         let mut us: Vec<f64> = first.iter().map(weighted).collect();
         let mut again = |set: &[usize]| time(set).iter().map(weighted).collect();
-        // The bits at odd lengths and on extreme inputs, and on the file's other packings of this part.
+        // The bits at odd lengths, in a long piece and on extreme inputs, and on the file's other packings of this part.
         let others = std::cell::Cell::new(0);
         let mut bits = |c: usize| -> bool {
-            if !ODD.iter().chain(&[COUNTS[1]]).all(|&n| (0..2).all(|input| same(&written(&all[c], n, input, rows), &written(&all[0], n, input, rows)))) {
+            if !ODD.iter().chain(&[COUNTS[1], COUNTS[3]]).all(|&n| (0..2).all(|input| same(&written(&all[c], n, input, rows), &written(&all[0], n, input, rows)))) {
                 return false;
             }
             for l in &layers[1..] {
@@ -189,7 +205,7 @@ impl Bench<'_, '_> {
                 let mut made = Made::default();
                 let (a, b) = (way(l, &shapes[0], &mut made), way(l, &shapes[c], &mut made));
                 others.set(others.get() + 1);
-                if !ODD.iter().all(|&n| (0..2).all(|input| same(&written(&b, n, input, rows), &written(&a, n, input, rows)))) {
+                if !ODD.iter().chain(&[COUNTS[3]]).all(|&n| (0..2).all(|input| same(&written(&b, n, input, rows), &written(&a, n, input, rows)))) {
                     return false;
                 }
             }
@@ -204,7 +220,7 @@ impl Bench<'_, '_> {
             (self.plan.say)(format!("  {name}: faster in a session's pieces but slower in pieces of {}, not proposed: {}", COUNTS[3], said.join(", ")));
         }
         if others.get() > 0 {
-            (self.plan.say)(format!("  {name}: the bits also checked on the file's other packings, {} shapes and packings, each at pieces of {ODD:?}", others.get()));
+            (self.plan.say)(format!("  {name}: the bits also checked on the file's other packings, {} shapes and packings, each at pieces of {ODD:?} and {}", others.get(), COUNTS[3]));
         }
         let names: Vec<String> = shapes.iter().enumerate().map(|(c, s)| if c == 0 { String::new() } else { s.to_string() }).collect();
         let entry = |c: usize| format!("{name}={}", shapes[c]);

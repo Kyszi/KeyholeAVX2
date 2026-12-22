@@ -84,11 +84,11 @@ function idle(app) {
 let idleFor = ""; // what the card of an engine not running was drawn from: it has a button, which keeps its focus while that holds
 export function drawSide() {
     const st = page.state, s = st.status, c = s.counts ?? {}, app = st.app, load = app?.load ?? s.load;
-    // With no engine running the Start page has the room: the bar folds away, and a stop says so in the top bar. On the
-    // Engine screen it folds away too: the screen shows all it says, larger.
-    // With no engine running the bar stays beside the chat, for its Files and the Engine tab's word on starting one; over the
-    // app's other screens (the Start page among them) it folds away, as over the Engine screen always.
-    const off = !!app && ["idle", "ended"].includes(app.phase), screen = !!app && (redraw.shown?.() === "engine" || (off && !!redraw.shown?.()));
+    // The bar is the chat's, with an engine or without one: there it has the conversation's files and the engine's figures.
+    // The app's screens (the engine, the models, the settings) take its room: the Engine screen says all it says, larger,
+    // the top bar keeps the state and the speed, and every screen's column then stands in one place, of one width (the running
+    // engine's is wider in a wide window).
+    const off = !!app && ["idle", "ended"].includes(app.phase), screen = !!app && !!redraw.shown?.();
     document.body.classList.toggle("no-side", screen);
     drawSwitch();
     if (off) {
@@ -102,7 +102,7 @@ export function drawSide() {
         return;
     }
     idleFor = "";
-    if (screen || which !== "engine") return;
+    if ((screen && !document.body.classList.contains("show-side")) || which !== "engine") return; // over a screen it is drawn only while a narrow window shows it there
     const { what, shape } = engineState(st), words = running(st), loading = app && ["waiting", "starting", "loading"].includes(app.phase), mode = app?.ran?.mode;
     const since = loading ? Math.round((Date.now() - app.since) / 1000) : 0;
     // The file's type: for a start the app made, from the catalog's name of the file (the mode's word alone named every
@@ -171,4 +171,4 @@ export function drawSide() {
             pcLine && el("p", { class: "pc-line", title: parts.map(p => `${p.name}: ${p.text}`).join("\n") }, pcLine))),
         s.note && el("p", { class: "notice bad" }, el("b", {}, "The log says: "), el("span", { class: "said-words" }, s.note))));
 }
-redraw.side = drawSide; // the screens' router folds the bar away at once when the Engine screen is shown
+redraw.side = drawSide; // the screens' router folds the bar away at once when a screen is shown

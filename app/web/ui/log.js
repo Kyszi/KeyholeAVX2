@@ -67,7 +67,8 @@ export function follow() { [pinned, unseen] = [true, false]; toEnd(); drawJump()
 
 /** The empty page: the mark (its light alive while the model loads), what this is, and things to ask of this folder. */
 function drawBlank() {
-    const state = page.state, s = state.status, none = !state.chat.items.length, kind = none ? [s.ready, s.ended, s.note, state.folder, state.wide, !!state.app].join("|") : "";
+    const state = page.state, s = state.status, none = !state.chat.items.length, idle = state.app && ["idle", "ended"].includes(state.app.phase);
+    const kind = none ? [s.ready, s.ended, s.note, state.folder, state.wide, idle].join("|") : ""; // idle: a start that loads now is no longer "not running"
     items.hidden = none;
     blank.hidden = !none;
     if (blank.dataset.kind === kind) return; // as it is: a control in it that has the focus keeps it
@@ -76,7 +77,6 @@ function drawBlank() {
     const light = mark(52);
     if (!s.ready && !s.ended) light.classList.add("alive");
     const ask = words => el("button", { type: "button", class: "starter", onclick: () => redraw.write(words) }, words);
-    const idle = state.app && ["idle", "ended"].includes(state.app.phase);
     fill(blank, el("div", { class: "empty" }, light,
         el("h1", {}, s.ready ? "What shall we work on?" : idle ? "The engine is not running" : s.ended ? "The engine has stopped" : "The model is being loaded"),
         s.ready ? [el("ul", { class: "facts" }, el("li", {}, `The model runs on this PC and works in ${base(state.folder)}.`),

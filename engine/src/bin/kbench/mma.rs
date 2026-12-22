@@ -383,7 +383,7 @@ pub fn short(rows: usize, cols: usize, rounds: usize) {
     }
 }
 
-fn f16_to_f32(h: u16) -> f32 {
+pub(crate) fn f16_to_f32(h: u16) -> f32 {
     let (sign, exp, man) = ((h >> 15) as u32, ((h >> 10) & 0x1f) as u32, (h & 0x3ff) as u32);
     let v = match exp {
         0 => man as f32 * (2f32).powi(-24),

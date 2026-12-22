@@ -344,6 +344,7 @@ try {
     await page.run(clickText(".place", "Chat"));
     await page.until(`document.querySelector(".top-state .state").textContent === "Loading the model" && /^loading, \\d+ s$/.test(document.querySelector(".side .panel-state").textContent)`, "the bars of a load");
     assert.deepStrictEqual(await page.run(`[document.body.classList.contains("no-side"), document.querySelector(".running-chip").textContent]`), [false, "Qwen3.8-Flash-Next-IQ4_NL·Never waiting·low·32k"]);
+    assert.strictEqual(await page.run(`document.querySelector(".empty h1").textContent`), "The model is being loaded"); // and the empty conversation no longer that nothing runs
     await shot("5a-chat-loading-dark");
     await page.until(`document.querySelector(".screen").hidden && document.querySelector(".top-state .state").textContent === "Ready"`, "the chat, ready");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".place[aria-current=page]").textContent, document.querySelector(".folder-chip").textContent]`), ["Chat", path.basename(fs.realpathSync(box.work))]);
@@ -378,6 +379,10 @@ try {
     // Its hardware (the loads twice a second, by the scripted engine's `watch`, with the memory) and this PC's parts, as
     // in the side bar.
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".screen .card h2")].map(h => h.textContent).filter(t => /^(Memory|Hardware|This PC)$/.test(t))`), ["Hardware", "This PC"]);
+    // A card's name and the note at its other end stand on one line: an empty box put in each lies on its text's line.
+    assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".screen .card-head")].filter(h => h.children[1]).map(h => { const [a, b] = [...h.children].map(part => { const i = document.createElement("i"); i.style.display = "inline-block"; part.append(i); const y = i.getBoundingClientRect().bottom; i.remove(); return y; }); return Math.abs(a - b) < 0.6 ? "" : h.textContent + " " + (a - b); }).join("")`), "");
+    // The engine's figures are in one face and of four sizes, whichever card they are in.
+    assert.deepStrictEqual(await page.run(`(figures => [new Set(figures.map(s => s.fontFamily)).size, [...new Set(figures.map(s => s.fontSize))].filter(size => !["26px", "15px", "12px", "11px"].includes(size))])([...document.querySelectorAll(".screen .num")].filter(e => e.getClientRects().length && e.textContent).map(e => getComputedStyle(e)))`), [1, []]);
     const ENGINE = [".screen h1", ".lede", ".kpi span", ".kpi b", ".kpi small", ".screen h2", ".fact dt", ".fact dd", ".screen .mem-head", ".screen .mem-under", ".screen .parts dd", ".log-tail", ".card-note", ".btn"];
     assert.deepStrictEqual(await page.run(contrast(ENGINE)), []);
     await shot("6-engine-dark");
@@ -385,6 +390,33 @@ try {
     assert.deepStrictEqual(await page.run(contrast(ENGINE)), []);
     await shot("6b-engine-light");
     await look("dark");
+    // Nothing on it is wider than its card, down to the narrowest window with two stacks. (The scripted engine's session
+    // has no table yet: one of its form, a long session's, stands in for it.)
+    await page.resize(985, 860);
+    assert.deepStrictEqual(await page.run(`(() => {
+        const stack = [...document.querySelectorAll(".screen .stack")].at(-1), card = document.createElement("section");
+        card.className = "card";
+        card.innerHTML = '<table class="table"><thead><tr>' + ["Context", "Requests", "Tokens", "tok/s", "From VRAM", "Stood in"].map(t => "<th>" + t + "</th>").join("") + '</tr></thead><tbody><tr>' + ["240k to 256k", "105", "104,967", "118.4", "55.9%", "4.6%"].map(t => "<td>" + t + "</td>").join("") + "</tr></tbody></table>";
+        stack.append(card);
+        const wide = [...document.querySelectorAll(".screen .card")].filter(c => c.scrollWidth > c.clientWidth).map(c => c.textContent.slice(0, 40));
+        card.remove();
+        return wide;
+    })()`), []);
+    // Its cards in two stacks, and in a wide window in three, each row of the last two beginning on one line.
+    const TOPS = `["speed", "hardware", "pc", "running", "session"].map(part => document.querySelector("[data-part=" + part + "]")?.getBoundingClientRect()).map(r => r && [Math.round(r.left), Math.round(r.top)])`;
+    const two = await page.run(TOPS);
+    await page.resize(1920, 1040);
+    const three = await page.run(TOPS);
+    await page.resize(1240, 900);
+    const lefts = tops => new Set(tops.filter(Boolean).map(t => t[0])).size;
+    assert.deepStrictEqual([lefts(two), lefts(three), new Set([three[0], three[1], three[3]].map(t => t[1])).size], [2, 3, 1], JSON.stringify([two, three]));
+    // In a narrow window the right bar can be brought over this screen, and its figures go on: the loads come twice a second.
+    await page.resize(900, 860);
+    await page.run(`document.querySelector(".side-toggle").click()`);
+    const LOADS = `[...document.querySelectorAll(".side .tile-head > b.num")].map(b => b.textContent).join(" ")`, loads = await page.run(LOADS);
+    await page.until(`${LOADS} !== ${JSON.stringify(loads)}`, "the figures of the bar over the screen to go on");
+    await page.run(`document.querySelector(".side-toggle").click()`);
+    await page.resize(1240, 900);
     // Use it from other programs: open until folded; the engine's address, its model and context, and a program's settings,
     // which the engine's figures, drawn again meanwhile, leave open and as chosen. Aider's file is JSON.
     const CONNECT = `document.querySelector('[data-name="connect"]')`, told = () => page.run(`(() => { const c = ${CONNECT};
@@ -477,6 +509,12 @@ try {
     await page.run(clickText(".place", "Engine"));
     await page.click("Restart with other choices");
     await page.until(`${field("start")}?.textContent === "Restart with these"`, "the restart's choices");
+    // Auto is a choice, not the lack of one: picked after a start at 32,768, it stays through the drawings that follow.
+    await pick("context", 0);
+    await page.run(`${field("effort-medium")}.click()`);
+    assert.match(await page.run(`document.querySelector("[data-name=context]").selectedOptions[0].textContent`), /^Auto: \d+k tokens$/);
+    await pick("context", 32768);
+    await page.run(`${field("effort-low")}.click()`);
     // The top bar while the engine runs, at widths where the places' words and the running chip both want the room
     // (1,001 to 1,286 pixels drew the chip over Settings): no part over another, and the chip's file name cut with an
     // ellipsis where it must be.
@@ -544,6 +582,7 @@ try {
     assert.deepStrictEqual(await page.run(`[document.querySelector("[data-name='family-qwen4-35b']").getAttribute("aria-pressed"), ${SHOWN}, document.querySelector(".file-panel h2").textContent, [...document.querySelectorAll(".file-panel .file-tools .btn")].map(b => b.textContent),
         [...document.querySelectorAll(".model-pick .pick-kind")].map(k => k.textContent), document.querySelector(".models-pc").textContent.startsWith("This PC: ")]`),
         ["true", [11, ["UD-IQ4_XS"], []], "Qwen4-35B-A3B-UD-IQ4_XS", ["Check", "Delete"], ["Fastest here", "Nearest the 8-bit file", "Smallest that fits"], true]);
+    assert.ok(await page.run(`document.querySelector(".mfiles").getBoundingClientRect().top < innerHeight / 2`), "the table begins in the window's upper half, everything over it in view");
     // In the panel: what an extra gives; for a file made on this PC from another, how it is made, and in its row what it
     // is made from while that is not here; for a file here that shares a part with another file here, which part, with
     // which, and what a delete frees (Delete's title too), and the folder's total counts that part once (155 GB, not

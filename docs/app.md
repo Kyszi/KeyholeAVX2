@@ -60,11 +60,13 @@ memory on the Start page, 188 MB while a long reply streams, and no GPU memory; 
   bar; each choice is kept, and a fold holds over the chat and every screen alike. A folded bar's signs bring it back over
   the chat or the screen; a click outside it, or Esc, folds it again.
 - **The left bar**: Keyhole's mark and name with this copy's version beside it; then **New chat**, a search through
-  the conversations' titles, and the conversations by day (a second click on the cross deletes one).
-- **The right bar**: the engine's panel and the conversation's files ("The side panel" below).
+  the conversations' titles, and the conversations by day, each with its hour, its weekday or its date, and its whole
+  title in the hover text. Its cross, under the pointer or reached with Tab, deletes it at a second click.
+- **The right bar**: the engine's panel and the conversation's files, beside the chat ("The side panel" below); the
+  app's screens take its room.
 - **The middle**: the conversation, or one of the app's screens over it (Esc goes back to the chat). Over the message
-  box a status line says what the turn does now, how long it has run and the tokens it wrote, and afterwards the last
-  turn in a few words.
+  box a status line says what the turn does now, how long it has run and the tokens it wrote; afterwards it is empty,
+  unless the turn was stopped or ended by an error, which it says.
 
 **The message box.** Enter sends, Shift+Enter starts a new line, Esc stops a reply. A picture can be pasted, dropped on
 the window or picked with the button, up to 8 a message, while the model sees pictures; each is scaled to at most 1,568
@@ -76,8 +78,8 @@ the setting **Asks before commands** says.
 and code blocks under a bar with the language's name and **Copy**. Code is coloured by its language. In code, here and
 in the preview pane, a character that cannot be seen or that turns the direction of writing is shown as its number, as
 in a question (`U+2067`), and turns nothing around it; **Copy** takes the code as it is, those characters included. Under each message
-you send, its time; under the last item of a turn, its time, how long the turn took and how fast its replies were
-written (`05:31 · 48.2 s · 180 tok/s`); the whole date and the tokens are in the hover text. The sign at the end of a
+you send, its time; under the last item of a turn, its time, how long the turn took, how many tokens its replies wrote
+and how fast (`05:31 · 48.2 s · 7,340 tokens · 180 tok/s`); the whole date is in the hover text. The sign at the end of a
 turn's line copies what the model wrote in that turn (its replies' Markdown, not its thinking or its calls); the sign
 beside a message's time copies the message.
 
@@ -203,7 +205,8 @@ With an engine running: its state, **Restart with other choices** (the Start pag
 and **Stop**; four figures (the session's writing and reading speeds, tokens a pass and drafts kept, the share of picks
 from VRAM with the share stood in for); the speed of each request, a graph for writing over one for reading the
 prompt, and the speeds' table ("The side panel" says what they hold); the engine's facts; its hardware and this PC's
-parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens); **Use it
+parts; the session by context length (requests, tokens, tok/s, from VRAM, stood in, in bands of 16,384 tokens), these cards
+in two columns, or in three where the window has some 1,740 pixels; **Use it
 from other programs**, open until folded (on the Start page too, for the engine it will start): the addresses other programs reach the engine on (OpenAI's API and Anthropic's), the
 model's id and context, and for VS Code, Cline, Continue, Aider, OpenCode and Claude Code what to set, each ready to copy
 ([other-tools.md](other-tools.md)); for OpenCode, **Set up OpenCode** writes the provider into OpenCode's own settings,
@@ -308,7 +311,7 @@ Every file the app knows, a tab a model. Over the tabs, a download under way, wh
 came of it, its speed, the time left and the folder it comes into, **Pause** and **Cancel**, and how many wait after it
 (a check by its SHA-256 has **Stop**); its model's tab and the top bar's **Models** carry how far it is. Then a line on
 this PC as the fit is reckoned for it (its card, what other programs hold of its VRAM, its RAM and what of it the
-experts may take, the context), and up to three files picked for it of those that fit: the fastest, the nearest the
+experts may take, and the context: the last start's, or a file's longest where it takes less), and up to three files picked for it of those that fit: the fastest, the nearest the
 8-bit file, and the smallest. Where none of Qwen4-35B-A3B's 4- and 5-bit files fits, the picks are the files that read
 the least from the drive: the least, then each nearer the 8-bit file than the one before. A pick shows its file.
 
@@ -334,7 +337,7 @@ the model would go without one, a line that says what that costs, with **Downloa
 - On this PC: **Check** (each shard read and compared with its SHA-256; one that differs is named, not deleted),
   and **Delete** (a second click confirms; not while the engine runs).
 
-The folder the files go to is under the title, with **Change folder…** (the setting **Model files**). A download takes
+The folder the files go to is beside the title, with **Change folder…** (the setting **Model files**). A download takes
 each missing shard from the file's repository at the revision Keyhole pins (`app/models/catalog.mjs`) into `NAME.part`;
 **Pause** keeps what came and **Resume** goes on from there; **Cancel** deletes what came of the file. A shard is checked
 by its SHA-256 before it takes its name: one that differs is deleted and never used. A shard whose bytes another file

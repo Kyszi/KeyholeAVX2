@@ -11,6 +11,9 @@
 //! in subgroups of 64 threads each holding 4 components of a 16 x 16 matrix of 32-bit numbers (`AMD`),
 //! and those whose int8 products are of 16 x 16 x 32 in subgroups of 32 holding 8, as NVIDIA's list
 //! them (`WIDE`). The arithmetic is the same on both, so each output has the same bits (`product`).
+//!
+//! On RDNA3's cards the shader computes most of a long piece's products faster than the units, in f32
+//! (`floats`): `long_in` gives a load each product's kernel, on them or off them.
 
 use ash::vk;
 use std::collections::HashMap;
@@ -1075,7 +1078,9 @@ pub fn as_written(gpu: &crate::gpu::Gpu) -> bool {
         let places = (0..64usize).all(|t| (0..4usize).all(|j| got[768 + 4 * t + j] == (16 * (4 * j + t / 16) + t % 16) as f32));
         if places {
             way.placed = true;
-            eprintln!("the matrix units: a run's products in the kernels placed for AMD's threads (KEYHOLE_MMA_PLACED=0: the engine's own)");
+            way.floats = floats::wanted(gpu.vendor, gpu.device_id);
+            let floats = if way.floats { "; those the shader computes faster in f32, and K-quant experts, off them (KEYHOLE_MMA_FLOATS=0: on them)" } else { "" };
+            eprintln!("the matrix units: a run's products in the kernels placed for AMD's threads (KEYHOLE_MMA_PLACED=0: the engine's own){floats}");
         } else {
             eprintln!("the matrix units' threads hold other components than AMD's placed kernels are written for: the engine's own kernels take a run's products");
         }
@@ -1167,6 +1172,9 @@ pub struct Way {
     /// Whether a run's products take the kernels written for the places of the components AMD's threads hold
     /// (`placed`), each product in its own shape (`placed::shape_for`), where `dense` names none.
     pub placed: bool,
+    /// Whether the products of a long piece that the shader computes faster than these units take its kernels in f32
+    /// (`floats`), and its K-quant experts by expert kquant_many's: where `placed`, on RDNA3's cards.
+    pub floats: bool,
 }
 
 static WAY: OnceLock<Way> = OnceLock::new();
@@ -1174,7 +1182,7 @@ static WAY: OnceLock<Way> = OnceLock::new();
 /// This process's `Way`: that of the device's units once `as_written` found them; AMD's units in the
 /// engine's SHAPE and MANY where it did not (or before).
 pub fn way() -> Way {
-    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY, placed: false })
+    *WAY.get_or_init(|| Way { units: AMD, dense: SHAPE, many: MANY, placed: false, floats: false })
 }
 
 /// The `Way` of units `units`: their shapes (subgroups of 64 threads AMD's, of 32 `WIDE`'s), or KEYHOLE_MMA_SHAPE's
@@ -1192,7 +1200,7 @@ pub fn choose(units: Units) -> Way {
         }
         Err(_) => default,
     };
-    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many), placed: false }
+    Way { units, dense: asked("KEYHOLE_MMA_SHAPE", dense), many: asked("KEYHOLE_MMA_MANY", many), placed: false, floats: false }
 }
 
 /// Whether a long piece's experts by expert take the units also where the experts' row kernel would read them
@@ -1215,12 +1223,12 @@ pub struct Shape {
     pub tp: u32,
 }
 
-/// Runs of this many positions or more take the matrix units' kernels: 512, a prompt's long
-/// pieces; steps, short runs and shorter pieces keep the kernels they had. KEYHOLE_MMA_FROM=N: N
-/// (at least 9, past a short run), to check their arithmetic on a short prompt.
+/// Runs of this many positions or more take a long piece's kernels (`long_in`): 512; steps, short
+/// runs and shorter pieces keep the kernels they had. KEYHOLE_MMA_FROM=N: N (at least 16, a column
+/// of `floats`' kernels, which read no fewer positions), to check their arithmetic on a short prompt.
 pub fn from() -> usize {
     static FROM: OnceLock<usize> = OnceLock::new();
-    *FROM.get_or_init(|| std::env::var("KEYHOLE_MMA_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(9))
+    *FROM.get_or_init(|| std::env::var("KEYHOLE_MMA_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(16))
 }
 
 /// Pieces of this many positions or more take the units' kernels of the experts by expert: `from` on AMD's units; on
@@ -1284,6 +1292,26 @@ fn marker_mixer(codes: Codes, rows: usize, cols: usize, sh: Shape) -> String {
 pub fn mixer_in(asked: &placed::Asked, codes: Codes, rows: usize, cols: usize) -> Option<(String, Shape)> {
     let sh = placed::shape_in(asked, codes, rows as u32, (cols / 32) as u32);
     (way().placed && placed::mixes(sh, rows as u32)).then(|| (marker_mixer(codes, rows, cols, sh), sh))
+}
+
+/// A long piece's kernel of a product over `rows` rows of `cols` in `codes`, its rows from element `at` on of a position's
+/// `row`, as a load with the placed kernels' shapes `asked` takes it: the shader's in f32 where the card takes this product
+/// so (`Way::floats`, floats::rule), else the units' (`run_in`).
+pub fn long_in(asked: &placed::Asked, codes: Codes, rows: usize, cols: usize, row: usize, at: usize) -> floats::Kernel {
+    way().floats.then(|| floats::product(codes, rows, cols, row, at)).flatten().unwrap_or_else(|| {
+        let (marker, shape) = run_in(asked, codes, rows, cols, row, at);
+        ((marker, vec![]), [shape.pt, 256, rows.div_ceil(shape.rt as usize).div_ceil(256) as u32])
+    })
+}
+
+/// A long piece's kernel of a mixer's up product over 4 `d` rows of `low` in `codes` with the mixer's output in one, taken
+/// as `long_in` takes the product: in f32 (floats::mixer), else on the units, a K-quant's (`mixer_in`; a Q8_0 product there
+/// keeps its own kernel with `combine` behind it).
+pub fn long_mixer_in(asked: &placed::Asked, codes: Codes, d: usize, low: usize) -> Option<floats::Kernel> {
+    way().floats.then(|| floats::mixer(codes, d, low)).flatten().or_else(|| {
+        let (marker, shape) = mixer_in(asked, codes, 4 * d, low).filter(|_| codes.kq().is_some())?;
+        Some(((marker, vec![]), [shape.pt, 256, (4 * d).div_ceil(shape.rt as usize).div_ceil(256) as u32]))
+    })
 }
 
 /// Which bindings of a marker's kernel that names no other kernel's are uniform buffers (`Gpu::spirv_kernel`): the run's
@@ -1460,6 +1488,11 @@ impl Codes {
             Kq::Iq4xs => Codes::Iq4xs,
             _ => panic!("{} is a packing of the routed experts alone: no product of a fixed weight, so none on the matrix units", kind.name()),
         }
+    }
+
+    /// The K-quant packing these codes are (`of`), or IQ4_XS; None of Q8_0's and IQ4_NL's.
+    pub fn kq(self) -> Option<crate::kquants::Kq> {
+        crate::kquants::Kq::DENSE.into_iter().find(|&kind| Codes::of(kind) == self)
     }
 }
 
@@ -3383,6 +3416,7 @@ pub fn rate_int8(rounds: u32, chains: u32, inner: u32) -> Vec<u32> {
 }
 
 pub mod check;
+pub mod floats;
 pub mod placed;
 
 #[cfg(test)]

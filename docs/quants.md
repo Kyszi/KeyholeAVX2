@@ -150,9 +150,9 @@ starts with; these are smaller, and further from the 8-bit file. The measurement
 (AVX-512, AVX2 and one weight at a time give the same bits) and on the GPU, where the IQ packings' lookup tables are
 constants of the kernel's text; each weight is ggml's f32 value, held to ggml's own C decoders to the bit on real rows
 of all eleven files. In VRAM a matrix takes the bytes it takes in the file, but for Q3_K and IQ3_S (112 bytes a block
-for 110), and each layer's experts sit in slots of their own size. A long piece's experts are computed by expert in
-the shape a tune finds for UD-IQ4_XS on AMD's cards, since the card's matrix units have codes for the 4- to 6-bit
-packings alone; on another maker's card they take the kernels as built, or a tune's.
+for 110), and each layer's experts sit in slots of their own size. A piece's experts are computed by expert in the
+shape every K-quant file's take on AMD's cards; a card's matrix units have codes for the 4- to 6-bit packings alone. On
+another maker's card they take the kernels as built, or a tune's.
 
 **Exact to each file.** A step and a batch give the same bits on every one of them, and each is the lab's reference
 of its own weights, as the six files above: every pick the lab's, a KL of about 1e-9. The fixed weights these files

@@ -207,8 +207,8 @@ positions; `results/qwen-read.md`, "What holds today"):
 | positions | how the experts are computed | bits |
 |---|---|---|
 | up to 8 | as a step (`step_inner`) | a step's |
-| 9 to 63 | VRAM's position by position | a step's |
-| 64 to 511 | VRAM's by expert, each expert's rows read once for its positions: all the experts' work on unsloth's files, gate and up on Qwen4-35B-A3B's IQ4_NL and Q8_0 files; Flash-Next by position (`batch.rs`, `by_expert`; `KEYHOLE_BY_EXPERT_FROM`) | a step's |
+| 9 to 31, or to 63 | VRAM's position by position | a step's |
+| from there to 511 | VRAM's by expert, each expert's rows read once for its positions: all the experts' work on the K-quant files, on AMD's cards from 32 positions (24 in one of a pair's two pieces) and elsewhere from 64; gate and up from 64 on Qwen4-35B-A3B's IQ4_NL and Q8_0 files; Flash-Next by position (`batch.rs`, `by_expert`; `KEYHOLE_BY_EXPERT_FROM`) | a step's |
 | 512 or more | a long piece, below | its own |
 
 **A long piece** (`LONG`, `--long`) computes VRAM's experts by expert, and RAM's most picked too, through a scratch
@@ -220,18 +220,20 @@ three quarters of the experts or more (Qwen4-35B-A3B), the GPU takes the store's
 scratch out from it, the CPU packing nothing (`qwen4/direct.rs`, `SPLIT`, `KSPLIT`, Q6_K's blocks two at a time;
 `KEYHOLE_SCRATCH_RAM=0`, `KEYHOLE_SCRATCH_Q6K=0`); the driver takes that RAM, some 5 s on a thread of its own, when a
 long piece first meets VRAM holding less than half of the experts (`KEYHOLE_SCRATCH_SHARE=N`: less than 1/N; a third
-until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert (but UD-IQ4_XS's,
-which take a thread a row: on AMD's cards a row's 32 sums in eight subgroups, each pair's input read once for a
-subgroup, `engine/src/kquant_many.rs`, `KEYHOLE_KQ_MANY=0`, and elsewhere `engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`)
-run on the card's matrix units, in
-kernels the engine writes as SPIR-V since wgpu's shader language has no cooperative matrices (`engine/src/mma.rs`;
-`KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`; on AMD's units a run's products in `engine/src/mma/placed.rs`'s kernels,
-`KEYHOLE_MMA_PLACED=0`, a mixer's up product in a K-quant there with the mixer's output in the same kernel,
-`KEYHOLE_UP_FUSED=0`): a position's blocks are summed exactly in int32, then in one fixed order in f32,
-so its bits do not depend on the piece it is in, nor on the units: NVIDIA's, whose int8 products are of 16 x 16 x 32,
-have kernels of the same arithmetic, taken once the load's own check has found one product of every kind the CPU's to the
-bit (`engine/src/mma/check.rs`), and with them UD-IQ4_XS's experts by expert, in pieces of 1,024 positions or more
-(`KEYHOLE_MMA_MANY_FROM`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
+until 2026-12-13). On Qwen4-35B-A3B the dense products (but the output matrix) and the experts by expert run on the
+card's matrix units where those are the faster, in kernels the engine writes as SPIR-V since wgpu's shader language has no
+cooperative matrices (`engine/src/mma.rs`; `KEYHOLE_MMA=0`, `KEYHOLE_MMA_FROM`; on AMD's units a run's products in
+`engine/src/mma/placed.rs`'s kernels, `KEYHOLE_MMA_PLACED=0`): a position's blocks are summed exactly in int32, then in one
+fixed order in f32, so its bits do not depend on the piece it is in, nor on the units: NVIDIA's, whose int8 products are of
+16 x 16 x 32, have kernels of the same arithmetic, taken once the load's own check has found one product of every kind the
+CPU's to the bit (`engine/src/mma/check.rs`), and with them UD-IQ4_XS's experts by expert, in pieces of 1,024 positions or
+more (`KEYHOLE_MMA_MANY_FROM`). On RDNA3's cards the shader is faster in f32 for every product but Q8_0's of 4,096 weights a
+row and more, and for the K-quants' experts by expert (`engine/src/mma/floats.rs`, `KEYHOLE_MMA_FLOATS=0`: on the units):
+a thread a row, a row's 32 sums in eight subgroups (or four), each position's input read once for a subgroup
+(`engine/src/kquant_many.rs`; `KEYHOLE_KQ_MANY=0`: the experts' kernels before it). On AMD's other cards that form takes the
+K-quants' experts by expert where the units do not; elsewhere UD-IQ4_XS's take a thread a row with the sums in one
+(`engine/src/kquant_rows.rs`, `KEYHOLE_KQ_ROWS=0`). A mixer's up product has the mixer's output in the same kernel
+(`KEYHOLE_UP_FUSED=0`). Flash-Next is started with `KEYHOLE_MMA=0`. Its delta rule goes by
 chunks of 32 positions (`qwen4_kernels/delta_chunk.rs`; `KEYHOLE_DELTA_CHUNK=0`, `KEYHOLE_DELTA_CHUNK_FROM`): one kernel
 computes for every value head and chunk at once the part of a chunk that does not depend on the state before it, a
 second walks the chunks in order with a block of 16 of a head's 128 columns of the state a workgroup, and a third takes
@@ -446,12 +448,12 @@ both models, and `qwen.rs` is their chat format. One line a source file of `engi
 | `engine/src/tune.rs` and `tune/` | which shapes a load's kernels take, a value of the loaded model (`Set`, five parts: a step's, a read's, the VRAM experts', the placed kernels' and the experts by expert's): this card's tune, its family's built-in set by PCI device, its maker's, or as built, and the line a load and `inspect` say where a tune could matter (one rule, `layered`); `file.rs` (the tune file, its lock and the crash marker), `sources.rs` (the hash of an entry's kernels' sources), `verdict.rs` (a session with two sets on the GPU's clock, every third piece read by each from one position, judged by the runs' own spread, and long rounds where the placed kernels' shapes are judged; and the bits under both) |
 | `engine/src/search.rs` and `search/` | the search for a card's fastest kernel shapes against the defaults: `writes.rs` (a written pass's kernels), `reads.rs` (a read's), `wide.rs` (the VRAM experts'), `placed.rs` (the placed kernels', by kind of product), `many.rs` (kquant_many's of gate and up and of down), `bench.rs` (timing in alternation, inputs, the bits), `model.rs` (the file's tensors and experts); `engine tune` and `kbench writes`, `reads` and `kqwide` call it |
 | `engine/src/calls.rs` | kernels recorded past wgpu, whose checks of an indirect dispatch cost a chain's draft steps a kernel and two barriers each |
-| `engine/src/mma.rs` and `mma/` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it, for AMD's units (int8 products of 16 x 16 x 16) and NVIDIA's (16 x 16 x 32), with the same arithmetic; `mma/placed.rs`: a run's products on AMD's units in kernels written for the components each thread holds, each product in a shape of its own (a rule, or a tune's for its packing, row length and class of rows), the default where the load's probe finds the threads' components as written (`KEYHOLE_MMA_PLACED=0`: the kernels of `mma.rs`), and a mixer's up product with its output in one (`placed::mixer`); `mma/check.rs`: the units' own check at the load, one product of every kind against the CPU's arithmetic, without which units other than AMD's stay off; `mma/tests.rs`: AMD's kernels word for word |
+| `engine/src/mma.rs` and `mma/` | a long piece's products on the card's matrix units: a small emitter of SPIR-V and the kernels written with it, for AMD's units (int8 products of 16 x 16 x 16) and NVIDIA's (16 x 16 x 32), with the same arithmetic; `mma/placed.rs`: a run's products on AMD's units in kernels written for the components each thread holds, each product in a shape of its own (a rule, or a tune's for its packing, row length and class of rows), the default where the load's probe finds the threads' components as written (`KEYHOLE_MMA_PLACED=0`: the kernels of `mma.rs`), and a mixer's up product with its output in one (`placed::mixer`); `mma/floats.rs`: the products that the shader computes faster in f32 on RDNA3's cards, and their kernels (`KEYHOLE_MMA_FLOATS=0`: on the units); `mma/check.rs`: the units' own check at the load, one product of every kind against the CPU's arithmetic, without which units other than AMD's stay off; `mma/tests.rs`: AMD's kernels word for word |
 | `engine/src/kernels.rs` | the experts' kernels in VRAM and a Q8_0 product over packed weights, and their layout |
-| `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes: the card's maker's (`of_card`), its tune's, or KEYHOLE_READ_SHAPES'; and a piece's up product of a mixer with the mixer's output in one kernel (`mixer_up`) |
+| `engine/src/kquant_reads.rs` | a read's products and experts by expert with several rows from each fetch of the input, in shapes: the card's maker's (`of_card`; for AMD's K-quant products of 512 to 4,096 weights a row the experts' form, kquant_many's), its tune's, or KEYHOLE_READ_SHAPES'; and a piece's up product of a mixer with the mixer's output in one kernel (`mixer_up`) |
 | `engine/src/kquant_wide.rs` | the K-quants' VRAM experts with each input read once for several rows, in shapes; the shapes of a load by packing (`Asked`: the card's maker's, its tune's, or `KEYHOLE_KQ_SHAPE`'s) |
 | `engine/src/kquants.rs`, `kquant_kernels.rs`, `kquant_rows.rs` | the K-quants, IQ4_XS and, of the experts, Q2_0 and the IQ packings from IQ1_S to IQ3_S on the CPU (AVX-512 or AVX2), on the GPU with their VRAM layout, and a long piece's by expert a thread a row |
-| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: on AMD's cards in AMD's shape UD-IQ4_XS's and those of a file with a packing the matrix units have no codes for, or a tune's (`KEYHOLE_KQ_MANY`) |
+| `engine/src/kquant_many.rs` | a piece's K-quant experts by expert a thread a row, a row's sums in parts of a subgroup each and a pair's input read once for a subgroup, with kquant_rows' bits: on AMD's cards every K-quant file's, in AMD's shape or a tune's (`KEYHOLE_KQ_MANY`), with a copy of the work for an expert that few positions picked; a dense matrix for a piece's positions in the same form (`dense`, `dense_q8`), and a mixer's up product with the mixer's output in one (`mixer`) |
 | `engine/src/kquant_grids.rs` | the lookup tables of ggml's IQ packings, generated from llama.cpp's ggml-common.h by `lab/make_grids.py`, with a test that pins a hash of each |
 | `engine/src/mxfp4.rs` | IQ4_NL and Q8_0 experts and their products on the CPU (AVX-512 or AVX2); the small RAM's 3-bit form |
 | `engine/src/simd.rs` | which vector instructions the CPU's kernels use; `KEYHOLE_SIMD` lowers the choice |

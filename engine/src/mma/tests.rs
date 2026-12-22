@@ -65,7 +65,7 @@ fn groups() -> Vec<(String, u64)> {
         }
     }
     // AMD's units in the engine's own shapes, whatever this process's device took (`way`).
-    let amd = Way { units: AMD, dense: SHAPE, many: MANY, placed: false };
+    let amd = Way { units: AMD, dense: SHAPE, many: MANY, placed: false, floats: false };
     group("markers".into(), markers.iter().map(|m| from_marker_on(m, amd).expect("a marker").0).collect());
     out
 }
@@ -192,7 +192,7 @@ fn placed_kernels_are_written() {
                     kernels += 1;
                 }
             }
-            let placed_way = Way { units: AMD, dense: SHAPE, many: MANY, placed: true };
+            let placed_way = Way { units: AMD, dense: SHAPE, many: MANY, placed: true, floats: false };
             let (words, _) = from_marker_on(&marker(codes, rows as usize, cols as usize, rows as usize, 0), placed_way).expect("a marker");
             assert_eq!(words, placed::product(rows, blocks, own, codes, rows, 0, false), "the marker's kernel is the placed kernel in its own shape");
             // A marker that names a tune's shape after its own words: the kernel in that shape.

@@ -3,7 +3,7 @@
 // fits this PC at its full speed, and the files the page tags "fastest" and "nearest the 8-bit file". Each is a reckoning from the records' figures that the
 // catalog carries (a file's experts, the bytes of a slot, the experts a 16 GB card held at the load); a setting set by
 // hand is used as it is. docs/app.md, "Defaults from this PC", says the same in words.
-import { FILES } from "./models/catalog.mjs";
+import { FILES, longest } from "./models/catalog.mjs";
 import { ramHolds, ramTakes } from "./web/figures.js";
 
 const GB = 1e9, GIB = 2 ** 30;
@@ -110,8 +110,13 @@ export function fit(file, pc, ctx = 0, seen = null) {
 /** This PC's last load of `file` at a context of `ctx`, of any of its modes, the latest: app.mjs keeps them by mode and
  *  context (loads.json); null where there is none. */
 const seenOf = (file, ctx, loads) => (file?.modes ?? []).map(m => loads?.[`${m.word} ${ctx}`]).filter(l => Number.isFinite(l?.vram)).sort((a, b) => (b.when ?? 0) - (a.when ?? 0))[0] ?? null;
-/** `fit` with this PC's own last load of the file at that context where it has one (`loads`, app.mjs's), else reckoned. */
-export const fitHere = (file, pc, ctx = 0, loads = null) => { const at = ctx || fit(file, pc).context; return fit(file, pc, ctx, at ? seenOf(file, at, loads) : null); };
+/** `fit` with this PC's own last load of the file at that context where it has one (`loads`, app.mjs's), else reckoned.
+ *  Where `ctx`, the settings' for every file, is more than the file takes in any of its modes, at its longest: the
+ *  figures are of a start it can make. */
+export const fitHere = (file, pc, ctx = 0, loads = null) => {
+    const n = file ? Math.min(ctx, Math.max(...file.modes.map(m => longest(file, m)))) : ctx, at = n || fit(file, pc).context;
+    return fit(file, pc, n, at ? seenOf(file, at, loads) : null);
+};
 
 /** A start's RAM as the engine's variables, for `file` at a context of `ctx` on this PC: KEYHOLE_RAM_GB, the one `env`
  *  holds (the settings', a flag's) else this PC's own default where there is one; and KEYHOLE_RAM_ROOMS=1 for a file

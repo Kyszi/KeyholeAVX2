@@ -49,9 +49,8 @@ pub(super) struct KProduct {
     pub(super) step: usize,
     pub(super) grid: [u32; 2],
     pub(super) runs: [(usize, usize, [u32; 3]); 7],
-    /// A long piece's kernel on the card's matrix units (crate::mma) for runs of mma::from()
-    /// positions or more, with its grid as `runs` give theirs: where the device has the units,
-    /// for every packing.
+    /// A long piece's kernel (mma::long_in) for runs of mma::from() positions or more, with its
+    /// grid as `runs` give theirs: where the device has matrix units, on them or in f32 off them.
     pub(super) mma: Option<(usize, [u32; 3])>,
 }
 
@@ -140,9 +139,8 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     });
     let codes = crate::mma::Codes::of(kind);
     let mma = units.then(|| {
-        let (marker, shape) = crate::mma::run_in(&set.placed, codes, rows, cols, row, at);
-        let tiles = rows.div_ceil(shape.rt as usize);
-        (make(name, (marker, vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
+        let (kernel, grid) = crate::mma::long_in(&set.placed, codes, rows, cols, row, at);
+        (make(name, kernel), grid)
     });
     KProduct { step, grid, runs, mma }
 }
@@ -162,20 +160,20 @@ pub(super) const MIXED_FROM: usize = 128;
 
 /// The kernels that compute a mixer's up product and its output in one for a batch's pieces (`kmixer_long`), each with
 /// its grid as a product's runs give theirs: the shader's (kquant_reads::mixer_up), for the pieces of MIXED_FROM
-/// positions or more that the matrix units do not take, and the units' (mma::placed::mixer), for those they do.
+/// positions or more that take no long piece's kernel, and a long piece's (mma::long_mixer_in), for those that do.
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(super) struct KMixed {
     pub(super) batch: Option<(usize, [u32; 3])>,
-    pub(super) units: Option<(usize, [u32; 3])>,
+    pub(super) long: Option<(usize, [u32; 3])>,
 }
 
 /// A batch's pieces' kernels of a mixer's up product in `kind` and its output in one, which stand in for the product's
 /// kernel and `combine` (the low-rank step keeps its own kernel): the shader's where the set's read shape for the
 /// product's rows is of a thread a row (kquant_reads::serves_mixer; AMD's cards' `q6k@256=1x2x16g128`), in that shape;
-/// and with `units` (the product's long pieces are on the matrix units) the units' where the placed kernels have one
-/// (mma::mixer_in). Each writes the words the two kernels write, which the load checks on the card (open.rs
+/// and with `units` (the product's long pieces have a kernel of their own) a long piece's where there is one
+/// (mma::long_mixer_in). Each writes the words the two kernels write, which the load checks on the card (open.rs
 /// `fused_same`). On an RX 7900 GRE with UD-IQ4_XS's hc_attn_up, a piece of 2,048 positions (`kbench uplong`): 0.480 ms
-/// for the product's 0.500 and combine's 0.308 off the units, 0.636 for 0.617 and 0.308 on them.
+/// for the product's 0.500 and combine's 0.308 in the read's shape, 0.636 for 0.617 and 0.308 on the units.
 /// KEYHOLE_UP_FUSED=0: neither, the two kernels as before (to compare).
 pub(super) fn kmixer_long(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, d: usize, low: usize, units: bool, limits: &wgpu::Limits) -> KMixed {
     if std::env::var_os("KEYHOLE_UP_FUSED").is_some_and(|v| v == "0") {
@@ -187,11 +185,16 @@ pub(super) fn kmixer_long(make: &mut impl FnMut(&'static str, (String, Vec<(&'st
         let constants = vec![("ROWS", (4 * d) as f64), ("BLOCKS", (low / 256) as f64), ("D", d as f64)];
         (make(name, (reads::mixer_up(kind, low, shape), constants)), reads::mixer_grid(shape, d))
     });
-    let units = units.then(|| crate::mma::mixer_in(&set.placed, crate::mma::Codes::of(kind), 4 * d, low)).flatten().map(|(marker, shape)| {
-        let tiles = (4 * d).div_ceil(shape.rt as usize);
-        (make(name, (marker, vec![])), [shape.pt, 256, tiles.div_ceil(256) as u32])
-    });
-    KMixed { batch, units }
+    let long = units.then(|| crate::mma::long_mixer_in(&set.placed, crate::mma::Codes::of(kind), d, low)).flatten().map(|(kernel, grid)| (make(name, kernel), grid));
+    KMixed { batch, long }
+}
+
+/// The same of an up product in Q8_0: a long piece's in f32 alone (mma::floats::mixer), where `units` (the product's long
+/// pieces have a kernel of their own); the shorter ones keep the product's kernel and `combine`.
+pub(super) fn q8_mixer_long(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, d: usize, low: usize, units: bool) -> KMixed {
+    let wanted = units && std::env::var_os("KEYHOLE_UP_FUSED").is_none_or(|v| v != "0");
+    let long = wanted.then(|| crate::mma::long_mixer_in(&set.placed, crate::mma::Codes::Q8, d, low)).flatten().map(|(kernel, grid)| (make("Q8_0 products", kernel), grid));
+    KMixed { batch: None, long }
 }
 
 /// The packing of a fixed weight of the model's file, if it is one a product is written for
@@ -216,13 +219,22 @@ pub(super) struct KExperts {
     pub(super) run: Vec<[(usize, [u32; 3]); 2]>,
     pub(super) many: Vec<[usize; 3]>,
     pub(super) tiles: [[u32; 2]; 2],
-    pub(super) tiles_built: [[u32; 2]; 2], // the same of the kernels as built
     /// The most pairs a column of workgroups takes: of gate and up, of down.
     pub(super) column: [usize; 2],
-    pub(super) column_built: usize, // and of the kernels as built
-    /// Where `many` are in shapes of kquant_reads that a long piece does not take (`Asked::built`): the kernels as built,
-    /// as sources and constants, each for the bind groups of the one in its place.
-    pub(super) built: Vec<[Option<(String, Vec<(&'static str, f64)>)>; 3]>,
+    /// Where a long piece takes other kernels than `many`'s.
+    pub(super) long: Option<KLong>,
+}
+
+/// The experts by expert's kernels of pieces of `from` positions and more, where `many` are in shapes such a piece does
+/// not take: those as built in the place of the read's (kquant_reads `Asked::built`), or kquant_many's for full columns
+/// (kquant_many::LONG).
+pub(super) struct KLong {
+    pub(super) from: usize,
+    /// [layer]: gate's, up's and down's, as sources and constants, each for the bind groups of the one of `many` in its
+    /// place; None: that one.
+    pub(super) parts: Vec<[Option<(String, Vec<(&'static str, f64)>)>; 3]>,
+    pub(super) tiles: [[u32; 2]; 2],
+    pub(super) column: [usize; 2],
 }
 
 pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, store: &Store, ones: &[usize], set: &crate::tune::Set) -> KExperts {
@@ -285,22 +297,32 @@ pub(super) fn kexperts(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             [y, z]
         }
     };
-    let built = match set.read.as_ref().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some())) {
-        Some(_) => store.kinds.iter().map(|kinds| [0, 1, 2].map(|part| {
-            let ((kind, cols), shape, constants) = parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate)[part].clone();
-            shape.map(|_| (as_built(kind, cols, part), constants))
-        })).collect(),
-        None => vec![],
+    // The parts of every layer whose long piece's kernel is another than `many`'s, by `source` of its packing, row length
+    // and place.
+    let others = |source: &dyn Fn(Kq, usize, usize) -> Option<String>| -> Vec<[Option<(String, Vec<(&'static str, f64)>)>; 3]> {
+        let of = |kinds: &[Kq; 3]| {
+            let parts = parts_of(kinds, kk::Layout::new(d, ff, *kinds).gate);
+            [0, 1, 2].map(|part| source(parts[part].0 .0, parts[part].0 .1, part).map(|text| (text, parts[part].2.clone())))
+        };
+        store.kinds.iter().map(of).collect()
     };
     let column_of = |part: usize| match own {
         Some(o) => o[part].pairs,
         None if thread_a_row => crate::kquant_rows::ROW_PAIRS,
         None => kk::te(),
     };
-    let column_built = column_of(0);
     let column = [0, 1].map(|part| shapes[part].map_or(column_of(part), |s| s.positions));
     let in_shape = |part: usize, rows: usize| shapes[part].map_or_else(|| tiles(rows, part), |s| reads::tiles(s, rows));
-    KExperts { run, many, tiles: [in_shape(0, ff), in_shape(1, d)], tiles_built: [tiles(ff, 0), tiles(d, 1)], column, column_built, built }
+    let built = set.read.as_ref().and_then(|a| a.built).filter(|_| shapes.iter().any(|s| s.is_some()));
+    let long = match (own, built) {
+        (Some(o), _) => {
+            let parts = others(&|kind, cols, part| (o[part / 2].alt > 0).then(|| crate::kquant_many::kernel(kind, cols, o[part / 2].whole())));
+            parts.iter().flatten().any(|p| p.is_some()).then(|| KLong { from: crate::kquant_many::LONG, parts, tiles: [tiles(ff, 0), tiles(d, 1)], column })
+        }
+        (None, Some(from)) => Some(KLong { from, parts: others(&|kind, cols, part| shapes[part / 2].map(|_| as_built(kind, cols, part))), tiles: [tiles(ff, 0), tiles(d, 1)], column: [column_of(0), column_of(1)] }),
+        (None, None) => None,
+    };
+    KExperts { run, many, tiles: [in_shape(0, ff), in_shape(1, d)], column, long }
 }
 
 /// Whether a long piece's experts by expert take kquant_rows::experts_rows_for, a thread a row,

@@ -295,7 +295,7 @@ pub fn unpack_expert(src: &[u8], kinds: [Kq; 3], cols: usize, ff: usize, dst: [&
 }
 
 /// c + a·b as four fused multiply-adds in a fixed order (qwen4_kernels's DOT4).
-const DOT4: &str = r#"
+pub(crate) const DOT4: &str = r#"
 fn dot4(a: vec4<f32>, b: vec4<f32>, c: f32) -> f32 {
     return fma(a.w, b.w, fma(a.z, b.z, fma(a.y, b.y, fma(a.x, b.x, c))));
 }
@@ -2687,10 +2687,14 @@ mod tests {
             let (xrow_b, own_b, take_b, picked_b) = (gpu.weights(&words(&xrow)), gpu.weights(&words(&own)), gpu.weights(&words(&take)), gpu.weights(&words(&picked)));
             let (k_act, k_sum) = (gpu.kernel(&crate::qwen4_kernels::many_act(), &[("FF", ff as f64)]), gpu.kernel(&crate::qwen4_kernels::many_sum(), &[("D", cols as f64), ("USED", used as f64)]));
             let n = pairs.len();
-            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape and in
-            // the shapes measured by packing (`kquant_many::amd`).
-            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many by packing", 3)] {
-                let many_shape = |kind: Kq, part: usize| if which == 2 { crate::kquant_many::AMD } else { crate::kquant_many::amd(kind, part) };
+            // The kernels by expert: kquant_rows' a thread a row, experts_many, and kquant_many's in AMD's shape, a short
+            // piece's and a long one's, and in 4 parts.
+            for (name, which) in [("a thread a row", 0), ("experts_many", 1), ("kquant_many", 2), ("kquant_many, a long piece's", 3), ("kquant_many in 4 parts", 4)] {
+                let many_shape = |_: Kq, _: usize| match which {
+                    2 => crate::kquant_many::AMD,
+                    3 => crate::kquant_many::AMD.whole(),
+                    _ => crate::kquant_many::Many { group: 256, parts: 4, ..crate::kquant_many::AMD },
+                };
                 let column = match which {
                     0 => crate::kquant_rows::ROW_PAIRS,
                     1 => te(),

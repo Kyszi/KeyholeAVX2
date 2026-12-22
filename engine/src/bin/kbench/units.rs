@@ -13,6 +13,12 @@
 //!   kbench mma shapes MODEL [ROUNDS]   the units' kernels of the same products in every shape tried for these units,
 //!                                      pieces of 1,024 and 2,048: the fastest for a layer's fixed products and for
 //!                                      its experts, as the variables that give them
+//!   kbench mma forms MODEL [ROUNDS] [SHAPE ...]   the model's fixed products on the units as the engine takes them
+//!                                      against the experts' form in f32, a thread a row (kquant_many::dense and
+//!                                      dense_q8), in each SHAPE ("16x1x512/w8"; with :y behind it a column's tiles of rows
+//!                                      one after another, else a tile's columns; with :b an address of its own for each
+//!                                      position), pieces of 512, 1,024 and 2,048; and how
+//!                                      far each one's outputs are from f64's sums, over Σ|w x|, at some rows and positions
 
 use keyhole_engine::mma::check as emulate;
 use crate::kq::{read_back, Model, USED};
@@ -20,6 +26,7 @@ use keyhole_engine::mma::check::Rng;
 use crate::reads::{fixed, Fixed};
 use keyhole_engine::gpu::Gpu;
 use keyhole_engine::kquant_kernels as kk;
+use keyhole_engine::kquant_many as km;
 use keyhole_engine::kquant_reads as kr;
 use keyhole_engine::kquant_rows as rows_;
 use keyhole_engine::kquants::Kq;
@@ -796,4 +803,115 @@ pub fn placed(path: &Path, rounds: usize) {
     }
     println!("    {:<26}{}", "the fastest of each", line(&layer[kinds.len() + 1]));
     println!("({:.0} s)", began.elapsed().as_secs_f64());
+}
+
+/// kbench mma forms MODEL [ROUNDS] [SHAPE ...]: see the module's head.
+pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
+    let began = Instant::now();
+    let Some(mut st) = setup(path) else { return };
+    let gpu = &st.gpu;
+    let shapes: Vec<(km::Many, km::Way, String)> = match asked.is_empty() {
+        true => ["12x1x256/w4", "16x1x256/w4", "16x1x512/w8"].iter().flat_map(|s| ["", ":y", ":b", ":y:b"].map(|way| format!("{s}{way}"))).collect(),
+        false => asked.to_vec(),
+    }
+    .into_iter()
+    .map(|name| {
+        let mut parts = name.split(':');
+        let shape = parts.next().unwrap_or_default().parse().unwrap_or_else(|e| panic!("{e}"));
+        let ways: Vec<&str> = parts.collect();
+        (shape, km::Way { by_column: ways.contains(&"y"), apart: ways.contains(&"b") }, name.clone())
+    })
+    .collect();
+    let most = COUNTS[3];
+    println!("{}: {rounds} rounds, the median; ms a piece of 512, 1,024 and 2,048 (T multiply-adds a second); the errors' largest and mean", gpu.name);
+    let mut layer = vec![[0f64; 4]; shapes.len() + 2]; // the units, each shape, the fastest of each product
+    for (seed, p) in st.products.iter().enumerate() {
+        let (codes, kind) = codes_of(p);
+        let (rows, cols) = (p.rows, p.cols);
+        let packed = st.model.packed(&p.tensor);
+        let x = emulate::inputs(most, cols, 300 + seed as u64);
+        let (wb, xb) = (buffer(gpu, &emulate::words(&packed)), floats(gpu, &x));
+        let y = gpu.storage((most * rows * 4) as u64);
+        let params: Vec<Buffer> = COUNTS.iter().map(|&n| uniform(gpu, n)).collect();
+        let (words, _) = mma::from_marker(&mma::marker(codes, rows, cols, rows, 0)).expect("a marker");
+        let shape = mma::run_shape(codes, rows, cols);
+        let units = gpu.spirv_kernel(&words, &[true, false, false, false]);
+        let mut all = vec![Timed { name: format!("the units, {shape}"), runs: (0..4).map(|n| (gpu.bind(&units, &[&params[n], &wb, &xb, &y]), { let g = shape.grid(rows, COUNTS[n]); (g[0], g[1], g[2]) })).collect(), kernel: units, pre: None }];
+        let mut slots = vec![0];
+        for (k, (s, way, name)) in shapes.iter().enumerate() {
+            if (cols / 32).min(32) % s.parts != 0 || !s.runs_on(&gpu.device.limits()) {
+                continue;
+            }
+            let source = match p.kind {
+                Some(kq) => km::dense(kq, cols, *s, rows, 0, *way),
+                None => km::dense_q8(cols, *s, rows, 0, *way),
+            };
+            let kernel = gpu.kernel_as(&source, &[("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], !kr::uncleared(&source));
+            let [positions, gy, gz] = km::dense_grid(*s, rows);
+            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&params[n], &wb, &xb, &y]), (COUNTS[n].div_ceil(positions as usize) as u32, gy, gz))).collect();
+            all.push(Timed { name: name.clone(), kernel, runs, pre: None });
+            slots.push(k + 1);
+        }
+        // Each one's outputs of the piece of 150 at some rows and positions against f64's sums of the weights as the file has them.
+        let positions = [0usize, 1, 15, 16, 63, 64, 100, 149];
+        let sample: Vec<usize> = (0..64).map(|i| i * (rows - 1) / 63).collect();
+        let weights = rows_f32(p.kind, &packed, rows, cols, &sample);
+        let exact: Vec<(f64, f64)> = positions
+            .iter()
+            .flat_map(|&q| (0..sample.len()).map(move |r| (q, r)))
+            .map(|(q, r)| weights[r * cols..][..cols].iter().zip(&x[q * cols..][..cols]).fold((0.0, 0.0), |(s, a), (&w, &x)| (s + w as f64 * x as f64, a + (w as f64 * x as f64).abs())))
+            .collect();
+        let errors: Vec<String> = all
+            .iter()
+            .map(|t| {
+                let got = read_back(gpu, &[(&t.kernel, &t.runs[0].0, t.runs[0].1)], &y, COUNTS[0] * rows);
+                let off: Vec<f64> = exact.iter().enumerate().filter(|(_, e)| e.1 > 0.0).map(|(i, &(want, size))| (f32::from_bits(got[positions[i / sample.len()] * rows + sample[i % sample.len()]]) as f64 - want).abs() / size).collect();
+                format!("{:.2e}, {:.2e}", off.iter().fold(0.0, |a: f64, &e| if e.is_nan() { f64::NAN } else { a.max(e) }), off.iter().sum::<f64>() / off.len() as f64)
+            })
+            .collect();
+        let t = times(gpu, &all, rounds);
+        println!("{kind}@{cols}: {} ({rows} x {cols}); {:.1}% of the fixed products", p.tensor, 100.0 * p.share / st.products.iter().map(|p| p.share).sum::<f64>());
+        let mut best = [f64::MAX; 4];
+        for (c, timed) in all.iter().enumerate() {
+            let line: Vec<String> = (1..4).map(|n| format!("{:>8.3} ({:>5.2})", t[c][n] * 1e3, (rows * cols * COUNTS[n]) as f64 / t[c][n] / 1e12)).collect();
+            println!("    {:<24}{}   {}", timed.name, line.join(" "), errors[c]);
+            for n in 0..4 {
+                let us = t[c][n] * p.share / (rows * cols) as f64 / st.layers / COUNTS[n] as f64 * 1e6;
+                layer[slots[c]][n] += us;
+                best[n] = best[n].min(us);
+            }
+        }
+        let last = layer.len() - 1;
+        (0..4).for_each(|n| layer[last][n] += best[n]);
+    }
+    println!("the fixed products of a layer, us a position in pieces of 512, 1,024 and 2,048:");
+    let line = |v: &[f64; 4]| v[1..].iter().map(|v| format!("{v:>9.3}")).collect::<String>();
+    println!("    {:<24}{}", "the units", line(&layer[0]));
+    for (k, (_, _, name)) in shapes.iter().enumerate() {
+        println!("    {name:<24}{}", line(&layer[k + 1]));
+    }
+    println!("    {:<24}{}", "the fastest of each", line(&layer[shapes.len() + 1]));
+    println!("({:.0} s)", began.elapsed().as_secs_f64());
+}
+
+/// Rows `sample` of a matrix as `Model::packed` lays it out, as f32.
+fn rows_f32(kind: Option<Kq>, packed: &[u8], rows: usize, cols: usize, sample: &[usize]) -> Vec<f32> {
+    let mut out = vec![0f32; sample.len() * cols];
+    match kind {
+        Some(kq) => {
+            let bytes = kq.row_bytes(cols);
+            let mut file = vec![0u8; rows * bytes];
+            kk::unpack(kq, packed, &mut file);
+            sample.iter().zip(out.chunks_mut(cols)).for_each(|(&r, out)| kq.dequantize(&file[r * bytes..][..bytes], out));
+        }
+        None => {
+            for (&r, out) in sample.iter().zip(out.chunks_mut(cols)) {
+                for (j, v) in out.iter_mut().enumerate() {
+                    let at = rows * cols + (r * cols / 32 + j / 32) * 2;
+                    *v = crate::mma::f16_to_f32(u16::from_le_bytes([packed[at], packed[at + 1]])) * packed[r * cols + j] as i8 as f32;
+                }
+            }
+        }
+    }
+    out
 }

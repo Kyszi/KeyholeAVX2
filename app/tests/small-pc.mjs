@@ -52,8 +52,17 @@ try {
         ["Qwen4-35B-A3B-UD-IQ4_XS", true, true]);
     await page.run(`document.querySelector("[data-name=job-stop]").click()`);
     await page.until(`!document.querySelector("[data-name=models-job]")`, "the check stopped");
+    // The fit is at the last start's context, a file's at its longest where it takes less, and the line says so: the
+    // 8-bit file's row is the same after a start at 524,288 as after one at its own longest, 262,144.
+    const rows = [];
+    for (const context of [262144, 524288]) {
+        assert.strictEqual(await page.run(`fetch("/api/app/settings", { method: "POST", headers: { authorization: "Bearer " + sessionStorage.getItem("keyhole"), "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ set: { context } }))} }).then(r => r.status)`), 200);
+        await page.until(`document.querySelector(".models-pc").textContent.endsWith(" Fit is reckoned at a context of ${context.toLocaleString("en-US")}, or a file's longest where that is less.")`, `the fit at ${context}`);
+        rows.push(await page.run(`document.querySelector("[data-name='file-Qwen4-35B-A3B-Q8_0']").closest("tr").textContent`));
+    }
+    assert.ok(/ GB drive/.test(rows[0]) && rows[0] === rows[1], JSON.stringify(rows));
     if (page.errors.length) throw new Error("the page's errors:\n" + [...new Set(page.errors)].join("\n"));
-    console.log("ok: a laptop's card read from the engine, its experts' row, the picks where no 4-bit file fits, no tags, a check's line and mark");
+    console.log("ok: a laptop's card read from the engine, its experts' row, the picks where no 4-bit file fits, no tags, a check's line and mark, each file's fit within its longest context");
 } finally {
     page.close();
     host.quit();

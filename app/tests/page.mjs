@@ -161,9 +161,15 @@ try {
     const faces = await page.run(`[".reply p", ".reply h4", ".reply strong", ".reply li", ".reply th", ".reply td", ".reply .code code", ".reply li code", ".tool .about", ".tool .verb", ".top-state .state", ".new", ".user-text", ".box"].map(part => getComputedStyle(document.querySelector(part)).fontFamily.split(",")[0].replaceAll('"', ""))`);
     assert.deepStrictEqual([new Set(faces.slice(0, 6)).size, new Set(faces.slice(6, 9)).size, faces[0] !== faces[6], new Set([faces[0], ...faces.slice(9)]).size], [1, 1, true, 1], faces.join(" | "));
     assert.ok(await page.run(`document.querySelector(".reply p").getBoundingClientRect().width <= 820 - 48 + 1`), "a reply's lines are no longer than its measure");
+    for (const width of [1920, 1240]) { // the message box and its status line stand where the conversation does, in a window with room to spare and in one without
+        await page.resize(width, 860);
+        assert.strictEqual(await page.run(`(edges => JSON.stringify(edges(".entry")) === JSON.stringify(edges(".reply .code")) && JSON.stringify(edges(".status-line")) === JSON.stringify(edges(".entry")))(part => { const r = document.querySelector(part).getBoundingClientRect(); return [r.left, r.right].map(Math.round); })`), true, `at ${width} pixels`);
+    }
     await look(page, "light");
     await sleep(400); // the switch's ground changes over a moment
     assert.deepStrictEqual(await page.run(contrast(TEXTS)), []); // every kind of text against its ground, in the light look
+    const [tick, went] = await page.run(`(row => [getComputedStyle(row.querySelector("summary"), "::before").backgroundColor, getComputedStyle(row.querySelector(".went.done")).color])(document.querySelector(".tool.done"))`);
+    assert.strictEqual(tick, went); // a finished call's tick is in the look's green, as the word at its row's end
     await page.shot("4-answer-light");
     await look(page, "dark");
     await sleep(400);
@@ -177,15 +183,15 @@ try {
     await page.run(`document.querySelector(".reply .code .copy").click()`);
     await page.until(`["Copied", "Not copied"].includes(document.querySelector(".reply .code .copy").textContent)`, "the copy's word");
     await page.until(`document.querySelector(".reply .code .copy").textContent === "Copy"`, "the copy's word to go");
-    // Times: under the message sent its time, and under the turn's last item its end: when, how long it took, how fast it
-    // wrote; the whole date and time on hover.
+    // Times: under the message sent its time, and under the turn's last item its end: when, how long it took, how much it
+    // wrote and how fast; the whole date and time on hover.
     const [stamps, ends, sentText, sentTitle, sentIso, endParts, under, endTitle] = await page.run(`(() => {
         const sent = document.querySelector(".user .stamp"), end = [...document.querySelectorAll(".turn-end")].at(-1);
         return [document.querySelectorAll(".user .stamp").length, document.querySelectorAll(".turn-end").length, sent.textContent, sent.title, sent.dateTime,
             [...end.querySelectorAll(":scope > :not(button)")].map(c => c.textContent), end.parentElement.firstChild === [...document.querySelectorAll(".reply")].at(-1), end.firstChild.title];
     })()`);
-    assert.deepStrictEqual([stamps, ends, under, endParts.length, endParts[1], endParts[3]], [1, 1, true, 5, "·", "·"]);
-    for (const [text, form] of [[sentText, /^\d{1,2}:\d\d/], [endParts[0], /^\d{1,2}:\d\d/], [endParts[2], /^\d+\.\d s$/], [endParts[4], /^\d+(\.\d)? tok\/s$/], [endTitle, /tokens written in \d+\.\d s$/]]) assert.match(text, form);
+    assert.deepStrictEqual([stamps, ends, under, endParts.length, endParts[1], endParts[3], endParts[5]], [1, 1, true, 7, "·", "·", "·"]);
+    for (const [text, form] of [[sentText, /^\d{1,2}:\d\d/], [endParts[0], /^\d{1,2}:\d\d/], [endParts[2], /^\d+\.\d s$/], [endParts[4], /^[\d,]+ tokens$/], [endParts[6], /^\d+(\.\d)? tok\/s$/], [endTitle, /tokens written in \d+\.\d s$/]]) assert.match(text, form);
     assert.ok(sentTitle.includes(String(new Date().getFullYear())) && Math.abs(Date.parse(sentIso) - Date.now()) < 600000, sentTitle + " " + sentIso);
     // Whole messages copied as they were written: the turn's replies as their Markdown (not the drawn page, no thinking, no
     // calls) by the sign on the line of its end, the person's message by the sign beside its time, which shows on hover
@@ -398,6 +404,8 @@ try {
     await page.until(`[...document.querySelectorAll(".note")].at(-1)?.textContent === "Stopped."`, "the stop");
     assert.strictEqual(await page.run(`[...document.querySelectorAll(".think summary")].at(-1).textContent`), "Thought");
     assert.deepStrictEqual(await page.run(`[...document.querySelectorAll(".chat .title")].map(t => t.textContent)`), ["Add a dark mode to the page"]);
+    // The row shows what fits of the title, and its hover text the whole of it; its cross takes the keyboard's focus.
+    assert.deepStrictEqual(await page.run(`(() => { const had = document.activeElement, drop = document.querySelector(".chat .drop"); drop.focus(); const got = [document.querySelector(".chat .open").title.split("\\n")[0], document.activeElement === drop]; had.focus(); return got; })()`), ["Add a dark mode to the page", true]);
     const words = "The build fails on my other PC, and I think it is the paths. Here is what I see:\n\n- the script is C:\\path\\to\\Keyhole\\code.sh and it is started from D:\\work\\shop-page\n- `bash code.sh qwen` prints \"waiting for the rig\" and then nothing for a minute\n- results/cache/code.log ends with a line about a missing file\n\nWhat I tried:\n\n1. the same from Git Bash and from PowerShell\n2. with the folder on C: instead of D:\n3. with a path that has no space in it\n\nCould you read code.sh and chat.sh, say which of the paths in them are taken from the folder the script is in and which from the folder it is called from, and tell me what to change so that it works from another drive? Please do not change anything yet; I want to read your plan first, and then we go through it one step at a time.";
     fake.script.push({ blocks: [{ text: "I will read both scripts first and change nothing." }] });
     await page.say(words);
@@ -648,15 +656,23 @@ try {
     await line.until(`document.querySelector(".status-line.working") && ${WORD} !== ${JSON.stringify(first)}`, "the word to change by itself");
     assert.ok(WORDS.includes((await line.run(WORD)).slice(0, -1)), "the new word is of the set");
     answered.open();
-    // Done: the last turn in a few words, quietly; the figures and "Esc stops" are gone, and the box is where it was.
-    // The panel says the engine is ready, with the speed of its last reply; the line says the turn's.
-    await line.until(`/^Done in /.test(${WORD})`, "the turn's end, in the line's words");
+    // Done: the line is empty again, its figures and "Esc stops" gone, and the box is where it was. The panel says the
+    // engine is ready, with the speed of its last reply; the turn's time, tokens and speed are under its last item.
+    const END = `([...document.querySelectorAll(".turn-end")].at(-1)?.textContent ?? "")`;
+    await line.until(`!document.querySelector(".stop") && ${WORD} === "" && ${END} !== ""`, "the turn's end, under its last item");
     fs.appendFileSync(storyLog, `msg_${fake.seen.length}: 3100 prompt tokens, 3000 kept, 100 run in 1.00 s = 100.0 tok/s; 230 written in 7.40 s = 31.1 tok/s; finish_reason stop\n`);
     await line.until(`document.querySelector(".top-state .state").textContent === "Ready"`, "the engine's line of record");
-    counts.push(await line.run(`+${WORD}.match(/, ([\\d,]+) tokens/)[1].replace(/,/g, "")`));
-    assert.match(await line.run(WORD), /^Done in (\d+m \d\ds|\d+s), 612 tokens, \d+\.\d tok\/s$/);
-    assert.deepStrictEqual([await line.run(LINE), counts.every((n, i) => i === 0 || n > counts[i - 1]), counts.at(-1)], [[await line.run(WORD)], true, 210 + 160 + 12 + 230], `the tokens counted up: ${counts}`);
+    counts.push(await line.run(`+${END}.match(/·([\\d,]+) tokens/)[1].replace(/,/g, "")`));
+    assert.match(await line.run(END), /^\d{1,2}:\d\d[^·]*·(\d+ min \d+|\d+\.\d) s·612 tokens·\d+(\.\d)? tok\/s$/);
+    assert.deepStrictEqual([await line.run(LINE), counts.every((n, i) => i === 0 || n > counts[i - 1]), counts.at(-1)], [[""], true, 210 + 160 + 12 + 230], `the tokens counted up: ${counts}`);
     await looks("7-done");
+
+    // A question of the model's, with its answers to choose from: the line says so.
+    fake.script.push({ blocks: [{ name: "Ask", input: { question: "Which clock?", options: ["Digital", "With hands"] } }] }, { blocks: [{ text: "With hands, then." }] });
+    await line.say("Ask me which clock");
+    await line.until(`${WORD} === "Asks you to choose"`, "the model's question in the line");
+    await line.click("With hands");
+    await line.until(`!document.querySelector(".stop")`, "the answer's end");
 
     // The engine makes room by itself: the line says how much it reads again (the log's count of the request in flight),
     // where the panel says "Making room".

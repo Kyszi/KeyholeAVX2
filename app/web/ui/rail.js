@@ -23,18 +23,21 @@ const unfold = el("button", { type: "button", class: "icon-btn unfold", "aria-la
 export const rail = el("aside", { class: "rail" }, brand, newChat, el("label", { class: "search" }, sign("search", 14), search), list, unfold);
 
 const DAY = 864e5;
-const when = time => (new Date(time).toDateString() === new Date().toDateString()
-    ? new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : new Date(time).toLocaleDateString([], { day: "numeric", month: "short" }));
 function group(time) {
     const today = new Date().setHours(0, 0, 0, 0);
     return time >= today ? "Today" : time >= today - DAY ? "Yesterday" : time >= today - 7 * DAY ? "This week" : "Earlier";
 }
+// What a row says of its time is what its group's name does not: the hour of today's and yesterday's, the week's day, else the date.
+const HOUR = { hour: "numeric", minute: "2-digit" }, WHEN = { Today: HOUR, Yesterday: HOUR, "This week": { weekday: "short" }, Earlier: { day: "numeric", month: "short" } };
+const when = time => new Date(time).toLocaleString([], WHEN[group(time)]);
+/** A row's hover text: the whole title, the row showing what fits of it; the whole date and time; and the folder. */
+const about = c => [c.title || "Untitled", new Date(c.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), c.folder].filter(Boolean).join("\n");
 
 /** A conversation's row: open it, or delete it (a second click within 3 s). */
 function row(c) {
     const st = page.state, here = c.id === st.chat.id;
     return el("div", { class: "chat" + (here ? " here" : "") },
-        el("button", { type: "button", class: "open", disabled: st.busy && !here, title: c.folder,
+        el("button", { type: "button", class: "open", disabled: st.busy && !here, title: about(c),
             onclick: async () => {
                 if (!here && !(await mayLeave())) return;
                 document.body.classList.remove("show-rail");

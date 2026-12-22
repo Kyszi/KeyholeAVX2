@@ -56,7 +56,7 @@ body.pane-open:not(.on-screen).show-side .side { display: flex; position: fixed;
 .rail .unfold { display: none; }
 @media (min-width: 761px) {
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .rail { align-items: center; gap: 8px; padding: 12px 0; }
-    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .brand { justify-content: center; width: 40px; padding: 0 0 10px; height: auto; border-bottom: 1px solid var(--line); }
+    body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .brand { justify-content: center; width: 40px; padding: 0 0 3px; height: 34px; border-bottom: 1px solid var(--line); }
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .brand-name, .rail .brand-version, .new-words) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) .new { width: 40px; height: 36px; padding: 0; }
     body:is(.pane-open:not(.on-screen), .fold-rail):not(.show-rail) :is(.rail .search, .rail .chats) { display: none; }
@@ -81,11 +81,11 @@ body.show-side .strip-engine, body.show-side .strip-files { background: var(--he
 .pane-divider:hover span, .pane-divider.dragging span, .pane-divider:focus-visible span { background: var(--accent); }
 body:has(.pane-divider.dragging) { cursor: col-resize; user-select: none; }
 
-/* The pane. */
+/* The pane. Its head ends on the line the chat's head ends on (46 pixels), and the folded left bar's mark with them. */
 .pane { flex-direction: column; min-width: 0; min-height: 0; background: var(--bar); }
 .pane .grow { flex: 1; }
-.pane-head { display: flex; align-items: flex-end; gap: 2px; min-height: 39px; padding: 6px 6px 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
-.pane-head .icon-btn { width: 30px; height: 30px; margin-bottom: 4px; }
+.pane-head { display: flex; align-items: flex-end; gap: 2px; height: 46px; padding: 6px 6px 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.pane-head .icon-btn { width: 30px; height: 30px; margin-bottom: 7px; }
 .pane-files { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .pane-file { display: flex; align-items: center; flex: none; height: 32px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; }
 .pane-file.here { height: 33px; margin-bottom: -1px; border-color: var(--line); background: var(--bar); }

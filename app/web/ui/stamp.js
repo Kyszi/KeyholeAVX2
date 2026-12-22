@@ -1,5 +1,5 @@
 // When something was said, faint and small: the time of a message the person sent, and under the end of a turn its time,
-// how long it took and how fast its replies were written. Local time as the system writes it (24-hour unless the system
+// how long it took, how many tokens its replies wrote and how fast. Local time as the system writes it (24-hour unless the system
 // uses 12-hour); the whole date and time on hover. A conversation saved before the app kept times shows none.
 import { el, number } from "./dom.js";
 
@@ -20,10 +20,10 @@ const speed = (written, wrote) => {
     return `${rate >= 100 ? Math.round(rate) : rate.toFixed(1)} tok/s`;
 };
 
-/** The line under a turn's last item: `03:12 · 12.4 s · 180 tok/s`, from the turn's end as the host kept it, and `copy`, the
- *  button that copies the turn's replies, where they wrote anything. */
+/** The line under a turn's last item: `03:12 · 12.4 s · 1,930 tokens · 180 tok/s`, from the turn's end as the host kept it,
+ *  and `copy`, the button that copies the turn's replies, where they wrote anything. */
 export function ended({ at, took, written, wrote }, copy) {
-    const how = [took != null && seconds(took), speed(written, wrote)].filter(Boolean);
+    const how = [took != null && seconds(took), written > 0 && `${number(written)} tokens`, speed(written, wrote)].filter(Boolean);
     const said = written ? `; ${number(written)} tokens written${wrote ? ` in ${seconds(wrote)}` : ""}` : "";
     return el("div", { class: "turn-end" }, stamp(at, said), how.map(part => [el("span", { class: "dot", "aria-hidden": "true" }, "·"), el("span", {}, part)]), copy);
 }

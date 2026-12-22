@@ -4,6 +4,16 @@
 
 ### The engine (`engine/`)
 
+- **A prompt reads faster on AMD's cards, short pieces and long ones** ([results/qwen-read.md](results/qwen-read.md), "Short
+  pieces in the experts' form, and long pieces in f32"). Pieces of up to 511 tokens, most of what a chat reads, with the
+  same bits: 1,200 tokens in pieces of 150 on an RX 7900 GRE at 1,133 and 1,093 tok/s for 916 and 912 on UD-IQ4_XS, 1,028
+  and 1,029 for 804 and 831 on UD-Q5_K_M, 1,039 and 1,044 for 856 and 851 on UD-Q4_K_M, 1,076 and 1,073 for 880 and 903
+  on GSQ-RCO Q3_K. The linear attention's delta rule, the K-quants' fixed products and their experts have faster kernels.
+  Longer pieces on RDNA3's cards (RX 7600 to 7900): most of a layer's products leave the card's matrix units for kernels
+  in 32-bit floats, and the K-quants' experts too: 16,384 tokens at 1,934 and 1,883 tok/s for 1,757 and 1,708 on UD-IQ4_XS,
+  1,756 and 1,722 for 1,439 and 1,458 on UD-Q5_K_M, 1,991 and 1,890 for 1,528 and 1,610 on UD-Q4_K_M. A long piece's last
+  bits are others than before; its picks and its most likely tokens are the reference's as they were.
+  `KEYHOLE_MMA_FLOATS=0` keeps every product on the units. Writing is as before.
 - **The Radeon 890M has kernel shapes of its own built in** (PCI device 0x150E), from the tunes posted on two 890Ms
   (#17, #27): for a file whose experts are below 4 bits, such as UD-IQ2_XXS, its tune's shapes of a written token and of
   a read (on that card writing +3.5% and reading +28.9% of the GPU's time; the second card's tune of the same file kept
@@ -12,6 +22,17 @@
   without a tune takes them; other files keep AMD's set and are told that a tune may make them faster. An 890M tuned
   before is told that its defaults changed: `keyhole-cli tune --check` checks its tune again
   ([results/tune.md](results/tune.md), "The Radeon 890M's built-in set").
+
+### The app (`app/`)
+
+- **More room on every screen**: the Models table is in view at the window's first size, the Settings are in two columns
+  there, the Engine screen has three in a wide window, and the left bar shows more of each title.
+- **Auto stays chosen as the context.** On the Start page, picking "Auto: 128k tokens" after a start at another context went
+  back to that one at once, so the engine started with, say, 512k tokens. Auto now stays until something else is picked.
+- **The Models screen reckons each file at a context it takes.** The fit is reckoned at the last start's context; after one
+  at 524,288 tokens the 8-bit files, which take 262,144 at most, and Flash-Next's, 131,072, were reckoned there too: on a
+  PC of 32 GB with a 16 GB card Q8_0 was said to read 17 GB from the drive, where its longest start reads 11. They are
+  reckoned at their longest now, and the line on this PC says so.
 
 ## 0.1.23 (2026-12-21)
 

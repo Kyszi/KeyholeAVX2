@@ -248,6 +248,14 @@ export const FILES = MODELS.flatMap(m => m.files.map(f => ({ ...f, model: m.id, 
 export const ITEMS = [...FILES, ...MODELS.flatMap(m => m.extras.map(x => ({ ...x, model: m.id, extra: true })))];
 /** Each start's word: its file and its mode (a file being checked has none yet). */
 export const STARTS = FILES.flatMap(f => (f.checking ? [] : f.modes.map(mode => ({ word: mode.word, file: f, mode }))));
+/** The longest context a file takes in one of its modes. Qwen4-35B-A3B's modes take 262,144: at that many positions its
+ *  ten attention layers' keys and values would take 10.7 GB of VRAM in 32 bits, more than its weights leave of a 16 GB
+ *  card, so they are filed in 16 bits there (app/engine/modes.mjs). Its exact modes of the files in 4 to 6 bits take
+ *  524,288: past 262,144 the keys no longer fit VRAM even in 16 bits, and the old ones go to RAM (KEYHOLE_KVRAM, exact;
+ *  9.06 GB of the RAM for experts at 524,288; results/kv-ram.md, "Past 262,144 in the engine"). Not the 8-bit files,
+ *  whose experts the drive serves in part already, and not the never-waiting mode, not tried with the old keys in RAM.
+ *  Flash-Next's modes take 131,072. */
+export const longest = (file, mode) => (file.kind === "q35-4bit" && mode.name === "Exact" ? 524288 : file.kind.startsWith("q35") ? 262144 : 131072);
 /** A file's address: its repository at the pinned revision, at its path there. */
 export const url = (item, shard) => `https://huggingface.co/${item.repo}/resolve/${item.revision}/${shard.at ?? shard.name}`;
 /** Where an item's shards go: its folder under the models' folder. */

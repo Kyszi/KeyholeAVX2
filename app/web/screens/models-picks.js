@@ -17,7 +17,10 @@ function thisPc(app) {
     const ram = `${Math.round(pc.ram / GIB)} GB of RAM${f ? `, ${f.room} GB of it for experts` : ""}`;
     if (!pc.gpu) return el("p", { class: "models-pc" }, el("b", {}, "This PC: "), `its GPU not read; ${ram}. Without the GPU's memory no file is said to fit: a start shows where its experts sit.`);
     const others = pc.gpu.others != null && !pc.gpu.integrated ? `, ${(pc.gpu.others / 1e9).toFixed(1)} GB of it held by other programs` : "";
-    return el("p", { class: "models-pc" }, el("b", {}, "This PC: "), `${pc.gpu.name}, ${pc.gpu.integrated ? "integrated" : `${Math.round(pc.gpu.bytes / GIB)} GB`}${others}; ${ram}.${f ? ` Fit is reckoned at a context of ${number(f.full ?? f.context)}.` : ""}`);
+    // At the last start's context, or auto; a file that takes no context so long is reckoned at its longest (app/fit.mjs).
+    const asked = app.settings?.context, less = !!asked && Object.values(app.fits?.byFile ?? {}).some(x => x?.full < asked);
+    const at = f ? ` Fit is reckoned at a context of ${number(asked || (f.full ?? f.context))}${less ? ", or a file's longest where that is less" : ""}.` : "";
+    return el("p", { class: "models-pc" }, el("b", {}, "This PC: "), `${pc.gpu.name}, ${pc.gpu.integrated ? "integrated" : `${Math.round(pc.gpu.bytes / GIB)} GB`}${others}; ${ram}.${at}`);
 }
 
 /** `files`: the catalog's files (not its extras), in its order; `stock`: the stock model's. `pick(id)` shows a file. */

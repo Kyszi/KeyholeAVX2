@@ -12,8 +12,14 @@
 .strip { padding: 6px 24px; background: var(--warm-soft); color: var(--text); font-size: var(--small); border-bottom: 1px solid var(--line); }
 .strip.calm { background: var(--accent-soft); }
 
-.log { flex: 1; min-height: 0; overflow-y: auto; outline: none; scroll-padding-bottom: 16px; }
+/* The conversation's column is placed by the middle's width (100cqw, .main) and not by what the scroll bar leaves of it:
+   its text then begins and ends where the message box under it does, whether the conversation scrolls or not. The log's
+   tracks place it, never a width or a margin of its own: where one of those changes between the log and the text, the
+   browser gives up keeping the text in place while the width changes (scroll anchoring), and ui/log.js, which follows the
+   end only while nothing moves the view up, would leave the end when the preview pane opens or the window changes. */
+.log { display: grid; grid-template-columns: max(0px, (100cqw - var(--column)) / 2) min(100cqw, var(--column)); align-content: start; flex: 1; min-height: 0; overflow: hidden auto; outline: none; scroll-padding-bottom: 16px; }
 .column { width: 100%; max-width: var(--column); margin: 0 auto; padding: 22px 24px 12px; display: flex; flex-direction: column; gap: 16px; }
+.log > .column { grid-column: 2; min-width: 0; }
 
 /* What the person said. */
 .user { align-self: flex-end; max-width: 80%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
@@ -105,9 +111,10 @@ details.tool + details.tool { margin-top: -17px; border-top-left-radius: 0; bord
 details.tool:has(+ details.tool) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 details.tool > summary { display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 13px; }
 details.tool > summary::before { content: ""; flex: none; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--faint); }
-details.tool.done > summary::before { border: 0; background: no-repeat center / 15px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233dd68c' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E"); }
+/* The tick in the green of the look, as the words at the row's end: the picture is its shape alone. */
+details.tool.done > summary::before { border: 0; border-radius: 0; background: var(--good); mask: no-repeat center / 15px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E"); }
 details.tool.running > summary::before, details.tool.writing > summary::before { border-color: var(--accent); border-right-color: transparent; animation: spin 0.9s linear infinite; }
-details.tool.job-live > summary::before { border: 1.5px solid var(--accent); border-right-color: transparent; background: none; animation: spin 0.9s linear infinite; } /* a call done, its background job running */
+details.tool.job-live > summary::before { border: 1.5px solid var(--accent); border-right-color: transparent; border-radius: 50%; background: none; mask: none; animation: spin 0.9s linear infinite; } /* a call done, its background job running */
 details.tool.asking > summary::before { width: 8px; height: 8px; margin: 0 3.5px; border: 0; background: var(--warm); box-shadow: 0 0 0 3px var(--warm-soft); } /* the lamp of waiting for an answer */
 details.tool.error > summary::before, details.tool.denied > summary::before { border-color: var(--bad); }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -174,9 +181,9 @@ details.tool img { max-width: 100%; max-height: 280px; border-radius: 6px; }
 
 /* The message box. */
 .composer { position: relative; padding: 0 24px 16px; }
-.composer > .column { padding: 0; gap: 6px; }
+.composer > .column { max-width: calc(var(--column) - 48px); padding: 0; gap: 6px; } /* the conversation's column without its sides */
 .jump { position: absolute; top: -44px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 999px; background: var(--card); color: var(--text); font: var(--small) var(--font); box-shadow: var(--shadow); cursor: pointer; z-index: 1; }
-.status-line { display: flex; align-items: center; gap: 12px; min-height: 22px; padding: 0 4px; color: var(--faint); font-size: var(--small); }
+.status-line { display: flex; align-items: center; gap: 12px; min-height: 22px; color: var(--faint); font-size: var(--small); }
 .status-line.live { color: var(--muted); }
 .status-line .word { color: var(--second); }
 .status-line.live .word { color: var(--text); }
@@ -207,5 +214,5 @@ details.tool img { max-width: 100%; max-height: 280px; border-radius: 6px; }
 .controls .asks { margin-right: auto; font-size: var(--small); }
 .controls .asks.off span { color: var(--bad); }
 .action .btn { height: 34px; min-width: 64px; }
-.under { height: 17px; padding: 0 4px; overflow: hidden; color: var(--faint); font-size: var(--tiny); line-height: 17px; white-space: nowrap; text-overflow: ellipsis; }
+.under { height: 17px; overflow: hidden; color: var(--faint); font-size: var(--tiny); line-height: 17px; white-space: nowrap; text-overflow: ellipsis; }
 .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

@@ -14,7 +14,7 @@ import { engine } from "./fake.mjs";
 import { page } from "./side.mjs";
 import { APP, KEYHOLE, WINDOWS } from "../common.mjs";
 import { decide } from "../host/allow.mjs";
-import { chats as chatFiles } from "../host/chats.mjs";
+import { chats as chatFiles, titled } from "../host/chats.mjs";
 import { shed } from "../host/engine-link.mjs";
 import { ceiling, instructions, settingsFolders, wide } from "../host/folder.mjs";
 import { jobs } from "../host/jobs.mjs";
@@ -531,6 +531,9 @@ try {
     const kept = JSON.parse(fs.readFileSync(path.join(chats, p.state.chat.id + ".json"), "utf8"));
     assert.deepStrictEqual([kept.title, kept.folder, kept.messages.length, kept.items.length], ["What is the colour of the day?", root, 4, 4]);
     assert.deepStrictEqual(p.state.chats.map(c => [c.id, c.title]), [[kept.id, kept.title]]);
+    // A longer first message gives a title cut after a word, with a sign that it goes on; one long word is cut within it.
+    assert.deepStrictEqual(["Keep the last 256 samples in a ring buffer.\nHow do I read them in order?", "a".repeat(80), "b".repeat(60), " "].map(titled),
+        ["Keep the last 256 samples in a ring buffer. How do I read…", "a".repeat(59) + "…", "b".repeat(60), ""]);
 
     // 4b. A skill the person asks for with "/NAME" (skills.mjs): its instructions go before their words, with a note on
     // the page; named again in the same conversation, it is not sent again. A question of the model's (the tool Ask):

@@ -241,16 +241,17 @@ fn placed(entry: &str) -> Option<String> {
     Some(all.iter().map(|w| format!("{w:08x}")).collect())
 }
 
-/// The texts of an experts by expert's entry (kquant_many.rs): the kernel in the entry's shape and in AMD's in its place,
-/// for every packing it may serve.
+/// The texts of an experts by expert's entry (kquant_many.rs): the kernels in the entry's shape and in AMD's in its place, a
+/// short piece's and a long one's, for every packing it may serve.
 fn many(d: &Dims, entry: &str) -> Option<String> {
+    use crate::kquant_many::{kernel, AMD};
     let asked: crate::kquant_many::Asked = entry.parse().ok()?;
     let (cols, shape) = match (asked.gate, asked.down) {
         (Some(s), None) => (d.d, s),
         (None, Some(s)) => (d.ff, s),
         _ => return None,
     };
-    Some(KINDS.into_iter().map(|kq| crate::kquant_many::kernel(kq, cols, crate::kquant_many::AMD) + &crate::kquant_many::kernel(kq, cols, shape)).collect())
+    Some(KINDS.into_iter().flat_map(|kq| [AMD, AMD.whole(), shape, shape.whole()].map(|s| kernel(kq, cols, s))).collect())
 }
 
 /// The hash of the sources of the kernels a tune's entry in `part`'s syntax names, as this engine writes them; None where
