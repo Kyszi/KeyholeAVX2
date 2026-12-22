@@ -23,7 +23,11 @@ pub(super) struct Jobs {
 #[derive(Default, Clone)]
 struct Took {
     layers: Vec<Vec<f32>>,
+    bytes: u64, // of the weights it reads, where its job says
 }
+
+/// The rate a product's floor is taken at, GB/s: what this project's card reads of matrices in a row.
+const RATE: f64 = 540.0;
 
 impl Took {
     /// By layer the median, of the layers that have the job.
@@ -59,15 +63,18 @@ impl Jobs {
     /// The account, a run's length at a time: its jobs, those that took most first.
     pub(super) fn report(&self) {
         for (&count, &runs) in &self.runs {
-            let mut all: Vec<(&(usize, bool, String), Vec<f64>)> = self.took.iter().filter(|(k, _)| k.0 == count).map(|(k, t)| (k, t.medians())).collect();
+            let mut all: Vec<(&(usize, bool, String), Vec<f64>, u64)> = self.took.iter().filter(|(k, _)| k.0 == count).map(|(k, t)| (k, t.medians(), t.bytes)).collect();
             let ms = |by: &[f64]| by.iter().sum::<f64>() / 1e3;
             all.sort_by(|a, b| ms(&b.1).total_cmp(&ms(&a.1)));
-            let part = |after: bool| all.iter().filter(|(k, _)| k.1 == after).map(|(_, by)| ms(by)).sum::<f64>();
-            println!("  job by job (KEYHOLE_JOBS, each in a pass of its own; a layer's job at its median), {runs} runs of {count} positions: up to the picks {:.2} ms a run, the shared and VRAM experts {:.2}", part(false), part(true));
-            for (key, by) in all.iter().filter(|(_, by)| ms(by) >= 0.02) {
+            let part = |after: bool| all.iter().filter(|(k, ..)| k.1 == after).map(|(_, by, _)| ms(by)).sum::<f64>();
+            let floor = |bytes: u64, layers: usize| bytes as f64 * layers as f64 / RATE / 1e6;
+            let least: f64 = all.iter().filter(|(k, ..)| !k.1).map(|(_, by, bytes)| floor(*bytes, by.len())).sum();
+            println!("  job by job (KEYHOLE_JOBS, each in a pass of its own; a layer's job at its median), {runs} runs of {count} positions: up to the picks {:.2} ms a run ({least:.2} the products' weights at {RATE:.0} GB/s), the shared and VRAM experts {:.2}", part(false), part(true));
+            for (key, by, bytes) in all.iter().filter(|(_, by, _)| ms(by) >= 0.005) {
+                let least = floor(*bytes, 1) * 1e3;
                 let mut by = by.clone();
                 by.sort_by(f64::total_cmp);
-                println!("    {:>7.3} ms a run, {:>3} layers, us each {:>7.1} ({:.1} to {:.1} by layer)  {}", ms(&by), by.len(), by[by.len() / 2], by[0], by[by.len() - 1], key.2);
+                println!("    {:>7.3} ms a run, {:>3} layers, us each {:>7.1} ({:.1} to {:.1} by layer), {least:>5.1} its weights, {} the picks  {}", ms(&by), by.len(), by[by.len() / 2], by[0], by[by.len() - 1], if key.1 { "past" } else { "to" }, key.2);
             }
         }
     }
@@ -75,21 +82,22 @@ impl Jobs {
 
 impl Enc<'_> {
     /// Whether layer `l`'s jobs go one by one under the clock: with KEYHOLE_JOBS, in a run whose picks
-    /// hand themselves over, without KEYHOLE_KVRAM (whose jobs kvram.rs chooses).
+    /// hand themselves over.
     pub(super) fn by_job(&self, l: usize) -> Option<(vk::QueryPool, &(ComputePipeline, BindGroup))> {
-        self.jobs.filter(|_| self.kvram.is_none() && !self.whole && self.layer[l].hand.is_some())
+        self.jobs.filter(|_| !self.whole && self.layer[l].hand.is_some())
     }
 
     /// Layer `l`'s jobs for a run of `count` positions in their order, as `encode_layer` dispatches
-    /// them, and how many of them go before the hand-off.
-    fn jobs_of(&self, l: usize, count: usize, checked: bool) -> (Vec<&Job>, usize) {
+    /// them, each with the positions it runs for, and how many of them go before the hand-off.
+    fn jobs_of(&self, l: usize, count: usize, checked: bool) -> (Vec<(&Job, usize)>, usize) {
         let layer = &self.layer[l];
         let skip = if checked && l == self.hist.0 { self.hist.1 } else { layer.mixer.len() };
-        let before = layer.mixer.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, j)| j).chain(&layer.rest[..layer.rest.len() - 1]).chain(&layer.hand);
-        let runs = |j: &&Job| !chosen(j, count).2.contains(&0);
-        let mut jobs: Vec<&Job> = before.filter(runs).collect();
+        let before = layer.mixer.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, j)| (j, count));
+        let rest = super::kvram::listed(self.kvram, self.gpu, l, (0, self.pos), &layer.rest[..layer.rest.len() - 1], count);
+        let runs = |(j, count): &(&Job, usize)| !chosen(j, *count).2.contains(&0);
+        let mut jobs: Vec<(&Job, usize)> = before.chain(rest).chain(layer.hand.iter().map(|j| (j, count))).filter(runs).collect();
         let hand = jobs.len();
-        jobs.extend(layer.vram.iter().filter(runs));
+        jobs.extend(layer.vram.iter().map(|j| (j, count)).filter(runs));
         (jobs, hand)
     }
 
@@ -101,7 +109,7 @@ impl Enc<'_> {
         self.gpu.clear_stamps(enc, pool, first, PLACES);
         self.gpu.stamp(enc, pool, first, None);
         let mut next = first + 1;
-        for (i, job) in jobs.iter().enumerate() {
+        for (i, &(job, count)) in jobs.iter().enumerate() {
             if i == hand {
                 self.stamp(enc, clock, 3 * l + 1);
                 self.gpu.signal_cpu_written(enc, self.events[l][0]);
@@ -130,10 +138,12 @@ impl Qwen4 {
         for l in (0..self.layers).filter(|&l| here[l]) {
             let (list, hand) = enc.jobs_of(l, count, checked);
             let at = self.gpu.stamped_from(jobs.pool, l as u32 * PLACES, list.len() as u32 + 2 + probed(l) as u32);
+            let mut bytes: Vec<u64> = list.iter().map(|(job, _)| job.bytes as u64).collect();
+            bytes.insert(hand, 0);
             let mut names: Vec<(bool, String)> = list
                 .iter()
                 .enumerate()
-                .map(|(i, job)| {
+                .map(|(i, &(job, count))| {
                     let kernel = chosen(job, count).0;
                     (i >= hand, format!("{} {}", self.kinds[kernel], self.labels[kernel].replace("(\"", "").replace("\", ", " ").replace(".0)", "").replace(')', "")))
                 })
@@ -150,7 +160,7 @@ impl Qwen4 {
                 }
             }
             for (i, (after, name)) in names.into_iter().enumerate() {
-                let took = jobs.took.entry((count, after, name)).or_insert_with(|| Took { layers: vec![vec![]; self.layers] });
+                let took = jobs.took.entry((count, after, name)).or_insert_with(|| Took { layers: vec![vec![]; self.layers], bytes: bytes.get(i).copied().unwrap_or(0) });
                 took.layers[l].push((at[i + 1] as f64 - at[i] as f64) as f32 / 1e3);
             }
         }

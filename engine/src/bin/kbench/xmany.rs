@@ -14,7 +14,8 @@
 //!                                         held against the read's kernel's. 8 picks at random, or with
 //!                                         KBENCH_TRACE=FILE:LAYER a routing trace's; KBENCH_GROUP=N takes the
 //!                                         model's N-th group of layers of the same packings, not its first;
-//!                                         KBENCH_COUNTS=A,B,C,D other lengths, the longest last
+//!                                         KBENCH_COUNTS=A,B,C,D other lengths, the longest last; "/t" behind a SHAPE: the
+//!                                         experts with their rows turned (turned.rs), which the engine has not
 
 use crate::kq::{read_back, Model, USED};
 use crate::step::timed;
@@ -233,13 +234,18 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
     };
     let layout = kk::Layout::new(cols, ff, kinds);
     let mut layer = vec![0u8; count_of * layout.bytes()];
+    let mut laid = vec![0u8; if shapes.iter().any(|s| s.ends_with("/t")) { layer.len() } else { 0 }]; // and turned
     let mut file: Vec<Vec<u8>> = (0..3).map(|p| vec![0u8; model.matrix_bytes(kinds, p)]).collect();
     for e in 0..count_of {
         (0..3).for_each(|p| model.read(layers[0], e, p, &mut file[p]));
         kk::pack_expert([(&file[0], kinds[0]), (&file[1], kinds[1]), (&file[2], kinds[2])], cols, ff, &mut layer[e * layout.bytes()..][..layout.bytes()]);
+        if !laid.is_empty() {
+            crate::turned::turn_expert([(&file[0], kinds[0]), (&file[1], kinds[1]), (&file[2], kinds[2])], cols, ff, &mut laid[e * layout.bytes()..][..layout.bytes()]);
+        }
     }
     let hot = buffer(&gpu, &emulate::words(&layer));
-    drop(layer);
+    let hot_turned = (!laid.is_empty()).then(|| buffer(&gpu, &emulate::words(&laid)));
+    drop((layer, laid));
     let mut r = Rng::new(17);
     // The picks: KBENCH_TRACE=FILE:LAYER takes a routing trace's (tiers.rs Trace; a piece longer than the trace takes its
     // tokens again from the first), else 8 experts at random.
@@ -313,9 +319,10 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
             }
         };
         let add = |name: String, source: String, most: usize, tiles: [u32; 2], all: &mut Vec<Timed>| {
+            let hot = if name.ends_with("/t") { hot_turned.as_ref().expect("the experts turned") } else { &hot };
             let kernel = gpu.kernel_as(&source, &constants, !kr::uncleared(&source));
             let cb = col_buffers(most);
-            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&cb[n].0, &hot, xin, &out, xr(n)]), (cb[n].1, tiles[0], tiles[1]))).collect();
+            let runs = (0..4).map(|n| (gpu.bind(&kernel, &[&cb[n].0, hot, xin, &out, xr(n)]), (cb[n].1, tiles[0], tiles[1]))).collect();
             all.push(Timed { name, kernel, runs, column: most });
         };
         match read_shape {
@@ -333,7 +340,8 @@ pub fn many(path: &Path, rounds: usize, shapes: &[String]) {
             if !s.runs_on(&gpu.device.limits()) {
                 panic!("{s}: {} bytes of workgroup memory, more than this card gives a workgroup", s.memory());
             }
-            add(spec.clone(), km::kernel(kq, inputs, s), s.pairs, km::tiles(s, rows), &mut all);
+            let source = km::kernel(kq, inputs, s);
+            add(spec.clone(), if s.turned { crate::turned::source(kq, source) } else { source }, s.pairs, km::tiles(s, rows), &mut all);
         }
         // Every output of every pair of the piece of 2,048 against the read's kernel's.
         let want = read_back(&gpu, &[(&all[0].kernel, &all[0].runs[3].0, all[0].runs[3].1)], &out, pairs[3] * rows);

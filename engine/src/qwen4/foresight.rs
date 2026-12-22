@@ -104,11 +104,7 @@ impl Passes {
         let mut out = io::BufWriter::with_capacity(1 << 22, File::create(path)?);
         out.write_all(b"KHPS")?;
         let late = m.late_on();
-        let moves = match (m.moves == BY_MODE, late) {
-            (true, true) => LATE_MOVES.max(MOVES[m.no_wait as usize]),
-            (true, false) => MOVES[m.no_wait as usize],
-            (false, _) => m.moves,
-        };
+        let moves = m.most_moves(late);
         for v in [1, m.layers, m.used, m.experts, prompt, moves, m.moved_room, late as usize] {
             out.write_all(&(v as u32).to_le_bytes())?;
         }

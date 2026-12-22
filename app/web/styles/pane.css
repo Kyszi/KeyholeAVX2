@@ -95,7 +95,7 @@ body:has(.pane-divider.dragging) { cursor: col-resize; user-select: none; }
 .pane-file.here .pane-file-close, .pane-file:hover .pane-file-close { visibility: visible; }
 .pane-file-close:hover { background: var(--hover); color: var(--text); }
 .dot-changed { width: 6px; height: 6px; border-radius: 50%; background: var(--warm); }
-.spinner { flex: none; width: 11px; height: 11px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
+.spinner { flex: none; width: 11px; height: 11px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin 0.9s steps(8) infinite; }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 
 /* A file's mark, by its kind. */

@@ -819,7 +819,7 @@ pub fn forms(path: &Path, rounds: usize, asked: &[String]) {
         let mut parts = name.split(':');
         let shape = parts.next().unwrap_or_default().parse().unwrap_or_else(|e| panic!("{e}"));
         let ways: Vec<&str> = parts.collect();
-        (shape, km::Way { by_column: ways.contains(&"y"), apart: ways.contains(&"b") }, name.clone())
+        (shape, km::Way { by_column: ways.contains(&"y"), apart: ways.contains(&"b"), few: false }, name.clone())
     })
     .collect();
     let most = COUNTS[3];

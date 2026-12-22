@@ -2,8 +2,8 @@
 
 The current numbers in one place, each with where it was measured. The records around this page
 say how each came to be; when a newer measurement replaces one here, this page changes with it.
-Last brought up to date: on 2026-12-18, Qwen4-35B-A3B's table, with release 0.1.19's numbers (its section's other lines
-with 0.1.15's on 2026-12-16). The Qwen3.8-Flash-Next
+Last brought up to date: on 2026-12-22, Qwen4-35B-A3B's table, with release 0.1.24's numbers (its section's other lines
+name their release). The Qwen3.8-Flash-Next
 sections were not measured again then, but the latest release numbers were put at their top: Flash-Next's sessions are of 2026-12-04, its code reply with the
 head and the moves of 2026-12-02 and 2026-12-04, the rest of 2026-11-30. The engine runs two families: Qwen4-35B-A3B and
 Qwen3.8-Flash-Next. The records of the models it no longer runs (gpt-oss, Ornith-1.5, Qwen3.8-27B) are in
@@ -16,24 +16,31 @@ S790 2 TB NVMe, Windows 11 (`rig.json`).
 
 Flash-Next's architecture smaller: 40 layers of 256 experts, 8 of them a token, 35 billion weights. Its record is
 [qwen4-35b.md](qwen4-35b.md), its files [quants.md](quants.md) (unsloth's) and [models.md](models.md). In 4 or 5 bits
-all its experts fit VRAM and RAM, so no token reads the drive. The numbers are release 0.1.19's engine (2026-12-18) as
+all its experts fit VRAM and RAM, so no token reads the drive. The numbers are release 0.1.24's engine (2026-12-22) as
 the app starts each file, the most likely token written, a context of 32,768 unless a line says otherwise: one run a
-cell, the writing the faster of two ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.19"). How they came to be, round by round from 2026-12-05:
+cell, the writing and UD-IQ4_XS's reads the faster of two ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.24"). How they came to be, round by round from 2026-12-05:
 [archive/now-qwen4-35b-to-0.1.7.md](archive/now-qwen4-35b-to-0.1.7.md).
 
 | | UD-IQ4_XS | UD-Q4_K_XL | UD-Q5_K_M | UD-Q6_K_XL |
 |---|---|---|---|---|
-| Writing: the code prompt's reply of 3,000 tokens, tok/s | **274.42** | 260.51 | 225.73 | 195.54 |
-| Experts in VRAM, of 10,240 | 6,471 | 5,126 | 4,669 | 4,089 |
-| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 869.95 | 867.87 | 834.47 | 824.87 |
-| The same in pieces of 300 | 973.54 | 993.27 | 963.20 | 970.76 |
-| A long read: 100,000 tokens at a context of 131,072, tok/s | **1,545.37** | 1,437.56 | 1,338.73 | 1,323.41 |
+| Writing: the code prompt's reply of 3,000 tokens, tok/s | **290.96** | 268.25 | 227.95 | 198.36 |
+| Experts in VRAM, of 10,240 | 6,386 | 5,058 | 4,602 | 4,031 |
+| A tool's result: 1,200 tokens read in pieces of 150, tok/s | 1,248.00 | 1,060.88 | 1,020.34 | 966.91 |
+| The same in pieces of 300 | 1,485.01 | 1,271.45 | 1,265.41 | 1,211.31 |
+| 16,384 tokens, tok/s | 2,088.07 | 1,960.06 | 1,884.92 | 1,913.43 |
+| A long read: 100,000 tokens at a context of 131,072, tok/s | **2,126.42** | 1,952.49 | 1,847.79 | 1,807.50 |
 
-The 4-bit-experts file read the same 100,000 tokens at 1,561.80 tok/s. UD-Q5_K_M's code reply is another text than
-0.1.15's of 2026-12-16 from its 304th token on, and 0.1.15's engine wrote the same other text in the same sitting: which
-experts VRAM holds moves a product's last bits, and every load of 2026-12-18 held 2.3 to 3.3% more experts than those of
-2026-12-16 (a VRAM budget of 15.69 GB for 15.37). The other files' replies are 0.1.15's text, UD-IQ4_XS's in one of its
-two runs.
+The 4-bit-experts file read the same 100,000 tokens at 1,855.85 tok/s. A chat's replies are drawn, and fewer drafts are
+kept: twenty-four of them on UD-IQ4_XS, served with the app's settings at a context of 262,144, were written at 197.39
+tok/s, 2.21 tokens a pass for the code reply's 4.22. Which experts VRAM holds moves a product's last bits, and with them a
+near tie: UD-Q5_K_M's two runs of the code reply are two texts, one with an expert more in VRAM.
+
+- **In 0.1.24** (2026-12-22): a prompt's kernels and a written pass's end. Against 0.1.23's engine in the same rig jobs, on
+  UD-IQ4_XS: a tool's result in pieces of 150 and of 300 32 and 35% faster, with the same bits; 16,384 and 100,000 tokens
+  11% faster each (on RDNA3's cards, by products in 32-bit floats: a long piece's last bits moved once); drawn replies
+  served 4.0% faster (197.39 tok/s for 189.84) and the code reply 2.3%. On UD-Q5_K_M the pieces 19 and 28% and the long
+  reads 23 and 26% ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.24"; how: [qwen-read.md](qwen-read.md), the sections of
+  2026-12-22, and [qwen4-35b.md](qwen4-35b.md), "A written pass, on the CPU, on the GPU and in the app's window").
 
 - **In 0.1.21** (2026-12-19): a prompt's read up to 21% faster on this card, with the same bits: the matrix units' products
   in kernels placed for their threads, UD-IQ4_XS's experts by expert in a kernel of their own, a leaner long read. Against
@@ -80,8 +87,8 @@ two runs.
   copy engine, a lone piece and a short last one read as a pair ([qwen-read.md](qwen-read.md), the sections of
   2026-12-12).
 - **Against llama.cpp** (b13358, its newest build on 2026-12-16, the same files and PC, its best placement for each):
-  written 54.98 tok/s on UD-IQ4_XS, 43.94 on UD-Q4_K_XL, 36.76 on UD-Q5_K_M, 34.34 on UD-Q6_K_XL, so 5.0 to 6.1 times
-  0.1.19's (on the driver installed after llama.cpp's runs); 100,000 tokens read at 196.76 on UD-IQ4_XS, 7.9 times; its own drafting (MTP, DFlash) wrote slower than without
+  written 54.98 tok/s on UD-IQ4_XS, 43.94 on UD-Q4_K_XL, 36.76 on UD-Q5_K_M, 34.34 on UD-Q6_K_XL, where 0.1.24 writes 5.3 to 6.2 times as
+  fast (on the driver installed after llama.cpp's runs); 100,000 tokens read at 196.76 on UD-IQ4_XS, for 0.1.24's 10.8 times as fast; its own drafting (MTP, DFlash) wrote slower than without
   ([vs-llamacpp.md](vs-llamacpp.md), "llama.cpp b13358"). b12977 wrote 45.53 on 2026-12-05. Without its drafting head the engine writes that reply at 111.82 tok/s.
 - **A scripted agent session** of eight requests with tools' results: 9.2 s on UD-IQ4_XS (4.5 reading, 4.5 writing),
   15.1 s on UD-Q6_K_XL.
@@ -103,14 +110,15 @@ two runs.
 
 **The gate.** Each file against the lab's 32-bit reference of its own weights, `verify ... --vram-gb 9
 --still`, a token at a time and as a batch: the 8-bit file all 1,840 picks the lab's, the same most
-likely token at 46 of 46, KL −1.2e-9, hash `c01cb1a95f03ab1d`; the 4-bit-experts file KL 1.3e-9,
-`7b1ae35bde8da98a`; unsloth's UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
+likely token at 46 of 46, KL −1.2e-9, hash `e93550f604997915` (`c01cb1a95f03ab1d` on AMD's driver before 2026-12-17);
+the 4-bit-experts file KL 1.3e-9, `2aeeb9fab5c7f800` (`7b1ae35bde8da98a`); unsloth's UD-Q4_K_M `60a33d67c58763ac`, UD-Q5_K_M `bca5f6ec7b18dfa3`, UD-IQ4_XS
 `ccedd55e2892fec9`, UD-Q4_K_XL `381635b3faf68f69`, UD-Q5_K_XL `5cf04e8ebdc5db2d`, UD-Q6_K_XL
 `0327825f23a1ce3d` (the commands: [CONTRIBUTING.md](../CONTRIBUTING.md), "The gates"; the results:
-[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.15's own engine printed
-every one of them, and Flash-Next's ([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.15").
+[qwen4-35b.md](qwen4-35b.md), "The gate", [quants.md](quants.md), "The gate"). Release 0.1.24's own engine printed
+every one of them, the eleven below and Flash-Next's, a token at a time and in a batch of 46
+([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.24").
 
-**The files with packings under 4 bits** (2026-12-20, not in a release yet): the same command against each file's own
+**The files with packings under 4 bits** (2026-12-20, in the releases since 0.1.22): the same command against each file's own
 reference, a step and a batch the same hash, every pick the lab's and a KL of about 1e-9 on each, their fixed weights
 in their files' packings: UD-Q3_K_XL `daf2f2585054ae49`, UD-Q2_K_XL `a924dbce46f8426d`, UD-IQ2_XXS
 `acb35a8928417615`, and of GSQ-RCO Q4_K_S `032586e621ce7fbd`, Q3_K_XL `75cd273a91991297`, Q3_K `4adf4dfd6a50d748`,
@@ -225,7 +233,7 @@ variable.
 
 `chat.sh qwen4-35b-q4` (Qwen4-35B-A3B's 4-bit-experts file, exact): the head, with its 4-bit copy where
 that is there, a checking run in one piece (`KEYHOLE_HALVES=0`), the cache warm-up by the CPU's share
-(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since 2026-12-16, not in a release yet, the
+(`KEYHOLE_WARM=share`), the head's list (`KEYHOLE_HEAD_LIST=65536`; since release 0.1.15 the
 exact words of the files in 4 to 6 bits take `KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096`: the vocabulary's first
 32,768 tokens and those the context comes to hold, [qwen4-35b.md](qwen4-35b.md), "The drafting head's list with the
 tokens the context holds"),

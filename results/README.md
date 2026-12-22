@@ -254,7 +254,7 @@ drafted less of. `run` now opens the model with the file's budget whatever its `
 | file | what it holds |
 |---|---|
 | `now.md` | where things stand: the numbers of the day for both models, each with its record, and the launchers' defaults; read it first |
-| `vs-llamacpp.md` | Keyhole and llama.cpp in one sitting on the same files and prompt (Qwen4-35B-A3B's UD-IQ4_XS, Qwen3.8-Flash-Next's IQ4_NL), llama.cpp at the best of its placements tried; then each release's runs (0.1.3, 0.1.4, 0.1.5, 0.1.8) |
+| `vs-llamacpp.md` | Keyhole and llama.cpp in one sitting on the same files and prompt (Qwen4-35B-A3B's UD-IQ4_XS, Qwen3.8-Flash-Next's IQ4_NL), llama.cpp at the best of its placements tried; then releases' runs (0.1.3, 0.1.4, 0.1.5, 0.1.8, 0.1.11, 0.1.12, 0.1.15, 0.1.19, 0.1.22, 0.1.24) |
 | `rig.json` | this PC measured: RAM, drives, GPU, the per-token budget (`rigprobe`) |
 | `models.md` | the model files the engine runs, with their revisions, sizes and SHA-256, and the files made on this PC from them |
 | `made-files.md` | `engine make`: the files made on this PC, byte for byte as llama-quantize makes them, its gate and its time |

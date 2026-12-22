@@ -134,7 +134,7 @@ impl Reads {
 
     /// With `parts`, the shape as kquant_many has it.
     fn many(&self) -> Many {
-        Many { pairs: self.positions, per: self.rows, group: self.group, parts: self.parts, alt: 0, fused: false, cut: 0 }
+        Many { pairs: self.positions, per: self.rows, group: self.group, parts: self.parts, alt: 0, fused: false, cut: 0, ahead: 0, turned: false }
     }
 
     /// Whether it serves a K-quant's (or IQ4_XS's) rows of `cols` weights.
@@ -331,7 +331,7 @@ pub fn expert_shapes(asked: Option<&Asked>, cols: usize, ff: usize) -> [Option<R
 
 /// The first line of every kernel here: they write workgroup memory before they read it, so it is not to be
 /// zeroed first (qwen4/open.rs `make`, `Gpu::kernel_as`).
-const UNCLEARED: &str = "// workgroup memory as it was\n";
+pub const UNCLEARED: &str = "// workgroup memory as it was\n";
 
 /// Whether a kernel's source is one whose workgroup memory need not be zeroed (`UNCLEARED`).
 pub fn uncleared(source: &str) -> bool {

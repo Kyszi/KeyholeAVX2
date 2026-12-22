@@ -29,6 +29,7 @@
 compile_error!("the engine runs on Windows and Linux; other Unix systems have no port yet (the memory and file calls in store.rs are Linux's)");
 
 pub mod calls;
+pub mod reel;
 pub mod cpu;
 pub mod gguf;
 pub mod gpu;

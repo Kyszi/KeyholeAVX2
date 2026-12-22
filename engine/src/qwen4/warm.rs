@@ -198,6 +198,20 @@ impl WarmUp {
         }
     }
 
+    /// `encode_start` for a reel (reels.rs).
+    pub(super) fn start_act(&self) -> crate::reel::Act {
+        crate::reel::Act::Clear(self.state.clone())
+    }
+
+    /// `encode` for a reel: the read waits for the layer's VRAM experts, as wgpu has it wait, or runs `beside` them.
+    pub(super) fn acts(&self, l: usize, beside: bool) -> Vec<crate::reel::Act> {
+        use crate::reel::Act;
+        self.binds.get(l).map_or(vec![], |(pipe, bind)| {
+            let wait = (!beside).then_some(Act::After);
+            wait.into_iter().chain([Act::Run(self.pipes[*pipe].clone(), bind.clone(), [WARM_GROUPS + 1, 1, 1])]).collect()
+        })
+    }
+
     /// Before a run's first submission: no layer of it has had its CPU part.
     pub(super) fn begin(&self) {
         // Safety: `word` is mapped for the program's life, and no read of a run before is running.

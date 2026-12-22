@@ -133,6 +133,7 @@ Flash-Next by expert; the threshold below halves of 32; on 0.1.8, those files' s
 | 2026-12-19 | [A long piece's delta rule with every workgroup at once](#a-long-pieces-delta-rule-with-every-workgroup-at-once-and-where-the-attentions-time-goes-2026-12-19) | the walk 0.79 ms a layer-piece of 2,048 for 1.04, the prep 0.46 for 0.63, the same words; the attention's time measured on a real read, not changed | holds: the default |
 | 2026-12-19 | [The four sections together](#the-four-sections-of-2026-12-19-together) | 100,000 tokens 1,857.82 and 1,856.99 tok/s for 1,531.67 and 1,547.84 (+20.0 to +21.3%), the app's configuration +19.4%, pieces of 150 and 300 +4.9 and +4.5%, UD-Q5_K_M's long read +7.7%, writing as before; every gate as before | holds: the default |
 | 2026-12-22 | [Short pieces in the experts' form, and long pieces in f32](#short-pieces-in-the-experts-form-and-long-pieces-in-f32-2026-12-22) | on UD-IQ4_XS, UD-Q5_K_M, UD-Q4_K_M and GSQ-RCO Q3_K pieces of 150 19 to 26% faster with the same bits, 16,384 tokens 10 to 25% with other last bits; a chat's reads of 96 and 330 tokens 28 and 21% shorter | holds: the default on AMD's cards, the long pieces' on RDNA3's |
+| 2026-12-22 | [A prompt's n-gram rows: held, asked for first, and before the experts that leave](#a-prompts-n-gram-rows-held-asked-for-first-and-before-the-experts-that-leave-2026-12-22) | a chat's reads of 330 and 700 tokens 7 and 6% shorter, waiting 12 and 33 ms for their rows for 29 and 61; 16,384 tokens 0.5%; where a served long read is slower than `run`'s | holds: the default |
 
 ## In short
 
@@ -4791,3 +4792,128 @@ against a step's product, a mixer's kernel in one against its product and `combi
 - NVIDIA's cards: nothing here runs there but the delta rule's relay in its new form for a step and a short run.
 - The IQ4_NL-experts and 8-bit files' experts stay on the units (their K-quants' form would need a decode of IQ4_NL).
 - Reads past 100,000 positions, Linux, and the app's own window with this build.
+
+## A prompt's n-gram rows: held, asked for first, and before the experts that leave (2026-12-22)
+
+Each token of a prompt asks the drive for 16 rows of the model's n-gram table, each on a page of its own. The line
+"waited for the n-gram layer's rows" says how long a read stood still for them. UD-IQ4_XS at the app's settings
+(`--ctx 262144 --ram-gb 14`) but for one: `run` reads in pieces of up to 2,048 positions, with 5,512 experts in VRAM,
+and `serve`, and so the app, in pieces of up to 1,024, with 5,957. The reads are a cycle of `lab/readcycle.py` ("A
+session's reads after its replies"): 8,000 tokens as one prompt, then three rounds of 2,048, 3,000, 700, 330, 96 and
+43 tokens, each after a reply of 60 tokens written as the text has it.
+
+```
+python -I lab/readcycle.py make TOKENS OUT 8000 60 2048,3000,700,330,96,43 3
+env $ENV KEYHOLE_TIMES=1 KEYHOLE_KV16=1 KEYHOLE_KVRAM=1 KEYHOLE_READS=@OUT/cycle-kinds.bin KEYHOLE_READS_WRITE=1 \
+  $E run $MUX $C4/warm-wiki-1200.bin OUT/cycle.bin --tokens 2 --ctx 262144 --ram-gb 14 --head $HEAD4Q --draft 8
+```
+
+**What held a read up.** Not single slow reads: each took 0.2 to 0.35 ms with 64 under way at once, 250,000 to 276,000
+a second, the drive's own rate. But a read's new keys take the VRAM of 20 to 40 experts, and those 34 to 68 MB came
+back into RAM from the drive at the same moment, in some 200 reads of 2 to 6 ms each, though nobody waits for them:
+from 700 tokens on that cost 15 to 25 ms.
+
+**What was built**, each with a switch:
+
+1. The rows read lately are held in RAM, 64 MB beside the experts' own (`KEYHOLE_ROWS_CACHE=MB`; `0`: none; `check`:
+   held rows are read all the same and compared).
+2. A read asks for its first run's rows as it begins, and the first of two pieces taken together does not wait for the
+   second's (`KEYHOLE_ROWS_EARLY=0`: as before).
+3. The experts that leave VRAM for the keys are read back once the drive has given the rows (`KEYHOLE_ROWS_FIRST=0`:
+   as before). What RAM counts as held changes where it did.
+4. No more reader threads are woken than there are reads.
+
+Before and after, ms a read, the mean of three texts (in brackets each text's own), a rig job a text, the new engine
+first in two of them. "Before" is the engine with the kernels of the section above:
+
+| tokens read | before | after | | waiting for the rows, before | after |
+|---|---|---|---|---|---|
+| 3,000 | 1,603.5 (1,553.9, 1,699.7, 1,556.9) | 1,483.1 (1,460.8, 1,549.0, 1,439.4) | -7.5% | 191.6 | 90.5 |
+| 2,048 | 1,185.3 (1,166.3, 1,257.7, 1,132.0) | 1,137.3 (1,120.0, 1,221.5, 1,070.4) | -4.1% | 131.6 | 84.0 |
+| 700 | 477.8 (462.4, 510.9, 460.2) | 450.7 (435.8, 506.8, 409.6) | -5.7% | 61.4 | 33.1 |
+| 330 | 271.0 (268.8, 286.2, 257.9) | 252.2 (260.0, 255.6, 241.1) | -6.9% | 29.4 | 11.6 |
+| 96 | 111.3 | 110.2 | within the spread | 4.8 | 2.4 |
+| 43 | 76.8 | 77.9 | within the spread | 2.1 | 2.6 |
+
+- Of the rows a read of 2,048 tokens asks for, 54 to 66% come from the drive, for 73 to 82% before (an n-gram twice in
+  a read was read once already).
+- The third change alone took the wait of a read of 700 tokens from 26.3 to 8.5 ms, of 3,000 from 71.8 to 56.2 (one
+  job).
+- 16,384 tokens as a process's first read: 8,129.7 and 8,150.9 ms for 8,178.8 and 8,181.3 (+0.5%), since only its
+  first pair waits.
+- With every change of that day: 16,384 tokens at 2,103, 2,107 tok/s for 2,036, 2,038, 2,048 at 1,388, 1,303 for
+  1,345, 1,204, 300 at 437, 450 for 455, 436 (two runs each, each a process's first read, by `run`).
+
+Reads of 700 tokens and fewer are cut the same in the app, so those rows hold there as they are. The longer ones are
+`run`'s: 2,048 tokens are one piece alone here and a pair of 1,024 in the app, 3,000 a pair of 2,048 and 952 here and
+a pair of 1,024 with a piece of 952 alone there. No read past 700 tokens was compared before and after in pieces of
+1,024. Served long reads waited 1.8% of their time for the rows (below), so they can gain 1% or so.
+
+**What it is worth.** The wait was 1.5% of all the reading in 877 requests of the app's logs, and reading 13% of the
+time they read and wrote. What a person sees of it is a tool's result read some hundredths of a second sooner.
+
+**The bits.** The same rows, so the same values: UD-IQ4_XS `ccedd55e2892fec9` a token at a time and in batches of 4, 8
+and 46; UD-Q5_K_M `bca5f6ec7b18dfa3`, the IQ4_NL-experts file `2aeeb9fab5c7f800`, the 8-bit file `e93550f604997915`
+and GSQ-RCO Q3_K `4adf4dfd6a50d748` a token at a time and in a batch of 46. 8,830 tokens read and 16 written
+(`--save`, a context of 32,768, 9 GB of VRAM) hash to `86f2815c4c62c98e` on both engines, and a cycle with
+`KEYHOLE_ROWS_CACHE=check KEYHOLE_ROWS_EXTEND=check` found no difference. `cargo test`: 329 and 13 passed, none
+failed.
+
+**Not checked:** Linux and its readers; Flash-Next; NVIDIA's cards; contexts past 28,000 positions; how full the 64 MB
+get in a long session (they hold some 116,000 n-grams, two a token); reads past 700 tokens before and after in pieces
+of 1,024; a session in the app.
+
+### A served long read beside `run`
+
+The app's log of one long conversation, on the engine before this section's change: its ten reads of more than 2,048
+tokens took 49.9 s for 88,263 tokens, 1,769 tok/s, where `run` reads such lengths at 2,040 to 2,060. Against `run` on
+the first 20,000 tokens of a prompt of 100,000 at the app's settings:
+
+| part | |
+|---|---|
+| the server's work, the checkpoints and the head between the pieces | 0.19 s of the 49.9, 0.4% |
+| waiting for the n-gram rows | 0.92 s, 1.8% |
+| pieces of 1,024 for 2,048 | some 4% |
+| a pair of 1,024 through a layer | 27.0 ms for 24.0, some 12% |
+
+(The parts were taken each by itself, and do not add up to the digit.)
+
+**The last part is the CPU's.** In a layer of a piece it computed 771 pairs of an expert and a position over 72.8 of
+RAM's experts, where `run` had 176 over 46.9, and the GPU waited 2.00 ms until the next layer for 0.25; the GPU's own
+way to the picks was as long, 7.83 and 7.59 ms. Its part grows with the depth, 588 pairs a layer from position 3,894,
+733 from 11,422, 846 from 58,388 and 914 from 89,711, while 980 experts left VRAM for the context's keys. But at
+11,422 it was far above the 165 to 284 of `run`'s text between 8,300 and 25,000, so the depth is a part of it and not
+all.
+
+**It is not the replies between the reads.** `run --batch 1024`: 8,000 tokens read, then twice a reply of 300 tokens
+written as the text has it and 8,192 tokens read, in two jobs in the orders a, c, b and a, b, c, b, a (the second job
+wrote a last reply too, and read once in c):
+
+| | the reads, tok/s: first job | second job | the reply after each, tok/s |
+|---|---|---|---|
+| a. as the engine is | 2,097, 2,085 | 2,071, 2,068, 2,059, 2,062 | 153.5, 148.3, 155.4, 146.2 |
+| b. with `KEYHOLE_WRITTEN=0`, a piece's trades by its own picks alone | 2,027, 2,082 | 1,936, 2,049, 2,046, 2,008 | 146.2, 147.9, 149.4, 147.6 |
+| c. the replies read and not written | 2,066, 2,068 | 2,102 | 151.2 |
+
+A written reply before a read cost it nothing that shows (c 1.2% slower than a in one job, 1.8% faster in the other).
+`KEYHOLE_WRITTEN=0` lost in both jobs: its reads 1.7 and 2.7% slower, its replies 2.0%, for 16 to 18 MB moved a layer
+where a moved 0.1 to 0.9.
+
+**Why the server's pieces stay at 1,024.** 20,000 tokens read and 500 drawn after them, one job, in the order 2,048,
+1,024, 1,024, 2,048, and the last row:
+
+| pieces of up to | experts in VRAM | the read, tok/s | the reply, tok/s |
+|---|---|---|---|
+| 2,048 | 5,511 | 2,038, 2,034 | 165.3, 171.9 |
+| 1,024 | 5,957 | 1,950, 1,954 | 164.5, 160.7 |
+| 1,024 with `KEYHOLE_LEND=2048` | 5,936 | 1,762 | 155.1 |
+
+Longer pieces read a long prompt 4% faster, but their rows keep 446 experts out of VRAM; a read of 2,048 tokens goes
+as one piece alone, 1,078.9 ms without the drive's wait for 949.0 as a pair of 1,024 (one job); and the server looks
+for a client that has gone after each pair, every 1.9 s for 1.0. These replies do not show what the experts cost, two
+runs each and 4 to 5% apart, and a whole conversation in pieces of 2,048 was not measured.
+
+**Still open:** why the CPU computed so many more experts a layer in that conversation. The two texts are not the
+same, and the conversation's tokens were not kept, so this says where the time goes and not why. `run` on a prompt
+read past 80,000 positions would tell: 28 to 30 ms a layer for a pair there would put it on the experts that leave
+VRAM for the keys. Replies longer than 300 tokens and reads past 25,000 positions were not tried in the three cases.

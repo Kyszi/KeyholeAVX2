@@ -250,13 +250,13 @@ try {
     delete process.env.FAKE_RUN_MS;
     await page.until(`!!${BENCH}.querySelector(".bench-table")`, "the measurement's numbers");
     assert.deepStrictEqual(await page.run(`[...${BENCH}.querySelectorAll(".bench-table tbody tr")].map(r => [...r.cells].map(c => c.textContent))`),
-        [["Writing, tok/s", "250.0", "274.4"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "926.7"], ["A tool's result, tok/s", "857.1", "973.5"],
-            ["A long read, tok/s", "11,702.9", "1,880.9"], ["Experts in VRAM", "6,305", "6,471"]]);
+        [["Writing, tok/s", "250.0", "291.0"], ["Tokens a pass", "–", "4.22"], ["Reading the prompt, tok/s", "967.1", "841.3"], ["A tool's result, tok/s", "857.1", "1,485.0"],
+            ["A long read, tok/s", "11,702.9", "2,088.1"], ["Experts in VRAM", "6,305", "6,386"]]);
     // The verdict's main limit depends on this PC's GPU and on what other programs hold of it: its headline does not.
-    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 91% of the reference PC\. /);
+    assert.match(await page.run(`${BENCH}.querySelector('[data-name="bench-verdict"]')?.textContent ?? ""`), /^Writing 250\.0 tok\/s, 86% of the reference PC\. /);
     assert.deepStrictEqual(await page.run(`[${BENCH}.querySelector('[data-name="bench-where"]').open, ${BENCH}.querySelectorAll('[data-name="bench-where"] li').length >= 5, !!${BENCH}.querySelector('[data-name="bench-last"]')]`), [false, true, false]);
     const share = new URL(await page.run(`${BENCH}.querySelector('[data-name="bench-share"]').href`));
-    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 274.4 |")],
+    assert.deepStrictEqual([share.origin + share.pathname, share.searchParams.get("template"), /^Benchmark: .+, IQ4_XS, Keyhole \d+\.\d+\.\d+$/.test(share.searchParams.get("title")), share.searchParams.get("body").includes("| **250.0** | 291.0 |")],
         ["https://github.com/iTroy0/Keyhole/issues/new", "benchmark.md", true, true]);
     const homes = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     Object.assign(process.env, { USERPROFILE: box.home, HOME: box.home });
@@ -348,6 +348,9 @@ try {
     await shot("5a-chat-loading-dark");
     await page.until(`document.querySelector(".screen").hidden && document.querySelector(".top-state .state").textContent === "Ready"`, "the chat, ready");
     assert.deepStrictEqual(await page.run(`[document.querySelector(".place[aria-current=page]").textContent, document.querySelector(".folder-chip").textContent]`), ["Chat", path.basename(fs.realpathSync(box.work))]);
+    // The speeds' graphs, table and counts are there from the load on, dashes until a request has ended, so that the bar does not move then.
+    assert.deepStrictEqual(await page.run(`[[...document.querySelectorAll(".side .speed-table td.num")].map(td => td.textContent).join(""), document.querySelectorAll(".side .speed-plot").length,
+        [...document.querySelectorAll(".side .now .stat")].map(s => [...s.children].map(c => c.textContent).join(" "))]`), ["\u2013".repeat(15), 2, ["\u2013 tokens a pass", "\u2013 drafts kept", "0 requests", "0 written"]]); // this start has a drafting head
     await page.run(`(() => { const box = document.querySelector(".box"); box.value = "Hello"; box.dispatchEvent(new Event("input")); document.querySelector(".send").click(); })()`);
     await page.until(`document.querySelector(".reply")?.textContent.includes("(the script is over)") && document.querySelector(".send")`, "the reply");
     // The right bar: what runs; the context window held; the memory, with where the load put the experts (the scripted

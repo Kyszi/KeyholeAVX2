@@ -47,9 +47,9 @@ try {
     const got = { writing: 180.42, pass: 4.1, prompt: 700.5, vram: 5000, tool: 650.25 };
     const r = report({ word: "qwen4-35b-iq4xs", got, pc, ram: 16, extra: ["KEYHOLE_X=1"] });
     assert.equal(r.title.replace(/Keyhole [\d.]+$/, "Keyhole V"), "Benchmark: AMD Radeon RX 7900 GRE, IQ4_XS, Keyhole V");
-    assert.ok(r.text.includes("| Writing: the code reply of 3,000 tokens, tok/s | **180.4** | 274.4 |"), r.text);
+    assert.ok(r.text.includes("| Writing: the code reply of 3,000 tokens, tok/s | **180.4** | 291.0 |"), r.text);
     assert.ok(r.text.includes("| Tokens a pass (the drafting head) | **4.10** | 4.22 |"));
-    assert.ok(r.text.includes("| Experts in VRAM, of 10,240 | **5,000** | 6,471 |"));
+    assert.ok(r.text.includes("| Experts in VRAM, of 10,240 | **5,000** | 6,386 |"));
     const platform = process.platform === "linux" ? `Linux ${os.release()}` : "Windows ";
     assert.ok(r.text.includes(`AMD Radeon RX 7900 GRE, 16 GB, driver 32.0.32029.2010; AMD Ryzen 7 7800X3D 8-Core Processor (16 threads); 32 GB of RAM; ${platform}`));
     assert.ok(r.text.includes("; 16 GB of RAM locked for experts") && r.text.includes("Settings beyond the app's own: KEYHOLE_X=1"));
@@ -97,9 +97,9 @@ try {
     // The verdict on each real run (app/bench/verdict.mjs). The reference PC: the CPU's experts and the drive's reads 23% of
     // a written token on the CPU's clock (its GPU waited for the CPU 10% of its time on its own clock): the GPU itself.
     assert.deepEqual(judge("rx-7900-gre-write.txt", { card: pc.gpu.bytes, others: 0.9e9 }),
-        { limit: "gpu", line: "Writing 254.7 tok/s, 93% of the reference PC. The main limit: the GPU itself.", change: null });
+        { limit: "gpu", line: "Writing 254.7 tok/s, 88% of the reference PC. The main limit: the GPU itself.", change: null });
     // An RTX 3090's: every expert in VRAM, the GPU 98% of a token: the GPU itself, other programs' 2.19 GB no matter.
-    assert.deepEqual(judge("rtx-3090-write.txt", { card: 24 * GIB, others: 2.19e9 }).line, "Writing 174.5 tok/s, 64% of the reference PC. The main limit: the GPU itself, with every expert in VRAM.");
+    assert.deepEqual(judge("rtx-3090-write.txt", { card: 24 * GIB, others: 2.19e9 }).line, "Writing 174.5 tok/s, 60% of the reference PC. The main limit: the GPU itself, with every expert in VRAM.");
     assert.equal(judge("rtx-3090-units-write.txt", { card: 24 * GIB, others: 3.0e9 }).limit, "gpu");
     // The RTX 3090 whose load an engine that did not count other programs' VRAM filled: 23.72 GB beside their 2.25 of a card
     // of 24 GiB, past what Windows leaves programs: overfull, whatever the runs' split.
@@ -110,7 +110,7 @@ try {
     // An RTX 3070 Laptop GPU's (8 GB): VRAM holds 1,731 experts, the CPU computes 26.5% of the picks, 42% of a token; the
     // drive 16% more. Other programs held none of its VRAM: no change to name.
     const laptop = judge("rtx-3070-laptop-write.txt", { card: 8 * GIB, others: 0 });
-    assert.deepEqual(laptop, { limit: "cpu", line: "Writing 48.5 tok/s, 18% of the reference PC. The main limit: the CPU computes 26.5% of the experts' picks, 42% of a written token's time, and reads from the drive take 16% more.", change: null });
+    assert.deepEqual(laptop, { limit: "cpu", line: "Writing 48.5 tok/s, 17% of the reference PC. The main limit: the CPU computes 26.5% of the experts' picks, 42% of a written token's time, and reads from the drive take 16% more.", change: null });
     // Its changes, each where the numbers back it (the figures given, not measured there): other programs' 1.2 GB is about
     // 600 more experts in VRAM (4,078 experts to 7 GB of RAM); 2 GB of theirs beside its 6.70 would be past the card's 8 GiB
     // less Windows' 0.5 GB: overfull. A cap that leaves 0.9 GB unused is less than RULES.free.
@@ -121,12 +121,12 @@ try {
     const drive = runOf("rtx-3070-laptop-write.txt");
     drive.written.ms = { gpu: 4, ssd: 5, cpu: 2 };
     assert.deepEqual(verdict({ got: { writing: 60 }, ref: IQ4, write: drive, card: 8 * GIB, others: 0, limits: { ram: 7, ramDefault: 9, ramSet: true } }),
-        { limit: "drive", line: "Writing 60.0 tok/s, 22% of the reference PC. The main limit: experts read from the drive, 9.4 a token, 45% of a written token's time; the CPU's experts take 18%. \"RAM for experts\" is 7 GB, below this PC's default of 9 GB: at the default about 1,100 more experts stay in RAM.",
+        { limit: "drive", line: "Writing 60.0 tok/s, 21% of the reference PC. The main limit: experts read from the drive, 9.4 a token, 45% of a written token's time; the CPU's experts take 18%. \"RAM for experts\" is 7 GB, below this PC's default of 9 GB: at the default about 1,100 more experts stay in RAM.",
             change: "\"RAM for experts\" is 7 GB, below this PC's default of 9 GB: at the default about 1,100 more experts stay in RAM." });
     // No one part stands out between the thresholds; nothing but the headline where the lines are missing.
     drive.written.ms = { gpu: 6.5, ssd: 0.5, cpu: 3 };
     assert.equal(verdict({ got: { writing: 60 }, write: drive }).line, "Writing 60.0 tok/s. No one part stands out: the GPU's work takes 65% of a written token's time, the CPU's experts 30% and the drive's reads 5%.");
-    assert.deepEqual(verdict({ got: { writing: 60 }, ref: IQ4, write: detail("nothing of it") }), { limit: null, line: "Writing 60.0 tok/s, 22% of the reference PC.", change: null });
+    assert.deepEqual(verdict({ got: { writing: 60 }, ref: IQ4, write: detail("nothing of it") }), { limit: null, line: "Writing 60.0 tok/s, 21% of the reference PC.", change: null });
     assert.equal(EXPERTS, 10240);
 
     // Where the time goes (app/bench/where.mjs), the laptop's two runs: a line each, no path.
@@ -192,14 +192,14 @@ try {
     assert.deepEqual(job.got, { writing: 250, pass: 4.2, prompt: 967.14, vram: 6305, tool: 857.14, long: 11702.86 });
     assert.ok(job.report.text.includes(`| A long read, 16,384 tokens, tok/s | **11,702.9** | ${REFERENCE.words["qwen4-35b-iq4xs"].long?.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? "–"} |`), job.report.text);
     assert.deepEqual(job.ref, REFERENCE.words["qwen4-35b-iq4xs"]);
-    assert.ok(job.report.text.includes("| **250.0** | 274.4 |"));
+    assert.ok(job.report.text.includes("| **250.0** | 291.0 |"));
     assert.ok(job.report.text.includes("\n- Kernel shapes: built in (the card family's set, or the engine's own where a tune does not cover the file)\n"), job.report.text);
     assert.ok(logged.at(-1).startsWith("bench: Qwen4-35B-A3B-UD-IQ4_XS wrote 250 tok/s (4.2 tokens a pass)") && tells >= 3);
     // Its verdict and where the time goes, from the scripted engine's lines (the reference PC's), in the report too; the
     // result kept, with nothing before it.
-    assert.deepEqual(job.verdict, { limit: "gpu", line: "Writing 250.0 tok/s, 91% of the reference PC. The main limit: the GPU itself.", change: null });
+    assert.deepEqual(job.verdict, { limit: "gpu", line: "Writing 250.0 tok/s, 86% of the reference PC. The main limit: the GPU itself.", change: null });
     assert.ok(job.where.includes("The GPU's memory (16 GB): the engine used 14.67 GB of a budget of 15.24 GB at the load, 6,305 experts; other programs held 0.9 GB before the runs."), job.where.join("\n"));
-    assert.ok(job.report.text.includes("- As the app reads these: Writing 250.0 tok/s, 91% of the reference PC. The main limit: the GPU itself."));
+    assert.ok(job.report.text.includes("- As the app reads these: Writing 250.0 tok/s, 86% of the reference PC. The main limit: the GPU itself."));
     assert.deepEqual([job.before, job.changed, job.lastTime], [null, null, ""]);
     const first = history(keptFile).all();
     assert.deepEqual(first.map(e => [e.word, e.file, e.version, e.gpu, e.driver, e.ctx, e.got, e.limit]),

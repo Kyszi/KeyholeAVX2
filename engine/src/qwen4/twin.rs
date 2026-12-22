@@ -67,6 +67,7 @@ impl Qwen4 {
     pub fn afresh(&mut self) {
         self.gpu.wait();
         self.ahead.clear();
+        self.reels.clear();
         (self.behind_made, self.behind_last) = (None, None);
         if let Some(head) = &mut self.head {
             head.ahead = None;

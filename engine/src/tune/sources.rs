@@ -132,8 +132,13 @@ fn step(d: &Dims, entry: &str) -> Option<String> {
         "class" => {
             text += &k::attend_class(d.blocks, 32);
             if !built {
+                // (An e behind the shape: one head, its loads asked for before the reductions.)
+                let (shape, early) = shape.strip_suffix('e').map_or((shape, false), |s| (s, true));
                 let (own, ahead) = shape.split_once('a')?;
-                text += &k::attend_class_by(d.blocks, ahead.parse().ok()?, own.parse().ok()?);
+                text += &match early {
+                    true => k::attend_class_early(d.blocks, ahead.parse().ok()?),
+                    false => k::attend_class_by(d.blocks, ahead.parse().ok()?, own.parse().ok()?),
+                };
             }
         }
         "delta" => {
@@ -298,6 +303,8 @@ mod tests {
         assert_ne!(hash(&d, Part::Many, "gate=16x1x256/w4"), hash(&d, Part::Many, "down=16x1x256/w4"));
         assert!(hash(&d, Part::Placed, "q8@8192:few=64x30x2x2").is_none() && hash(&d, Part::Many, "gate=16x1x512/w8,down=16x1x512/w8").is_none());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@2=1x1a8"));
+        assert_ne!(hash(&d, Part::Step, "class:16x2=1a16"), hash(&d, Part::Step, "class:16x2=1a16e"));
+        assert!(hash(&d, Part::Step, "q5k:12288x2048@8=m8x1x1024/w16").is_some());
         assert_ne!(hash(&d, Part::Step, "q8:260x8192@2=1x1a4"), hash(&d, Part::Step, "q8:260x8192@4=1x1a4"));
         assert!(hash(&d, Part::Step, "nothing=1").is_none() && hash(&d, Part::Kq, "in:q7=32x1").is_none());
     }

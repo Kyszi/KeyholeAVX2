@@ -148,8 +148,8 @@ fn verify(args: &[String], warm: &Path, check: &Path) -> io::Result<()> {
     // drafts stay where they are the file's tokens and are taken back where they are not).
     let mut at = 0;
     while at < first {
-        m.write(ids[at], &mut |logits, _| {
-            all.extend_from_slice(logits);
+        m.write(ids[at], &mut |row, _| {
+            all.extend_from_slice(row.logits);
             at += 1;
             (ids.get(at).copied().unwrap_or(0), at < first)
         })?;
@@ -165,6 +165,9 @@ fn verify(args: &[String], warm: &Path, check: &Path) -> io::Result<()> {
     }
     (m.routed, m.inputs, m.mixed) = (routed, entered, mixers);
     let seconds = t0.elapsed().as_secs_f64();
+    if m.gpu.reels {
+        println!("  {} runs of the model went as commands recorded once (KEYHOLE_RAW_RUNS)", m.reels.played);
+    }
     // --picks OUT.bin: the run's picks, as the check file has them (u16 [token][layer][used], best first), for a pass
     // of a lab reference that takes them: where the two pick otherwise at a near tie, the lab
     // then computes what the engine computed, and the values can be held against each other past it.
@@ -482,10 +485,10 @@ fn back(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usize) 
         let pick = |logits: &[f32], n: usize| follow.map_or_else(|| most_likely(logits), |f| f.get(n).copied().unwrap_or(0));
         let (mut written, mut next, mut all) = (vec![], pick(&logits, 0), logits);
         while written.len() < tokens {
-            m.write(next, &mut |logits, _| {
+            m.write(next, &mut |row, _| {
                 written.push(next);
-                all.extend_from_slice(logits);
-                next = pick(logits, written.len());
+                all.extend_from_slice(row.logits);
+                next = pick(row.logits, written.len());
                 (next, written.len() < tokens)
             })?;
         }
@@ -737,7 +740,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     let follow = file("--follow").map(|p| Saved::read(&p)).transpose()?;
     let tokens = follow.as_ref().map_or(tokens, |f| f.written.len());
     assert!(follow.as_ref().map_or(true, |f| f.prompt == prompt), "the kept run read another prompt");
-    let keep = follow.is_some() || file("--save").is_some(); // every token's logits
+    let keep = follow.as_ref().is_some_and(|f| !f.logits.is_empty()) || file("--save").is_some(); // every token's logits
     let number = |name: &str| args.iter().position(|a| a == name).map(|i| args[i + 1].parse::<f64>().unwrap_or_else(|_| panic!("{name} needs a number")));
     let mut sampler = crate::sampling::Sampler::new(number("--temperature"), number("--top-p"), number("--top-k").map(|k| k as usize), number("--seed").map_or(1, |s| s as u64));
     let mut m = open_budget(args, warm, ctx.max(prompt.len() + tokens), prompt.len().min(MAX), None)?; // room for the prompt in one batch
@@ -803,7 +806,7 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
                 m.write(reply[run], &mut |after, _| {
                     run += 1;
                     if run == n {
-                        logits = after.to_vec();
+                        logits = after.logits.to_vec();
                     }
                     (reply[run.min(n - 1)], run < n)
                 })?;
@@ -861,25 +864,25 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
     // or with --head a pass that may run several); the last is run as the others are.
     let (mut written, mut all, mut run) = (vec![], vec![], 0);
     // The most likely token, and no logits kept: the GPU finds it (`write_most_likely`), as `pick` would.
-    let greedy = sampler.greedy() && !keep;
+    let greedy = sampler.greedy() && !keep && follow.is_none();
     // The draws ahead (`Qwen4::draws`): one number a token, from the seed, also where a kept run's
     // tokens are followed (they were drawn with the same numbers, and the sampler does not draw here).
     let draws = sampler.draws();
     // A token the pass decides (KEYHOLE_REJECT: `Qwen4::write`) in place of the draw, which takes its number all the same.
-    let mut choose = |logits: &[f32], decided: Option<u32>, written: &mut Vec<u32>| {
+    let mut choose = |row: Row, decided: Option<u32>, written: &mut Vec<u32>| {
         written.push(follow.as_ref().map_or_else(
             || {
-                let drawn = sampler.pick(logits);
+                let drawn = sampler.pick_row(row).0;
                 decided.unwrap_or(drawn)
             },
             |f| f.written[written.len()],
         ));
         if keep {
-            all.extend_from_slice(logits);
+            all.extend_from_slice(row.logits);
         }
     };
     if tokens > 0 {
-        choose(&logits, None, &mut written);
+        choose(Row { logits: &logits, few: None }, None, &mut written);
     }
     // The reply's first tokens: when each of these many was written, and how many of their
     // picks VRAM held (of all their picks), for what follows a long prompt.
@@ -898,10 +901,10 @@ fn generate(args: &[String], warm: &Path, prompt: &Path, tokens: usize, ctx: usi
             })?;
         } else {
             m.draws = draws.map(|d| d.skip(written.len()));
-            m.write(token, &mut |logits, decided| {
+            m.write(token, &mut |row, decided| {
                 run += 1;
                 if run < tokens {
-                    choose(logits, decided, &mut written);
+                    choose(row, decided, &mut written);
                 }
                 (*written.last().unwrap(), run < tokens)
             })?;

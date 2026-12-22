@@ -157,7 +157,7 @@ impl Qwen4 {
     /// last layer and B's last experts; the caller makes B's, as a piece's. `following`: as
     /// `piece`'s. With `joint`, the two are a piece's halves that make its choices together
     /// (`Joint`).
-    pub(super) fn pair(&mut self, a: &[u32], b: &[u32], all: bool, following: &[u32], joint: bool) -> io::Result<Vec<f32>> {
+    pub(super) fn pair(&mut self, a: &[u32], b: &[u32], all: bool, following: Next, joint: bool) -> io::Result<Vec<f32>> {
         let (t0, start, layers) = (Instant::now(), self.ring, self.layers);
         let mut parts = self.pieces_begin(&[a, b])?;
         let (mut second, mut first) = (parts.pop().expect("B"), parts.pop().expect("A"));
@@ -167,7 +167,7 @@ impl Qwen4 {
             false => (first.other, second.other) = (b.len(), a.len()),
         }
         if self.hist.0 == 0 {
-            self.rows_ahead(following); // the rows were taken before the first layer
+            self.rows_ahead_of(following); // the rows were taken before the first layer
         }
         let begun = t0.elapsed().as_secs_f64();
         self.layer_up(&mut first, 0);
@@ -191,7 +191,7 @@ impl Qwen4 {
                 used = self.layer_settle(&mut first, settling.take().expect("A's layer"))?;
             }
             if l + 1 < layers {
-                self.rows_at(&mut [&mut first, &mut second], l + 1, following)?;
+                self.rows_at_first(&mut first, &mut second, l + 1, following)?;
                 self.layer_up(&mut first, l + 1);
             } else {
                 // A is done: its outputs and the head's run on its rows, before B's last
@@ -216,6 +216,9 @@ impl Qwen4 {
                 self.layer_settle(&mut second, settling.take().expect("B's layer"))?;
             }
             if l + 1 < layers {
+                if second.rows_due {
+                    self.rows_at(&mut [&mut second], l + 1, following)?;
+                }
                 self.layer_up(&mut second, l + 1);
             }
             if let Some(settling) = settling {

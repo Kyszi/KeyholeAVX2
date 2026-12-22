@@ -187,7 +187,7 @@ switched on (`docs/app.md`, "MCP servers"). Within limits:
   positions' keys and values in RAM, and two sessions in the app at a context of 262,144 wrote 168 to 175 tok/s on the
   4-bit-experts file and 127 to 130 on UD-Q6_K_XL from 132,000 to 255,000 tokens held, where a session on the 4-bit-experts
   file without that wrote 156.1 tok/s at 132,000 to 180,000 and 134.9 at 230,000 to 255,000
-  ([results/kv-ram.md](../results/kv-ram.md), "Two sessions in the app"). A 100,000-token prompt is read at 1,857
+  ([results/kv-ram.md](../results/kv-ram.md), "Two sessions in the app"). A 100,000-token prompt is read at 2,126
   tok/s on UD-IQ4_XS ([benchmarks.md](benchmarks.md)). The never-waiting word keeps every position's keys in VRAM: its
   restart was not tried with the cache.
 - **Qwen3.8-Flash-Next** has no such cache. In a real session at 131,072 the replies wrote 40.1 tok/s while the

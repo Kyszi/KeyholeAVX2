@@ -439,15 +439,15 @@ impl Enc<'_> {
     /// Layer `l`'s `rest` (or all of it but the last), as kvram.rs `rest` dispatches it: a run made
     /// ahead is never longer than a part (`Qwen4::ahead_for`), so the position given matters only
     /// to a run whose commands are made as it runs.
-    fn rest(&self, pass: &mut wgpu::ComputePass, l: usize, rest: &[Job], count: usize) {
+    pub(super) fn rest(&self, pass: &mut impl Runs, l: usize, rest: &[Job], count: usize) {
         super::kvram::rest(self.kvram, self.gpu, pass, self.pipes, l, (0, self.pos), rest, count);
     }
 
-    fn mixer_jobs(&self, pass: &mut wgpu::ComputePass, l: usize, count: usize, checked: bool) {
+    pub(super) fn mixer_jobs(&self, pass: &mut impl Runs, l: usize, count: usize, checked: bool) {
         let mixer = &self.layer[l].mixer;
         let skip = if checked && l == self.hist.0 { self.hist.1 } else { mixer.len() };
-        dispatch(pass, self.pipes, &mixer[..skip], count);
-        dispatch(pass, self.pipes, &mixer[(skip + 1).min(mixer.len())..], count);
+        pass.run(self.pipes, &mixer[..skip], count);
+        pass.run(self.pipes, &mixer[(skip + 1).min(mixer.len())..], count);
     }
 
     /// The join of layer `l`: the GPU waits for the CPU's sum and copies its `rows` bytes in for

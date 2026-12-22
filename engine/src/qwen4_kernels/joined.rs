@@ -183,6 +183,29 @@ pub fn joined(first: &str, second: &str, grids: [[u32; 3]; 2]) -> Option<(String
     Some((text, [ta.min(tb), ya.max(yb), za + zb]))
 }
 
+/// The threads of a workgroup of `source`.
+pub fn threads(source: &str) -> Option<usize> {
+    source.split("@workgroup_size(").nth(1)?.split(')').next()?.trim().parse().ok()
+}
+
+/// A product's kernel of one row and 64 threads a workgroup (products.rs) as one of `slots` such workgroups in one, so
+/// that it joins a kernel of larger workgroups (`joined`): each 64 threads take a row, with sums of their own, so the same
+/// bits. Dispatch the matrix's rows / `slots` in y, which must divide them. None for a kernel written otherwise.
+pub fn widened(source: &str, slots: usize) -> Option<String> {
+    let once = [
+        ("@workgroup_size(64)", format!("@workgroup_size({})", 64 * slots)),
+        ("@builtin(local_invocation_index) lane: u32) {\n", format!("@builtin(local_invocation_index) lanes: u32) {{\n    let lane = lanes % 64u;\n    let slot = lanes / 64u; // its 64 threads among the workgroup's {slots}\n")),
+        ("let tile = group.y + 256u * group.z;", format!("let tile = (group.y + 256u * group.z) * {slots}u + slot;")),
+        ("    if (r0 >= ROWS) {\n        return;\n    }\n", String::new()),
+        ("array<f32, R * T * 64>;", format!("array<f32, R * T * 64 * {slots}>;")),
+    ];
+    if !source.contains("const R = 1u;") || once.iter().any(|(from, _)| source.matches(from).count() != 1) {
+        return None;
+    }
+    let text = once.iter().fold(source.to_string(), |text, (from, to)| text.replacen(from, to, 1));
+    Some(text.replace("parts[", "parts[slot * R * T * 64u + "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +240,19 @@ mod tests {
             let (text, _) = joined(&dense, &k::into(k::bf16s(1, 1), row, first), [[1, 256, 24], [1, 256, 1]]).expect("two kernels of 64 threads");
             valid(&text);
         }
+        // A first kernel of larger workgroups, as a turned matrix's, with several of the second's in one of them.
+        for (shape, slots, t) in [("m1x1x256/w4/t", 4usize, 1usize), ("m4x1x1024/w16/t", 16, 4), ("m8x1x512/w8/t", 8, 4)] {
+            let shape: crate::kquant_wide::Dense = shape.parse().expect("a shape");
+            let dense = crate::kquant_wide::into(crate::kquant_wide::product_for(crate::kquants::Kq::Q5k, 2048, shape), row, 0);
+            assert_eq!(threads(&dense), Some(64 * slots));
+            let second = k::into(k::q8(1, t), row, first);
+            assert!(joined(&dense, &second, [shape.grid(first), [t as u32, 256, 1]]).is_none(), "workgroups of two sizes");
+            let wide = widened(&second, slots).expect("a product of one row a workgroup");
+            let (text, grid) = joined(&dense, &wide, [shape.grid(first), [t as u32, (64 / slots) as u32, 1]]).expect("two kernels of as many threads");
+            assert_eq!(grid[2], shape.grid(first)[2] + 1);
+            valid(&text);
+        }
+        assert!(widened(&k::q8(4, 1), 4).is_none() && widened("fn other() {}", 4).is_none());
         // A kernel that is none of the products' (no entry point as theirs) joins with nothing.
         assert!(joined("fn other() {}", &bf, [[1, 1, 1], [1, 1, 1]]).is_none());
     }

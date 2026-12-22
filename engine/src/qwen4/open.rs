@@ -26,6 +26,11 @@ pub(super) fn head_list(k: &str, vocab: usize, token_types: &[u32]) -> io::Resul
 /// split (kernels::split: the scales behind the codes), F16 widened to f32, f32 and BF16 as stored,
 /// K-quants and IQ4_XS as kquant_kernels::pack lays them out (quants.rs).
 pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: u32) -> io::Result<Buffer> {
+    load_lying(g, file, gpu, names, typ, None)
+}
+
+/// `load`, with `turn` (its rows and columns) a K-quant's matrix turned (kquant_kernels::turn).
+fn load_lying(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: u32, turn: Option<(usize, usize)>) -> io::Result<Buffer> {
     // F16 is asked for where a kernel reads f32 (the n-gram layer's convolution). A file that holds such a tensor in
     // BF16 (OpenUncensored's 8-bit file) gives the kernel the same f32: each weight is exactly its BF16 value.
     let wide = typ == gguf::F16 && names.iter().all(|name| g.tensors.get(name).is_some_and(|t| t.typ == gguf::BF16));
@@ -45,7 +50,10 @@ pub(super) fn load(g: &Gguf, file: &mut File, gpu: &Gpu, names: &[String], typ: 
             Some(kq) => {
                 let mut packed = vec![0; crate::kquant_kernels::vram_bytes(kq, raw.len() / kq.block_bytes(), 256)];
                 crate::kquant_kernels::pack(kq, &raw, &mut packed);
-                packed
+                match turn {
+                    Some((rows, cols)) => crate::kquant_kernels::turn(kq, rows, cols, &packed),
+                    None => packed,
+                }
             }
             None => raw,
         },
@@ -111,7 +119,7 @@ fn made_ahead<'a>(gpu: &Gpu, pipes: &[ComputePipeline], jobs: impl Iterator<Item
     gpu.submit([enc.finish()]);
     gpu.wait();
     let scratch = gpu.vram();
-    let pools = std::env::var("KEYHOLE_POOLS").ok().and_then(|n| n.parse().ok()).unwrap_or(POOLS);
+    let pools = std::env::var("KEYHOLE_POOLS").ok().and_then(|n| n.parse().ok()).unwrap_or(if gpu.reels { REEL_POOLS } else { POOLS });
     gpu.make_pools(pools);
     if let (Some((_, a)), Some((_, b)), Some((_, c)), true) = (before, scratch, gpu.vram(), std::env::var_os("KEYHOLE_TIMES").is_some()) {
         println!("  VRAM made ahead for what a session's first requests take: {:.1} MB for the kernels' registers put aside, {:.1} MB for {pools} encoders' commands", (b as f64 - a as f64) / 1e6, (c as f64 - b as f64) / 1e6);
@@ -123,6 +131,10 @@ fn made_ahead<'a>(gpu: &Gpu, pipes: &[ComputePipeline], jobs: impl Iterator<Item
 /// reply of 1,500, a new conversation, a read of 73,727), the engine's VRAM grew by 178 MB after a
 /// load that made 80 and by 43 MB after one that made 110 (results/qwen-vram.md).
 const POOLS: usize = 110;
+
+/// The same where written runs go as commands recorded once (crate::reel), which take none of wgpu's encoders: a prompt's
+/// pieces, the head's steps and the moves are left.
+const REEL_POOLS: usize = 30;
 
 impl Qwen4 {
     /// Loads the model (given any of its files): every fixed weight into VRAM with room for `ctx`
@@ -386,7 +398,7 @@ impl Qwen4 {
         let after_mixer = four.map(|four| make(small, (mixer_back(four), vec![("D", f(d)), ("EPS", eps)])));
         let fetch = make(small, (k::fetch(), vec![]));
         // Parts of a token mixer's output product (`fetches`): from byte 0 or FETCH_SEL on, so many.
-        let [fetch_out, fetch_sel, fetch_cls] = [(0, FETCH_OUT), (0, FETCH_SEL), (FETCH_SEL, FETCH_CLS)].map(|(from, count)| make(small, (k::fetch(), vec![("FROM", f(from / 16)), ("COUNT", f(count / 16))])));
+        let [fetch_out, fetch_sel, fetch_cls, fetch_in] = [(0, FETCH_OUT), (0, FETCH_SEL), (FETCH_SEL, FETCH_CLS), (0, FETCH_IN)].map(|(from, count)| make(small, (k::fetch(), vec![("FROM", f(from / 16)), ("COUNT", f(count / 16))])));
         let attn_down = q8(&mut make, low + inject, dd);
         let attn_up = q8(&mut make, dd, low);
         // The tensors one file of the model holds in IQ4_NL and another in Q8_0 (the mixers'
@@ -402,7 +414,13 @@ impl Qwen4 {
         let kq_of = |name: &str| super::quants::kind_of(&g, name);
         let mut qkvz_kinds: Vec<crate::kquants::Kq> = (0..layers).filter_map(|l| kq_of(&format!("blk.{l}.attn_qkv_gate.weight"))).collect();
         qkvz_kinds.dedup();
-        let qkvz_k: Vec<(crate::kquants::Kq, Two<super::quants::KProduct>)> = qkvz_kinds.into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct(&mut make, sets[i], kind, qkvz, d, row, 0, matrix_units, None)))).collect();
+        // Whether such a matrix lies turned in VRAM (kquant_kernels::turn), its kernels then written for that: the same bits.
+        let turning = crate::kquant_kernels::turning(gpu.vendor, gpu.device_id, matrix_units);
+        let turned = |kind: crate::kquants::Kq| turning && crate::kquant_kernels::turns(kind, qkvz, d);
+        if qkvz_kinds.iter().any(|&kind| turned(kind)) {
+            println!("  the linear attention's input matrices in Q5_K turned in VRAM, a unit of 64 rows side by side (KEYHOLE_TURN=0: in the file's order)");
+        }
+        let qkvz_k: Vec<(crate::kquants::Kq, Two<super::quants::KProduct>)> = qkvz_kinds.into_iter().map(|kind| (kind, both(two, |i| super::quants::kproduct_lying(&mut make, sets[i], kind, qkvz, d, row, 0, matrix_units, turned(kind), None)))).collect();
         let ba8 = (!qkvz_k.is_empty()).then(|| [product(&mut make, q8_, move |r, t| k::into(k::q8(r, t), row, qkvz), row - qkvz, d, k::period(d / 4)); 2]);
         let [attn_mixed, ffn_mixed]: [Two<Option<Vec<(usize, usize, [u32; 3])>>>; 2] = ["blk.0.hc_attn_up.weight", "blk.0.hc_ffn_up.weight"].map(|name| match kq_of(name) {
             Some(kind) => both(two, |i| super::quants::kmixer_up(&mut make, sets[i], kind, d, low, inject)),
@@ -550,7 +568,7 @@ impl Qwen4 {
         let prep_source = (kv_form(k::prep()), vec![("HEADS", f(heads)), ("KV", f(kv)), ("EPS", eps)]);
         // (Query heads a thread and a workgroup takes: one, unless a shape was chosen for so many heads, step_shapes.rs.)
         let (scores_own, class_own) = (sets.map(|s| s.step.number(&format!("scores:{heads}x{kv}"))), sets.map(|s| s.step.class(heads, kv)));
-        if scores_own.iter().flatten().any(|&own| !k::attend_scores_fit(heads / kv, own)) || class_own.iter().flatten().any(|&(own, _)| heads / kv % own != 0) {
+        if scores_own.iter().flatten().any(|&own| !k::attend_scores_fit(heads / kv, own)) || class_own.iter().flatten().any(|&(own, ..)| heads / kv % own != 0) {
             return Err(io::Error::other(format!("KEYHOLE_STEP_SHAPES: scores or class takes more heads at once than the {} that read one key head", heads / kv)));
         }
         let scores_source = scores_own.map(|own| (kv_form(own.map_or_else(k::attend_scores, |own| k::attend_scores_by(heads / kv, own))), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]));
@@ -570,7 +588,7 @@ impl Qwen4 {
         // of ATTEND's threads (k::attend_class), then their sums joined (k::attend_join): every word
         // of ATTEND's. KEYHOLE_CLASS=0: ATTEND, as before.
         let by_class = std::env::var_os("KEYHOLE_CLASS").is_none_or(|v| v != "0");
-        let class_source = class_own.map(|own| (kv_form(own.map_or_else(|| k::attend_class(blocks, 32), |(own, ahead)| k::attend_class_by(blocks, ahead, own))), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]));
+        let class_source = class_own.map(|own| (kv_form(own.map_or_else(|| k::attend_class(blocks, 32), |(own, ahead, early)| if early { k::attend_class_early(blocks, ahead) } else { k::attend_class_by(blocks, ahead, own) })), vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(blocks))]));
         let attend_class = class_source.clone().map(|source| make("attention", source));
         // KEYHOLE_KVRAM (kvram.rs): the cache's kernels, from the attention's own sources.
         let kv_slots = super::kvram::asked(ctx);
@@ -638,6 +656,10 @@ impl Qwen4 {
         // A batch's piece's scores (k::idx_scores_long): IDX_SCORES's words for a fraction of its
         // reads and workgroups. KEYHOLE_LONG_SCORES=0: IDX_SCORES for every run, as before.
         let idx_scores_long = (std::env::var("KEYHOLE_LONG_SCORES").as_deref() != Ok("0")).then(|| make("indexer", (k::idx_scores_long(), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))])));
+        // A short run's scores in the same form and a step's, so many positions a workgroup (k::idx_scores_short): one on
+        // AMD's cards, where it was measured; elsewhere IDX_SCORES's, as before. KEYHOLE_SHORT_SCORES=N, 0 for none.
+        let short_scores: usize = std::env::var("KEYHOLE_SHORT_SCORES").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::from(gpu.vendor == 0x1002));
+        let idx_scores_short = (short_scores > 0 && idx_scores_long.is_some()).then(|| make("indexer", (k::idx_scores_short(short_scores), vec![("BUDGET", f(blocks)), ("ROW", f(score_row))])));
         let attn_out = q8(&mut make, d, heads * dim);
         // The fixed weights a file holds in other packings than Q8_0 there (ISTA-DASLab's BF16 attn_k, attn_v and
         // ssm_beta_alpha, and their K-quants by layer; unsloth's UD-IQ2_XXS's Q6_K attention): a layer's projection whose
@@ -713,6 +735,9 @@ impl Qwen4 {
                 .map(|(name, joined)| format!("{name} for {} of 6 lengths of run", joined.iter().map(|(_, runs)| lengths(runs).to_string()).collect::<Vec<_>>().join(", ")))
                 .collect();
             println!("  a projection in two packings as one kernel for a step and a short run (KEYHOLE_JOINED=0: a kernel each): {}", said.join("; "));
+        }
+        if gpu.reels {
+            println!("  a written run's commands recorded once for each length of run and played again (KEYHOLE_RAW_RUNS=1; without it: made anew for every run)");
         }
         let linear_out_by = ByPacking {
             q8: Some(linear_out),
@@ -1148,7 +1173,7 @@ impl Qwen4 {
         let att_scores = floats(SHORT * heads * (4 * blocks + 3)); // the attention's scores, likewise (k::ATT_SCORES)
         let (att_parts, att_sums) = (floats(SHORT * heads * 4 * dim), floats(SHORT * heads)); // k::attend_class's sums of a class, and its exponentials' sums
         let score_groups = scores_own.map(|own| [own.map_or_else(|| k::attend_groups(heads, kv, blocks), |own| k::attend_scores_groups(heads / kv, blocks, own)) as u32, 1, kv as u32]);
-        let class_groups = class_own.map(|own| [(4 * heads / own.map_or(1, |(own, _)| own)) as u32, 1, 1]);
+        let class_groups = class_own.map(|own| [(4 * heads / own.map_or(1, |(own, ..)| own)) as u32, 1, 1]);
         let route_out = rows_of(experts + 1);
         let (gu, act, fsh) = (rows_of(2 * ff), rows_of(ff), rows_of(d));
         // cpu_in in VRAM the CPU writes, where the card has it and no block of rows is lent: a run in
@@ -1188,11 +1213,20 @@ impl Qwen4 {
         let mut pooleds = vec![]; // and its pooled keys (`park`)
         let mut late = vec![]; // each attention layer's runs on its keys and values: the layer, their two places in its `rest`, the norms
 
+        // KEYHOLE_FETCH_IN=0: no part of a token mixer's input matrix beside the mixer's up product, as before (`fetches`).
+        let fetch_input = std::env::var_os("KEYHOLE_FETCH_IN").is_none_or(|v| v != "0");
+        // Whether an attention layer's input product runs beside its indexer's choice: neither reads what the other writes,
+        // so no barrier goes between them, and the choice, one workgroup a position whose barriers follow one another (12
+        // to 15 us), waits while the product reads the card's memory. KEYHOLE_BESIDE=0: the product before the indexer.
+        let beside = std::env::var_os("KEYHOLE_BESIDE").is_none_or(|v| v != "0");
         let (mut layer, mut routers, mut hist_at) = (vec![], vec![], (0, 0));
         let mut reads = vec![]; // [layer]: the weights its kernels up to the picks read, in their order (`WarmUp`)
         for l in 0..layers {
             let mut read = vec![];
-            let mut weights = |list: &[&str], typ| load(&g, &mut file, &gpu, &list.iter().map(|s| format!("blk.{l}.{s}")).collect::<Vec<_>>(), typ);
+            let mut weights = |list: &[&str], typ| {
+                let turn = (list == ["attn_qkv_gate.weight"] && crate::kquants::Kq::dense(typ).is_some_and(turned)).then_some((qkvz, d));
+                load_lying(&g, &mut file, &gpu, &list.iter().map(|s| format!("blk.{l}.{s}")).collect::<Vec<_>>(), typ, turn)
+            };
             // Steps 1 and 2: the write-back of the MoE before (or the embedding), the n-gram
             // update at layer 1, the first mixer.
             let attn_norm = weights(&["hc_attn_norm.weight"], gguf::F32)?;
@@ -1235,6 +1269,7 @@ impl Qwen4 {
             read.extend([down, up]);
 
             // Step 3: the token mixer.
+            let input_w: Buffer; // the token mixer's input matrix, or its first part's
             let mut rest = vec![];
             if g.tensors.contains_key(&format!("blk.{l}.attn_q.weight")) {
                 let copy = match &lean {
@@ -1266,6 +1301,7 @@ impl Qwen4 {
                     w_in.push((job, w));
                 }
                 let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
+                input_w = in_w[0].clone();
                 // The two parts in one kernel where the load has one (`two_parts`).
                 let in_jobs = match in_w.len() == 2 && lean_kv8.is_none() {
                     true => two_parts([&attn_q_by, &attn_kv_by], [q_t, kv_t], &attn_joined, [&in_w[0], &in_w[1]], &h, &qkv),
@@ -1283,23 +1319,44 @@ impl Qwen4 {
                 let (raw, pooled) = (floats(raw_ring * 128), floats(ctx.div_ceil(4) * 128));
                 raws.push(raw.clone());
                 pooleds.push(pooled.clone());
-                rest.extend(in_jobs);
+                // The attention's input product beside the indexer's choice (`beside`), or before the indexer.
+                let mut in_jobs = in_jobs;
+                if !beside {
+                    rest.append(&mut in_jobs);
+                }
                 // The keys and values share their buffers with the VRAM experts, which are sized
                 // once all else is loaded: the runs on them join then, at these places (below).
-                let at_prep = rest.len();
+                let mut at_prep = rest.len();
                 rest.push(prod(idx_in, &idx_w, &h, &iqk));
                 rest.push(job(idx_prep, &[&params, &iqk, &idx_qnorm, &rope, &iq, &raw], [5, 1, 1], Per::Y));
                 rest.push(job(idx_pool, &[&params, &raw, &idx_knorm, &rope, &pooled], [1, 1, 1], Per::X));
                 match idx_scores_long {
                     Some(long) => {
-                        rest.push(job(idx_scores, &[&params, &iq, &pooled, &scores], [(score_row / k::IDX_TILE) as u32, 1, 1], Per::Short));
+                        rest.push(match idx_scores_short {
+                            Some(short) => {
+                                let on = bind(short, &[&params, &iq, &pooled, &scores]);
+                                let runs = vec![(SHORT, short, on.clone(), [short_scores as u32, (score_row / k::LONG_WG) as u32, 1]), (usize::MAX, short, on, [1, 0, 0])];
+                                // A step's too, unless KEYHOLE_STEP_SCORES=0.
+                                match std::env::var_os("KEYHOLE_STEP_SCORES").is_some_and(|v| v == "0") {
+                                    true => Job { batch: Some(runs), ..job(idx_scores, &[&params, &iq, &pooled, &scores], [(score_row / k::IDX_TILE) as u32, 1, 1], Per::Y) },
+                                    false => Job { batch: Some(runs), ..job(short, &[&params, &iq, &pooled, &scores], [1, (score_row / k::LONG_WG) as u32, 1], Per::X) },
+                                }
+                            }
+                            None => job(idx_scores, &[&params, &iq, &pooled, &scores], [(score_row / k::IDX_TILE) as u32, 1, 1], Per::Short),
+                        });
                         rest.push(job(long, &[&params, &iq, &pooled, &scores], [(score_row / k::LONG_WG) as u32, 1, 1], Per::LongBy(k::LONG_PER)));
                     }
                     None => rest.push(job(idx_scores, &[&params, &iq, &pooled, &scores], [(score_row / k::IDX_TILE) as u32, 1, 1], Per::Y)),
                 }
                 rest.push(job(idx_select, &[&params, &scores, &chosen], [1, 1, 1], Per::X));
-                if fetches() {
+                if beside {
+                    rest.append(&mut in_jobs);
+                }
+                if fetches() && !beside {
                     rest.push(fetch_job(fetch_sel, &w_out, FETCH_SEL));
+                }
+                if beside {
+                    at_prep = rest.len();
                 }
                 late.push((l, at_prep, rest.len(), q_norm, k_norm, w_out.clone()));
                 rest.push(fixed(&attn_out_by, out_t, &w_out, &att, &y));
@@ -1335,6 +1392,7 @@ impl Qwen4 {
                     w_in.push((job, w));
                 }
                 let (in_jobs, in_w): (Vec<Job>, Vec<Buffer>) = w_in.into_iter().unzip();
+                input_w = in_w[0].clone();
                 let in_jobs = match in_w.len() == 2 && lean_ba8.is_none() {
                     true => two_parts([&linear_qkvz_by, &linear_ba_by], [qkvz_t, ba_t], &linear_joined, [&in_w[0], &in_w[1]], &h, &p),
                     false => in_jobs,
@@ -1434,6 +1492,9 @@ impl Qwen4 {
                 })),
                 // In a K-quant, the activation and the product apart for every run: the kernel of the two in one is Q8_0's.
                 _ => shared.extend([job(swiglu, &[&gu, &act], threads(ff), Per::Y), fixed(&shared_out_by, down_t, &shared_down, &act, &fsh)]),
+            }
+            if fetches() && fetch_input {
+                mixer.push(fetch_job(fetch_in, &input_w, FETCH_IN));
             }
             layer.push(Layer { mixer, rest, vram: shared, guess: vec![], hand: None });
             read.extend([down, up, router.clone()]);
@@ -2410,7 +2471,7 @@ impl Qwen4 {
             probe,
             still: false,
             moves: BY_MODE,
-            recent: tiers::Recent::new(layers * experts),
+            recent: tiers::Recent::new(layers * experts, tiers::HALF),
             by_worth,
             written: vec![0; layers * experts],
             seeded: vec![0; layers * experts],
@@ -2445,6 +2506,8 @@ impl Qwen4 {
             replay: replay_kernel.map(|kernel| super::replay::Replay { kernel, binds: replay_binds, params: replay_params, groups: values as u32 }),
             hist: hist_at,
             left: vec![],
+            unkept: vec![],
+            trading: moves::Rule::of(false),
             back,
             long: LONG,
             scratch_from: None,
@@ -2562,11 +2625,19 @@ impl Qwen4 {
             scores: crate::scores::Scores::from_env(&g, layers, experts, d, used)?,
             watch: std::env::var_os("KEYHOLE_BUDGET").filter(|v| v != "0").map(|_| Watch { since: Instant::now(), last: Instant::now(), tokens: 0, longest: 0.0, parts: [0.0; 3], clock: [0.0; 2] }),
             ahead: vec![],
+            reels: Default::default(),
             kvram,
             dump: None,
             gpu,
         };
         m.lent_right();
+        // How a written token's moves choose, by whether they arrive late (moves.rs `Rule`).
+        m.trading = moves::Rule::of(m.late_on());
+        m.recent = tiers::Recent::new(layers * experts, m.trading.half);
+        if m.trading != moves::Rule::of(false) {
+            let back = if m.trading.back { ", the drafts taken back counted (KEYHOLE_TRADES=back)" } else { "" };
+            println!("  a written token's moves trade between the layers that share a buffer of VRAM{back} (KEYHOLE_TRADES=own: each layer by itself)");
+        }
         // A new tune's first load: a run of each kind with its shapes (twin.rs `first_run`), and then its crash marker goes.
         // A first run that fails is the tune's failure, as a crash is: the marker stays, saying why, and the next load
         // runs the defaults.

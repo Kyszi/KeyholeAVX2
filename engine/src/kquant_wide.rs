@@ -13,6 +13,7 @@
 //! one barrier; or passed between a subgroup's threads, with no workgroup memory.
 
 use crate::kernels::ROUTED;
+use crate::kquant_many::{self as km, Many};
 use crate::kquant_kernels as kk;
 use crate::kquants::Kq;
 
@@ -479,13 +480,23 @@ pub struct Dense {
     /// The positions' inputs read once a workgroup into its memory, each thread taking its own from there: from a
     /// thread to the next an input is read 128 bytes apart (module documentation), in workgroup memory at no cost.
     pub local: bool,
+    /// In kquant_many's form instead (`kquant_many::dense_short`), a thread a row and each position's input read once for
+    /// a subgroup; the fields above then hold its rows a thread, its threads a workgroup and its positions.
+    pub many: Option<Many>,
 }
 
 impl std::str::FromStr for Dense {
     type Err = String;
     /// `Wide`'s, with "t4" behind the rows for the positions a workgroup takes (1) and "/local" (`Dense::local`):
-    /// "32x2t4g128/local".
+    /// "32x2t4g128/local". Or "m" and a shape of kquant_many's: "m4x1x512/w8", positions, rows a thread, threads a workgroup.
     fn from_str(s: &str) -> Result<Dense, String> {
+        if let Some(many) = s.strip_prefix('m') {
+            let many: Many = many.parse()?;
+            return match many.alt == 0 && !many.fused && many.cut == 0 {
+                true => Ok(Dense { wide: Wide { threads: 32, rows: many.per, group: many.group, sums: Sums::Halved, kept: false }, positions: many.pairs, local: false, many: Some(many) }),
+                false => Err(format!("{s}: a dense matrix has neither /alt, /fused nor /cut")),
+            };
+        }
         let (first, rest) = s.split_once('/').map_or((s, String::new()), |(a, b)| (a, b.split('/').filter(|p| *p != "local").map(|p| format!("/{p}")).collect()));
         let (shape, positions) = match first.split_once('t') {
             None => (first.to_string(), 1),
@@ -496,7 +507,7 @@ impl std::str::FromStr for Dense {
         };
         let wide: Wide = format!("{shape}{rest}").parse()?;
         match positions >= 1 && wide.rows * positions <= wide.threads {
-            true => Ok(Dense { wide, positions, local: s.split('/').any(|p| p == "local") }),
+            true => Ok(Dense { wide, positions, local: s.split('/').any(|p| p == "local"), many: None }),
             false => Err(format!("{s}: a thread a row and position at least")),
         }
     }
@@ -504,6 +515,9 @@ impl std::str::FromStr for Dense {
 
 impl std::fmt::Display for Dense {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Some(many) = &self.many {
+            return write!(f, "m{many}");
+        }
         let wide = self.wide.to_string();
         let at = wide.find(['g', '/']).unwrap_or(wide.len());
         let t = if self.positions > 1 { format!("t{}", self.positions) } else { String::new() };
@@ -514,6 +528,9 @@ impl std::fmt::Display for Dense {
 impl Dense {
     /// The grid of `product_for` for `rows` rows: the positions a workgroup takes, then y and z.
     pub fn grid(&self, rows: usize) -> [u32; 3] {
+        if let Some(many) = self.many {
+            return km::dense_grid(many, rows);
+        }
         let (_, y, z) = kk::groups_of(rows, 1, self.wide.rows_a_group());
         [self.positions as u32, y, z]
     }
@@ -521,6 +538,9 @@ impl Dense {
     /// The bytes of workgroup memory `product_for` takes for rows of `cols`, or with `elements` `mixer_up_for`: a device
     /// holds so many (max_compute_workgroup_storage_size), and one asked for more may be lost.
     pub fn memory(&self, cols: usize, elements: bool) -> usize {
+        if let Some(many) = &self.many {
+            return many.memory();
+        }
         let inputs = if self.local || elements { self.positions * cols * 4 } else { 0 };
         let sums = match self.wide.sums {
             Sums::Passed => 0,
@@ -629,6 +649,9 @@ fn totals(w: &Wide, names: &[String], units: usize) -> Totals {
 /// A step's and a short run's product of a dense matrix in `kq` of rows of `cols`: kquant_kernels::product(kq, 1,
 /// 1)'s bindings, constants and bits. Dispatch `Dense::grid`, its x the run's positions over the first.
 pub fn product_for(kq: Kq, cols: usize, shape: Dense) -> String {
+    if let Some(many) = shape.many {
+        return km::dense_short(kq, cols, many);
+    }
     let (w, t) = (shape.wide, shape.positions);
     let (q, units, per) = (w.rows, cols / 32, w.rows_a_group());
     let names: Vec<String> = (0..q * t).map(|a| format!("p{a}")).collect();
@@ -681,6 +704,9 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
 
 /// `product_for`'s kernel that writes its rows from element `at` on of a position's row of `row` (qwen4_kernels::into).
 pub fn into(source: String, row: usize, at: usize) -> String {
+    if source.contains(km::SHORT_PLACE) {
+        return source.replace(km::SHORT_PLACE, &format!(" * {row}u + {at}u + row"));
+    }
     let (from, to) = (" * ROWS + row + k / ", format!(" * {row}u + {at}u + row + k / "));
     assert_eq!(source.matches(from).count(), 1, "the product's kernel writes its rows otherwise");
     source.replace(from, &to)
@@ -688,7 +714,7 @@ pub fn into(source: String, row: usize, at: usize) -> String {
 
 /// `product_for` for a step, a position a workgroup.
 pub fn product(kq: Kq, cols: usize, wide: Wide) -> String {
-    product_for(kq, cols, Dense { wide, positions: 1, local: false })
+    product_for(kq, cols, Dense { wide, positions: 1, local: false, many: None })
 }
 
 /// A mixer's low-rank step, its up product in `kq` (rows of `low` weights) and its output in one kernel, for a step
@@ -698,6 +724,7 @@ pub fn product(kq: Kq, cols: usize, wide: Wide) -> String {
 /// product D apart whose inputs are the same, and `Dense::positions` positions; the input, silu(c / 4), is made once a
 /// workgroup, in its memory. Constants: ROWS (4 D), BLOCKS, D, CROW, INJECT. Dispatch `Dense::elements`.
 pub fn mixer_up_for(kq: Kq, low: usize, shape: Dense) -> String {
+    assert!(shape.many.is_none(), "{shape}: a mixer's up product is not in that form");
     let (w, t) = (shape.wide, shape.positions);
     let (q, units, per) = (w.rows, low / 32, w.rows_a_group());
     let names: Vec<String> = (0..4 * q * t).map(|a| format!("p{a}")).collect(); // [element][stream][position]
@@ -832,10 +859,10 @@ mod tests {
         for s in ["", "32", "33x1", "4x8", "32x4/other", "32x4g48"] {
             assert!(s.parse::<Wide>().is_err(), "{s}");
         }
-        for s in ["32x4", "32x2t4", "32x2t4g128/local", "8x2t4/gather", "32x4t2/pass/kept/local"] {
+        for s in ["32x4", "32x2t4", "32x2t4g128/local", "8x2t4/gather", "32x4t2/pass/kept/local", "m4x1x512/w8", "m8x2x64", "m4x1x1024/w16/a4"] {
             assert_eq!(s.parse::<Dense>().unwrap().to_string(), s);
         }
-        for s in ["32x2t", "8x2t8", "32x2t0", "32x2t4/other"] {
+        for s in ["32x2t", "8x2t8", "32x2t0", "32x2t4/other", "m4x1x512/w8/alt3", "m4x1x100"] {
             assert!(s.parse::<Dense>().is_err(), "{s}");
         }
     }
@@ -944,7 +971,7 @@ mod tests {
                 let x_b = gpu.weights(bytes(&(0..count as u64).flat_map(|t| input(cols, 41 + t)).collect::<Vec<f32>>()));
                 let y = gpu.storage((count * rows * 4) as u64);
                 let want = run(&gpu, &[(&gpu.kernel(&kk::product(kq, 1, 1), &constants), &[&pos, &w_b, &x_b, &y], kk::product_groups(rows, count, 1, 1))], &y, count * rows);
-                for shape in dense_shapes(&["8x2t4", "8x1t8/local", "32x2t4", "32x4t2g128/local", "16x2t4/gather", "8x4t2g32/gather", "32x2t8", "8x2t2/pass", "32x2t4g128/pass/local"], &gpu, cols, false) {
+                for shape in dense_shapes(&["8x2t4", "8x1t8/local", "32x2t4", "32x4t2g128/local", "16x2t4/gather", "8x4t2g32/gather", "32x2t8", "8x2t2/pass", "32x2t4g128/pass/local", "m4x1x512/w8", "m8x2x256/w4", "m2x4x64", "m4x1x512/w8/a8", "m8x1x1024/w16/a2"], &gpu, cols, false) {
                     let [t, gy, gz] = shape.grid(rows);
                     let grid = ((count as u32).div_ceil(t), gy, gz);
                     let y = gpu.storage((count * rows * 4) as u64);
@@ -961,6 +988,48 @@ mod tests {
             }
         }
         assert!(other.is_empty(), "not the bits of a step's product:\n{}", other.join("\n"));
+    }
+
+    /// A matrix turned in VRAM (kquant_kernels::turn): the bits of kquant_kernels::product on the matrix in the file's order, for
+    /// runs of 1 to 8 positions in the shapes a load gives them, written into a longer row too; and a piece's kernels, of
+    /// as many positions as they take and more.
+    #[test]
+    fn a_turned_matrix_gives_the_same_bits() {
+        let (kq, rows, cols) = (Q5k, 3 * kk::TURN, 2048usize);
+        let mut packed = vec![0; kk::vram_bytes(kq, rows, cols)];
+        kk::pack(kq, &random_blocks(kq, rows * cols / 256, 60), &mut packed);
+        let turned = kk::turn(kq, rows, cols, &packed);
+        // Vec4 v of block b of row r, where `turned`'s kernels look for it.
+        for (r, b, v) in [(0usize, 0usize, 0usize), (63, 7, 10), (64, 0, 3), (191, 5, 1)] {
+            let at = ((r / 64 * (cols / 256) + b) * 11 + v) * 64 + r % 64;
+            assert_eq!(turned[at * 16..][..16], packed[((r * (cols / 256) + b) * 11 + v) * 16..][..16]);
+        }
+        let Some(gpu) = Gpu::of_a_test() else { return };
+        let (w, w_turned) = (gpu.weights(&packed), gpu.weights(&turned));
+        let constants = [("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)];
+        let mut other: Vec<String> = vec![];
+        for count in [1usize, 2, 3, 4, 5, 6, 7, 8, 13, 16, 37] {
+            let pos = gpu.buffer(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+            gpu.queue.write_buffer(&pos, 0, &crate::qwen4_kernels::pos(0, count));
+            let x = gpu.weights(bytes(&(0..count as u64).flat_map(|t| input(cols, 61 + t)).collect::<Vec<f32>>()));
+            let y = gpu.storage((count * rows * 4) as u64);
+            let want = run(&gpu, &[(&gpu.kernel(&kk::product(kq, 1, 1), &constants), &[&pos, &w, &x, &y], kk::product_groups(rows, count, 1, 1))], &y, count * rows);
+            let place = crate::step_shapes::LENGTHS.iter().position(|&l| count <= l).unwrap_or(4);
+            let shape: Dense = kk::TURNED[place].parse().unwrap();
+            let long = km::Many { pairs: 16, ..km::AMD.whole() };
+            let mut ways = vec![(shape.to_string(), product_for(kq, cols, shape), shape.grid(rows), rows, 0), (format!("{shape} into a longer row"), into(product_for(kq, cols, shape), rows + 10, 7), shape.grid(rows), rows + 10, 7)];
+            if count >= 16 {
+                ways.push((format!("a piece's {long}"), kk::turned(kq, km::dense(kq, cols, long, rows, 0, km::Way { by_column: true, ..Default::default() })), km::dense_grid(long, rows), rows, 0));
+            }
+            for (name, source, [t, gy, gz], row, at) in ways {
+                let y = gpu.storage((count * row * 4) as u64);
+                let got = run(&gpu, &[(&gpu.kernel(&source, &constants), &[&pos, &w_turned, &x, &y], ((count as u32).div_ceil(t), gy, gz))], &y, count * row);
+                if (0..count).any(|t| got[t * row + at..][..rows] != want[t * rows..][..rows]) {
+                    other.push(format!("{name}, {count} positions"));
+                }
+            }
+        }
+        assert!(other.is_empty(), "not the bits of the matrix in the file's order: {}", other.join("; "));
     }
 
     fn got_rows(all: &[u32], rows: usize, t: usize) -> Vec<u32> {

@@ -37,6 +37,49 @@ fn late_wanted() -> bool {
     *LATE.get_or_init(|| std::env::var_os("KEYHOLE_LATE").map_or(true, |v| v != "0"))
 }
 
+/// How a written token's moves choose (`trade_plan`, tiers::trades), settled at the load (`Rule::of`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Rule {
+    pub(super) half: u32, // the tokens in which a use fades to half (tiers::Recent)
+    lead: f32,            // an expert comes if it has this many uses more, lately, than the one it replaces
+    most: usize,          // most experts a position moves where the moves arrive late (`Late`)
+    per: usize,           // and of a layer
+    /// The layers whose experts share a buffer (`Qwen4::home`) trade with each other: a buffer's slots are of
+    /// one size, and an expert of any of its layers fits each. Otherwise a layer trades by itself, and keeps
+    /// for good the number of experts in VRAM the load gave it (but for the keys', which take a buffer's least
+    /// used and give back its most used of either layer: `make_room`, `come_back`).
+    across: bool,
+    /// The positions a pass took back count and move as those that stay do, but for the clock, which counts the
+    /// written tokens: the CPU computes their experts all the same, and the next pass runs the same places of the
+    /// text again.
+    pub(super) back: bool,
+}
+
+impl Rule {
+    /// The rule until 2026-12-22, and still where the moves do not arrive late: they are waited for there, and
+    /// some of their experts read from the drive.
+    const OWN: Rule = Rule { half: tiers::HALF, lead: tiers::LEAD, most: LATE_MOVES, per: 1, across: false, back: false };
+    /// Where the moves arrive late: `OWN`, but that the layers of a buffer trade with each other. Replayed on eight
+    /// recorded replies it left the CPU 0 to 13% fewer experts with no more moves; on a ninth, of 700 tokens, 1.6% more.
+    const SHARED: Rule = Rule { across: true, ..Rule::OWN };
+    /// KEYHOLE_TRADES=back. A longer memory and a larger lead move an expert only for a use that lasts: a move
+    /// costs a pass some 0.09 ms of its own (planned on the main thread, packed over the pool beside the output and
+    /// the next drafts, copied over the card's link both ways), and with the wider choice of who comes and who leaves
+    /// a third to a half fewer of them keep about as much in VRAM. Faster where VRAM holds few experts (4,554 of
+    /// Qwen4-35B-A3B's 10,240: 1.6 and 2.9%), not where it holds many (5,511: 0.2 and 1.5% slower): off unless asked for.
+    const BACK: Rule = Rule { half: 64, lead: 4.0, most: 16, per: 2, across: true, back: true };
+
+    /// The rule of a load whose moves arrive late, or do not; KEYHOLE_TRADES=own in the environment: `OWN` for both.
+    pub(super) fn of(late: bool) -> Rule {
+        match std::env::var("KEYHOLE_TRADES").as_deref() {
+            _ if !late => Rule::OWN,
+            Ok("own") => Rule::OWN,
+            Ok("back") => Rule::BACK,
+            _ => Rule::SHARED,
+        }
+    }
+}
+
 /// A call of `trade` whose experts arrive late: each one that comes with the slot it comes
 /// into, the runs of the model begun when its job was given (`Late::runs`), the job's number,
 /// and whether the CPU packed it straight into VRAM (`Copier::at`). `batch`: a prompt's
@@ -638,7 +681,8 @@ impl Qwen4 {
     /// token's picks as used (`recent`) and trades up to `moves` experts between RAM and VRAM
     /// (tiers::trades): in the layers where it gains most, the pick
     /// of this token in RAM that was used most lately takes the place of the layer's VRAM expert
-    /// used least lately, if it leads by more than tiers' lead. The one that leaves VRAM takes
+    /// used least lately (or, as `Rule` says, of the least used of the layers that share its buffer),
+    /// if it leads by more than tiers' lead. The one that leaves VRAM takes
     /// the other's place in RAM once the next run's rows are asked for (`left`): from the copy
     /// the GPU makes of it into `back` before the other takes its slot, or read. Nothing moves
     /// with `still`. A prompt's short run moves as an exact step does, never waiting too:
@@ -675,35 +719,46 @@ impl Qwen4 {
             true => self.settle_late(|c| c.batch),
         }
         let t0 = Instant::now();
-        let (experts, layers) = (self.experts, self.layers);
-        // [position][layer][used] -> each position's experts, by their numbers among all layers'.
-        let picks: Vec<Vec<u32>> = self.routed.chunks(layers * self.used).map(|token| token.chunks(self.used).enumerate().flat_map(|(l, row)| row.iter().filter(|&&e| e != NONE).map(move |&e| (l * experts) as u32 + e)).collect()).collect();
-        let moves = match (self.moves == BY_MODE, late) {
-            (true, true) => LATE_MOVES.max(MOVES[self.no_wait as usize]),
-            (true, false) => MOVES[self.no_wait as usize],
-            (false, _) => self.moves,
-        };
+        let (experts, layers, used) = (self.experts, self.layers, self.used);
+        let (moves, rule) = (self.most_moves(late), self.trading);
+        // The positions that stay, then the ones the pass took back where they count (`Rule::back`):
+        // [position][layer][used].
+        let (routed, unkept) = (self.routed.clone(), std::mem::take(&mut self.unkept));
+        let stayed = routed.len() / (layers * used);
+        let a_call = if each { layers * used } else { routed.len().max(1) }; // the picks that move at a time
+        let homes = if rule.across { tiers::Homes::by(&self.home) } else { tiers::Homes::apart(layers) };
+        let mut least = tiers::Least::new(layers);
         let (matrix, head, body) = (self.store.matrix_bytes(), self.store.format.head(), self.store.format.body());
         let mut plan = TradePlan { sources: vec![], places: vec![], copies: vec![], counts: !self.still && moves != 0, took: 0.0, matrix, head, body, kinds: vec![], cols: self.store.cols, ff: self.store.ff, arrive: vec![], failed: None };
         let mut moved = 0; // by this call: each mover has a place of its own in the memory they go through
         let mut logged: Vec<[u32; 3]> = vec![]; // run --passes: (position in the call, up, down)
-        for (at, group) in picks.chunks(if each { 1 } else { picks.len().max(1) }).enumerate() {
-            group.iter().for_each(|token| self.recent.token(token.iter().copied()));
+        // The experts that came at once by this call: none leaves again in it. The copy engine copies a
+        // call's leavers out of their slots before any that comes is in one (`moves_dma`): of one that
+        // came and left in one call, RAM would get the bytes of the expert it had replaced.
+        let mut came: Vec<u32> = vec![];
+        let mut picks: Vec<u32> = vec![]; // a group's, by their numbers among all layers'
+        let mut written = vec![false; layers]; // the layers whose tables change
+        for (at, group) in routed.chunks(a_call).chain(unkept.chunks(layers * used)).enumerate() {
+            picks.clear();
+            for token in group.chunks(layers * used) {
+                let from = picks.len();
+                picks.extend(token.iter().enumerate().filter(|&(_, &e)| e != NONE).map(|(i, &e)| (i / used * experts) as u32 + e));
+                match at * a_call < routed.len() {
+                    true => self.recent.token(picks[from..].iter().copied()),
+                    false => self.recent.also(picks[from..].iter().copied()),
+                }
+            }
             if self.still || moves == 0 {
                 continue;
             }
-            let (picks, choosing) = (group.concat(), Instant::now());
+            let choosing = Instant::now();
             // One that is on its way into VRAM (`Late`) is not a candidate again.
             let coming = |id: u32| plan.arrive.iter().chain(self.late.coming.iter().flat_map(|c| &c.ups)).any(|&(up, _)| up == id);
-            let up: Vec<u32> = picks.iter().copied().filter(|&id| self.slot[id as usize] == NONE && self.store.holds(id) && !coming(id)).collect();
-            // VRAM's experts of the layers that have one to come, and of no other: `trades` weighs
-            // none of another layer's, so it chooses the same pairs from these as from all of them,
-            // where scanning every slot was most of a step's planning (KEYHOLE_TIMES: 0.06 to 0.08
-            // ms of a pass's 0.10).
-            let mut layers_up: Vec<usize> = up.iter().map(|&id| id as usize / experts).collect();
-            (layers_up.sort_unstable(), layers_up.dedup());
-            let down: Vec<u32> = layers_up.iter().flat_map(|&l| (l * experts..(l + 1) * experts).filter(|&id| self.slot[id] != NONE).map(|id| id as u32)).collect();
-            let pairs = tiers::trades(&self.recent, &up, &down, experts, moves.min(self.moved_room - moved));
+            let mut up: Vec<u32> = picks.iter().copied().filter(|&id| self.slot[id as usize] == NONE && self.store.holds(id) && !coming(id)).collect();
+            if !each {
+                (up.sort_unstable(), up.dedup()); // several positions' picks may name an expert twice
+            }
+            let pairs = tiers::trades(&self.recent, &up, &self.slot, &came, experts, &homes, &mut least, rule.lead, rule.per, moves.min(self.moved_room - moved));
             self.late.spent[5] += choosing.elapsed().as_secs_f64();
             if self.passes.is_some() {
                 logged.extend(pairs.iter().map(|&(up, down)| [at as u32, up, down]));
@@ -748,16 +803,18 @@ impl Qwen4 {
                     let (l, slot) = (up as usize / experts, self.slot[down as usize]);
                     plan.copies.push((l, slot, moved + k));
                     self.slot[down as usize] = NONE;
+                    written[down as usize / experts] = true;
                     match late {
                         true => plan.arrive.push((up, slot)), // VRAM's once it arrives (`arrive`); RAM's till then
                         false => {
                             self.slot[up as usize] = slot;
+                            written[l] = true;
+                            came.push(up);
                             // Not pinned, as `give` would have it: no call since `get` could hand its slot to another,
                             // and none fills it before `send_back`.
                             self.store.give(up);
                         }
                     }
-                    self.gpu.queue.write_buffer(&self.slots[l], 0, &slot_bytes(&self.slot[l * experts..][..experts]));
                 }
                 self.late.spent[6] += tables.elapsed().as_secs_f64();
                 // The ones that left VRAM go back into the places in RAM the others left, not
@@ -774,10 +831,27 @@ impl Qwen4 {
                 moved += pairs.len();
             }
         }
-        self.passes_moved(picks.len(), &logged);
+        // The GPU's tables, a layer's once a call: they reach it with the next submission.
+        let tables = Instant::now();
+        for l in (0..layers).filter(|&l| written[l]) {
+            self.gpu.queue.write_buffer(&self.slots[l], 0, &slot_bytes(&self.slot[l * experts..][..experts]));
+        }
+        self.late.spent[6] += tables.elapsed().as_secs_f64();
+        self.passes_moved(stayed, &logged);
         plan.took = t0.elapsed().as_secs_f64();
         self.late.spent[0] += plan.took;
         Ok(plan)
+    }
+
+    /// Most experts a position moves into VRAM: `moves`, or by the mode the step writes in, whether the moves
+    /// arrive late, and then by the rule they choose by.
+    pub(super) fn most_moves(&self, late: bool) -> usize {
+        let mode = MOVES[self.no_wait as usize];
+        match (self.moves == BY_MODE, late) {
+            (true, true) => mode.max(self.trading.most),
+            (true, false) => mode,
+            (false, _) => self.moves,
+        }
     }
 
     /// The GPU's part of a `trade_plan`, to be submitted once it is packed (`TradePlan::pack`),

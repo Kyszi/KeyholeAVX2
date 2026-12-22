@@ -145,6 +145,7 @@ later section of the same measure.
 | 2026-12-13 | [A call of the CPU's experts: its wake-ups shared, a task a thread, nothing allocated (2026-12-13)](#a-call-of-the-cpus-experts-its-wake-ups-shared-a-task-a-thread-nothing-allocated-2026-12-13) | UD-Q5_K_M 199.76 and 201.85 tok/s for 188.45 and 193.00 | holds |
 | 2026-12-13 | [The GPU's share of a written pass's RAM experts, built: no gain on the same text (2026-12-13)](#the-gpus-share-of-a-written-passs-ram-experts-built-no-gain-on-the-same-text-2026-12-13) | the same 1,100 tokens 182.27 and 185.81 tok/s with it, 182.24 and 187.20 without | negative |
 | 2026-12-15 | [The drafting head's list with the tokens the context holds (`KEYHOLE_HEAD_SEEN`, 2026-12-15, off unless set)](#the-drafting-heads-list-with-the-tokens-the-context-holds-keyhole_head_seen-2026-12-15-off-unless-set) | 1.0 to 1.5% more written on one text written again, 1.6 to 2.9% deep in a long session | holds, off unless set |
+| 2026-12-22 | [A written pass, on the CPU, on the GPU and in the app's window (2026-12-22)](#a-written-pass-on-the-cpu-on-the-gpu-and-in-the-apps-window-2026-12-22) | drawn replies served at 199.19 tok/s for 184.19; the layers of a pass of four up to their picks 5.76 ms for 6.23; a pass's commands recorded once, 2.4 to 2.6%; the app's Measure without that 282.3 for 257.3 and 261.6 | holds, but for the recorded commands: off, they had the GPU reset in long chats |
 
 ## The files the gate reads
 
@@ -3976,3 +3977,392 @@ KEYHOLE_READS=@$C/qwen-hot/cc-engine-kinds.bin KEYHOLE_READS_WRITE=1 KEYHOLE_REA
   the other cards' shapes. At a context of 262,144 the head's idle keys are 210 slots at this depth.
 - **Not kept.** Whoever does not need more than 262,144 tokens gets more than all of it by choosing that context
   ([docs/modes.md](../docs/modes.md), "Context: how much it holds, and what that costs").
+
+## A written pass, on the CPU, on the GPU and in the app's window (2026-12-22)
+
+UD-IQ4_XS as the app starts it at a context of 262,144 with 14 GB of RAM for experts. A pass of the model there spent
+an eighth of its time neither drafting nor in its layers nor in its output. This section says what that was, and what
+changed: a pass's commands are recorded once and played again (off since: in long chats it had the GPU reset, below), a
+drawn token is chosen from the few logits the GPU sends, the server writes once a pass, the kernels up to the picks are
+faster, layers that share a buffer of VRAM trade experts with each other, and the app's page draws less on the card that
+computes. Every kernel's bits are as they
+were; which experts VRAM holds is not, and with it a near tie's token may be.
+
+```
+export KEYHOLE_TIMES=1 KEYHOLE_SPARE_GB=0.6 KEYHOLE_REJECT=1 KEYHOLE_DEEP=0.9 KEYHOLE_SURE=0.5 KEYHOLE_SURE_DRAWN=0.5 KEYHOLE_FEW=1 KEYHOLE_BAR=0 \
+  KEYHOLE_HEAD_LIST=32768 KEYHOLE_HEAD_SEEN=4096 KEYHOLE_TABLE=1 KEYHOLE_HALVES=0 KEYHOLE_WARM=share KEYHOLE_KV16=1 KEYHOLE_KVRAM=1
+$E run $MUX $C4/warm-wiki-1200.bin $F/qwen-code-prompt.bin --tokens 2000 --ctx 262144 --ram-gb 14 --head $HEAD4Q --draft 8       # the most likely tokens
+#   drawn: --temperature 1 --top-p 0.95 --top-k 20 --seed 1; deep: --vram-gb 8.6; the README's row: --tokens 3000 --ctx 32768 --ram-gb 16
+# served: $E serve at the same settings (KEYHOLE_SAMPLING=model), six general questions with four seeds, thinking on, 800 tokens a reply
+```
+
+**In short.** "Before" is the engine of 2026-12-22 without these changes; it writes as 0.1.23's does. "After" is with all
+of them, the recorded commands too, which are off since. The runs of a row are one rig job, in the order before, after,
+after, before:
+
+| | before, tok/s | after, tok/s | | tokens a pass, before and after | ms a pass at the same passes, before and after | |
+|---|---|---|---|---|---|---|
+| twenty-four drawn replies served, each side | 184.19 | 199.19 | +8.1% | 2.20, 2.21 | 11.94, 10.97 | **+8.9%** |
+| 1,500 most likely tokens with `--vram-gb 8.6`, as many experts as a context of 150,000 leaves VRAM | 226.95, 233.00 | 247.86, 247.01 | +7.6% | 4.12, 4.12 | 17.91, 16.63 | **+7.7%** |
+| 3,000 at a context of 32,768 with `--ram-gb 16` | 297.46, 291.97 | 310.65, 309.08 | +5.1% | 4.65, 4.67 | 15.78, 15.03 | **+5.0%** |
+| 2,000 at the app's settings | 262.88, 251.08 | 338.04, 354.36 | another text | 4.25, 5.39 | 17.03, 15.26 | **+11.7%** |
+| UD-Q5_K_M, 1,500 at the app's settings | 180.19, 177.43 | 227.49, 228.16 | another text | 4.10, 5.50 | 24.49, 21.98 | **+11.4%** |
+
+Another number of experts in VRAM lets a near tie fall the other way ("The bits", below), in the fourth and fifth row
+at a function's name, and the text after it is another. There tok/s says as much of how well a text drafts as of the
+engine. So the last columns weigh each side's ms a pass, by the positions it checked, with the passes of both sides
+together. Every run starts with a RAM that takes each expert from the drive at its first use, which adds to all of
+them, most to UD-Q5_K_M's.
+
+**Release 0.1.24's engine, which has the recorded commands off, against release 0.1.23's**, in one sitting
+([vs-llamacpp.md](vs-llamacpp.md), "Keyhole 0.1.24"): twenty-four drawn replies served 197.39 tok/s for 189.84 (+4.0%; at
+the same passes 11.07 ms a pass for 11.57, +4.6%), and the code reply of 3,000 tokens at a context of 32,768 290.96 and
+289.01 for 283.81 and 283.12 (+2.3%).
+
+In the app, by its *Measure this PC* (UD-IQ4_XS, a context of 32,768, the window open; one run each but for "before", 4.20
+to 4.22 tokens a pass; release 0.1.22, whose engine is 0.1.23's, on 2026-12-21, the others on 2026-12-22):
+
+| | release 0.1.22 | before | with the recorded commands | as it is now |
+|---|---|---|---|---|
+| the code reply of 3,000 tokens, tok/s | 267.7 | 257.3, 261.6 | 287.2 | 282.3 |
+| the code prompt of 1,354 tokens, tok/s | 883 | 1,028, 1,001 | 959 | 1,001 |
+| 1,200 tokens in pieces of 300, tok/s | 1,044 | 1,401, 1,426 | 1,480 | 1,491 |
+| 16,384 tokens, tok/s | 1,873 | 1,950, 1,916 | 2,037 | 2,030 |
+| experts in VRAM | 6,592 | 6,472, 6,429 | 6,546 | 6,429 |
+
+### Where a pass's time went
+
+The log of a conversation in the app, `KEYHOLE_TIMES`' last account of 49,728 tokens written in 15,123 passes: 195.4
+tok/s, 3.29 tokens and 16.83 ms a pass. ms a pass, by the positions it checked:
+
+| positions | share of the time | tokens | all | drafting | up to the picks | experts | the GPU waiting for the CPU's sums | the output |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 6.3% | 1.00 | 10.40 | 0.31 | 5.71 | 1.90 | 0.66 | 0.83 |
+| 2 | 13.9% | 1.61 | 12.20 | 0.51 | 6.17 | 2.53 | 0.93 | 0.84 |
+| 3 | 11.4% | 2.29 | 14.30 | 0.79 | 7.02 | 3.07 | 1.09 | 0.93 |
+| 4 | 33.0% | 3.24 | 16.50 | 0.93 | 7.60 | 3.62 | 1.53 | 0.95 |
+| 8 | 24.3% | 6.96 | 27.00 | 1.52 | 9.75 | 6.10 | 4.16 | 1.05 |
+| all | | 3.29 | 16.83 | 0.88 | 7.49 | 3.65 | 1.78 | 0.94 |
+
+2.09 ms a pass (12.4%) are in none of these columns. Two parts of it could go: choosing the tokens took 0.295 ms, and
+`KEYHOLE_TIMES`' own account of the drafts, which the app always has the engine keep, 0.463 ms. The same engine's
+kernels were also slower there than in `run` after a prompt of 100,000 tokens: 5.71, 7.60 and 9.75 ms up to the picks
+at 1, 4 and 8 positions for 5.30, 6.99 and 8.83. The window's drawing, below, is part of that; the rest was not found.
+
+After the changes, 3,000 most likely tokens at a context of 32,768 with `--ram-gb 16` written by both engines, two
+runs each: ms a pass by the positions it checked, before and after:
+
+| positions | share of the time | all | drafting | up to the picks | experts | the GPU waiting for the CPU's sums | the output | the CPU encoding |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2% | 10.05, 9.85 | 0.77, 0.82 | 4.77, 4.47 | 1.81, 1.85 | 1.04, 1.01 | 0.79, 0.78 | 1.01, 0.56 |
+| 2 | 4% | 11.45, 11.30 | 0.56, 0.61 | 5.05, 4.61 | 2.33, 2.41 | 1.36, 1.56 | 0.82, 0.81 | 0.37, 0.17 |
+| 4 | 29% | 14.05, 13.25 | 1.00, 1.08 | 6.22, 5.34 | 3.48, 3.62 | 1.33, 1.42 | 0.92, 0.93 | 2.69, 0.10 |
+| 8 | 35% | 18.65, 17.85 | 1.68, 1.69 | 7.56, 6.71 | 6.29, 6.54 | 1.10, 1.15 | 0.98, 0.98 | 2.67, 0.13 |
+| all | 100% | 15.77, 15.04 | 1.34, 1.42 | 6.67, 5.85 | 4.46, 4.64 | 1.32, 1.34 | 0.94, 0.95 | 2.40, 0.15 |
+
+### A pass's commands recorded once and played again
+
+A run of the model is 825 kernels and copies here. wgpu's command buffers serve one submission, so the engine recorded
+them anew for every pass: for runs of 1 to 3 positions ahead of time on a thread of its own, for longer ones while
+they ran, in six submissions. But the commands are the same for every run of a length: what changes from run to run,
+the kernels read from buffers.
+
+Now the engine records each kind of run once, into a command buffer of its own (a secondary one, which stays valid
+after a submission), and a pass submits one small command buffer of wgpu's that runs it (`engine/src/reel.rs`,
+`engine/src/qwen4/reels.rs`). wgpu's submission still brings its pending writes first and knows when the work is done.
+wgpu 24 gives no raw handle of a pipeline, a bind group or a buffer. The engine makes the Vulkan device itself, so
+eight of the device's functions are wrapped: each calls the driver's and notes what it was given. No kernel is
+compiled twice. A barrier comes only before a kernel or copy that uses what one since the last barrier wrote, or
+writes what one read. The first run of each kind goes through wgpu, so that wgpu has seen every buffer used; the
+second is the one recorded, in 2.5 to 3.8 ms, once.
+
+It is off unless `KEYHOLE_RAW_RUNS=1`. With it every run of 1 to 8 positions goes so, with the cache's warm-up and the
+old keys in RAM (`KEYHOLE_KVRAM`) too. Runs in halves, those longer than a part of that cache, and runs with
+`KEYHOLE_JOBS`, `KEYHOLE_SCORES` or `KEYHOLE_TRACE` go through wgpu as before.
+
+**Why it is off.** It was on for a day on AMD's cards under Windows, and in no release. In a chat in the app that had
+passed 81,920 positions, where the cache of old keys comes into use, the driver then reset the GPU ("a GPU engine
+stopped answering", Windows' LiveKernelEvent 141) in each of three sessions, 2,503, 1,197 and 2,824 tokens after that
+point: some 990, 400 and 970 passes. The same chat with `KEYHOLE_RAW_RUNS=0` went on for 117,963 tokens in 34,387 passes,
+up to 247,331 positions, without one. A long chat made from this repository's documents (121,992 tokens, then one long
+reply, `serve` at the app's settings) died the same way after 4,702 passes, in an engine built to have the GPU set an
+event before and after each command: it had done 1,010 of the pass's 1,121 commands, had begun the next, the product
+of layer 36's router, and never reached the one after it. That product is a plain one, which short chats run as well,
+and nothing else of the pass was under way. In short chats none was seen: some 3,070 passes of the first session before
+it passed 81,920 positions, and 17,940 tokens in one reply after a prompt of 1,095.
+
+The card's memory was not short: counted once a second through the third session it stayed at 15.39 GB for the engine
+and 2.0 for the other programs. What stops the GPU was not found. Not tried: a barrier before every kernel
+(`KEYHOLE_RAW_BARRIERS=every`), no warm-up beside the experts (`KEYHOLE_WARM_BESIDE=0`), and primary command buffers in
+place of secondary ones.
+
+The same text on both sides, with the same memory (`KEYHOLE_POOLS=110`), drawn, one rig job a row:
+
+| | as before, tok/s | recorded once, tok/s | the means |
+|---|---|---|---|
+| 1,500 tokens, in the order 0 1 1 0 0 1 1 0 | 216.27, 212.20, 206.76, 205.34 | 217.55, 218.57, 215.11, 211.55 | +2.6% |
+| 1,300 tokens, in the order 1 0 0 1 | 224.78, 209.52 | 225.63, 219.07 | +2.4% |
+
+Equal runs spread by up to 7% within a job, and the PC slowed over the first job. Of a pass of four positions (500
+most likely tokens, one run each) the layers up to their picks took 5.88 ms for 6.19 and the CPU's encoding 0.16 ms
+for 3.10.
+
+After a prompt of 100,000 tokens, with the cache of old keys in use, the same 600 drawn tokens were written at 168.14
+tok/s for 162.38, a pass in 12.15 ms for 12.56 (one run each). Flash-Next's gate is right with its runs recorded
+(`16771c64595339a2`, a token at a time and in batches of 8), and 200 of its tokens were written never waiting without
+an error. `engine tune`'s verdict, which changes a load's kernels from run to run, drops the recordings at each change
+(413 made in one verdict): the same tokens under both sets of shapes, and the same verdict as without the recordings.
+
+**The memory.** The load makes 110 of wgpu's encoders ahead of time for what a session takes; with the recorded commands
+30 are enough, and what the others took holds 97 more experts in VRAM (5,916 for 5,818 at this load). Those gained nothing measurable at this
+short context (the same 1,300 tokens written by both, 20.14 ms a pass for 20.07). Over a served session (reads of
+31,227 and 75,228 tokens, a reply of 1,500, a new conversation; `lab/vramgrow.py` at the app's settings) the engine's
+VRAM grew by 44 MB after the load, for 37 before.
+
+**The cache's warm-up in every pass.** With `KEYHOLE_WARM=share` one kernel reads the next layer's weights into the
+card's cache while the GPU waits for the CPU, but only once the CPU computes a fifth of the picks. Below that two
+layers in three do not wait, and the read, behind the layer's VRAM experts, became a wait of its own. A run that plays
+recorded commands has the read beside those experts (`KEYHOLE_WARM_BESIDE=0`: none there, as before). The same
+3,600 tokens written by all (5,047 experts in VRAM, 5.7% of the picks the CPU's), two jobs:
+
+| | tok/s | ms a pass | up to the picks | experts | waiting for the CPU |
+|---|---|---|---|---|---|
+| no warm-up, as before | 171.42, 171.95 | 13.62 | 5.71 | 2.88 | 1.17 |
+| the read behind the experts (`KEYHOLE_WARM_SHARE=0`) | 170.47, 170.35 | 13.72 | 5.35 | 2.87 | 1.62 |
+| no warm-up, the second job | 171.74, 172.44 | 13.58 | 5.71 | 2.87 | 1.16 |
+| the read beside them | 173.64, 172.97 | 13.46 | 5.42 | 2.96 | 1.26 |
+
++0.7%. The code prompt's drawn reply of 1,300 tokens said +2.1% on the means of three runs each, which overlap
+(177.85, 181.34 and 182.32 tok/s for 178.28, 177.03 and 175.07).
+
+### The end of a pass on the CPU
+
+- **The draw.** The GPU sends the few logits a pick needs (`KEYHOLE_FEW`), but a drawn token, and the account of the
+  drafts, still went through the vocabulary's 248,320 places. Both take the few now (`sampling::Row`,
+  `Sampler::pick_row`): the same token by the same number, which a unit test holds against the whole vocabulary.
+- **The server.** Each token had a write of its own and three calls on its socket, one of them to see whether the
+  client is still there. A pass's tokens now go in one write before the next pass, with one look at the client
+  (`http::Outbox`).
+
+1,500 drawn tokens by `run`, in the order before, after, after, before in one rig job: 208.35 and 211.73 tok/s for
+207.23 and 204.34 (+2.1%, the same text and as many experts in VRAM). Served to a plain client at short contexts,
+choosing the tokens took 0.022 ms a pass and the account 0.010 (4,512 passes of 11.79 ms). The account alone had cost
+0.8% of a drawn reply: 220.58 and 220.38 tok/s with `KEYHOLE_TIMES=1`, 222.42 and 222.23 without.
+
+### The kernels up to the picks
+
+`KEYHOLE_JOBS=1` with `KEYHOLE_TIMES=1` times every kernel of a written run. At the app's settings it had printed
+zeros, since it left out every layer once the old keys were in RAM; it works there now, and prints beside each product
+what its weights take at 540 GB/s. The largest parts of a pass of four positions, ms, before the changes below (1,200
+tokens after the code prompt; and, with the first of them already, 600 after 100,000 tokens):
+
+| | its weights' bytes | at 1,354 to 2,554 tokens | at 100,000 |
+|---|---|---|---|
+| the linear layers' input, Q5_K and Q8_0 | 0.96 | 1.41 | 1.27 |
+| the mixers' down products | 0.34 | 0.75 | 0.78 |
+| the mixers' up products, low-rank step and output | 0.26 | 0.67 | 0.67 |
+| the token mixers' output, Q8_0 | 0.66 | 0.67 | 0.68 |
+| the delta rule | | 0.53 | 0.52 |
+| the attention's scores and classes | | 0.42 | 0.52 |
+| the router's picks | | 0.31 | 0.33 |
+| the indexer's scores and choice | | 0.21 | 0.64 |
+| all of them | | 6.43 | 6.98 |
+
+(Each kernel is in a compute pass of its own there, which adds a little to each.)
+
+All five changes together, ms on the GPU's clock up to the picks, the two runs of each engine (800 drawn tokens after
+the code prompt, the same text in all four, in the order before, after, after, before in one rig job), and one run
+each after a prompt of 100,000 tokens (300 written):
+
+| positions | before | after | at 100,000, before | after |
+|---|---|---|---|---|
+| 1 | 4.74, 4.74 | 4.73, 4.71 | 5.30 | 5.26 |
+| 2 | 5.07, 5.06 | 4.89, 4.88 | 5.71 | 5.47 |
+| 3 | 5.81, 5.81 | 5.40, 5.38 | 6.47 | 5.99 |
+| 4 | 6.22, 6.23 | 5.77, 5.75 | 7.00 | 6.43 |
+| 6 | 6.95, 6.94 | 6.30, 6.24 | | |
+| 8 | 7.57, 7.54 | 6.87, 6.90 | 8.77 | 7.71 |
+
+tok/s did not resolve it: 217.17 and 209.24 for 208.24 and 209.00. A prompt's piece of 1,354 tokens took 8.3 ms a
+layer up to its picks for 8.9, and the 100,000 tokens were read at 2,149.78 tok/s for 2,055.25, one run each.
+
+**The linear layers' input matrix, turned** (`KEYHOLE_TURN=0`: the file's order). In the form that reads each input
+once for a subgroup (`kquant_many.rs`) 64 threads take a unit of weights each from 64 rows, which lie 1,408 bytes
+apart in the file's order: every load touched 64 cache lines and used 16 bytes of each. Turned, the same units of 64
+rows lie side by side, and a load reads eight whole lines. The same weights and sums in the same order, so the same
+bits, and no second copy in VRAM: every kernel of that matrix finds its words by the turned formula. It is on for
+`attn_qkv_gate` in Q5_K (UD-IQ4_XS) on RDNA3's cards. `kbench writes $MUX 7 only=q5k:12288x2048 all`, us a layer, read
+cold:
+
+| positions | before | turned | that form in the file's order |
+|---|---|---|---|
+| 1 | 34.5 | 35.8 | 78.4 |
+| 2 | 37.4 | 37.8 | 57.8 |
+| 4 | 44.5 | 38.5 | 44.3 |
+| 6 | 50.6 | 41.3 | 74.4 |
+| 8 | 50.7 | 45.2 | 77.6 |
+
+**The indexer's scores by a thread a block** (`KEYHOLE_SHORT_SCORES=0`, `KEYHOLE_STEP_SCORES=0`: as before). Deep in a
+context the indexer's scores were the largest part of the way to the picks. Their kernel read keys and queries out of
+workgroup memory for every multiply-add, and the keys once for every four positions. The form of a prompt's long
+pieces, where a thread holds its block's key, now serves a written pass, one position a workgroup. us a layer after
+100,000 tokens, where the keys' bytes alone take 23.7:
+
+| positions | 1 | 2 | 3 | 4 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|
+| before | 31.5 | 37.3 | 43.0 | 49.2 | 71.4 | 80.1 | 93.9 |
+| after | 29.9 | 29.7 | 32.0 | 31.0 | 31.1 | 30.6 | 31.4 |
+
+No word differs at five depths from 4,096 to 261,120 positions (`KBENCH_LONG=p1 kbench indexerlong 1 7`, and with p2,
+p4 and p8).
+
+**The attention's sums with their loads asked for up front** (the shape `class=1a16e` of `KEYHOLE_STEP_SHAPES`, in
+AMD's set). A class of the attention's scores loaded its scores, took their maximum over six barriers, loaded them
+again a round at a time, and asked for its first value only then. All of these loads and the first 16 values are asked
+for at the start now. With 16-bit keys (`KBENCH_KV16=1 kbench writes $MUX 7 only=class all`) 20.4, 20.9 and 22.3 us a
+layer at 1, 4 and 8 positions for 22.2, 22.2 and 25.3.
+
+**Two kernels at once.** An attention layer's input product runs beside its indexer's choice, since neither reads what
+the other writes (`KEYHOLE_BESIDE=0`): priced at 0.12 to 0.15 ms a pass, it gave 0 to 0.1. And the first 2 MiB of a
+token mixer's input matrix are read into the card's cache beside the mixer's up product before it
+(`KEYHOLE_FETCH_IN=0`): 5.75 ms up to the picks for 5.84 at four positions, 6.87 for 6.94 at eight.
+
+### Which experts trade places
+
+Where RAM holds every expert VRAM lacks, a written token's moves arrive two passes later. There the two layers whose
+experts share a buffer of VRAM trade with each other now: the expert that comes takes the place of the least used of
+both (`engine/src/qwen4/moves.rs`, `Rule`; `KEYHOLE_TRADES=own`: each layer by itself, as before). Before, a layer
+kept for good the number of experts that the load's warm-up text gave it. A slot serves either layer, so no kernel and
+no binding changes, and the counts, the margin and the number of moves are as they were. The choice costs the main
+thread less: planning took 0.067 ms a pass for 0.116, one run each on one text.
+
+A second rule stays behind a switch, `KEYHOLE_TRADES=back`. It counts the positions a pass takes back too, since the
+CPU computes their experts all the same; a use fades to half in 64 tokens for 32; one that comes must lead by 4 uses
+for 2; and up to 16 a position and 2 a layer may move for 8 and 1. It moves a third to a half fewer experts for about
+as many picks served from VRAM.
+
+Both came from replays, on recordings that `run --passes` makes of every pass's picks and moves: on UD-IQ4_XS three
+spans that a coding client's sessions wrote, each after its own context, a text of six parts on other subjects, and a
+drawn reply to a document of 5,000 tokens; and the three on UD-Q5_K_M of "Counting an expert once a pass", above.
+Against each layer by itself: the RAM experts the CPU computes a token, the GPU's wait for them by a model of its
+prices, and the moves a token:
+
+| rule | after 57,788 tokens | after 8,836 | after 15,068 | six subjects | document |
+|---|---|---|---|---|---|
+| each layer by itself, moves | 2.12 | 2.95 | 2.51 | 3.30 | 1.89 |
+| **the default** | -0.5%, -1.2%, 2.09 | -4.8%, -8.9%, 2.81 | -1.8%, -3.0%, 2.45 | 0.0%, -0.3%, 3.28 | -2.2%, -4.3%, 1.83 |
+| the same, the positions taken back counted | -6.1%, -9.0%, 2.78 | -6.6%, -11.4%, 3.11 | -8.1%, -11.1%, 3.07 | -9.3%, -11.9%, 4.03 | -5.5%, -8.6%, 2.37 |
+| `back` | +2.7%, +1.9%, 1.34 | +4.7%, +2.9%, 1.56 | +0.6%, -1.4%, 1.69 | +0.5%, -1.5%, 2.52 | -0.5%, -2.9%, 0.94 |
+
+| UD-Q5_K_M | chat | chat, `--vram-gb 8` | code |
+|---|---|---|---|
+| each layer by itself, moves | 4.00 | 4.33 | 3.34 |
+| **the default**: RAM experts, moves | -2.5%, 3.92 | -14.1%, 4.00 | -9.2%, 3.00 |
+| `back` | -1.8%, -3.2%, 2.41 | -16.5%, -22.7%, 2.82 | -8.3%, -14.3%, 1.33 |
+
+**In tok/s the default shows nothing.** The runs, tok/s, a job a row, the texts written by both but for the first
+(`--follow`); one run repeated gave 173.8 to 177.8:
+
+| text, experts in VRAM | each layer by itself | the default | RAM's share of the picks |
+|---|---|---|---|
+| the code prompt's 3,000 most likely tokens, 5,047 | 258.39, 260.96 | 260.11, 257.83 | 6.9%, 6.6% |
+| six subjects, 5,047 | 138.56 | 139.38, 139.58 | 7.4%, 7.4% |
+| the same, another job | 144.98 | 146.77 | 7.4%, 7.4% |
+| the span after 15,068 tokens, 5,047 | 174.08 | 175.40 | 5.7%, 5.6% |
+| the same, 4,554 | 163.21 | 163.02 | 7.2%, 7.0% |
+
+| text, experts in VRAM | each layer by itself | `back` | moves |
+|---|---|---|---|
+| the span after 15,068 tokens, 4,554 | 166.03 | 168.70, 170.76 | 11,094, 7,496 |
+| the same, 5,047 | 177.78 | 175.89 | 9,022, 6,109 |
+| the span after 57,788 tokens, 5,511 | 186.44 | 183.67 | 7,644, 4,859 |
+| the same, the other order | 188.24 | 187.87 | 7,644, 4,823 |
+
+The default's rows differ from the rule before by no more than equal runs do. It was kept for three other reasons: in
+the replays it left the CPU no more RAM experts and made no more moves on any of the eight recordings (the GPU's wait
+0.3 to 8.9% less on the five of UD-IQ4_XS), planning costs less, and the rewriting mended the fault below. (A ninth
+recording, 700 drawn tokens of the code prompt, replayed with moves that arrive at once, was left 1.6% more experts
+for 5% fewer moves.) `back` gained with as many experts in VRAM as a full context leaves (`--vram-gb 7.76`) and lost
+with as many as the load gives, so it is a switch. Its numbers were picked on the replays among some forty settings,
+and three were run.
+
+**Why not simply fewer RAM experts.** With the positions taken back counted and up to 16 moves a position, 11,925
+moves for 9,022, the GPU's wait fell by 0.2 ms a pass, as the replay said, and the pass took as long as before. Over
+11 runs of one text the rest of a pass grew by some 0.09 ms for each move in it, read off noisy runs: planned on the
+main thread, packed by the pool, and copied both ways over the card's link while the head drafts. (No moves at all is
+worse: the CPU then computes 28% of the picks, and a pass takes 15.5 ms for 13.4.)
+
+**A fault mended on the way.** Where the moves are made at once (Flash-Next, the 8-bit file, a small RAM), an expert
+that came at one position of a pass and left again at a later one would have gone back into RAM with the bytes of the
+expert it had replaced. It takes a layer whose every expert in VRAM is used more than the one that just came, and was
+not seen in a run. None that came in a call leaves in it now.
+
+### The processor's cache
+
+A layer's likely RAM experts, named by the next layer's router one layer early, were read into the processor's cache
+while the GPU computed up to the picks. By the middle nine tenths of the layers' times, with and without in turn
+inside one process, the layers of a pass of four positions took 1.2 and 1.9% less and of eight 2.9 and 2.2% less where
+the CPU computed 4.0 RAM experts a layer (`--vram-gb 7.0`, two runs), and 0.2% more and 1.1% less where it computed
+2.6 (`--vram-gb 8.6`). Whole replies of 3,000 tokens were no faster, 231.96, 236.97 and 233.49 tok/s for 238.58,
+233.08 and 233.01, so it is not in the engine ([docs/negative-results.md](../docs/negative-results.md), the rows of
+2026-12-22).
+
+### The app's window
+
+The page is drawn by the card that computes the model. It was told of every token, and drew its window anew with every
+pass; its lamp, its spinners and the row of the speed in hand moved smoothly, at the screen's rate. The host now
+gathers a text's pieces for 50 ms (`app/host/tell.mjs`), and what moves while the model works moves in steps.
+
+- Frames a second that a headless Edge draws for one lamp of 8 pixels: 132.0 moving smoothly, 6.3 in five steps; for a
+  spinner 132.0, and 19.0 in eight steps.
+- The page's main thread while a scripted engine sends 200 pieces of text a second (8 s, 1,240 x 900, two runs each;
+  the browser's own `Performance.getMetrics`): 33.1 and 34.0 ms of work a second for 85.7 and 87.7, 40.6 and 41.1
+  layouts a second for 133.9 and 134.7. The text shown is the same.
+- The engine (1,200 most likely tokens) beside two headless windows of 3440 x 1440, one run each: 221.10 and 225.30
+  tok/s with the windows drawn in steps and 20 updates a second, 221.08 and 218.63 drawn smoothly with 125; 231.72
+  with no window, where VRAM also held 130 more experts, since the windows took 0.22 GB of it.
+
+### The bits
+
+- The gates of all nineteen files (`verify --vram-gb 9 --still`) a token at a time and in a batch of 46, UD-IQ4_XS's
+  in batches of 2, 4 and 8 too, those of UD-Q5_K_M, the 8-bit file and GSQ-RCO Q3_K in batches of 4 and of the
+  IQ4_NL-experts file in batches of 8: each the hash of record. Flash-Next's `16771c64595339a2` a token at a time and
+  in batches of 8 and 46. The engine also compiles for Linux (`cargo check`); it was not run there. `verify` now says
+  how many of its runs were played from a recording: 45 of 46 steps, 10 of 12 runs of 4, 4 of 6 runs of 8.
+- With and without the recorded commands at equal memory, the same text: 500 most likely tokens; 1,000, 1,300 and
+  1,500 drawn; and 700 with old keys coming from RAM (`KEYHOLE_KVRAM_SLOTS=5000`, a prompt of 21,664 tokens).
+- The new kernels with the experts held in place (`--vram-gb 9 --still`) and `KEYHOLE_TRACE`: every layer of every run
+  hashes as on the older engine, 5,429 lines for 100,000 tokens and 150 drawn after them. With the indexer's budget of
+  8 (`verify ... --top-k 8`) `b898f3de4d09daaf` with the new scores and without, a token at a time and in batches of 4
+  and 8.
+- `cargo test --release`: 335 and 13 passed, none failed.
+- 700 drawn tokens of the engine before these changes, kept with every token's logits and followed (`run --save`,
+  `--follow`, `--vram-gb 8.6`, 5,047 experts in VRAM): that engine again gives the same most likely token at all 699
+  and a KL of 0; the new one the same tokens and a KL of 1.5e-10 on average with `KEYHOLE_TRADES=own`, 3.8e-7 with
+  `KEYHOLE_TRADES=back`. The older engine with 4,460 experts in VRAM (`--vram-gb 7.6`) gives 692 of the 699 and
+  3.6e-4: what that rule of the moves changes is a thousandth of what another load does. The default rule was not run
+  so; it wrote the code prompt's 3,000 most likely tokens as each layer by itself does, and of two drawn replies one
+  parted from the old rule's at its 420th token and one at its 961st.
+- **Another number of experts in VRAM is another text**, on the engine before these changes as after them. `verify` at
+  `--vram-gb` 8, 9, 10 and 11 on the older engine prints four hashes (`4dc891ced5334316`, `ccedd55e2892fec9`,
+  `0511e05b5ac85bd9`, `cdaa9ff162e1f81b`), each with all 1,840 picks the reference's and a KL of 1e-9: an expert's sum
+  differs in its last bits between the CPU and the GPU, and a near tie falls the other way some hundreds of tokens
+  later. The recorded commands free room for 97 more experts, and the moves' default rule holds others, so a seed
+  writes another text than before, as it does from one load to the next. Over four seeds the texts of such a pair were
+  once written at 183 to 214 tok/s for 201 to 227, because they drafted worse, not because a pass took longer (13.02
+  ms for 12.90).
+
+### What lost, and what is left
+
+Lower floors for a drawn reply's drafts, block verification, the card's compute-only queue, a higher class for the
+engine's process, the recorded kernels put in another order, and other forms of the moves' rule, of the turned product
+and of the fetches, each with its numbers, are in [docs/negative-results.md](../docs/negative-results.md) (rows of
+2026-12-22). The VRAM experts with their rows turned like the linear layers' matrix are there too: priced, some 0.2 to
+0.4% of the writing.
+
+**Not checked:** AMD's other cards, which take the attention's early loads, the indexer's scores, the overlap and the
+fetch unmeasured, and other makers', which take the overlap and the fetch; the recorded commands on another driver or
+under Linux; Flash-Next and the 8-bit file, whose layers trade by themselves as before, for speed; the moves' default
+rule against the one before with as many experts in VRAM as the load gives here (5,511), and the rules in a session of
+drawn replies; the never-waiting mode; `engine tune` with the new shapes; a session in the app with all of it; why the
+kernels were 4 to 10% slower in the app's log than in `run`.

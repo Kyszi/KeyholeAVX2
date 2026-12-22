@@ -211,8 +211,39 @@ pub(super) fn reply(mut s: &TcpStream, status: u16, body: &str) -> io::Result<()
 
 /// One server-sent event, as one chunk of a chunked body.
 pub(super) fn event(mut s: &TcpStream, data: &str) -> io::Result<()> {
-    let e = format!("data: {data}\n\n");
-    s.write_all(format!("{:x}\r\n{e}\r\n", e.len()).as_bytes())
+    s.write_all(chunked(&format!("data: {data}\n\n")).as_bytes())
+}
+
+/// `e` as one chunk of a chunked body.
+pub(super) fn chunked(e: &str) -> String {
+    format!("{:x}\r\n{e}\r\n", e.len())
+}
+
+/// A streamed reply's events on their way to the client: gathered while a pass of the model writes its tokens (`push`),
+/// and sent behind it in one write (`send`). A write a token, and a look at the connection a token, stood between the
+/// GPU's passes: some 0.2 ms of a pass of 16.
+pub(super) struct Outbox<'a> {
+    s: &'a TcpStream,
+    held: String,
+}
+
+impl<'a> Outbox<'a> {
+    pub(super) fn new(s: &'a TcpStream) -> Outbox<'a> {
+        Outbox { s, held: String::new() }
+    }
+    /// One event's bytes, as one chunk of a chunked body.
+    pub(super) fn push(&mut self, e: &str) {
+        self.held += &chunked(e);
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+    /// Sends what is held. Whether the client still takes it.
+    pub(super) fn send(&mut self) -> bool {
+        let sent = self.held.is_empty() || (&mut &*self.s).write_all(self.held.as_bytes()).is_ok();
+        self.held.clear();
+        sent
+    }
 }
 
 /// A comment in a stream of events, which clients skip: what stands between this PC and the client (a proxy, a forwarder)

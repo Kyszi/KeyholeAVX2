@@ -135,7 +135,7 @@ export function drawSide() {
     const start = F.startOf(st.app, mode);
     const model = start?.model ?? (words[0] ?? "Starting").replace(/\s*\((?:IQ4_NL|Q8_0|MXFP4|Q4_K_M)\)$/, "");
     const modeName = start?.mode ?? F.MODES[mode]?.name ?? mode ?? (c.exact ? "Exact" : s.ready ? "Never waits" : "");
-    const file = quant, drafts = head.replace(/^on, /, "");
+    const file = quant, drafts = head.replace(/^on, /, ""), drafting = !!head && head !== "off"; // a head writes ahead, or will once it is loaded
     const pill = (words, on, title) => el("span", { class: "run-pill" + (on === false ? " off" : ""), title }, on != null && el("i", { "aria-hidden": "true" }), words);
     const pills = [st.effort && pill(`${st.effort} effort`), drafts && pill(drafts === "off" ? "head" : `head ${drafts}`, drafts !== "off", `The drafting head: ${drafts}`),
         s.ready && pill("vision", !!s.sees, `Pictures: ${s.sees ? "seen" : "off"}`), c.lora && pill(`LoRA ${c.lora}`)].filter(Boolean);
@@ -147,15 +147,15 @@ export function drawSide() {
             el("div", { class: "speed" }, el("span", { class: "big num" }, rate ? (reading ? number(rate) : rate.toFixed(1)) : "–"),
                 el("span", { class: "muted" }, writing ? `tok/s, ${doing}` : reading ? "tok/s, reading" : rate ? "tok/s, last reply" : "tok/s"),
                 inReply > 0 && !reading && el("span", { class: "speed-count" }, b(number(inReply)), " tokens")),
-            lines.n > 0 && speedGraphs(lines, { name: "side" }),
-            c.requests > 0 && speedTable(c, now),
+            // From the load on, before any figure, so that the panel keeps its shape when the first comes.
+            speedGraphs(lines, { name: "side" }), speedTable(c, now),
             expect && el("p", { class: "faint" }, `No reply yet; this mode: ${expect}`),
             // The head's and the session's counts in a row, each figure over its words.
             el("div", { class: "stats" },
-                c.pass?.perPass && stat(c.pass.perPass.toFixed(1), "tokens a pass"),
-                c.pass?.kept != null && stat(pct(c.pass.kept), "drafts kept"),
-                c.requests > 0 && stat(number(c.requests), c.requests === 1 ? "request" : "requests"),
-                c.requests > 0 && stat(k(c.written), "written"))),
+                (c.pass?.perPass || drafting) && stat(c.pass?.perPass ? c.pass.perPass.toFixed(1) : "–", "tokens a pass"),
+                (c.pass?.kept != null || drafting) && stat(c.pass?.kept != null ? pct(c.pass.kept) : "–", "drafts kept"),
+                stat(number(c.requests ?? 0), c.requests === 1 ? "request" : "requests"),
+                stat(k(c.written ?? 0), "written"))),
         section("Model", modeName && el("span", { class: "run-mode", title: mode || null }, modeName),
             el("div", { class: "run-head" }, el("b", { class: "run-model" }, model), file && el("span", { class: "run-file" }, file)),
             pills.length > 0 && el("div", { class: "run-pills" }, pills)),

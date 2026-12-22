@@ -39,7 +39,7 @@ pub fn wanted(vendor: u32, device: u32) -> bool {
 /// The form of a long piece's product of rows of `cols` weights in `codes`, as measured on an RX 7900 GRE (`kbench mma
 /// forms`); None: the units'.
 pub fn rule(codes: Codes, cols: usize) -> Option<(Many, Way)> {
-    let form = |shape: &str, by_column: bool, apart: bool| Some((shape.parse().expect("a shape"), Way { by_column, apart }));
+    let form = |shape: &str, by_column: bool, apart: bool| Some((shape.parse().expect("a shape"), Way { by_column, apart, few: false }));
     match (codes, cols) {
         (Codes::Iq4, _) => None,
         (_, 256) => form("16x1x256/w4", true, true),

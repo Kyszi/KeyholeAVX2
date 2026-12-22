@@ -239,9 +239,8 @@ start. A measurement stopped (its Stop, the window closed, a restart) asks its e
 app's own engine is asked, and ends it 3 s later only if it is still there; if the host itself is gone, the engine does
 not run on and the rig is freed at once (`app/engine/watch.mjs`). About a minute on the reference PC. While it runs, a line says which run it is and what its engine does, with the
 seconds that has taken: loading the model, until its line `loaded in`, then reading the prompt and writing (the engine
-says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.19's, the README's; the
-long read's, the engine's of 2026-12-20, [benchmarks.md](benchmarks.md), "Other PCs"),
-with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
+says nothing more until the run ends). Its numbers stand beside the reference PC's (release 0.1.24's, the README's:
+[benchmarks.md](benchmarks.md), "Other PCs"), with three ways to share the report: **Share on GitHub** opens GitHub's form for a new issue under the benchmark template
 with the report filled in, for the person to read and send (the app sends nothing); **Copy the report**, its Markdown;
 **Save**, a file `Keyhole-benchmark-DATE.md` in the Downloads folder. The report says the app's version, the file, this
 PC's GPU (its memory and driver), CPU, RAM, Windows, the RAM locked for experts, the settings beyond the app's own, and
@@ -285,8 +284,8 @@ order:
 The CPU's clock counts the CPU's experts whole, where part of them run while the GPU computes VRAM's; the thresholds
 leave room for that: on the reference PC they were 23% of a token on the CPU's clock and the GPU waited for the CPU 10%
 of its time on its own clock, and on an RTX 3070 Laptop GPU both said 58%. The test (`app/tests/bench.mjs`) holds the
-rules to real runs' lines (`app/tests/bench-runs/`): the reference PC's own (the GPU itself, 93% of the README's figure on the
-day's driver), an RTX 3090's (the GPU itself, every expert in VRAM, 64%), an RTX 3090's whose load an engine that did
+rules to real runs' lines (`app/tests/bench-runs/`): the reference PC's own (the GPU itself, 88% of the README's figure, by an
+older release), an RTX 3090's (the GPU itself, every expert in VRAM, 60%), an RTX 3090's whose load an engine that did
 not count other programs' VRAM filled (overfull: 2.25 GB of theirs beside its 23.72), and an RTX 3070 Laptop GPU's (the
 CPU computes 26.5% of the picks, 42% of a token, the drive 16% more; no change, as other programs held none of its VRAM).
 
@@ -885,11 +884,12 @@ log and the app's state, takes no clicks:
   the last 60 requests, writing over reading the prompt, each on its own scale, with the request in flight as a dot;
   two and not one because a prompt is read some five to ten times faster than a reply is written. The pointer over
   either marks one request in both, with its context and its tokens. While the chat is the client, what the reply
-  writes: thinking, text or a tool call.
+  writes: thinking, text or a tool call. The speed of the reply being written is its pace over the last 3 seconds, so it
+  can pass the figures of the table below, which are averages of whole replies and of all a reply wrote of a kind.
 - **The speeds** of the last request, the session and the best request: **Writing (decode)**, with its kinds,
   **Thinking**, **Text** and **Tool calls** (the code written to files and the commands), and **Reading (prefill)**. A
-  request counts from 16 tokens written of a kind, or 64 read. With the drafting head, its tokens a pass and drafts
-  kept.
+  request counts from 16 tokens written of a kind, or 64 read. The table is there once the model is loaded, with dashes
+  until a request has ended. With the drafting head, its tokens a pass and drafts kept.
 - **What runs**, a fact a line (the model, the mode, its file and LoRA adapter, the drafting head, the context and the
   effort, pictures), and a meter of the context held.
 - **The hardware**, from Windows' own counts, twice a second (Task Manager's fastest pace): the GPU's load by the engine

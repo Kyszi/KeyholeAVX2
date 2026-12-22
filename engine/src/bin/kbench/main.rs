@@ -82,6 +82,7 @@
 //!   kbench xmany MODEL [ROUNDS] [SHAPE ...]   a layer's experts by expert in kquant_many's kernels against the read's (xmany.rs)
 //!   kbench attn DIR [ROUNDS] [FORMS...]   a long piece's attention on a real read's numbers (engine run with KEYHOLE_DUMP_ATTN=DIR), by form (attn.rs)
 //!   kbench attnscores DIR [ROUNDS] [FORMS...]   that attention's scores alone, into a buffer, by form: each, keyUxW (attn.rs)
+//!   kbench kqturned MODEL TRACE [LAYER] [ROUNDS] [IN+DOWN ...]   a short run's VRAM experts with their rows turned, each read once (turned.rs)
 //!   kbench uplong MODEL [ROUNDS] [SHAPE ...]   a long piece's up product of a mixer and its output in one kernel against the two it stands for (uplong.rs)
 //!   kbench deltat [ROUNDS] [FORM ...]   the delta rule of a layer in each of its forms, runs of 1 to 511 positions, on the GPU's clock (deltat.rs)
 //!   kbench bfrows MODEL [ROUNDS] [SHAPE ...]   a batch's products of bf16 rows (the router, the indexer) in the read's shapes against the kernel as built (bfrows.rs)
@@ -242,6 +243,8 @@ mod uplong;
 #[cfg(windows)]
 mod xmany;
 #[cfg(windows)]
+mod turned;
+#[cfg(windows)]
 mod watch;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -341,6 +344,7 @@ fn main() {
         Some("mma") if args.get(1).is_some_and(|a| a == "parts") => units::parts(std::path::Path::new(&args[2]), num(3, 5)),
         Some("xpeak") => xmany::peak(),
         Some("xtile") => xmany::tile(),
+        Some("kqturned") => turned::runs(std::path::Path::new(&args[1]), std::path::Path::new(&args[2]), num(3, 16), num(4, 5), args.get(5..).unwrap_or(&[])),
         Some("xmany") => xmany::many(std::path::Path::new(&args[1]), num(2, 5), args.get(3..).unwrap_or(&[])),
         Some("mma") if args.get(1).is_some_and(|a| a == "forms") => units::forms(std::path::Path::new(&args[2]), num(3, 5), args.get(4..).unwrap_or(&[])),
         Some("mma") if args.get(1).is_some_and(|a| a == "placed") => units::placed(std::path::Path::new(&args[2]), num(3, 5)),

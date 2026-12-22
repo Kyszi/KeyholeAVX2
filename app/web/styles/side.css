@@ -70,7 +70,7 @@
 .speed-table tr.lit > td:last-child { border-radius: 0 4px 4px 0; }
 .speed-table tr.lit.speed-read > * { background: var(--cool-soft); }
 .speed-table tr.lit.speed-read > th { box-shadow: inset 2px 0 0 var(--cool); }
-.speed-table tr.live .key { animation: breathe 1.4s ease-in-out infinite; }
+.speed-table tr.live .key { animation: breathe 1.4s steps(5) infinite; }
 @media (prefers-reduced-motion: reduce) { .speed-table tr.live .key { animation: none; } }
 .speed-table td.none { color: var(--faint); }
 /* The hardware (ui/memory.js, `hardwareRows`), by part: each row a name and its figure on one line, the figure on the

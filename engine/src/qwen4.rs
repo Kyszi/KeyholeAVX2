@@ -232,6 +232,13 @@
 //! 0.36 to 0.47 and spends 1.06 to 1.10 ms after its layers for 1.42 to 1.51. Where an expert
 //! is computed moves the last bits and no pick (the gates without `--still`).
 //!
+//! Where they arrive late the layers whose experts share a buffer also trade with each other (moves.rs `Rule`;
+//! KEYHOLE_TRADES=own: as above): a slot serves any of them, and a layer no longer keeps for good the number of
+//! experts in VRAM that the load's warm-up text gave it. KEYHOLE_TRADES=back: the positions a pass takes back count
+//! as uses too and may move, a use fades to half in 64 tokens for 32, one that comes leads by four uses for two, and
+//! up to 16 a position and two a layer move for 8 and one: a third to a half fewer moves for about as many picks in
+//! VRAM, which pays where VRAM holds few experts.
+//!
 //! A batch's moves and reads (results/archive/engine.md sections 11
 //! and 14). Once a layer's picks are known for every position, the experts the batch picked
 //! most that VRAM lacks trade places with the ones of the layer VRAM holds that it picked
@@ -490,6 +497,7 @@ mod open; // the load: weights, buffers, pipelines
 mod layout; // VRAM's layout: dimensions, rows, slots
 mod step; // a token's step
 mod encode; // a run's GPU commands
+mod reels; // a run's GPU commands recorded once and played again
 mod warm; // the card's cache warmed in a wait
 mod busy; // the card kept busy in a piece's wait
 mod cpu_part; // a layer's experts on the CPU, the read rule
@@ -525,7 +533,7 @@ pub use draft::{head_choice, head_flags};
 use draft::{behind, Head, Split, SplitRun, ALL};
 use room::{Lend, leaves, lenders, deal_lent};
 use batch::Grouped;
-use rows::{PAGE, RowReads, Ngram, Rows};
+use rows::{early, Next, PAGE, RowReads, Ngram, Rows};
 pub use keep::Stay;
 pub use park::Parked;
 use keep::{Checkpoint, Back};
@@ -534,6 +542,7 @@ use picture::{frequencies, rope_table};
 use times::{Couple, Hand, RunLog, Times, Watch};
 pub use commands::{is, runs, command};
 use commands::most_likely;
+use crate::sampling::Row;
 #[cfg(test)]
 use layout::MARGIN;
 #[cfg(test)]
@@ -874,7 +883,17 @@ fn joined_runs(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f
             texts.get(first).zip(texts.get(second)).map(|(a, b)| (a.clone(), b.clone()))
         };
         let joined = sources.and_then(|((source_a, constants_a), (source_b, constants_b))| {
+            // A first kernel of larger workgroups than the second's: as many of the second's in one.
+            let slots = k::threads(&source_a)? / k::threads(&source_b)?;
+            let rows = constants_b.iter().find(|c| c.0 == "ROWS")?.1 as usize;
+            let (source_b, grid_b) = match slots {
+                1 => (source_b, grid_b),
+                _ if slots == 0 || rows % slots != 0 || rows / slots > 256 => return None,
+                _ => (k::widened(&source_b, slots)?, [grid_b[0], (rows / slots) as u32, 1]),
+            };
             let (source, grid) = k::joined(&source_a, &source_b, [grid_a, grid_b])?;
+            // Both write their workgroup memory before they read it: not to be cleared where the first's is not.
+            let source = if crate::kquant_reads::uncleared(&source_a) { [crate::kquant_reads::UNCLEARED, &source].concat() } else { source };
             let constants = constants_a.into_iter().chain(constants_b.into_iter().map(|(name, value)| (second_name(name), value))).collect();
             Some((make("joined products", (source, constants)), grid))
         });
@@ -1012,8 +1031,9 @@ fn quad_ahead() -> bool {
 /// that waits on the memory more than it reads: the router's whole beside the write-back after the
 /// token mixer (every layer); in the attention layers the indexer's q and k projections whole beside
 /// the attention mixer's down product, the attention's output product's first FETCH_SEL bytes beside
-/// the indexer's choice and its next FETCH_CLS beside the attention by class; in the linear layers
-/// their output product's first FETCH_OUT beside the delta rule. Read cold, a small product waits on
+/// the indexer's choice (KEYHOLE_BESIDE=0; else the input product runs there) and its next FETCH_CLS beside the attention
+/// by class; in the linear layers their output product's first FETCH_OUT beside the delta rule; and in every layer the token
+/// mixer's input matrix's first FETCH_IN beside the mixer's up product before it (KEYHOLE_FETCH_IN=0: not). Read cold, a small product waits on
 /// the memory more than it reads: at Qwen4-35B-A3B's shapes kbench took the router's 40 runs 0.27 ms
 /// of a step in the step and 0.14 alone with their 42 MB in the cache, the indexer's 10 runs 0.15 and
 /// 0.06 (results/qwen-kernels.md, "The twenty-first pass"). A fetch writes nothing a kernel reads:
@@ -1032,6 +1052,11 @@ const FETCH_GROUPS: u32 = 16;
 const FETCH_OUT: usize = 4 << 20;
 const FETCH_SEL: usize = 2 << 20;
 const FETCH_CLS: usize = 4 << 20;
+/// Of a token mixer's input matrix, beside the mixer's up product, which takes 7 to 9 us for 3 us of bytes. On an RX 7900 GRE
+/// with UD-IQ4_XS, ms of a pass's layers up to their picks on the engine's clock, with none, 1, 2, 3 and 4 MiB: a run of
+/// 1 4.76, 4.74, 4.73, 4.73, 4.75; of 3 5.46, 5.44, 5.38, 5.38, 5.43; of 4 5.84, 5.82, 5.75, 5.75, 5.81. Beside the down product
+/// before it 2 MiB gained nothing (5.86), nor did the up matrix there (5.89).
+const FETCH_IN: usize = 2 << 20;
 
 /// Makes the kernel of a mixer's low-rank step, up product and output in one (k::mixer_up), for
 /// a stream of `d`, `low` low rows and `inject` rows after them (none at the output), the up
@@ -1369,6 +1394,10 @@ pub struct Qwen4 {
     /// next run's rows are asked for (`send_back`); each with its place in `back` if the GPU
     /// copied it there, else read from the file.
     left: Vec<(u32, Option<usize>)>,
+    /// The picks of the positions the last pass took back, as `routed` has those that stay, until its moves
+    /// are made (moves.rs `Rule::back`; empty where they do not count).
+    unkept: Vec<u32>,
+    trading: moves::Rule, // how a written token's moves choose
     /// Memory in RAM that a step's moves have the GPU copy the experts they take out of VRAM
     /// into, as VRAM holds them, before the ones that come take their slots: RAM gets them from
     /// there (`Store::prefetch_from`), not from the drive, and their event says when they are
@@ -1462,6 +1491,7 @@ pub struct Qwen4 {
     /// The next runs' commands, made while a run's CPU waits for its picks (`step_inner`,
     /// `ahead_for`), each as far as it is made.
     ahead: Vec<Made>,
+    reels: reels::Reels, // written runs' commands recorded once (KEYHOLE_RAW_RUNS)
     logits_staging: Buffer,
     /// Where a run in one piece leaves its logits in RAM, where it is mapped, and the event the GPU
     /// sets behind them (`Enc::encode_end`, `step_inner`). Through `logits_staging` and wgpu's

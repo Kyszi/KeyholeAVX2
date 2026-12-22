@@ -60,8 +60,10 @@ impl Uses {
 }
 
 /// A piece of work's buffers for one kernel of a way: the copy of its weights, whether the way is the kernel as built,
-/// the kernel's place in the way, the run's length and the input (0 the random one, 1 the second).
+/// the kernel's place in the way, the run's length and the input (0 the random one, 1 the second); whether its matrix is
+/// the turned one (kquant_kernels::turn).
 struct Bind {
+    turned: bool,
     copy: usize,
     built: bool,
     part: usize,
@@ -163,31 +165,32 @@ impl Bench<'_, '_> {
             let mut made_all = made.of(gpu, &all).into_iter();
             ways.iter().map(|way| made_all.by_ref().take(way.len()).collect()).collect()
         };
-        let bind = |pipes: &[ComputePipeline], built: bool, copy: usize, n: usize, input: usize| -> Vec<BindGroup> {
-            pipes.iter().enumerate().map(|(part, pipe)| gpu.bind(pipe, &(w.binds)(&Bind { copy, built, part, count: n, input }).iter().collect::<Vec<_>>())).collect()
+        let bind = |pipes: &[ComputePipeline], way: usize, copy: usize, n: usize, input: usize| -> Vec<BindGroup> {
+            let (built, turned) = (way == 0, names[way].ends_with("/t"));
+            pipes.iter().enumerate().map(|(part, pipe)| gpu.bind(pipe, &(w.binds)(&Bind { turned, copy, built, part, count: n, input }).iter().collect::<Vec<_>>())).collect()
         };
-        let runs: Vec<Vec<Vec<BindGroup>>> = (0..names.len()).map(|way| (0..w.copies).map(|c| bind(&pipes[way], way == 0, c, count, 0)).collect()).collect();
+        let runs: Vec<Vec<Vec<BindGroup>>> = (0..names.len()).map(|way| (0..w.copies).map(|c| bind(&pipes[way], way, c, count, 0)).collect()).collect();
         let steps = |way: usize, copies: usize| -> Vec<(&ComputePipeline, &BindGroup, Grid)> { runs[way][..copies].iter().flat_map(|binds| pipes[way].iter().zip(binds).zip(&ways[way]).map(|((p, b), d)| (p, b, d.2))).collect() };
         // What a way leaves for a run of `n` of an input, from the first copy: what it must leave zeroed first, so that
         // what a kernel leaves out is not the one's before, then what it changes in place put back.
-        let left = |pipes: &[ComputePipeline], parts: &[Dispatch], built: bool, n: usize, input: usize| -> Vec<Vec<u32>> {
+        let left = |pipes: &[ComputePipeline], parts: &[Dispatch], way: usize, n: usize, input: usize| -> Vec<Vec<u32>> {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             w.out.iter().for_each(|&(b, ..)| enc.clear_buffer(b, 0, None));
             gpu.queue.submit([enc.finish()]);
             (w.reset)(input);
-            let binds = bind(pipes, built, 0, n, input);
+            let binds = bind(pipes, way, 0, n, input);
             let steps: Vec<(&ComputePipeline, &BindGroup, Grid)> = pipes.iter().zip(&binds).zip(parts).map(|((p, b), d)| (p, b, d.2)).collect();
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             pass(&mut enc, &steps);
             gpu.queue.submit([enc.finish()]);
             w.out.iter().map(|&(b, per, besides)| read_back(gpu, &[], b, per * n + besides)).collect()
         };
-        let want = left(&pipes[0], &ways[0], true, count, 0);
+        let want = left(&pipes[0], &ways[0], 0, count, 0);
         if !want.iter().all(|words| words.iter().any(|&v| v != 0)) {
             (self.plan.say)(format!("  {:<22} {count}: the kernel as built leaves nothing; not raced", w.what));
             return;
         }
-        let mut right: Vec<bool> = (0..names.len()).map(|way| way == 0 || left(&pipes[way], &ways[way], false, count, 0).iter().zip(&want).all(|(a, b)| same(a, b))).collect();
+        let mut right: Vec<bool> = (0..names.len()).map(|way| way == 0 || left(&pipes[way], &ways[way], way, count, 0).iter().zip(&want).all(|(a, b)| same(a, b))).collect();
         (w.reset)(0);
         let rounds = if self.began.elapsed().as_secs() < SOON { self.plan.rounds } else { 1 };
         let stamps = self.stamps.pool;
@@ -206,7 +209,7 @@ impl Bench<'_, '_> {
                     let at = |way: usize, made: &mut Made| {
                         let parts = parts_of(way, n);
                         let pipes = made.of(gpu, &parts.iter().collect::<Vec<_>>());
-                        left(&pipes, &parts, way == 0, n, input)
+                        left(&pipes, &parts, way, n, input)
                     };
                     if !wants.contains_key(&(n, input)) {
                         let want = at(0, &mut made);
@@ -351,8 +354,9 @@ fn cold(gpu: &Gpu, copies: Vec<Vec<u8>>) -> Vec<Buffer> {
     ws
 }
 
-/// The shapes of a Q8_0 or Q4_0 product to try for runs of `count`: rows and positions a workgroup, steps ahead.
-fn tiles(m: &Matrix, count: usize) -> Vec<Tile> {
+/// The shapes of a Q8_0 or Q4_0 product to try for runs of `count`: rows and positions a workgroup, steps ahead. `every`:
+/// two and four rows a workgroup for a matrix of few rows too.
+fn tiles(m: &Matrix, count: usize, every: bool) -> Vec<Tile> {
     let vectors = if m.typ == gguf::Q4_0 { 2 } else { 1 }; // of input a word of weights takes
     let steps = (m.cols / 4 / vectors).div_ceil(64);
     let mut all = vec![];
@@ -361,7 +365,7 @@ fn tiles(m: &Matrix, count: usize) -> Vec<Tile> {
             for ahead in [2usize, 4, 8, 16, 32] {
                 let registers = ahead * (4 * positions * vectors + 2 * rows) + rows * positions;
                 // Few rows leave the card few workgroups: no more rows in one. And none that asks for little where it could ask for more.
-                let fits = ahead <= steps && registers <= 170 && rows * positions <= 32 && (rows == 1 || m.rows >= 512 * rows);
+                let fits = ahead <= steps && registers <= 170 && rows * positions <= 32 && (rows == 1 || m.rows >= 512 * rows || (every && rows <= 4));
                 if fits && (ahead == steps || registers >= 24) {
                     all.push(Tile { rows, positions, ahead, four: None });
                 }
@@ -432,7 +436,8 @@ fn denses(gpu: &Gpu, rows: usize, cols: usize, count: usize, elements: bool) -> 
 /// workgroup's threads and memory, and the subgroup operations where it passes values between threads.
 fn dense_runs(gpu: &Gpu, s: &Dense, cols: usize, elements: bool) -> bool {
     let limits = crate::tune::limits(gpu);
-    s.memory(cols, elements) <= limits.max_compute_workgroup_storage_size as usize && s.wide.group <= limits.max_compute_invocations_per_workgroup as usize && (!s.wide.passes() || gpu.wave > 0)
+    let whole = s.many.is_none_or(|m| !elements && (cols / 32).min(32) % m.parts == 0); // a row's sums in even parts
+    whole && s.memory(cols, elements) <= limits.max_compute_workgroup_storage_size as usize && s.wide.group <= limits.max_compute_invocations_per_workgroup as usize && (!s.wide.passes() || gpu.wave > 0)
 }
 
 /// Whether the card runs a product of Q8_0, Q4_0 or bf16 in `t`, as step_shapes' `too_large` has it.
@@ -482,10 +487,11 @@ impl Bench<'_, '_> {
         if !self.named(&name) {
             return;
         }
+        let turned: Option<Vec<Buffer>> = Kq::of(m.typ).filter(|&kq| self.plan.defaults.is_empty() && kk::turns(kq, rows, cols)).map(|kq| cold(gpu, copies.iter().map(|c| kk::turn(kq, rows, cols, c)).collect()));
         let ws = cold(gpu, copies);
         let xs = [self.random(8 * cols, 1.0, 5), self.extreme(8 * cols, 105)];
         let y = self.floats(8 * rows);
-        let (period, pos) = (m.period(), Positions::new(gpu));
+        let (period, pos, self_defaults) = (m.period(), Positions::new(gpu), self.plan.defaults);
         let shaped = |s: &str, count: usize| -> Option<Vec<Dispatch>> {
             match Kq::of(m.typ) {
                 None => {
@@ -493,18 +499,25 @@ impl Bench<'_, '_> {
                     Some(vec![(m.shaped(t), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 32) as f64), ("PERIOD", period as f64)], run_of(t.grid(rows, period), count))])
                 }
                 Some(kq) => {
-                    let d: Dense = s.parse().ok().filter(|d: &Dense| dense_runs(gpu, d, cols, false) && for_run(d.positions, count))?;
+                    let d: Dense = s.parse().ok().filter(|d: &Dense| dense_runs(gpu, d, cols, false) && for_run(d.positions, count) && (turned.is_some() || !d.many.is_some_and(|m| m.turned)))?;
                     Some(vec![(kw::product_for(kq, cols, d), vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)], run_of(d.grid(rows), count))])
                 }
             }
         };
         let tried = |count: usize| -> Vec<String> {
+            // kquant_many's form: a thread a row (or two, or four), each position's input read once for a subgroup. In every
+            // shape, the turned matrix's too, for `kbench writes`; a card's search tries the one that won unturned.
+            let every: &[(usize, usize, usize)] = &[(1, 64, 1), (1, 128, 2), (1, 256, 4), (1, 512, 8), (2, 64, 1), (2, 128, 2), (2, 256, 4), (2, 512, 8), (4, 256, 4), (4, 512, 8), (1, 512, 4), (1, 1024, 16)];
+            let listed = if self_defaults.is_empty() { every } else { &every[11..] };
+            let shape = |&(per, group, parts): &(usize, usize, usize)| format!("m{count}x{per}x{group}{}", if parts > 1 { format!("/w{parts}") } else { String::new() });
+            let texts: Vec<String> = if cols >= 1024 && rows < 65536 && (count > 2 || self_defaults.is_empty()) { listed.iter().map(shape).collect() } else { vec![] };
+            let many: Vec<Dense> = texts.iter().flat_map(|s| [Some(s.clone()), turned.as_ref().map(|_| format!("{s}/t"))]).flatten().filter_map(|s| s.parse().ok()).filter(|d| dense_runs(gpu, d, cols, false)).collect();
             match Kq::of(m.typ) {
-                None => tiles(m, count).iter().map(|t| t.to_string()).collect(),
-                Some(_) => denses(gpu, rows, cols, count, false).iter().map(|d| d.to_string()).collect(),
+                None => tiles(m, count, self_defaults.is_empty()).iter().map(|t| t.to_string()).collect(),
+                Some(_) => denses(gpu, rows, cols, count, false).iter().chain(&many).map(|d| d.to_string()).collect(),
             }
         };
-        let binds = |b: &Bind| vec![pos.at(0, b.count), ws[b.copy].clone(), xs[b.input].clone(), y.clone()];
+        let binds = |b: &Bind| vec![pos.at(0, b.count), if b.turned { turned.as_ref().expect("a matrix that turns")[b.copy].clone() } else { ws[b.copy].clone() }, xs[b.input].clone(), y.clone()];
         for &(count, uses) in lengths {
             let work = Work { name: name.clone(), what: name.clone(), uses, copies: ws.len(), one_shape: false, built: &|n: usize| vec![built(m, n)], shaped: &shaped, tried: &tried, binds: &binds, reset: &|_: usize| (), out: vec![(&y, rows, 0)] };
             self.race(&work, count);
@@ -528,7 +541,7 @@ impl Bench<'_, '_> {
             let t: Tile = s.parse().ok().filter(|t: &Tile| tile_runs(gpu, t) && for_run(t.positions, count))?;
             Some(vec![(k::glu_as(m.q8(), t), constants.clone(), run_of(t.grid(rows, period), count))])
         };
-        let tried = |count: usize| -> Vec<String> { tiles(m, count).iter().map(|t| t.to_string()).collect() };
+        let tried = |count: usize| -> Vec<String> { tiles(m, count, false).iter().map(|t| t.to_string()).collect() };
         let binds = |b: &Bind| -> Vec<Buffer> {
             match (b.built, b.part) {
                 (true, 0) => vec![gus[b.input].clone(), act.clone()],
@@ -630,23 +643,35 @@ impl Bench<'_, '_> {
         }
         let (f, most, g, attending, pos) = (|v: usize| v as f64, 4 * BLOCKS + 3, heads / kv, layers, Positions::new(self.gpu));
         let layers = layers.max(COLD.div_ceil((2048 * kv * 256 * 4) as u64) as usize);
-        let cache: Vec<[Buffer; 2]> = (0..layers as u64).map(|l| [30, 60].map(|s| self.random(2048 * kv * 256, 0.1, s + l))).collect();
+        // KBENCH_KV16=1: keys and values in 16 bits, as the app has them past 131,072 positions (k::kv16).
+        let half = std::env::var_os("KBENCH_KV16").is_some_and(|v| v != "0");
+        let sixteen = |v: f32| -> u16 {
+            let b = v.to_bits();
+            let e = ((b >> 23) & 255) as i32 - 112;
+            if e <= 0 { 0 } else { ((b >> 16) & 0x8000) as u16 | (e as u16) << 10 | ((b >> 13) & 1023) as u16 }
+        };
+        let laid = |s: u64| if half { self.gpu.weights(&numbers(2048 * kv * 256, 0.1, s).iter().flat_map(|&v| sixteen(v).to_le_bytes()).collect::<Vec<u8>>()) } else { self.random(2048 * kv * 256, 0.1, s) };
+        let cache: Vec<[Buffer; 2]> = (0..layers as u64).map(|l| [30, 60].map(|s| laid(s + l))).collect();
         let qs = [self.random(8 * heads * 256, 2.0, 90), self.random(8 * heads * 256, 16.0, 190)];
         let chosen = self.floats(8 * BLOCKS);
         let given = [self.random(8 * heads * most, 1.0, 91), self.random(8 * heads * most, 8.0, 191)];
         let (scores, parts, sums) = (self.floats(8 * heads * most), self.floats(8 * heads * 4 * 256), self.floats(8 * heads));
         let constants: Constants = vec![("HEADS", f(heads)), ("KV", f(kv)), ("BUDGET", f(BLOCKS))];
-        let one = |source: String, x: usize, z: usize, count: usize| -> Vec<Dispatch> { vec![(source, constants.clone(), (x as u32, count as u32, z as u32))] };
+        let one = |source: String, x: usize, z: usize, count: usize| -> Vec<Dispatch> { vec![(if half { k::kv16(source) } else { source }, constants.clone(), (x as u32, count as u32, z as u32))] };
         let scores_built = |n: usize| one(k::attend_scores(), k::attend_groups(heads, kv, BLOCKS), kv, n);
         let scores_shaped = |s: &str, n: usize| -> Option<Vec<Dispatch>> { s.parse::<usize>().ok().filter(|own| [1, 2, 4, 8].contains(own) && g % own == 0).map(|own| one(k::attend_scores_by(g, own), k::attend_scores_groups(g, BLOCKS, own), kv, n)) };
         let scores_tried = |_: usize| -> Vec<String> { [1usize, 2, 4, 8].iter().filter(|own| g % **own == 0).map(|own| own.to_string()).collect() };
         let scores_binds = |b: &Bind| vec![pos.at(AT, b.count), qs[b.input].clone(), cache[b.copy][0].clone(), chosen.clone(), scores.clone()];
         let class_built = |n: usize| one(k::attend_class(BLOCKS, 32), 4 * heads, 1, n);
         let class_shaped = |s: &str, n: usize| -> Option<Vec<Dispatch>> {
+            // `/p`, to time a kernel's part before its values (its sums then wrong): of the values the first alone.
+            let (s, cut) = s.strip_suffix("/p").map_or((s, false), |s| (s, true));
+            let (s, early) = s.strip_suffix('e').map_or((s, false), |s| (s, true));
             let (own, ahead) = s.split_once('a').and_then(|(o, a)| Some((o.parse::<usize>().ok()?, a.parse::<usize>().ok()?)))?;
-            ([1, 2, 4].contains(&own) && [8, 16, 32].contains(&ahead) && g % own == 0).then(|| one(k::attend_class_by(BLOCKS, ahead, own), 4 * heads / own, 1, n))
+            ([1, 2, 4].contains(&own) && [8, 16, 32].contains(&ahead) && g % own == 0).then(|| one(if early { k::attend_class_early(BLOCKS, ahead) } else if cut { k::attend_class_by(BLOCKS, ahead, own).replace("let count = (n + 3u - r) / 4u;", "let count = min((n + 3u - r) / 4u, 1u);") } else { k::attend_class_by(BLOCKS, ahead, own) }, 4 * heads / own, 1, n))
         };
-        let class_tried = |_: usize| -> Vec<String> { [(1usize, 32usize), (1, 16), (2, 32), (2, 16), (2, 8), (4, 32), (4, 16), (4, 8)].iter().filter(|s| g % s.0 == 0).map(|(own, ahead)| format!("{own}a{ahead}")).collect() };
+        let every = self.plan.every;
+        let class_tried = |_: usize| -> Vec<String> { [(1usize, 32usize), (1, 16), (1, 8), (2, 32), (2, 16), (2, 8), (4, 32), (4, 16), (4, 8)].iter().filter(|s| g % s.0 == 0).map(|(own, ahead)| format!("{own}a{ahead}")).chain(["1a16e", "1a32e"].map(String::from)).chain(every.then(|| "1a16/p".to_string())).collect() };
         let class_binds = |b: &Bind| vec![pos.at(AT, b.count), cache[b.copy][1].clone(), chosen.clone(), given[b.input].clone(), parts.clone(), sums.clone()];
         for count in LENGTHS {
             let work = Work { name: scores_name.clone(), what: "scores".into(), uses: Uses::Pass(attending as f64), copies: layers, one_shape: true, built: &scores_built, shaped: &scores_shaped, tried: &scores_tried, binds: &scores_binds, reset: &|_: usize| (), out: vec![(&scores, heads * most, 0)] };

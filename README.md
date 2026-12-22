@@ -20,8 +20,8 @@
 </div>
 
 Keyhole is an inference engine, written from scratch in Rust, for mixture-of-experts models bigger than the GPU. On a
-16 GB Radeon with 32 GB of RAM it writes **274 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
-Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.0 and 9.7 times llama.cpp's writing speed on the same PC. Its
+16 GB Radeon with 32 GB of RAM it writes **291 tok/s** on Qwen4-35B-A3B and runs the 125-billion-weight
+Qwen3.8-Flash-Next, a 102 GB file, at **52 tok/s**: 5.3 and 9.7 times llama.cpp's writing speed on the same PC. Its
 app downloads the model, starts the engine and lets the model work in your folder.
 
 - **Exact.** In the gates every expert pick matches a 32-bit reference of the model, at a KL of about 1e-9; drafting
@@ -31,18 +31,17 @@ app downloads the model, starts the engine and lets the model work in your folde
 
 ## Benchmarks
 
-One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.19 answering a
-1,354-token code prompt, its long read 0.1.21's (Flash-Next 0.1.15), against llama.cpp b13358 on Vulkan at its best
-placement. Tokens a second:
+One PC (RX 7900 GRE 16 GB, Ryzen 7 7800X3D, 32 GB DDR5, Windows 11) and the same files: Keyhole 0.1.24 answering a
+1,354-token code prompt (Flash-Next: 0.1.15), against llama.cpp b13358 on Vulkan at its best placement. Tokens a second:
 
 | | Keyhole | llama.cpp | |
 |---|---:|---:|---:|
-| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **274.4** | 55.0 | **5.0x** |
-| UD-Q4_K_XL (36 GB) | **260.5** | 43.9 | **5.9x** |
-| UD-Q5_K_M (42 GB) | **225.7** | 36.8 | **6.1x** |
-| UD-Q6_K_XL (52 GB) | **195.5** | 34.3 | **5.7x** |
-| Reading a 100,000-token prompt, UD-IQ4_XS | **1,857** | 196.8 | **9.4x** |
-| Reading a tool's result, 150 to 300 tokens at a time, the four files | **825 to 993** | 139 to 442 | **2.2 to 5.9x** |
+| **Qwen4-35B-A3B**, writing: UD-IQ4_XS (32 GB) | **291.0** | 55.0 | **5.3x** |
+| UD-Q4_K_XL (36 GB) | **268.3** | 43.9 | **6.1x** |
+| UD-Q5_K_M (42 GB) | **228.0** | 36.8 | **6.2x** |
+| UD-Q6_K_XL (52 GB) | **198.4** | 34.3 | **5.8x** |
+| Reading a 100,000-token prompt, UD-IQ4_XS | **2,126** | 196.8 | **10.8x** |
+| Reading a tool's result, 150 to 300 tokens at a time, the four files | **967 to 1,485** | 139 to 442 | **2.9 to 7.3x** |
 | **Qwen3.8-Flash-Next** (IQ4_NL, 102 GB): writing | **52.3** | 5.4 | **9.7x** |
 | Writing, exact mode | **29.6** | 5.4 | **5.5x** |
 | Reading the prompt | **196 to 198** | 17.6 | **11x** |
@@ -69,7 +68,7 @@ at 210.8 tok/s and read at 1,096), shown over a [scripted conversation](assets/s
 
 ## Quick start
 
-1. Download the zip (about 48 MB) from the [latest release](https://github.com/iTroy0/Keyhole/releases/latest) and
+1. Download the zip (about 50 MB) from the [latest release](https://github.com/iTroy0/Keyhole/releases/latest) and
    unpack it anywhere.
 2. Run `Keyhole.exe`. Nothing is installed: it carries its own Node.js and the engine.
 3. On **Models**, download a file. UD-IQ4_XS (32 GB), the first one, is the default and the right one for most PCs.
@@ -77,8 +76,8 @@ at 210.8 tok/s and read at 1,096), shown over a [scripted conversation](assets/s
 4. On **Engine**, pick the file, its mode and the folder to work in, and press **Start**. The chat opens in 10 to 25
    seconds.
 
-Tried on Windows 11 with a 16 GB AMD card (RX 7900 GRE, RX 9070 XT), 32 GB of RAM and an NVMe SSD. From source:
-[docs/setup.md](docs/setup.md).
+Best with a 16 GB card, 32 GB of RAM and an NVMe SSD. It has run on the RX 7900 GRE, RX 9070 XT, RTX 3090, RTX 4070,
+and on the integrated Radeon 890M and 880M. From source: [docs/setup.md](docs/setup.md).
 
 ### Linux, a preview
 
@@ -107,7 +106,7 @@ Qwen4-35B-A3B uses 8 of 256 in each of its 40 layers. Keyhole keeps the ones use
 
 ![One layer, two compute paths: the Rust host loads the GGUF files and schedules the work; the GPU computes the experts in VRAM, the CPU those in locked RAM, and the CPU returns its sum to the GPU before the next layer](assets/diagrams/architecture.svg)
 
-- **Each expert where it pays.** VRAM holds the 6,471 most used of the 10,240 experts in the benchmark above, locked
+- **Each expert where it pays.** VRAM holds the 6,386 most used of the 10,240 experts in the benchmark above, locked
   RAM the rest, so no token waits for an expert from the drive. Experts trade places as the conversation moves on.
 - **GPU and CPU at once.** The CPU computes RAM's experts in place, with AVX-512 or AVX2, while the GPU computes its
   own.
@@ -133,8 +132,6 @@ token through the code.
 
 ## Limits
 
-- **Measured on one PC.** Others have run it on an RX 9070 XT, an RTX 3090, an RTX 4070 and a Radeon 890M or 880M; other
-  setups are not verified.
 - **Linux is a preview**, run so far on AMD: an RX 9070 XT, the Radeon 890M and the 880M.
 - **One request at a time.**
 - **A long context costs speed**; with a context set past 131,072 tokens Qwen4-35B-A3B keeps its keys in 16 bits, which

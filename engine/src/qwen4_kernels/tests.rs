@@ -209,6 +209,19 @@ fn indexer_scores_the_same_in_any_run() {
         each.push(whole);
     }
     assert_eq!(each[0], each[1], "SPREAD as built against 0");
+    // By a thread a block (IDX_SCORES_LONG's form), one position a workgroup and two.
+    for per in [1usize, 2] {
+        let kernel = gpu.kernel(&idx_scores_short(per), &[("BUDGET", budget as f64), ("ROW", row as f64)]);
+        for run in [1, 3, 8] {
+            let scored = |from: usize, n: usize| -> Vec<Vec<u32>> {
+                let (params, queries, scores) = (uniform(&gpu, at0 + from, n), gpu.weights(bytes(&iq[from * 512..][..n * 512])), gpu.storage((n * row) as u64 * 4));
+                let got = once(&gpu, &kernel, &[&params, &queries, &pooled, &scores], (n.div_ceil(per) as u32, (row / LONG_WG) as u32, 1), &scores, n * row);
+                (0..n).map(|t| got[t * row..][..(at0 + from + t + 1) / 4].iter().map(|v| v.to_bits()).collect()).collect()
+            };
+            let parts: Vec<Vec<u32>> = (0..count).step_by(run).flat_map(|from| scored(from, run.min(count - from))).collect();
+            assert_eq!(parts, each[0], "runs of {run}, {per} positions a workgroup");
+        }
+    }
 }
 
 /// The ring of raw keys: forty positions in runs of 1 to 8, their raw keys in a ring of twelve
@@ -1004,6 +1017,9 @@ fn shaped_write_backs_and_attention_give_the_same() {
             assert!(want.0.iter().all(|v| v.is_finite()) && want.1.iter().all(|&v| v > 0.0));
             for (own, ahead) in [(1usize, 4usize), (2, 2), (4, 8)] {
                 assert!(summed(attend_class_by(blocks, ahead, own), 4 * heads / own) == want, "{own} heads a workgroup, {ahead} values ahead, at {at}");
+            }
+            for ahead in [2usize, 8] {
+                assert!(summed(attend_class_early(blocks, ahead), 4 * heads) == want, "{ahead} values asked for before the maximum, at {at}");
             }
         }
     }

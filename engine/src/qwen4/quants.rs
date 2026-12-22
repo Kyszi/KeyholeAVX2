@@ -64,10 +64,20 @@ impl KProduct {
 
 /// The kernels of a product of `rows` rows of `cols` weights in `kind`, writing its rows from
 /// element `at` on of a position's row of `row` elements (`row` equal to `rows`: the whole row).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {
+    kproduct_lying(make, set, kind, rows, cols, row, at, units, false, others)
+}
+
+/// `kproduct` for a matrix as it lies in VRAM: with `turned` as kquant_kernels::turn lays it out (`turning`), and its runs in
+/// the shapes of kquant_kernels::TURNED.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn kproduct_lying(make: &mut impl FnMut(&'static str, (String, Vec<(&'static str, f64)>)) -> usize, set: &crate::tune::Set, kind: Kq, rows: usize, cols: usize, row: usize, at: usize, units: bool, turned: bool, others: Option<&[(usize, usize, [u32; 3])]>) -> KProduct {
     let name = products_of(kind);
+    // Each kernel for the matrix as it lies: `turned` (kquant_kernels::turn), or in the file's order.
+    let lies = |source: String| if turned { kk::turned(kind, source) } else { source };
     let constants = vec![("ROWS", rows as f64), ("BLOCKS", (cols / 256) as f64)];
-    let placed = |source: String| if row == rows { source } else { k::into(source, row, at) };
+    let placed = |source: String| lies(if row == rows { source } else { k::into(source, row, at) });
     // Rows of fewer than 32 units (kquant_kernels::narrow_rows): a step and a short run (up to SHORT
     // positions) by `step_as`, 8 threads a row, a position a workgroup.
     let narrow = (row == rows && kk::narrow_rows(cols)).then_some(kk::Shape { threads: 8, rows: 1 });
@@ -82,7 +92,10 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     // runs that take other kernels altogether (`kmixer_up`), whose jobs of these have no workgroups (`Job::but`).
     let mut made: Vec<(kw::Dense, usize)> = vec![];
     let shaped = crate::step_shapes::LENGTHS.map(|length| {
-        let shape: kw::Dense = set.step.shape(&crate::step_shapes::name_of(kind, rows, cols, false), length)?;
+        let shape: kw::Dense = match turned {
+            true => kk::TURNED[crate::step_shapes::LENGTHS.iter().position(|&l| l == length)?].parse().expect("a shape"),
+            false => set.step.shape(&crate::step_shapes::name_of(kind, rows, cols, false), length)?,
+        };
         let kernel = made.iter().find(|m| m.0 == shape).map(|m| m.1).unwrap_or_else(|| {
             let source = kw::product_for(kind, cols, shape);
             make(name, (if row == rows { source } else { kw::into(source, row, at) }, constants.clone()))
@@ -96,7 +109,7 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     let batch = match read {
         Some(shape) => {
             let (t, y, z) = reads::grid(shape, rows, 1);
-            (make(name, (reads::product(kind, cols, shape, row, at), constants.clone())), [t * shape.positions as u32, y, z])
+            (make(name, (lies(reads::product(kind, cols, shape, row, at)), constants.clone())), [t * shape.positions as u32, y, z])
         }
         None => {
             let (r, t, br, bp) = kk::batch_shape(cols);
@@ -116,6 +129,10 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
             return (most, batch.0, batch.1);
         }
         if let Some((kernel, grid)) = bucket(most).filter(|_| most > 0 && most <= SHORT).and_then(|b| shaped[b]) {
+            return (most, kernel, grid);
+        }
+        // A turned matrix's runs of more than SHORT, up to a read's kernel: SHORT's, some columns of so many.
+        if let Some((kernel, grid)) = shaped[4].filter(|_| turned && most > SHORT) {
             return (most, kernel, grid);
         }
         if most == 0 || (most <= SHORT && other(most)) {
@@ -139,8 +156,8 @@ pub(super) fn kproduct(make: &mut impl FnMut(&'static str, (String, Vec<(&'stati
     });
     let codes = crate::mma::Codes::of(kind);
     let mma = units.then(|| {
-        let (kernel, grid) = crate::mma::long_in(&set.placed, codes, rows, cols, row, at);
-        (make(name, kernel), grid)
+        let ((source, constants), grid) = crate::mma::long_in(&set.placed, codes, rows, cols, row, at);
+        (make(name, (lies(source), constants)), grid)
     });
     KProduct { step, grid, runs, mma }
 }

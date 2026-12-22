@@ -55,6 +55,11 @@ pub struct Many {
     /// not read as it goes (each pair's first vec4 for all its weights, read once), 4 the codes and factors not read
     /// as it goes (one unit's for all).
     pub cut: u8,
+    /// For a short run (`dense_short`): the units of its rows a thread asks for before it uses the first of them, its
+    /// walk written out (0: one at a time, in a loop). All of them at once are asked for before the parts' turns.
+    pub ahead: usize,
+    /// For a short run (`dense_short`): the matrix lies turned in VRAM (kquant_kernels::turn).
+    pub turned: bool,
 }
 
 impl Many {
@@ -97,19 +102,21 @@ impl Many {
 
 impl std::str::FromStr for Many {
     type Err = String;
-    /// "16x1x512/w8": pairs a column, rows a thread, threads a workgroup; "/wPARTS", "/altN", "/fused" and "/cutN"
+    /// "16x1x512/w8": pairs a column, rows a thread, threads a workgroup; "/wPARTS", "/altN", "/aN", "/fused" and "/cutN"
     /// behind it.
     fn from_str(s: &str) -> Result<Many, String> {
         let bad = || format!("{s}: a shape is PAIRSxROWSxTHREADS, with /wPARTS, /altN, /fused (and a row a thread) and /cutN behind it");
         let mut parts = s.split('/');
         let sizes: Vec<usize> = parts.next().ok_or_else(bad)?.split('x').map(|n| n.parse().map_err(|_| bad())).collect::<Result<_, _>>()?;
         let [pairs, per, group] = sizes[..] else { return Err(bad()) };
-        let mut many = Many { pairs, per, group, parts: 1, alt: 0, fused: false, cut: 0 };
+        let mut many = Many { pairs, per, group, parts: 1, alt: 0, fused: false, cut: 0, ahead: 0, turned: false };
         for part in parts {
             match part {
                 "fused" => many.fused = true,
+                "t" => many.turned = true,
                 _ if part.starts_with('w') => many.parts = part[1..].parse().map_err(|_| bad())?,
                 _ if part.starts_with("alt") => many.alt = part[3..].parse().map_err(|_| bad())?,
+                _ if part.starts_with('a') => many.ahead = part[1..].parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
                 _ => many.cut = part.strip_prefix("cut").and_then(|c| c.parse().ok()).ok_or_else(bad)?,
             }
         }
@@ -129,6 +136,12 @@ impl std::fmt::Display for Many {
         }
         if self.alt > 0 {
             write!(f, "/alt{}", self.alt)?;
+        }
+        if self.ahead > 0 {
+            write!(f, "/a{}", self.ahead)?;
+        }
+        if self.turned {
+            f.write_str("/t")?;
         }
         if self.fused {
             f.write_str("/fused")?;
@@ -253,7 +266,7 @@ mod tests {
 /// column, the sums in 8 parts of a subgroup each, and a copy for columns of up to three pairs. A pair of gate, up, the
 /// activation and down took 0.297 us so in a piece of 2,048 on UD-IQ4_XS, 0.312 on UD-Q4_K_M's Q4_K and Q5_K (a piece of
 /// 1,024), 0.335 on UD-Q5_K_M and 0.340 on UD-Q6_K_XL.
-pub const AMD: Many = Many { pairs: 16, per: 1, group: 512, parts: 8, alt: 3, fused: false, cut: 0 };
+pub const AMD: Many = Many { pairs: 16, per: 1, group: 512, parts: 8, alt: 3, fused: false, cut: 0, ahead: 0, turned: false };
 
 /// The pieces that take a shape without its copy for columns of few pairs (`Many::whole`): of this many positions and
 /// more. On an RX 7900 GRE the copy saved 14% of a pair's time in pieces of 75 positions, 10% of 150 and 300 and none of
@@ -384,6 +397,9 @@ pub struct Way {
     /// Each position's input at an address of its own in the scalar registers, as the experts' pairs have theirs, not at
     /// constant steps from the column's first.
     pub apart: bool,
+    /// For a short run (`dense_short`): a column's positions past the run's last are that one again, so that a run may be
+    /// shorter than a column.
+    pub few: bool,
 }
 
 /// Whose sums a kernel makes.
@@ -422,6 +438,17 @@ pub fn dense(kq: Kq, cols: usize, s: Many, row: usize, at: usize, way: Way) -> S
     dense_of(Packed::Kq(kq), cols, s, row, at, way)
 }
 
+/// `dense` for a run of up to `s.pairs` positions, or of any number in columns of so many: a position past the run's last
+/// is computed as that one again, and written there again. Its rows are written where kquant_kernels::product writes
+/// them (kquant_wide::into moves them). Dispatch `dense_grid`, its x the run's positions over a column's.
+pub fn dense_short(kq: Kq, cols: usize, s: Many) -> String {
+    let source = dense_of(Packed::Kq(kq), cols, s, 0, 0, Way { few: true, ..Way::default() });
+    if s.turned { kk::turned(kq, source) } else { source }
+}
+
+/// Where `dense_short` writes a row's sum, behind its position (kquant_wide::into).
+pub const SHORT_PLACE: &str = " * ROWS + 0u + row";
+
 /// `dense` for a matrix in Q8_0, laid out as qwen4_kernels::q8's is (BLOCKS: of 256 weights). Not a step's bits: its rows'
 /// sums are made as a K-quant's are, 32 of whole blocks in order, each weight its scale times its code, where a step's
 /// are 64 of four weights each with the scale after them (which in this form was slower than the read's shapes,
@@ -448,6 +475,10 @@ fn run_place(cols: usize, s: Many, way: Way, tiles: &str, rows: &str) -> String 
     };
     b += &format!("    let part = lane / {rt}u;\n    let rl = lane % {rt}u;\n", rt = s.group / s.parts);
     b += rows;
+    if way.few {
+        b += &format!("    let first = ptile * {}u;\n    let zero = pp.count >> 24u; // 0\n    let none = bitcast<f32>(zero);\n", s.pairs);
+        return b + &(0..s.pairs).map(|t| format!("    let pos{t} = min(first + {t}u, pp.count - 1u);\n")).collect::<String>();
+    }
     b + &format!("    let first = min(ptile * {p}u, pp.count - {p}u);\n    let xbase = first * {}u;\n    let zero = pp.count >> 24u; // 0\n    let none = bitcast<f32>(zero);\n", cols / 4, p = s.pairs)
 }
 
@@ -506,7 +537,9 @@ fn written(packed: Packed, cols: usize, s: Many, of: Of, place: &str) -> String 
         b += &format!("var<workgroup> gates: array<f32, {}>; // [position of the column][stream][element]\n\n", s.pairs * rt);
     }
     b += &format!("@compute @workgroup_size({g})\n");
-    b += "fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>, @builtin(local_invocation_index) lane: u32) {\n";
+    let few = matches!(of, Of::Run { way: Way { few: true, .. }, .. });
+    let grid = if few { "" } else { "@builtin(num_workgroups) groups: vec3<u32>, " }; // (qwen4_kernels::joined takes no kernel that asks for it)
+    b += &format!("fn main(@builtin(workgroup_id) group: vec3<u32>, {grid}@builtin(local_invocation_index) lane: u32) {{\n");
     b += place;
     b += "    // the levels\n";
     match s.alt {
@@ -540,7 +573,7 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
     let pairs = |line: &dyn Fn(usize) -> String| -> String { (0..p).map(line).collect() };
     let rows = |line: &dyn Fn(usize) -> String| -> String { (0..per).map(line).collect() };
     // Where each pair's input is at an address of its own: not at constant steps from the column's first.
-    let steps = matches!(of, Of::Run { way: Way { apart: false, .. }, .. } | Of::Mixer { way: Way { apart: false, .. } });
+    let steps = matches!(of, Of::Run { way: Way { apart: false, few: false, .. }, .. } | Of::Mixer { way: Way { apart: false, .. } });
     // The part's number as a sum's unit takes it. Q4_K's and Q5_K's inputs lie apart by the unit's place in its block of
     // eight (`place`), which in 8 parts is the part's alone: the driver then took each pair's address with it out of the loop
     // over the sums, 16 more in the scalar registers, and put aside what it had read (319 times where Q5_K's gate in 4
@@ -564,6 +597,7 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
     };
     match of {
         Of::Experts => b += &pairs(&|t| format!("    let xb{t} = xrow[first + min({t}u, n - 1u)] * (BLOCKS * 64u);\n")),
+        Of::Run { way: Way { few: true, .. }, .. } => b += &pairs(&|t| format!("    let xb{t} = pos{t} * {}u;\n", cols / 4)),
         // Through the zero, so that the compiler does not find the step from one to the next.
         Of::Run { .. } | Of::Mixer { .. } if !steps => b += &pairs(&|t| format!("    let xb{t} = (xbase + {}u) | zero;\n", t * cols / 4)),
         Of::Run { .. } | Of::Mixer { .. } => {}
@@ -581,7 +615,13 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
     // Each part's threads in turn: k is then the same in all of a subgroup's threads, which the compiler knows, so
     // that it reads a pair's input once for the subgroup. The test goes through the zero it cannot know, so that it
     // does not take part (a thread's own) for k where the test holds.
-    b += &format!("    for (var k = 0u; k < {w}u; k++) {{\n    if ((part ^ k) == zero) {{\n");
+    let turns = format!("    for (var k = 0u; k < {w}u; k++) {{\n    if ((part ^ k) == zero) {{\n");
+    if s.ahead > 0 {
+        assert!(matches!(of, Of::Run { way: Way { few: true, .. }, .. }), "{s}: units asked for ahead, in a short run's product alone");
+        b += &written_out(packed, cols, s, p, &all, &turns);
+    }
+    let looped = b.len();
+    b += &turns;
     b += &format!("    for (var i = 0u; i < {own}u; i++) {{\n");
     b += &each(&|r, t| format!("        p{r}_{t} = none;\n"));
     for rep in 0..reps {
@@ -614,13 +654,19 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
     b += &each(&|r, t| format!("        p{r}_{t} = kept(p{r}_{t}, zero);\n"));
     b += &halvings(&all, 0, levels);
     b += "    }\n    }\n    }\n";
+    if s.ahead > 0 {
+        b.truncate(looped); // written out above
+    }
     // Row r of pair t's total, as `total(r)` gives the expression (and the lines before it), written where it goes:
     // with `fused`, the activation of gate's and up's, as qwen4_kernels::many_act computes it.
     let write = |t: usize, total: &dyn Fn(usize) -> (String, String)| -> String {
-        if let Of::Run { row, at, .. } = of {
+        if let Of::Run { row, at, way } = of {
             return (0..per)
                 .map(|r| {
                     let (lines, value) = total(r);
+                    if way.few {
+                        return format!("{lines}            y[pos{t}{SHORT_PLACE}{r}] = {value};\n");
+                    }
                     format!("{lines}            y[(first + {t}u) * {row}u + {at}u + row{r}] = {value};\n")
                 })
                 .collect();
@@ -687,6 +733,62 @@ fn body(packed: Packed, cols: usize, s: Many, p: usize, of: Of) -> String {
         b += "        h[(first + o) * D + r0] = sum / 4.0;\n    }\n";
     }
     b
+}
+
+/// `body`'s sums with a thread's walk over its rows' units written out, `Many::ahead` units asked for before the first of
+/// them is used: the same fused multiply-adds and additions in the same order.
+fn written_out(packed: Packed, cols: usize, s: Many, p: usize, all: &[(usize, usize)], turns: &str) -> String {
+    let units = cols / 32;
+    let (sums, reps, w) = (units.min(32), units.div_ceil(32), s.parts);
+    let own = sums / w;
+    let levels = own.trailing_zeros() as usize;
+    // The thread's units in their order: its sum, and the unit's place from the part's number.
+    let walk: Vec<(usize, usize)> = (0..own).flat_map(|i| (0..reps).map(move |rep| (i, w * if levels == 0 { 0 } else { i.reverse_bits() >> (usize::BITS as usize - levels) } + 32 * rep))).collect();
+    let every = s.ahead >= walk.len();
+    let ask = |b: &mut String, n: usize, part: &str| (0..s.per).for_each(|r| *b += &format!("            let q{n}_{r} = unit(m{r}, ROWS, BLOCKS, row{r}, {part} + {}u);\n", walk[n].1));
+    let mut b = String::new();
+    if every {
+        (0..walk.len()).for_each(|n| ask(&mut b, n, "part"));
+    }
+    b += turns;
+    for from in (0..walk.len()).step_by(s.ahead) {
+        let these = from..(from + s.ahead).min(walk.len());
+        b += "        {\n";
+        if !every {
+            these.clone().for_each(|n| ask(&mut b, n, "k"));
+        }
+        for n in these {
+            let (i, off) = walk[n];
+            if n % reps == 0 {
+                all.iter().for_each(|(r, t)| b += &format!("            p{r}_{t} = none;\n"));
+            }
+            b += &format!("            {{\n            let at = place(k + {off}u, 0u);\n");
+            for v in 0..8 {
+                b += "            {\n";
+                (0..s.per).for_each(|r| b += &format!("                let w{r} = weights(q{n}_{r}, {v}u);\n"));
+                for t in 0..p {
+                    b += &format!("                let x{t} = x[xb{t} + at + {}u];\n", packed.from(v));
+                    (0..s.per).for_each(|r| b += &format!("                p{r}_{t} = dot4(w{r}, x{t}, p{r}_{t});\n"));
+                }
+                b += "            }\n";
+            }
+            b += "            }\n";
+            if n % reps == reps - 1 {
+                all.iter().for_each(|(r, t)| b += &format!("            p{r}_{t} = kept(p{r}_{t}, zero);\n"));
+                // The sum waits at its level, or is added to the one that waits there and goes a level up (`halvings`).
+                let mut level = 0;
+                while level < levels && i >> level & 1 == 1 {
+                    all.iter().for_each(|(r, t)| b += &format!("            p{r}_{t} = add(a{level}_{r}_{t}, p{r}_{t}, zero);\n"));
+                    level += 1;
+                }
+                if level < levels {
+                    all.iter().for_each(|(r, t)| b += &format!("            a{level}_{r}_{t} = p{r}_{t};\n"));
+                }
+            }
+        }
+        b += "        }\n";
+    }
+    b + "    }\n    }\n"
 }
 
 /// What a thread does with each sum it has made (its `i`th in the halving's order): with an even number it waits

@@ -431,6 +431,111 @@ pub fn attend_scores_groups(g: usize, budget: usize, own: usize) -> usize {
     (4 * budget + 3).div_ceil(64 * own / g)
 }
 
+/// `attend_class` with everything a thread reads before its values asked for at once, and its first `ahead` values before the
+/// scores' maximum is known: ATTEND_CLASS (and `attend_class_by`) reads a class's scores, then its positions, then the first
+/// values, each round of loads behind the reductions before it. A thread keeps the scores of its lanes in registers from the
+/// maximum to the exponentials' sums. The same sums in the same order, so the same words. Dispatch (4 HEADS, count).
+pub fn attend_class_early(budget: usize, ahead: usize) -> String {
+    let most = 4 * budget + 3;
+    let (slots, class) = (most.div_ceil(64), most.div_ceil(4));
+    let places = class.div_ceil(64); // of a class's positions, a thread's
+    let (start, place) = attention::score_parts();
+    let all = |n: usize, each: &dyn Fn(usize) -> String| (0..n).map(each).collect::<String>();
+    // Place e of a thread, if the class has as many: the last few threads have one fewer.
+    let mine = |e: usize| if (e + 1) * 64 <= class { "true".to_string() } else { format!("d + {}u < CLASS", 64 * e) };
+    let value = |e: usize, from: &str| format!("values[kv + whence[{from}] * KV * D4 + d];\n").replace('@', &e.to_string());
+    let source = format!(
+        r#"{start}
+const CLASS = {class}u;    // positions of a class at most: (4 BUDGET + 3) / 4, rounded up
+
+@group(0) @binding(0) var<uniform> pp: Pos;
+@group(0) @binding(1) var<storage, read> values: array<vec4<f32>>;     // [position in the context][KV][DIM]
+@group(0) @binding(2) var<storage, read> chosen: array<u32>;           // [position][BUDGET]: the blocks IDX_SELECT chose, in order
+@group(0) @binding(3) var<storage, read> scores: array<f32>;           // [position < SHORT][HEADS][MOST]: ATT_SCORES's
+@group(0) @binding(4) var<storage, read_write> parts: array<vec4<f32>>; // [position < SHORT][HEADS][4 classes][D4]
+@group(0) @binding(5) var<storage, read_write> sums: array<f32>;       // [position < SHORT][HEADS]: the exponentials' sum
+
+var<workgroup> red: array<f32, 256>;        // the maxima, then the 256 lanes' sums
+var<workgroup> numer: array<f32, CLASS>;    // the class's numerators
+var<workgroup> whence: array<u32, CLASS>;   // their places in the context
+{place}
+@compute @workgroup_size(64)
+fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) d: u32) {{
+    let head = group.x / 4u;
+    let r = group.x % 4u;
+    let at = group.y;
+    let p = pp.pos + at;
+    let blocks = (p + 1u) / 4u; // complete blocks the position sees
+    let sparse = blocks > BUDGET;
+    let n = select(p + 1u, 4u * BUDGET + (p + 1u) % 4u, sparse);
+    let sb = (at * HEADS + head) * MOST;
+    let kv = (head / (HEADS / KV)) * D4; // the head's key and value at position 0
+    let count = (n + 3u - r) / 4u; // the class's positions
+    // The scores of the thread's lanes, those of its places in the class, and those places, all asked for at once.
+{}{}{}{}    workgroupBarrier();
+    // The first values, before their numerators are known; past the class's last, the last again, unused.
+{}    var top = -3.0e38;
+{}    red[d] = top;
+    for (var half = 32u; half > 0u; half >>= 1u) {{
+        workgroupBarrier();
+        if (d < half) {{
+            red[d] = max(red[d], red[d + half]);
+        }}
+    }}
+    workgroupBarrier();
+    top = red[0];
+    workgroupBarrier(); // all have read red[0] before it is written again
+    // Each of the 256 lanes' sums of exponentials, as ATTEND_CLASS makes them.
+    var sum0 = 0.0;
+    var sum1 = 0.0;
+    var sum2 = 0.0;
+    var sum3 = 0.0;
+{}    red[d] = sum0;
+    red[d + 64u] = sum1;
+    red[d + 128u] = sum2;
+    red[d + 192u] = sum3;
+    for (var half = 128u; half > 0u; half >>= 1u) {{
+        workgroupBarrier();
+        if (d < half) {{
+            red[d] = red[d] + red[d + half];
+        }}
+        if (d + 64u < half) {{
+            red[d + 64u] = red[d + 64u] + red[d + 64u + half];
+        }}
+    }}
+    workgroupBarrier();
+    if (r == 0u && d == 0u) {{
+        sums[at * HEADS + head] = red[0];
+    }}
+{}    workgroupBarrier();
+    var acc = vec4<f32>(0.0);
+    var k = 0u;
+    if (count >= {ahead}u) {{
+{}        k = {ahead}u;
+    }}
+    for (; k + {ahead}u <= count; k += {ahead}u) {{
+{}{}    }}
+    for (; k < count; k++) {{
+        acc += numer[k] * values[kv + whence[k] * KV * D4 + d];
+    }}
+    parts[((at * HEADS + head) * 4u + r) * D4 + d] = acc;
+}}
+"#,
+        all(slots, &|j| format!("    let s{j} = scores[sb + min(d + {}u, n - 1u)];\n", 64 * j)),
+        all(places, &|e| format!("    let t{e} = scores[sb + min(r + 4u * (d + {}u), n - 1u)];\n", 64 * e)),
+        all(places, &|e| format!("    let w{e} = place(at, min(r + 4u * (d + {}u), n - 1u), sparse, blocks);\n", 64 * e)),
+        all(places, &|e| format!("    if ({}) {{\n        whence[d + {}u] = w{e};\n    }}\n", mine(e), 64 * e)),
+        all(ahead, &|e| format!("    let early{e} = {}", value(e, "min(@u, max(count, 1u) - 1u)"))),
+        all(slots, &|j| format!("    top = max(top, select(-3.0e38, s{j}, d + {}u < n));\n", 64 * j)),
+        all(slots, &|j| format!("    if (d + {}u < n) {{\n        sum{} += exp(s{j} - top);\n    }}\n", 64 * j, j % 4)),
+        all(places, &|e| format!("    if ({} && r + 4u * (d + {}u) < n) {{\n        numer[d + {}u] = exp(t{e} - top);\n    }}\n", mine(e), 64 * e, 64 * e)),
+        all(ahead, &|e| format!("        acc += numer[{e}u] * early{e};\n")),
+        all(ahead, &|e| format!("        let v{e} = {}", value(e, "k + @u"))),
+        all(ahead, &|e| format!("        acc += numer[k + {e}u] * v{e};\n"))
+    );
+    [POS, &source].concat()
+}
+
 /// `attend_class` with `own` of a key head's query heads a workgroup (it has one), so that a thread's read of a value
 /// serves them all, `ahead` values asked for at once; the scores are read again where ATTEND_CLASS keeps them in
 /// workgroup memory. Each head's maximum, sums and values are added as ATTEND_CLASS adds them, by the same

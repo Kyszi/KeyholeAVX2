@@ -270,6 +270,7 @@ pub fn line(what: &str, length: Option<usize>, unit: &Unit, every: bool) -> Stri
     order.sort_by(|&a, &b| unit.us[a].total_cmp(&unit.us[b]));
     let shown: Vec<String> = order.iter().take(if every { usize::MAX } else { 4 }).map(|&w| format!("{}{} {:.1}", unit.shapes[w], if unit.sure[w] { "*" } else { "" }, unit.us[w])).collect();
     let wrong: Vec<&str> = (1..unit.shapes.len()).filter(|&w| !unit.right[w]).map(|w| unit.shapes[w].as_str()).collect();
+    let wrong: Vec<String> = wrong.iter().map(|s| if every { format!("{s} {:.1}", unit.us[unit.shapes.iter().position(|o| o == s).unwrap_or(0)]) } else { s.to_string() }).collect();
     let at = match length {
         Some(n) => format!(" {n} position{}", if n == 1 { " " } else { "s" }),
         None => String::new(),

@@ -12,7 +12,8 @@
 //!
 //! - `q8:ROWSxCOLS`, `q4:ROWSxCOLS`, `bf:ROWSxCOLS`: a product over Q8_0, Q4_0 or bf16 (qwen4_kernels `Tile`: "4x2a8",
 //!   "4x2a2/16g128");
-//! - `q4k:ROWSxCOLS`, `q5k:`, `q6k:`, `iq4xs:`: a product over that packing (kquant_wide `Dense`: "32x2t4/local");
+//! - `q4k:ROWSxCOLS`, `q5k:`, `q6k:`, `iq4xs:`: a product over that packing (kquant_wide `Dense`: "32x2t4/local",
+//!   "m4x1x512/w8");
 //!   `kq:ROWSxCOLS`: over any of the four that the list does not name itself;
 //! - `up-q4k:ROWSxCOLS`, `up-q5k:`, `up-q6k:`, `up-iq4xs:`, and `up:` for any of them: a mixer's up product with its
 //!   low-rank step and its output in one kernel (kquant_wide::mixer_up_for), where the three are kernels of their own
@@ -22,7 +23,8 @@
 //! - `back=4`: the write-backs with four elements a thread (qwen4_kernels::after_moe_four, after_mixer_four);
 //! - `scores:HEADSxKV=N`: the attention's scores for so many query and key heads, N query heads a thread
 //!   (attend_scores_by); `scores=N`: for any;
-//! - `class:HEADSxKV=NaM`: the attention's sums, N query heads a workgroup, M values ahead (attend_class_by); `class=`;
+//! - `class:HEADSxKV=NaM`: the attention's sums, N query heads a workgroup, M values ahead (attend_class_by), or with an e
+//!   behind it, such as 1a16e, one head and its loads asked for before the reductions (attend_class_early); `class=`;
 //! - `delta=N`: the delta rule's relay, N threads a column (delta_relay_once);
 //! - `chain=raw`: a chain's draft steps past wgpu's checks of an indirect dispatch (calls.rs).
 
@@ -49,7 +51,7 @@ const AMD: &str = concat!(
     "glu8:2048x512@2=1x2a2,glu8:2048x512@1=1x1a2,glu8:2048x512@4=4x4a2,glu8:2048x512@6=4x6a2,",
     "up-q6k:8192x256@1+2=8x1g32,up-q6k:8192x256@4=8x1t2/gather,up-q6k:8192x256@6=8x1t3/gather,up-q6k:8192x256@8=8x1t4,",
     "scores:16x2=4,",
-    "class:16x2=1a16,",
+    "class:16x2=1a16e,",
     "q4:256x8192@1=1x1a4,",
     "q4:260x8192@1=1x1a4,",
     "q4:2048x4096@1=2x1a2,",
@@ -161,12 +163,18 @@ impl Entry {
             "kq" | "q4k" | "q5k" | "q6k" | "iq4xs" | "up" | "up-q4k" | "up-q5k" | "up-q6k" | "up-iq4xs" => {
                 let dense: Dense = self.shape.parse()?;
                 step(dense.positions)?;
+                if dense.many.is_some_and(|m| m.turned) {
+                    return Err("how a matrix lies in VRAM is the load's to choose (KEYHOLE_TURN)".into());
+                }
+                if dense.many.is_some() && kind.starts_with("up") {
+                    return Err("a mixer's up product is not in kquant_many's form".into());
+                }
                 Shape::Dense(dense, pair().ok_or("ROWSxCOLS")?.1, kind.starts_with("up"))
             }
             "back" => one(&[4])?,
             "scores" => one(&[1, 2, 4, 8])?,
             "delta" => one(&[2, 4, 8])?,
-            "class" => heads_ahead(&self.shape).map(|_| Shape::Other).ok_or("1, 2 or 4 heads and 8, 16 or 32 values, such as 2a16")?,
+            "class" => heads_ahead(&self.shape).map(|_| Shape::Other).ok_or("1, 2 or 4 heads and 8, 16 or 32 values, such as 2a16, or 1a16e")?,
             "chain" if self.shape == "raw" => Shape::Other,
             "chain" => return Err("raw".into()),
             _ => return Err("no kernel has such a name".into()),
@@ -181,10 +189,12 @@ impl Entry {
     }
 }
 
-/// A `class` shape: query heads a workgroup and values asked for at once.
-fn heads_ahead(shape: &str) -> Option<(usize, usize)> {
+/// A `class` shape: query heads a workgroup, values asked for at once, and whether they are before the reductions.
+fn heads_ahead(shape: &str) -> Option<(usize, usize, bool)> {
+    let (shape, early) = shape.strip_suffix('e').map_or((shape, false), |s| (s, true));
     let (own, ahead) = shape.split_once('a')?;
-    Some((own.parse().ok().filter(|n| [1, 2, 4].contains(n))?, ahead.parse().ok().filter(|n| [8, 16, 32].contains(n))?))
+    let own = own.parse().ok().filter(|n| [1, 2, 4].contains(n) && (*n == 1 || !early))?;
+    Some((own, ahead.parse().ok().filter(|n| [8, 16, 32].contains(n))?, early))
 }
 
 impl std::fmt::Display for Entry {
@@ -273,8 +283,9 @@ impl Shapes {
         self.of(kernel, LENGTHS[0]).and_then(|s| s.parse().ok())
     }
 
-    /// The attention's sums for `heads` query and `kv` key heads (`class`): query heads a workgroup and values asked for at once.
-    pub fn class(&self, heads: usize, kv: usize) -> Option<(usize, usize)> {
+    /// The attention's sums for `heads` query and `kv` key heads (`class`): query heads a workgroup, values asked for at once,
+    /// and whether before the reductions.
+    pub fn class(&self, heads: usize, kv: usize) -> Option<(usize, usize, bool)> {
         self.of(&format!("class:{heads}x{kv}"), LENGTHS[0]).and_then(heads_ahead)
     }
 
@@ -331,18 +342,18 @@ mod tests {
 
     #[test]
     fn a_set_is_read_as_it_is_written() {
-        let text = "q8:260x8192@1+2=1x1a4,q8:260x8192@4=1x4a16,kq:12288x2048=32x2,q6k:12288x2048@4=32x2t4/local,up:8192x256=8x1,up-q5k:8192x256@1=8x2,scores:16x2=4,class=2a16,back=4,chain=raw";
+        let text = "q8:260x8192@1+2=1x1a4,q8:260x8192@4=1x4a16,kq:12288x2048=32x2,q6k:12288x2048@4=32x2t4/local,up:8192x256=8x1,up-q5k:8192x256@1=8x2,scores:16x2=4,class=2a16,class:16x2=1a16e,q5k:12288x2048@8=m8x1x1024/w16,back=4,chain=raw";
         let s: Shapes = text.parse().unwrap();
         for (kernel, length, want) in [
             ("q8:260x8192", 2, Some("1x1a4")), ("q8:260x8192", 4, Some("1x4a16")), ("q8:260x8192", 8, None),
             ("q6k:12288x2048", 4, Some("32x2t4/local")), ("q6k:12288x2048", 1, Some("32x2")), ("q5k:12288x2048", 4, Some("32x2")), ("q5k:8x256", 1, None),
-            ("up-q5k:8192x256", 1, Some("8x2")), ("up-q6k:8192x256", 1, Some("8x1")), ("scores:16x2", 1, Some("4")), ("scores:24x2", 1, None), ("class:24x2", 1, Some("2a16")),
+            ("up-q5k:8192x256", 1, Some("8x2")), ("up-q6k:8192x256", 1, Some("8x1")), ("scores:16x2", 1, Some("4")), ("scores:24x2", 1, None), ("class:24x2", 1, Some("2a16")), ("class:16x2", 1, Some("1a16e")), ("q5k:12288x2048", 8, Some("m8x1x1024/w16")),
         ] {
             assert_eq!(s.of(kernel, length), want, "{kernel} at {length}");
         }
         assert_eq!((s.listed(false).as_str(), "".parse::<Shapes>().unwrap().0.len()), ("back=4,chain=raw", 0));
         assert!(format!("{},{}", s.listed(true), s.listed(false)) == text);
-        for s in ["q8:260x8192@3=1x1a4", "other=1", "back", "back=2", "q8=1x1a4", "q8:260x8192=1x2a4", "q8:260x8192@2+1=1x2a4", "kq:260x8192=1x2a4", "chain=on", "class=3a8", "back:2x2=4", "delta=3", "other:2x2=built", "q8=built"] {
+        for s in ["q8:260x8192@3=1x1a4", "other=1", "back", "back=2", "q8=1x1a4", "q8:260x8192=1x2a4", "q8:260x8192@2+1=1x2a4", "kq:260x8192=1x2a4", "chain=on", "class=3a8", "class=2a16e", "q5k:12288x2048@4=m4x1x512/w8/t", "up:8192x256=m1x1x64", "back:2x2=4", "delta=3", "other:2x2=built", "q8=built"] {
             assert!(s.parse::<Shapes>().is_err(), "{s}");
         }
     }

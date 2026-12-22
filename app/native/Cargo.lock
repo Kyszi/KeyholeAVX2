@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "keyhole-app"
-version = "0.1.23"
+version = "0.1.24"
 dependencies = [
  "gtk",
  "libc",

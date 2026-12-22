@@ -225,10 +225,10 @@ pub fn chat(model: &Path, warm: &Path, vram_gb: f64, ram_gb: f64, ctx: usize, ef
         let mut ended = said(next, written, &mut answer);
         while ended.is_none() {
             m.draws = sampler.draws(); // the pass's guess of the next token is then the draw (`Qwen4::draws`)
-            m.write(next, &mut |logits, decided| {
+            m.write(next, &mut |row, decided| {
                 held.push(next);
                 written += 1;
-                next = sampler.pick(logits); // its number taken where the pass decides the token (`Qwen4::write`)
+                next = sampler.pick_row(row).0; // its number taken where the pass decides the token (`Qwen4::write`)
                 next = decided.unwrap_or(next);
                 ended = said(next, written, &mut answer);
                 (next, ended.is_none())
